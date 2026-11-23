@@ -1,6 +1,6 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
-**Aktuelle technische Prüfung: 21.11.2026.** Dies ist eine Statusdokumentation, keine Odoo.sh-Freigabe.
+**Aktuelle technische Prüfung: 23.11.2026.** Dies ist eine Statusdokumentation, keine Odoo.sh-Freigabe.
 
 ## Branch und Codebasis
 
@@ -20,6 +20,22 @@
 | Odoo.sh-Lauf / Datenbankupgrade / Odoo-Integrationstests | aktuelle Modulversion `19.0.5.113.0` | **Nicht verifiziert**: kein direkter Zugriff auf Odoo.sh-Buildlogs und kein erfolgreicher Odoo.sh-Status des aktuellen Entwicklungscommits verfügbar. |
 | Odoo.sh `ci/odoo.sh (production)` auf `main` | `28056e7` (08.08.2026) | GitHub liefert **`success`** für diesen historischen Produktionscommit. Das ist **keine** Abnahme des Entwicklungsbranches. |
 | Älterer Odoo.sh-Entwicklungsstand | `19.0.5.35.0` (historische Abnahme) und Basisstand vom 20.08.2026 | Die älteren grünen Prüfergebnisse sind in `docs/BRANCH_ABNAHME.md` und `docs/LEITFADEN_GESAMTSTAND.md` dokumentiert; sie bestätigen **nicht** die aktuelle Version. |
+
+### Neuer Befund vom 23.11.2026: Übergang der Odoo.sh-GitHub-Rückmeldung
+
+GitHub-Commitstatus wurde an mehreren tatsächlichen Commits des **gleichen Entwicklungsbranches** verifiziert. Die zeitliche Eingrenzung ist zuverlässiger als die bisher nur grobe Aussage „seit Mitte August keine Statusmeldungen“:
+
+| Commit (GitHub) | Commit-Zeit (UTC) | Dateiänderung | Gemeldeter `ci/odoo.sh (dev)`-Status |
+| --- | --- | --- | --- |
+| [`8bac24ac54e2`](https://github.com/spreyer-prog/sab-p/commit/8bac24ac54e2c8ff34b3a1523c881abc509c7414) | 17.08.2026, 07:24 | `addons/sab_project/security/ir.model.access.csv` | **success** |
+| [`f136d3eeb119`](https://github.com/spreyer-prog/sab-p/commit/f136d3eeb119b3e6c991b270e8d544d75615a060) | 17.08.2026, 13:29 | nur `ROADMAP.md` | **pending**; GitHub zeigt keinen abschließenden Erfolg |
+| [`55ed1ebeadec`](https://github.com/spreyer-prog/sab-p/commit/55ed1ebeadec04acc31d45dffcd052e2f5e95825) | 17.08.2026, 13:32 | nur `ROADMAP.md` | **kein Status vorhanden** |
+| [`44eb6eb20a27`](https://github.com/spreyer-prog/sab-p/commit/44eb6eb20a2760df701d106b622718590980926e) | 29.10.2026 | letzter Modulcode-Commit | **kein Status vorhanden** |
+| [`33d86851ba91`](https://github.com/spreyer-prog/sab-p/commit/33d86851ba915852a3b40e54c15ba1bd366401db) | 21.11.2026 | Dokumentation | **kein Status vorhanden** |
+
+**Folgerung:** Odoo.sh hat am 17.08.2026 nachweislich noch einen grünen GitHub-Entwicklungsstatus übermittelt. Der unmittelbar später geprüfte Commit blieb auf `pending`, der nächste zeigt gar keinen Status. Das beweist **keine** bestimmte Fehlerursache und insbesondere weder einen gescheiterten Build noch einen defekten Token. Zunächst ist direkt in Odoo.sh zu prüfen, ob der Entwicklungsbranch noch als Build-Branch geführt wird, welcher Git-SHA dort zuletzt gebaut wurde und ob für `f136d3e` ein laufender/abgebrochener Build existierte. **Erst danach** ggf. GitHub-Statusrechte und Webhook prüfen. Ein `ROADMAP.md`-Commit ist kein Odoo-Integrationstest.
+
+Der Stand der letzten gezielten Prüfung vor dieser Dokumentationsänderung war Branch-Head `33d86851ba915852a3b40e54c15ba1bd366401db`; aktueller Modulcode und Modulversion blieben unverändert. Ein Odoo.sh-Buildlog war weiterhin nicht abrufbar.
 
 ### Grenzen der Schnelltests
 
