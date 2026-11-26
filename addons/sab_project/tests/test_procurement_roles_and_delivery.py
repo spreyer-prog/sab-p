@@ -136,12 +136,34 @@ class TestSabProcurementApprovalAndDelivery(TransactionCase):
             self.approver_user.group_ids,
         )
 
+    def test_approver_cannot_release_bom_outside_active_companies(self):
+        total_bom, _cabinet_bom = self._create_boms()
+        other_company = self.env["res.company"].create({
+            "name": "SAB Procurement Other Company",
+        })
+        self.approver_user.write({
+            "company_ids": [Command.link(self.order.company_id.id), Command.link(other_company.id)],
+        })
+        excluded_bom = total_bom.with_user(self.approver_user).with_context(
+            allowed_company_ids=[other_company.id],
+        )
+        with self.assertRaises(AccessError):
+            excluded_bom.action_release_for_purchase()
+        self.assertEqual(total_bom.purchase_release_state, "not_released")
+
     def test_only_profile_approver_releases_and_approves_order(self):
         total_bom, _cabinet_bom = self._create_boms()
         with self.assertRaises(AccessError):
             total_bom.with_user(self.regular_user).action_release_for_purchase()
 
+        self.assertEqual(total_bom.purchase_release_state, "not_released")
+        approver_order = self.order.with_user(self.approver_user)
+        with self.assertRaises(AccessError):
+            approver_order.check_access("read")
+
         total_bom.with_user(self.approver_user).action_release_for_purchase()
+        with self.assertRaises(AccessError):
+            approver_order.check_access("read")
         self.assertEqual(total_bom.purchase_release_state, "released")
         self.assertEqual(total_bom.purchase_released_by_id, self.approver_user)
 

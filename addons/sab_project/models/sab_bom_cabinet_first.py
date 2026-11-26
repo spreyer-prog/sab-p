@@ -312,9 +312,25 @@ class BomCabinetFirst(models.Model):
             raise ValidationError(_('Bitte die Gesamtstückliste zuerst ausdrücklich an den Einkauf freigeben.'))
         return super().action_open_procurement_workspace()
 
+    def _sab_purchase_workflow_order(self):
+        """Internal access to the linked order for the purchase workflow only."""
+        self.ensure_one()
+        self.check_access('read')
+        order = self.order_id
+        if self.env.is_superuser():
+            return order
+        if not (self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
+            return order
+        company_ids = self.env.companies.ids
+        order = order.sudo()
+        if order.company_id.id not in company_ids:
+            raise AccessError(_('Der Auftrag gehört nicht zu einem aktiven Unternehmen.'))
+        return order
+
     def action_release_for_purchase(self):
         self.ensure_one()
-        if self.bom_scope == 'total' and self.order_id.sab_bom_cabinet_first:
+        if self.bom_scope == 'total' and self._sab_purchase_workflow_order().sab_bom_cabinet_first:
             raise ValidationError(_('Bitte zuerst ausgewählte freigegebene Einzelstücklisten zu einer Gesamtstückliste für den Einkauf zusammenfassen.'))
         if self.sab_cabinet_first and self.bom_scope == 'procurement':
             if self.source_cabinet_bom_ids.filtered(lambda b: b.state != 'released'):
@@ -322,7 +338,7 @@ class BomCabinetFirst(models.Model):
         return super().action_release_for_purchase()
 
     def action_generate_purchase_requirements(self):
-        if self.filtered(lambda b: b.bom_scope == 'total' and b.order_id.sab_bom_cabinet_first):
+        if self.filtered(lambda b: b.bom_scope == 'total' and b._sab_purchase_workflow_order().sab_bom_cabinet_first):
             raise ValidationError(_('Einkaufsbedarf entsteht in diesem Ablauf nur aus der ausgewählten Einkaufs-Gesamtstückliste.'))
         return super().action_generate_purchase_requirements()
 

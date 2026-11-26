@@ -224,7 +224,18 @@ class MaterialBom(models.Model):
         return super().action_create_production_order()
 
     def action_release_for_purchase(self):
-        self.mapped('order_id')._sab_lock_bom_order()
+        self.ensure_one()
+        self.check_access('write')
+        if self.bom_scope != 'procurement':
+            self._sab_check_project_manager()
+        elif not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                  or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
+            raise AccessError(_('Die Einkaufsfreigabe benötigt Bestellfreigaberechte.'))
+        # Serialize against engineering changes to the linked order without
+        # giving procurement users sale.order rights or elevating the release.
+        order = self._sab_purchase_workflow_order()
+        order._sab_lock_bom_order()
+        order.invalidate_recordset(['sab_bom_cabinet_first'])
         self._sab_assert_material_ready()
         result = super().action_release_for_purchase()
         for bom in self.filtered(lambda b: b.sab_cabinet_first and not b.sab_material_handover_known):
