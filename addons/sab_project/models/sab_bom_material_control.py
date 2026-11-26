@@ -35,13 +35,13 @@ def _service():
 def _purchaser(env):
     if not (env.is_superuser() or env.user.has_group('base.group_system')
             or env.user.has_group('sab_project.group_sab_purchasing')):
-        raise AccessError(_('Materialänderungen im Einkauf sind Einkauf oder Administration vorbehalten.'))
+        raise AccessError(env._('Materialänderungen im Einkauf sind Einkauf oder Administration vorbehalten.'))
 
 
 def _engineer(env):
     if not (env.is_superuser() or env.user.has_group('base.group_system')
             or env.user.has_group('project.group_project_manager')):
-        raise AccessError(_('Die technische Freigabe benötigt Projektleitungsrechte.'))
+        raise AccessError(env._('Die technische Freigabe benötigt Projektleitungsrechte.'))
 
 
 def _window(model, record, title):

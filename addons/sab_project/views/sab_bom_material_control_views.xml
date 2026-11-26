@@ -167,9 +167,9 @@
                     <field name="delta" string="Mehr- / Minderkosten" invisible="not comparison_known"/>
                     <field name="delta_percent" string="Abweichung (%)" invisible="not percent_known"/>
                 </group>
-                <div class="alert alert-info">Nur normale Materialpositionen, netto. Montage, Gewinnaufschläge,
+                <div class="alert alert-info" role="status">Nur normale Materialpositionen, netto. Montage, Gewinnaufschläge,
                     Umsatzsteuer und optionales Material sind nicht Bestandteil dieses Vergleichs.</div>
-                <div class="alert alert-warning" invisible="comparison_known">Die unveränderliche Ausgangskalkulation wurde für diesen Altbestand nicht erfasst.</div>
+                <div class="alert alert-warning" invisible="comparison_known" role="status">Die unveränderliche Ausgangskalkulation wurde für diesen Altbestand nicht erfasst.</div>
                 <group invisible="not zero_price_count and comparison_known">
                     <field name="zero_price_count" readonly="1"/>
                     <field name="acknowledge_unknown"/>
@@ -198,7 +198,7 @@
                     <field name="current_total_ek"/>
                     <field name="preview_total_ek"/>
                 </group>
-                <div class="alert alert-warning">Jede Änderung wirkt auf die zugeordneten Einzelstücklisten.
+                <div class="alert alert-warning" role="status">Jede Änderung wirkt auf die zugeordneten Einzelstücklisten.
                     Mengen werden ausdrücklich je Schrank/LV festgelegt, niemals pauschal verteilt.
                     Zum Löschen „Entfernen“ markieren. Bei technischem Mehrbedarf oder Produkttausch ist eine neue technische Prüfung nötig.
                     Reine Verpackungs-/Bestellmehrmengen gehören nicht in diesen technischen Bedarf.</div>
