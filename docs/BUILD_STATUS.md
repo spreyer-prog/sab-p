@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Entwicklungsstand: 07.12.2026, Version 19.0.5.121.0
+
+Ausgangscommit `fe43a294b604225cb83f7785ac4815598e63d26f`: [GitHub Actions 47838017292](https://github.com/spreyer-prog/sab-p/actions/runs/47838017292) erfolgreich; kein Odoo.sh-Commitstatus. Das neue Paket härtet den reinen Bestellfreigabeschreibschutz. 11 isolierte Testmethoden bestanden, drei Odoo-Regressionen vorbereitet, nicht ausgeführt. [Paketnachweis](PURCHASE_APPROVER_SCOPE_19.0.5.121.0.md). Der aktuelle Integrationsnachweis ist offen; keine Abnahme aus älteren Logs ableiten.
+
 ## Entwicklungsstand: 07.12.2026, Version 19.0.5.120.0
 
 Ausgangscommit `30b7000bba9287e4a714cdb8221d348e1ce9010c`: GitHub Actions [47812300670](https://github.com/spreyer-prog/sab-p/actions/runs/47812300670) erfolgreich; kein Odoo.sh-Commitstatus gemeldet. Die neue Anzeigeerweiterung und ihr isolierter Quellcode-/XML-Test sind in [MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md](MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md) beschrieben. Odoo.sh-Integration für den neuen Commit bleibt offen. Kein Eingriff in Bestell- oder Lagerhistorie.
