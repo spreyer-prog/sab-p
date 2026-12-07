@@ -26,22 +26,28 @@ class TestConformityOriginalContract(unittest.TestCase):
             ["inspector_name", "inspection_date"],
         )
 
-    def test_original_six_page_order_and_dynamic_identification(self):
+    def _both_report_paths(self):
         document = etree.parse(str(REPORT))
-        pages = document.xpath("//div[@class='sab-conf-page']")
-        self.assertEqual(len(pages), 6)
+        for template in ("report_sab_production_document_conformity",
+                         "report_sab_conformity_studio_page"):
+            pages = document.xpath(
+                "//template[@id='%s']//div[@class='sab-conf-page']" % template
+            )
+            yield template, pages
+
+    def test_original_six_page_order_and_dynamic_identification(self):
         markers = ("Deckblatt", "Prüfprotokoll", "Erklärung des Herstellers",
                    "Bestätigung der DGUV V3", "(EMV)", "(Niederspannungsrichtlinie)")
-        for index, marker in enumerate(markers):
-            rendered = etree.tostring(pages[index], encoding="unicode")
-            self.assertIn(marker, rendered)
-            self.assertIn("doc.inspection_date", rendered)
-            self.assertIn("doc.inspector_name", rendered)
+        for template, pages in self._both_report_paths():
+            with self.subTest(template=template):
+                self.assertEqual(len(pages), 6)
+                for index, marker in enumerate(markers):
+                    rendered = etree.tostring(pages[index], encoding="unicode")
+                    self.assertIn(marker, rendered)
+                    self.assertIn("doc.inspection_date", rendered)
+                    self.assertIn("doc.inspector_name", rendered)
 
     def test_original_inspection_checklist_rows_are_not_lost(self):
-        document = etree.parse(str(REPORT))
-        page = document.xpath("//div[@class='sab-conf-page']")[1]
-        rows = [text.strip() for text in page.xpath(".//td[1]/text()") if text.strip()]
         expected = (
             [f"1.{i}" for i in range(8)] +
             [f"2.{i}" for i in range(4)] +
@@ -50,7 +56,11 @@ class TestConformityOriginalContract(unittest.TestCase):
             ["5.0"] +
             [f"6.{i}" for i in range(3)]
         )
-        self.assertEqual([x for x in rows if x in expected], expected)
+        for template, pages in self._both_report_paths():
+            with self.subTest(template=template):
+                self.assertEqual(len(pages), 6)
+                rows = [text.strip() for text in pages[1].xpath(".//td[1]/text()") if text.strip()]
+                self.assertEqual([x for x in rows if x in expected], expected)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
