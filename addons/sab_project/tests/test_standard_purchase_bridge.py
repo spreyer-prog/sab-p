@@ -253,6 +253,46 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             cabinet_bom,
         )
 
+    def test_unreleased_legacy_package_does_not_get_automatic_purchase_approval(self):
+        """A technical release alone must not forge purchasing release metadata.
+
+        Simulate an old procurement package missing the separate release. The
+        SQL mutation is test-only and does not bypass production CRUD guards.
+        """
+        _cabinet, _total, package, requirement = (
+            self._create_released_package(cabinet_released=False)
+        )
+        self.assertEqual(package.purchase_release_state, "released")
+
+        self.env.cr.execute(
+            """
+            UPDATE sab_project_bom
+               SET purchase_release_state = %s,
+                   purchase_released_at = NULL,
+                   purchase_released_by_id = NULL
+             WHERE id = %s
+            """,
+            ("not_released", package.id),
+        )
+        package.invalidate_recordset(
+            ["purchase_release_state", "purchase_released_at", "purchase_released_by_id"]
+        )
+        self.assertEqual(package.state, "released")
+        self.assertEqual(package.purchase_release_state, "not_released")
+
+        # The real standard Odoo purchasing entry point must be blocked and
+        # must neither produce an order nor invent a release by the purchaser.
+        with self.assertRaisesRegex(ValidationError, "freigegeben"):
+            requirement.action_create_standard_purchase_orders()
+
+        package.invalidate_recordset(
+            ["purchase_release_state", "purchase_released_at", "purchase_released_by_id"]
+        )
+        self.assertEqual(package.purchase_release_state, "not_released")
+        self.assertFalse(package.purchase_released_at)
+        self.assertFalse(package.purchase_released_by_id)
+        self.assertFalse(requirement.odoo_purchase_order_id)
+
     def test_requirement_creates_real_odoo_purchase_order(self):
         _cabinet, _total, package, requirement, purchase_order = (
             self._create_standard_purchase_order()
