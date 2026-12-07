@@ -197,7 +197,18 @@
                     <field name="new_ek"/>
                     <field name="current_total_ek"/>
                     <field name="preview_total_ek"/>
+                    <field name="comparison_known" invisible="1"/>
+                    <field name="offer_delta_percent_known" invisible="1"/>
+                    <field name="edit_delta_percent_known" invisible="1"/>
+                    <field name="base_ek" string="Ursprünglicher Angebots-Material-EK" readonly="1" invisible="not comparison_known"/>
+                    <field name="offer_delta_ek" string="Mehr-/Minderkosten gegenüber Angebot" readonly="1" invisible="not comparison_known"/>
+                    <field name="offer_delta_percent" string="Abweichung zum Angebot (%)" readonly="1" invisible="not offer_delta_percent_known"/>
+                    <field name="edit_delta_ek" string="Änderung dieser Bearbeitung" readonly="1"/>
+                    <field name="edit_delta_percent" string="Änderung dieser Bearbeitung (%)" readonly="1" invisible="not edit_delta_percent_known"/>
                 </group>
+                <div class="alert alert-warning" role="status" invisible="comparison_known">
+                    Für diesen Altbestand fehlt die gesicherte Angebots-Kostenbasis. Ein zuverlässiger Vergleich ist nicht möglich.
+                </div>
                 <div class="alert alert-warning" role="status">Jede Änderung wirkt auf die zugeordneten Einzelstücklisten.
                     Mengen werden ausdrücklich je Schrank/LV festgelegt, niemals pauschal verteilt.
                     Zum Löschen „Entfernen“ markieren. Bei technischem Mehrbedarf oder Produkttausch ist eine neue technische Prüfung nötig.
@@ -215,6 +226,9 @@
                         <field name="unit"/>
                         <field name="optional"/>
                         <field name="unit_purchase_price"/>
+                        <field name="before_line_ek" readonly="1"/>
+                        <field name="after_line_ek" readonly="1"/>
+                        <field name="line_delta_ek" readonly="1"/>
                         <field name="supplier_product_id" optional="hide" options="{'no_create': True}"/>
                         <field name="note" optional="show"/>
                         <field name="remove" readonly="not package_line_id"/>

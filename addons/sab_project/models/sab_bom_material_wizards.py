@@ -66,7 +66,7 @@ class MaterialCostReview(models.TransientModel):
 
 class MaterialEdit(models.TransientModel):
     _name = 'sab.bom.material.edit'
-    _description = 'Kontrollierte Materialänderung des Einkaufs'
+    _description = 'Materialänderung und Angebotskostenvergleich im Einkauf'
     group_id = fields.Many2one('sab.bom.material.group', readonly=True, required=True, ondelete='restrict')
     bom_id = fields.Many2one(related='group_id.bom_id', readonly=True)
     available_cabinet_ids = fields.Many2many(related='bom_id.source_cabinet_bom_ids', readonly=True)
@@ -83,9 +83,17 @@ class MaterialEdit(models.TransientModel):
     base_ek = fields.Monetary(string='Ursprünglich kalkulierter Material-EK gesamt', currency_field='currency_id', related='bom_id.sab_material_calculated_ek')
     current_total_ek = fields.Monetary(string='Material-EK Gesamtstückliste vorher', currency_field='currency_id', related='bom_id.sab_material_current_ek')
     preview_total_ek = fields.Monetary(string='Material-EK Gesamtstückliste nachher', currency_field='currency_id', compute='_compute_preview')
+    comparison_known = fields.Boolean(related='bom_id.sab_material_comparison_known', readonly=True)
+    offer_delta_ek = fields.Monetary(string='Abweichung zum Angebot (EK)', currency_field='currency_id', compute='_compute_preview')
+    offer_delta_percent = fields.Float(string='Abweichung zum Angebot (%)', compute='_compute_preview', digits=(16, 2))
+    offer_delta_percent_known = fields.Boolean(compute='_compute_preview')
+    edit_delta_ek = fields.Monetary(string='Änderung dieser Bearbeitung (EK)', currency_field='currency_id', compute='_compute_preview')
+    edit_delta_percent = fields.Float(string='Änderung dieser Bearbeitung (%)', compute='_compute_preview', digits=(16, 2))
+    edit_delta_percent_known = fields.Boolean(compute='_compute_preview')
 
     @api.depends('line_ids.quantity', 'line_ids.unit_purchase_price', 'line_ids.optional',
-                 'line_ids.remove', 'original_values', 'bom_id.sab_material_current_ek')
+                 'line_ids.remove', 'original_values', 'bom_id.sab_material_current_ek',
+                 'bom_id.sab_material_calculated_ek', 'bom_id.sab_material_comparison_known')
     def _compute_preview(self):
         for wizard in self:
             rows = [line._values_for_validation() for line in wizard.line_ids]
@@ -97,6 +105,17 @@ class MaterialEdit(models.TransientModel):
             wizard.new_quantity = qty
             wizard.new_ek = new
             wizard.preview_total_ek = wizard.current_total_ek - wizard.old_ek + new
+            wizard.edit_delta_ek = wizard.preview_total_ek - wizard.current_total_ek
+            wizard.edit_delta_percent_known = bool(wizard.current_total_ek)
+            wizard.edit_delta_percent = (
+                wizard.edit_delta_ek / wizard.current_total_ek * 100.0
+                if wizard.edit_delta_percent_known else 0.0)
+            wizard.offer_delta_ek = (
+                wizard.preview_total_ek - wizard.base_ek if wizard.comparison_known else 0.0)
+            wizard.offer_delta_percent_known = bool(wizard.comparison_known and wizard.base_ek)
+            wizard.offer_delta_percent = (
+                wizard.offer_delta_ek / wizard.base_ek * 100.0
+                if wizard.offer_delta_percent_known else 0.0)
 
     def _current_fingerprint(self):
         self.ensure_one()
@@ -288,6 +307,23 @@ class MaterialEditLine(models.TransientModel):
     supplier_product_id = fields.Many2one('sab.supplier.product', string='Lieferantenartikel')
     note = fields.Char(string='Bemerkung')
     remove = fields.Boolean(string='Entfernen')
+    currency_id = fields.Many2one(related='wizard_id.currency_id', readonly=True)
+    before_line_ek = fields.Monetary(string='Bisheriger EK', currency_field='currency_id', compute='_compute_line_cost_delta')
+    after_line_ek = fields.Monetary(string='Neuer EK', currency_field='currency_id', compute='_compute_line_cost_delta')
+    line_delta_ek = fields.Monetary(string='Mehr-/Minderkosten', currency_field='currency_id', compute='_compute_line_cost_delta')
+
+    @api.depends('package_line_id.quantity', 'package_line_id.unit_purchase_price',
+                 'package_line_id.optional', 'package_line_id.sab_material_removed',
+                 'quantity', 'unit_purchase_price', 'optional', 'remove')
+    def _compute_line_cost_delta(self):
+        for line in self:
+            original = line.package_line_id
+            line.before_line_ek = (
+                original.quantity * original.unit_purchase_price
+                if original and not original.optional and not original.sab_material_removed else 0.0)
+            line.after_line_ek = (
+                line.quantity * line.unit_purchase_price if not line.remove and not line.optional else 0.0)
+            line.line_delta_ek = line.after_line_ek - line.before_line_ek
 
     @api.onchange('odoo_product_id')
     def _onchange_product(self):

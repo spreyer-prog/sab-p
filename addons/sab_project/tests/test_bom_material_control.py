@@ -44,6 +44,30 @@ class TestMaterialControl(TransactionCase):
         wizard.confirm_allocation = True
         return wizard.action_apply()
 
+    def test_cost_preview_shows_offer_and_current_edit_deltas(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids)
+        self.assertTrue(wizard.comparison_known)
+        self.assertEqual(wizard.base_ek, 120)
+        self.assertEqual(wizard.offer_delta_ek, 0)
+        first = wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[0])
+        first.quantity = 9
+        self.assertEqual(first.before_line_ek, 60)
+        self.assertEqual(first.after_line_ek, 90)
+        self.assertEqual(first.line_delta_ek, 30)
+        self.assertEqual(wizard.preview_total_ek, 150)
+        self.assertEqual(wizard.edit_delta_ek, 30)
+        self.assertEqual(wizard.offer_delta_ek, 30)
+        self.assertEqual(wizard.offer_delta_percent, 25.0)
+        self.apply(wizard)
+        following = self.edit(package.sab_material_group_ids)
+        self.assertEqual(following.base_ek, 120)
+        self.assertEqual(following.current_total_ek, 150)
+        self.assertEqual(following.edit_delta_ek, 0)
+        self.assertEqual(following.offer_delta_ek, 30)
+
     def test_01_original_material_ek_is_frozen(self):
         cabinet = self.cabinets(self.order())[0]
         self.assertTrue(cabinet.sab_material_baseline_known)
