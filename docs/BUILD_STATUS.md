@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Community-Integration – erster echter Datenbanklauf, 07.12.2026
+
+Ausgangscommit `901dfb2225848b9024434cadefbcdd7b8c4b3c6c`, Version `19.0.5.121.0`: [Actions 47874491278](https://github.com/spreyer-prog/sab-p/actions/runs/47874491278) meldet **2 fehlgeschlagene, 0 fehlerhafte von 101 Tests**. Beide Abbrüche betreffen die falsche Annahme eines fehlenden Verkaufsauftrags-Lesezugriffs trotz impliziter Odoo-Lagerrechte. Zwei Testvarianten je Einkaufsablauf (native Standardrolle sowie tatsächlich gesperrter Verkaufszugriff in der Testdatenbank) sind vorbereitet; keine installierten Rechte geändert. Details und neue Abnahmegrenzen: [Einkäufer-Rollentests](ODOO19_PURCHASER_ROLE_REGRESSION_2026-12-07.md). Kein aktueller Odoo.sh-Nachweis.
+
 ## Zusätzliche Community-Integration – 07.12.2026
 
 Siehe [separater Odoo-19-Community-Workflow](ODOO19_COMMUNITY_INTEGRATION_CI_2026-12-07.md). Dieser ergänzt die isolierten Schnelltests um einen unabhängigen, frischen Community-Datenbanklauf mit synthetischen Testdaten. Die vollständige Odoo.sh-/Enterprise-/Upgrade-Abnahme bleibt separat erforderlich. Das Ergebnis des ersten Community-Laufs muss am tatsächlichen Workflow-Commit ausgewertet werden.

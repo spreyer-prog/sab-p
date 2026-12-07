@@ -11,6 +11,8 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from odoo.tests.common import TransactionCase
 
+from .material_purchase_test_security import restrict_sales_access
+
 
 class TestMaterialSupplierSelection(TransactionCase):
     @classmethod
@@ -360,6 +362,12 @@ class TestMaterialSupplierSelection(TransactionCase):
         self.assertEqual(self._state(cabinet, package, requirements), before)
 
     def test_pure_purchaser_applies_choice_with_actual_actor_and_no_sales_access(self):
+        self._exercise_pure_purchaser_choice(restrict_sales=True)
+
+    def test_pure_purchaser_applies_choice_with_native_stock_role(self):
+        self._exercise_pure_purchaser_choice(restrict_sales=False)
+
+    def _exercise_pure_purchaser_choice(self, restrict_sales):
         cabinet, package, requirement = self._package()
         user = self.env['res.users'].with_context(no_reset_password=True).create({
             'name': 'Supplier choice purchaser', 'login': 'sab-supplier-choice-purchaser',
@@ -369,10 +377,13 @@ class TestMaterialSupplierSelection(TransactionCase):
                 self.env.ref('sab_project.group_sab_purchasing').id,
             ])],
         })
-        self.assertFalse(user.has_group('base.group_system'))
-        self.assertFalse(user.has_group('project.group_project_manager'))
-        with self.assertRaises(AccessError):
-            package.order_id.with_user(user).check_access('read')
+        self.assertTrue(user.has_group('sab_project.group_sab_purchasing'))
+        for group in ('base.group_system', 'project.group_project_manager',
+                      'sab_project.group_sab_purchase_approver',
+                      'sales_team.group_sale_salesman', 'sales_team.group_sale_manager'):
+            self.assertFalse(user.has_group(group))
+        if restrict_sales:
+            restrict_sales_access(self, user, package.order_id)
         wizard = self._choice(requirement, user=user)
         wizard.line_ids.supplier_product_id = self.alternative_supplier
         wizard.action_continue()

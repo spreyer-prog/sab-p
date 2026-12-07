@@ -7,6 +7,8 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from odoo.tests.common import TransactionCase
 
+from .material_purchase_test_security import restrict_sales_access
+
 
 class TestMaterialControl(TransactionCase):
     @classmethod
@@ -488,6 +490,12 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(cabinet.sab_material_release_rows_known)
 
     def test_38_pure_purchaser_can_replace_material_and_create_order_proposal(self):
+        self._exercise_pure_purchaser_material(restrict_sales=True)
+
+    def test_38_native_stock_role_can_replace_material_and_create_order_proposal(self):
+        self._exercise_pure_purchaser_material(restrict_sales=False)
+
+    def _exercise_pure_purchaser_material(self, restrict_sales):
         user = self.env['res.users'].with_context(no_reset_password=True).create({
             'name': 'Material purchaser', 'login': 'sab-material-purchaser',
             'company_id': self.env.company.id,
@@ -498,15 +506,17 @@ class TestMaterialControl(TransactionCase):
             ])],
         })
         self.assertTrue(user.has_group('sab_project.group_sab_purchasing'))
-        for group in ('base.group_system', 'project.group_project_manager', 'sab_project.group_sab_purchase_approver'):
+        for group in ('base.group_system', 'project.group_project_manager',
+                      'sab_project.group_sab_purchase_approver',
+                      'sales_team.group_sale_salesman', 'sales_team.group_sale_manager'):
             self.assertFalse(user.has_group(group))
         order = self.order(names=('UV1',))
         cabinets = self.cabinets(order)
         package = self.package(order, cabinets)
         package.action_release_for_purchase()
         supplier_product = self.supplier_product(self.replacement)
-        with self.assertRaises(AccessError):
-            order.with_user(user).check_access('read')
+        if restrict_sales:
+            restrict_sales_access(self, user, order)
         action = package.sab_material_group_ids.with_user(user).action_edit_allocations()
         wizard = self.env['sab.bom.material.edit'].with_user(user).browse(action['res_id'])
         wizard.line_ids.write({
