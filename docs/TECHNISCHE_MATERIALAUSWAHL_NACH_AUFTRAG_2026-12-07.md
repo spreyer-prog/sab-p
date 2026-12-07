@@ -14,7 +14,7 @@ Eine beauftragte Angebotskalkulation erzeugt **nur eine unverbindliche technisch
 4. **Live-EK-Vergleich:** Gegen die fixierte Angebots-Ausgangsbasis kalkulierten Material-EK, aktuellen technischen EK, absolute und relative Differenz kontinuierlich berechnen – für **jede Position**, **jeden Schrank**, **gesamtes Projekt**. Zusätzliche/entfallene Positionen explizit mit EK 0 auf der fehlenden Seite zeigen; fehlende Stammdaten-EK als **ungeklärt**, nicht als kostenlos interpretieren. Optionale Positionen separat ausweisen.
 5. **Technische Prüfung:** Beim Fertigstellen der Komponentenliste Kosten- und Plausibilitätsprüfung dokumentieren; tatsächlichen Benutzer/Zeitpunkt und Revisionsstand festhalten. Warnung bei gestiegenem EK; bei Überschreiten eines konfigurierbaren Schwellenwerts zusätzliche kaufmännische Kenntnisnahme/Freigabe. Technische Freigabe darf die Angebotskalkulation nicht rückwirkend ändern.
 6. **Einkaufsübergabe:** Erst nach freigegebener technischer Stückliste folgt die Prüfung tatsächlicher Odoo-Lagerbestände/Reservierungen/offener Bestellungen und die **Fehlmengen**-Disposition. Die Artikelampel (Grün/Gelb/Rot) wird sowohl in der Artikelliste als auch bei Auswahl und Bestellung gezeigt und in einem separaten, serverseitig verbindlichen Bestellfreigabeworkflow durchgesetzt. Verpackungseinheiten und Mindestbestellmengen sind zunächst Hinweise.
-7. **Nachänderungen:** Technische Änderung nach Übergabe löst eine neue kontrollierte Revision mit erneutem Delta/technischer Prüfung aus; bereits gebuchte Bestellungen, Lieferungen, Rechnung und Lagerbewegungen bleiben unverändert und müssen durch separate Odoo-Prozesse behandelt werden.
+7. **Nachänderungen:** Einkaufsänderungen nach der einmaligen Technikfreigabe bleiben im Einkaufsschritt erlaubt, lösen eine nachverfolgbare Materialrevision und einen aktualisierten EK-Vergleich aus, aber **keine generelle erneute Technikfreigabe**. Bereits gebuchte Bestellungen, Lieferungen, Rechnungen und Lagerbewegungen bleiben unverändert und werden ausschließlich über die hierfür vorgesehenen separaten Odoo-Prozesse korrigiert.
 
 ## Beispiel (rein illustrativ)
 
@@ -62,8 +62,8 @@ Die Delta-Anzeige wird beim Bearbeiten aktualisiert und muss Mengen, Einheit, W�
 - Er darf die Mengen und Artikel erneut ändern, insbesondere technisch geeignete Alternativen oder vorhandene Lagerartikel wählen, Artikel streichen oder zusätzliche Positionen aufnehmen. Die Auswirkung auf Reservierungen und tatsächliche Bestellfehlmengen wird separat ausgewiesen.
 - **Auch im Einkaufs-Änderungsdialog vor dem Speichern** steht für jede Änderung der ursprüngliche Angebots-EK neben dem aktuellen Gesamt-EK; Ergänzungen und Streichungen werden als echte Mehr-/Minderkosten geführt. Der Einkauf sieht zusätzlich die Zwischenabweichung zu der zuletzt technisch freigegebenen Liste, damit nachvollziehbar bleibt, **wer** die Mehrkosten verursacht hat.
 - Bei Auswahl eines verfügbaren Lagerartikels sind der relevante interne Bewertungs-/Kostensatz, der Angebotssnapshot und der bei einer echten Neubeschaffung gültige Lieferanten-EK unterscheidbar. Ein Lagerartikel ist nicht kostenfrei. Einsparungen aus vermiedenen Käufen und EK-Veränderungen dürfen nicht doppelt gezählt werden.
-- **Jeder Austausch durch den Einkauf ist technisch zu prüfen, bevor eine Bestellung verbindlich freigegeben wird.** Änderungen ohne technische Relevanz können als dokumentierte reine Beschaffungskorrektur behandelt werden; eine relevante Bauteiländerung erfordert erneute explizite technische Freigabe. Kein pauschales `sudo()` und kein stillschweigender Rollen-Bypass.
-- Erst die final technisch geklärte Einkaufsstückliste und die danach ermittelten Fehlmengen dürfen als echte `purchase.order` weitergeführt werden; die Artikelampel wird beim Artikelwählen und Bestellen angezeigt und serverseitig durchgesetzt.
+- **Keine obligatorische zweite Technikfreigabe nach Einkaufsänderungen.** Der Einkauf ist berechtigt, die von der Technik freigegebene Liste innerhalb seines eigenen Bearbeitungsschritts zu optimieren und anschließend zur Bestellung weiterzugeben. Die Änderungen werden lückenlos mit Alt-/Neuartikel, Menge, EK, Differenz und Bearbeiter protokolliert. Fachliche Eignungs- und Freigabeprüfungen, die für einzelne Artikel oder geltende Sicherheitsanforderungen erforderlich sind, bleiben davon unberührt; daraus entsteht aber keine generelle erneute Freigabestufe durch die Technik.
+- Nach der **einmaligen Freigabe durch die Technik** nimmt der Einkauf seine Änderungen vor, ermittelt Lagerverfügbarkeit und Fehlmengen und führt die finalen Bestellpositionen in echte `purchase.order` über. Die Artikelampel wird beim Artikelwählen und Bestellen angezeigt und nach den gesonderten Artikel-Freigaberegeln serverseitig durchgesetzt.
 
 ### Sichtbarer Kostenvergleich in beiden Dialogen
 
@@ -75,8 +75,14 @@ Für **jede** Änderung und die daraus entstehende Gesamtansicht sind mindestens
 | Technischer Stand | Nach Technikfreigabe gewählter Artikel, Menge, EK, Kostenabweichung zum Angebot |
 | Aktueller Einkaufsstand | Jetzt ausgewählter Artikel, Menge, Lieferanten-/Lager-EK und Gesamt-EK |
 | Beide Deltas | Einkaufsänderung gegenüber Technikstand **und** kumulierte Abweichung gegenüber Angebot, EUR und Prozent |
-| Verantwortlichkeit | Bearbeiter (Technik/Einkauf), Zeitstempel, Begründung, technische Nachprüfung, Revision |
+| Verantwortlichkeit | Bearbeiter (Technik/Einkauf), Zeitstempel, Begründung, Revision; keine pauschale zweite technische Freigabe |
 
 *Beispiel:* Ursprünglicher Schalter 800 EUR; Technik wählt Schalter A für 920 EUR (Technik +120 EUR); Einkauf wählt technisch gleichwertigen Lager-/Alternativschalter B zu bewertetem EK 860 EUR (Einkauf -60 EUR gegen Technik, **gesamt +60 EUR gegenüber Angebot**). Ein Teil darf niemals als „-60 EUR gegenüber Angebot“ erscheinen.
 
-**Nicht als umgesetzt ausgeben:** Aktuell gibt es bereits Baseline-, Summen- und Änderungswizard-Komponenten, der Wizard ist aber einkaufsrollengebunden. Die vollständig abgestimmte zweistufige Bearbeitung, automatische technisch wirksame Rückfreigabe und explizite Darstellung beider Deltas sind noch zu implementieren und in Odoo.sh zu testen.
+**Nicht als umgesetzt ausgeben:** Aktuell gibt es bereits Baseline-, Summen- und Änderungswizard-Komponenten, der Wizard ist aber einkaufsrollengebunden. Die vollständig abgestimmte zweistufige Bearbeitung **ohne automatische Rückfreigabe durch die Technik** und die explizite Darstellung beider Deltas sind noch zu implementieren und in Odoo.sh zu testen.
+
+## Letzte verbindliche Prozessentscheidung (07.12.2026)
+
+**Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.**
+
+Diese vom Auftraggeber ausdrücklich bestätigte vierstufige Reihenfolge hat Vorrang vor früheren Formulierungen in diesem Dokument, insbesondere vor Forderungen nach einer pauschalen zweiten Technikfreigabe. Beide Bearbeitungsstufen sehen sofort die EK-Abweichung zum unveränderlichen Angebotsstand; der Einkauf sieht zusätzlich seine Differenz gegenüber dem freigegebenen Technikstand. Eine einzelne Artikel-Ampelfreigabe ist davon getrennt und nicht mit einer zweiten Technikfreigabe gleichzusetzen. Keine Änderung von Angeboten, historischen Dokumenten oder bereits gebuchten Lager-/Bestellvorgängen.
