@@ -43,3 +43,40 @@ Die Delta-Anzeige wird beim Bearbeiten aktualisiert und muss Mengen, Einheit, W�
 - Erst nach Odoo.sh-Integrationstests und praktischer Freigabe in den Einkauf übernehmen.
 
 **Status:** Fachliche Anforderung dokumentiert; dieser Commit ist Dokumentation und keine Behauptung, dass der neue technische Auswahlprozess bereits implementiert ist.
+
+## Verbindliche Präzisierung: Technik UND Einkauf dürfen Material ändern (07.12.2026)
+
+**Die Liste aus der Angebotskalkulation ist ausschließlich ein Vorschlag.** Die nachgelagerten Änderungen sind ausdrücklich in **beiden** Zuständigkeitsbereichen erlaubt und in jedem Bearbeitungsstadium live mit der ursprünglichen, unveränderlichen Angebots-EK-Basis zu vergleichen.
+
+### Stufe 1 – Technik wählt tatsächliche Komponenten
+
+- Nach „Auftrag erhalten“ erzeugt die Suite den Vorschlag aus dem beauftragten Angebot je Verteiler / Schrank.
+- Die Technik darf Produkt, Fabrikat, Lieferantenartikel, Alternativkomponente, Menge und Zuordnung individuell anpassen; Komponenten hinzufügen und entfallen lassen.
+- Schon **vor dem Speichern** zeigt die Auswahl zu jedem betroffenen Artikel: kalkuliertes Originalprodukt/-menge/-EK, technisch gewählte Komponente/-menge/-EK und die Differenz in EUR und Prozent. Bei Austausch ist die zu ersetzende Altposition eindeutig zu referenzieren.
+- Zusätzlich immer Summen je Schrank/Verteiler und Gesamtprojekt, inklusive aller seit Angebotsannahme erfolgten Änderungen, anzeigen.
+- Die Technik prüft die technische Eignung, begründet kritische Änderungen und gibt die vollständige Materialliste an den Einkauf frei. Die ursprüngliche Angebotskalkulation bleibt unverändert.
+
+### Stufe 2 – Einkauf darf erneut Komponenten austauschen
+
+- Der Einkauf erhält **die tatsächlich durch die Technik freigegebene Liste**, nicht nur das alte Angebotsmaterial.
+- Er darf die Mengen und Artikel erneut ändern, insbesondere technisch geeignete Alternativen oder vorhandene Lagerartikel wählen, Artikel streichen oder zusätzliche Positionen aufnehmen. Die Auswirkung auf Reservierungen und tatsächliche Bestellfehlmengen wird separat ausgewiesen.
+- **Auch im Einkaufs-Änderungsdialog vor dem Speichern** steht für jede Änderung der ursprüngliche Angebots-EK neben dem aktuellen Gesamt-EK; Ergänzungen und Streichungen werden als echte Mehr-/Minderkosten geführt. Der Einkauf sieht zusätzlich die Zwischenabweichung zu der zuletzt technisch freigegebenen Liste, damit nachvollziehbar bleibt, **wer** die Mehrkosten verursacht hat.
+- Bei Auswahl eines verfügbaren Lagerartikels sind der relevante interne Bewertungs-/Kostensatz, der Angebotssnapshot und der bei einer echten Neubeschaffung gültige Lieferanten-EK unterscheidbar. Ein Lagerartikel ist nicht kostenfrei. Einsparungen aus vermiedenen Käufen und EK-Veränderungen dürfen nicht doppelt gezählt werden.
+- **Jeder Austausch durch den Einkauf ist technisch zu prüfen, bevor eine Bestellung verbindlich freigegeben wird.** Änderungen ohne technische Relevanz können als dokumentierte reine Beschaffungskorrektur behandelt werden; eine relevante Bauteiländerung erfordert erneute explizite technische Freigabe. Kein pauschales `sudo()` und kein stillschweigender Rollen-Bypass.
+- Erst die final technisch geklärte Einkaufsstückliste und die danach ermittelten Fehlmengen dürfen als echte `purchase.order` weitergeführt werden; die Artikelampel wird beim Artikelwählen und Bestellen angezeigt und serverseitig durchgesetzt.
+
+### Sichtbarer Kostenvergleich in beiden Dialogen
+
+Für **jede** Änderung und die daraus entstehende Gesamtansicht sind mindestens erforderlich:
+
+| Vergleichssicht | Spalte/Inhalt |
+| --- | --- |
+| Angebotsbasis | Originalartikel, Ursprungsmenge, ursprünglicher kalkulierter Netto-EK und Gesamt-EK |
+| Technischer Stand | Nach Technikfreigabe gewählter Artikel, Menge, EK, Kostenabweichung zum Angebot |
+| Aktueller Einkaufsstand | Jetzt ausgewählter Artikel, Menge, Lieferanten-/Lager-EK und Gesamt-EK |
+| Beide Deltas | Einkaufsänderung gegenüber Technikstand **und** kumulierte Abweichung gegenüber Angebot, EUR und Prozent |
+| Verantwortlichkeit | Bearbeiter (Technik/Einkauf), Zeitstempel, Begründung, technische Nachprüfung, Revision |
+
+*Beispiel:* Ursprünglicher Schalter 800 EUR; Technik wählt Schalter A für 920 EUR (Technik +120 EUR); Einkauf wählt technisch gleichwertigen Lager-/Alternativschalter B zu bewertetem EK 860 EUR (Einkauf -60 EUR gegen Technik, **gesamt +60 EUR gegenüber Angebot**). Ein Teil darf niemals als „-60 EUR gegenüber Angebot“ erscheinen.
+
+**Nicht als umgesetzt ausgeben:** Aktuell gibt es bereits Baseline-, Summen- und Änderungswizard-Komponenten, der Wizard ist aber einkaufsrollengebunden. Die vollständig abgestimmte zweistufige Bearbeitung, automatische technisch wirksame Rückfreigabe und explizite Darstellung beider Deltas sind noch zu implementieren und in Odoo.sh zu testen.
