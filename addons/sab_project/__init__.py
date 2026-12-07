@@ -12,3 +12,4 @@ from .models import sab_bom_material_control
 from .models import sab_bom_material_comparison
 from .models import sab_bom_material_wizards
 from .models import sab_bom_material_technical_audit
+from .models import sab_material_signal_visibility

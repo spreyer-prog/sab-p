@@ -1,6 +1,10 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
-## Aktueller Entwicklungsstand: 07.12.2026, Version 19.0.5.119.0
+## Entwicklungsstand: 07.12.2026, Version 19.0.5.120.0
+
+Ausgangscommit `30b7000bba9287e4a714cdb8221d348e1ce9010c`: GitHub Actions [47812300670](https://github.com/spreyer-prog/sab-p/actions/runs/47812300670) erfolgreich; kein Odoo.sh-Commitstatus gemeldet. Die neue Anzeigeerweiterung und ihr isolierter Quellcode-/XML-Test sind in [MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md](MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md) beschrieben. Odoo.sh-Integration für den neuen Commit bleibt offen. Kein Eingriff in Bestell- oder Lagerhistorie.
+
+## Vorheriger Entwicklungsstand: 07.12.2026, Version 19.0.5.119.0
 
 Das Korrekturpaket baut auf `151624f50476325b516559f09c45c0c6e7352758` (Version `19.0.5.118.0`) auf und wird ausschließlich auf `agent/leitfaden-gesamtstand` veröffentlicht. Die Bestellwege der neuen Materialübersicht und die Odoo-19-Testkompatibilität werden konkret korrigiert. Details: [MATERIAL_WORKFLOW_FIX_19.0.5.119.0.md](MATERIAL_WORKFLOW_FIX_19.0.5.119.0.md).
 

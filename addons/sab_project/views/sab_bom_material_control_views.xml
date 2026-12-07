@@ -8,6 +8,9 @@
                 <header><button name="action_prepare_purchase" type="object" string="Bestellvorschlag für markierte Artikel" groups="sab_project.group_sab_purchasing,base.group_system"/></header>
                 <field name="bom_id" optional="hide"/>
                 <field name="name"/>
+                <field name="sab_purchase_signal" widget="badge" readonly="1"
+                       decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                <field name="sab_purchase_max_quantity" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
                 <field name="quantity"/>
                 <field name="unit"/>
                 <field name="optional" optional="show"/>
@@ -79,6 +82,9 @@
                        invisible="bom_scope != 'procurement' or not sab_cabinet_first">
                     <list string="Gesamtmaterial – ein Artikel je Zeile" create="0" edit="0" delete="0">
                         <field name="name"/>
+                        <field name="sab_purchase_signal" widget="badge" readonly="1"
+                               decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                        <field name="sab_purchase_max_quantity" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
                         <field name="quantity"/>
                         <field name="unit"/>
                         <field name="optional" optional="show"/>
@@ -104,6 +110,9 @@
             </xpath>
             <xpath expr="//field[@name='line_ids']/list/field[@name='quantity']" position="before">
                 <field name="sab_cabinet_label" readonly="1"/>
+                <field name="sab_purchase_signal" widget="badge" readonly="1"
+                       decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                <field name="sab_purchase_max_quantity" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
                 <field name="sab_lv_position" optional="show"/>
                 <field name="sab_material_removed" optional="hide" readonly="1"/>
             </xpath>
@@ -290,7 +299,7 @@
                 </field>
                 <div class="text-muted">Odoo-Lagerbestand und interner Bewertungs-EK beziehen sich auf die angezeigte Lagereinheit.
                     Der Bestand ist noch keine Reservierungszusage. Lieferanten-EK und Material-EK bleiben getrennt sichtbar.
-                    Die Einkaufsampel wird bei der späteren Bestellung weiterhin geprüft.</div>
+                    Die Anzeige der Einkaufsampel ersetzt keine Artikel-Freigabe.</div>
                 <notebook invisible="not preview_valid">
                     <page string="Vorschau je Schrank und Position">
                         <field name="cost_comparison_html" readonly="1" nolabel="1"/>

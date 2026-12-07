@@ -8,12 +8,15 @@
                 <sheet>
                     <div class="alert alert-info" role="alert">
                         Lieferant und Einkaufspreis prüfen. Der Materialvergleich bewertet den gesamten Bedarf einschließlich Lageranteil; der Bestellwert verwendet nur die jetzt gewählte Bestellmenge.
-                        Bei unverändertem Lieferanten bleibt der bereits festgelegte EK erhalten. Fehlende Angebots- oder Technikwerte bleiben leer.
+                        Bei unverändertem Lieferanten bleibt der bereits festgelegte EK erhalten. Fehlende Angebots- oder Technikwerte bleiben leer. Die Anzeige der Artikel-Ampel ersetzt keine Freigabe.
                     </div>
                     <field name="line_ids" nolabel="1">
                         <list editable="bottom" create="0" delete="0">
                             <field name="requirement_id" readonly="1"/>
                             <field name="odoo_product_id" readonly="1"/>
+                            <field name="sab_purchase_signal" widget="badge" readonly="1"
+                                   decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                            <field name="sab_purchase_max_quantity" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
                             <field name="currency_id" column_invisible="1"/>
                             <field name="offer_line_known" column_invisible="1"/>
                             <field name="technical_line_known" column_invisible="1"/>

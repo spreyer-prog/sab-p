@@ -67,6 +67,8 @@ Legende:
 - [x] Historische Lagerbewertung automatisiert geprüft.
 - [ ] Lageranfangsbestände je Produkt festlegen/importieren.
 - [ ] Anfangsbewertung der Lagerbestände fachlich freigeben.
+- [ ] Artikel-Ampel in Technikstückliste, Gesamtmaterialliste, eingebetteter Gesamtmaterialliste und Lieferantendialog in Odoo 19 praktisch prüfen; inklusive Produktwechsel, Gelb-Grenze und fehlendem Produktbezug.
+- [ ] Separate serverseitige Gelb-/Rot-Freigabe mit Rollen, Pflichtbegründung, unveränderlicher Entscheidung und Sperre aller Bestell-/Versandwege nachweisen; siehe `docs/MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md`.
 - [ ] Mindestbestandsauffüllung für mehrere Anforderungen desselben Produkts mit einem Odoo-19-Integrationstest auf mögliche doppelte Auffüllung prüfen; siehe `docs/BUILD_STATUS.md` (Codeprüfung 21.11.2026).
 
 ## F. Mitarbeiterverwaltung, Fertigung und Mitarbeiteroberfläche
