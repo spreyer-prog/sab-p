@@ -68,6 +68,7 @@ Legende:
 - [ ] Lageranfangsbestände je Produkt festlegen/importieren.
 - [ ] Anfangsbewertung der Lagerbestände fachlich freigeben.
 - [ ] Artikel-Ampel in Technikstückliste, Gesamtmaterialliste, eingebetteter Gesamtmaterialliste und Lieferantendialog in Odoo 19 praktisch prüfen; inklusive Produktwechsel, Gelb-Grenze und fehlendem Produktbezug.
+- [ ] Ampel-Regelrevision bei Standardprodukt, Varianten, Mehrfachänderung, Rückänderung, Import/Upgrade und parallelen Transaktionen nachweisen; siehe `docs/PURCHASE_SIGNAL_RULE_REVISION_19.0.5.122.0.md`.
 - [ ] Separate serverseitige Gelb-/Rot-Freigabe mit Rollen, Pflichtbegründung, unveränderlicher Entscheidung und Sperre aller Bestell-/Versandwege nachweisen; siehe `docs/MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md`.
 - [ ] Bestellfreigabe mit reiner Freigeberrolle in echter Odoo-Datenbank prüfen: Kontextmanipulation, Ziel-/Quellbestellung, Standardfreigabe und bedarfsbezogene Bestellsnapshots; siehe `docs/PURCHASE_APPROVER_SCOPE_19.0.5.121.0.md`.
 - [ ] Mindestbestandsauffüllung für mehrere Anforderungen desselben Produkts mit einem Odoo-19-Integrationstest auf mögliche doppelte Auffüllung prüfen; siehe `docs/BUILD_STATUS.md` (Codeprüfung 21.11.2026).

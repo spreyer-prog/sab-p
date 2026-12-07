@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Ampel-Regelrevision und Community-Testlücke – 07.12.2026
+
+Ausgangscommit `b6d79902830422e44db70bd1bea723c891e2d8e7`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/47925339469) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/47925339354) erfolgreich. Der Community-Workflow wählte `TestSabStandardPurchaseBridge` jedoch nicht aus; der vorherige Regressionstest zur Altpaketfreigabe ist dadurch nicht nachgewiesen. Die Testauswahl wird um diese Klasse und die vier neuen ORM-Regressionsmethoden ergänzt. Drei isolierte Revisions-Tests und die Syntax aller drei neuen Python-Dateien wurden lokal erfolgreich geprüft; deren Git-Blob-SHAs stimmen mit den geprüften Dateien überein. Version `19.0.5.122.0`: [Paketbeschreibung und Abnahmegrenzen](PURCHASE_SIGNAL_RULE_REVISION_19.0.5.122.0.md). Kein Odoo.sh-Status der Ausgangsbasis verfügbar. Neue Datenbank-/Upgrade-Abnahme offen.
+
 ## Regression der Altpaket-Freigabe – 07.12.2026
 
 Der vom Nutzer gezeigte Odoo.sh-Testfehler in `test_standard_purchase_bridge.py:281` (1 Failure, 0 Errors, 429 Tests laut Screenshot; genaue SHA-Zuordnung offen) tritt bereits bei der SQL-Testdatenerzeugung auf, vor der Bestellerzeugung. Auf Basis `a4498c400a99d1080224cbfdd0f4a4a8e71f4966` wird der ORM-Flush der drei Freigabefelder vor der SQL-Manipulation ergänzt. Alle bisherigen Assertions bleiben unverändert. Hypothese: ausstehende ORM-Schreibvorgänge überschreiben den künstlichen Altstatus beim Cache-Invalidieren. Kein Anwendungs- oder Migrationscode geändert; Bestätigung durch echten Odoo.sh-Test bleibt erforderlich. GitHub Community und Schnelltests der Ausgangsbasis waren erfolgreich, nicht automatisch die des neuen Commits.
