@@ -80,7 +80,7 @@ Unter Technik gehören mindestens:
 11. Ausgewählte freigegebene Schränke zu einer Einkaufs-Gesamtstückliste zusammenfassen und ausdrücklich an den Einkauf übergeben.
 12. Einkauf darf das freigegebene Material weiter optimieren, austauschen und mengenmäßig ändern. Kostenabweichungen zu Angebot und Technikstand sowie die Wirkung der aktuellen Änderung werden angezeigt. **Keine pauschale zweite Technikfreigabe.** Artikelampel und Bestellfreigabe bleiben getrennte Regeln. Bestehende gebuchte Bestell-/Lager-/Fertigungsabläufe werden nicht rückwirkend überschrieben.
 
-Diese Reihenfolge ersetzt für den neuen Schrankablauf die frühere optionale Einzelstücklistenprüfung. Verbindliche Details: `TECHNISCHE_MATERIALAUSWAHL_NACH_AUFTRAG_2026-12-07.md`; Implementierungsstand und Prüflücken: `MATERIAL_WORKFLOW_19.0.5.118.0.md`.
+Diese Reihenfolge ersetzt für den neuen Schrankablauf die frühere optionale Einzelstücklistenprüfung. Verbindliche Details: `TECHNISCHE_MATERIALAUSWAHL_NACH_AUFTRAG_2026-12-07.md`; Implementierungsstand: `MATERIAL_WORKFLOW_19.0.5.118.0.md`; anschließende Bestellweg-/Testkorrekturen und aktuelle Prüflücken: `MATERIAL_WORKFLOW_FIX_19.0.5.119.0.md`.
 
 ### Phase C – Materialbedarf und Lagerprüfung
 

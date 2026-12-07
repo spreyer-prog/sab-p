@@ -1,6 +1,24 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
-## Aktueller Entwicklungsstand: 07.12.2026, Version 19.0.5.118.0
+## Aktueller Entwicklungsstand: 07.12.2026, Version 19.0.5.119.0
+
+Das Korrekturpaket baut auf `151624f50476325b516559f09c45c0c6e7352758` (Version `19.0.5.118.0`) auf und wird ausschließlich auf `agent/leitfaden-gesamtstand` veröffentlicht. Die Bestellwege der neuen Materialübersicht und die Odoo-19-Testkompatibilität werden konkret korrigiert. Details: [MATERIAL_WORKFLOW_FIX_19.0.5.119.0.md](MATERIAL_WORKFLOW_FIX_19.0.5.119.0.md).
+
+### Tatsächlich übergebener Odoo.sh-Befund
+
+- Quelle: vom Nutzer hochgeladenes Protokoll `Eingefügter Text(2).txt`, Build-/Datenbankkennung `spreyer-prog-sab-p-agent-leitfaden-gesamtstand-43465180`.
+- Abschluss am **07.12.2026, 12:20 Uhr Europe/Berlin**: **3 fehlgeschlagene Tests, 6 Fehler bei 150 gemeldeten Tests**, Prozessende mit Fehlercode 1.
+- Die sechs sichtbaren Fehler entstehen durch Tuple-Argumente in Odoos `TransactionCase.assertRaises`. Die Ausführung wird nach Erreichen der Fehlergrenze abgebrochen; spätere Tests sind nicht als bestanden anzusehen.
+- Der sichtbare fehlgeschlagene Test 50 erwartet eine native Odoo-Bestellung, erhält über den alten Bestelleinstieg jedoch keine native Bestellverknüpfung. Derselbe falsche Bestellweg ist in der neuen Artikelübersicht vorhanden und wird im Anwendungscode korrigiert.
+- Der Ausschnitt beginnt erst um 12:11 Uhr Europe/Berlin, kurz vor Test 40. Zwei frühere Assertion-Fehler fehlen. Die Tests 28 und 38 enthalten denselben nachgewiesenen falschen Einstieg; ihre Zuordnung zu den zwei fehlenden Logmeldungen bleibt eine aus dem Code abgeleitete Erklärung.
+- Ein Git-SHA ist im Ausschnitt nicht enthalten. Die enthaltenen Testnamen und Quellzeilen gehören zum neuen Materialworkflow-Paket; eine SHA-genaue Buildzuordnung ist damit noch nicht belegt.
+- Der ältere hochgeladene Text `Eingefügter Text(1).txt` betrifft Build `43451991` mit 0 Fehlern bei 368 Tests. Er enthält die fehlenden Meldungen dieses neueren Builds nicht.
+
+### Abnahmegrenze des Korrekturpakets
+
+Die lokalen Prüfungen und der Odoo-Modulimport werden im Paketnachweis dokumentiert. Sie ersetzen keinen erneuten Odoo.sh-Lauf des Korrekturcommits. Hier kann weiterhin kein PostgreSQL-Socket angelegt werden; es wurde keine externe oder produktive Datenbank verwendet. Ein erfolgreicher aktueller Odoo.sh-Abschluss ist offen. Die ursprüngliche Fehlermeldung darf weder durch einen grünen Schnelltest noch durch die spätere Demo-Ladephase überdeckt werden.
+
+## Vorheriges Entwicklungspaket: 07.12.2026, Version 19.0.5.118.0
 
 Das zusammenhängende Materialworkflow-Paket baut auf `e8b894900b1146e9476405471fe1ccba06787f4b` (Version `19.0.5.117.0`) auf und wird ausschließlich auf `agent/leitfaden-gesamtstand` veröffentlicht. Inhalt und reproduzierbare Prüfungen stehen in [MATERIAL_WORKFLOW_19.0.5.118.0.md](MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -8,7 +26,7 @@ Das zusammenhängende Materialworkflow-Paket baut auf `e8b894900b1146e9476405471
 - Der aktuelle SAB-P-Code lässt sich mit dem offiziellen Odoo-19.0-Modullader importieren. Das ist keine Registry-/Datenbankprüfung.
 - Ein eigener lokaler PostgreSQL-Teststart wurde versucht. Der Server konnte sein privates Unix-Socket nicht anlegen (`Operation not permitted`); damit konnten hier keine echten Odoo-Transaktionstests oder Upgrades gestartet werden. Keine externe oder produktive Datenbank wurde verwendet.
 - Der vorherige GitHub-Schnelltestlauf für `e8b8949` war erfolgreich: [Actions 47798686684](https://github.com/spreyer-prog/sab-p/actions/runs/47798686684). Dieses Ergebnis gilt nicht automatisch für den neuen Paketcommit.
-- Ein Odoo.sh-Abschluss für Version `19.0.5.118.0` ist noch nicht nachgewiesen. Den neuen Git-SHA nach dem Push mit dessen eigenem Actions-/Odoo.sh-Lauf abgleichen. `main` bleibt unberührt.
+- GitHub Actions für den tatsächlich veröffentlichten Commit `151624f50476325b516559f09c45c0c6e7352758`: [Actions 47805314143](https://github.com/spreyer-prog/sab-p/actions/runs/47805314143), beide isolierten Prüfjobs erfolgreich. Der anschließend übergebene reale Odoo.sh-Fehlerbefund ist oben dokumentiert; er wird durch diese Schnelltests nicht widerlegt. `main` bleibt unberührt.
 
 Die nachfolgenden Abschnitte dokumentieren frühere Prüfungen und sind keine Aussage über den aktuellen Head.
 

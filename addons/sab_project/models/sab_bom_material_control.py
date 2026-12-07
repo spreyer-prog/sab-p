@@ -632,7 +632,7 @@ class MaterialGroup(models.Model):
             raise ValidationError(_('Die ausgewählten Gesamtstücklisten müssen zuerst an den Einkauf freigegeben werden.'))
         requirements = self.env['sab.purchase.requirement'].search([
             ('bom_line_id', 'in', self.mapped('line_ids').ids), ('state', '=', 'open'), ('optional', '=', False)])
-        return requirements.action_create_purchase_orders()
+        return requirements.action_create_standard_purchase_orders_from_selection()
 
     def action_edit_allocations(self):
         self.ensure_one()
@@ -817,6 +817,12 @@ class MaterialRequirementGuard(models.Model):
 
     def action_create_purchase_orders(self):
         self._sab_lock_material_ordering()
+        if self.filtered(lambda requirement: requirement.bom_id.sab_cabinet_first
+                         and requirement.bom_id.bom_scope == 'procurement'):
+            # Every entry to the new material workflow uses native Odoo orders.
+            # Keep a mixed selection together: native supplier resolution and
+            # validation must complete for all rows before any order is created.
+            return self.action_create_standard_purchase_orders_from_selection()
         return super().action_create_purchase_orders()
 
     def action_create_standard_purchase_orders(self):

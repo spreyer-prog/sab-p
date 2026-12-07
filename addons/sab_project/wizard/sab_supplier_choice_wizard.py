@@ -235,7 +235,16 @@ class SabSupplierChoiceWizardLine(models.TransientModel):
         for line in self:
             line.selected_unit_purchase_price = line._default_selected_price(line.supplier_product_id)
 
-    @api.depends('original_values', 'selected_unit_purchase_price')
+    @api.depends('original_values', 'selected_unit_purchase_price',
+        'requirement_id.bom_id.sab_cabinet_first', 'requirement_id.bom_id.bom_scope',
+        'requirement_id.bom_id.sab_material_baseline',
+        'requirement_id.bom_id.sab_material_baseline_known',
+        'requirement_id.bom_id.sab_material_release_rows',
+        'requirement_id.bom_id.sab_material_release_rows_known',
+        'requirement_id.bom_id.source_cabinet_bom_ids.sab_material_baseline',
+        'requirement_id.bom_id.source_cabinet_bom_ids.sab_material_baseline_known',
+        'requirement_id.bom_id.source_cabinet_bom_ids.sab_material_release_rows',
+        'requirement_id.bom_id.source_cabinet_bom_ids.sab_material_release_rows_known')
     def _compute_cost_comparison(self):
         for line in self:
             original = line.original_values or {}
@@ -258,11 +267,18 @@ class SabSupplierChoiceWizardLine(models.TransientModel):
             line.edit_delta_ek = cost_delta(line.selected_total_ek, line.original_total_ek,
                                           line.preview_valid)['delta'] or 0.0
             bom = line.requirement_id.bom_id
+            original_row = original.get('line', {})
+            if bom and bom.sab_cabinet_first and bom.bom_scope == 'procurement':
+                # A missing historical snapshot in another cabinet makes the
+                # package total unknown, not this allocation's own reference.
+                # Keep the cabinet identity captured when the dialog opened.
+                bom = bom.source_cabinet_bom_ids.filtered(
+                    lambda cabinet: cabinet.id == original_row.get('cabinet_id'))
             for prefix, (known, baseline) in (
                 ('offer', bom._sab_material_baseline_rows() if bom else (False, [])),
                 ('technical', bom._sab_material_technical_rows() if bom else (False, [])),
             ):
-                reference = material_reference(original.get('line', {}), baseline, known)
+                reference = material_reference(original_row, baseline, known)
                 line[prefix + '_line_known'] = reference['known']
                 line[prefix + '_line_ek'] = reference['amount'] or 0.0
                 line[prefix + '_line_delta_ek'] = cost_delta(line.selected_total_ek,

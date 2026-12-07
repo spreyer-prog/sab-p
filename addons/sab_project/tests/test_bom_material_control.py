@@ -326,6 +326,7 @@ class TestMaterialControl(TransactionCase):
         order_action = req.action_create_purchase_orders()
         self.assertEqual(order_action['res_model'], 'purchase.order')
         self.assertEqual(req.odoo_purchase_line_id.product_qty, 9)
+        self.assertFalse(req.purchase_order_line_id)
         self.assertFalse(package.sab_material_recheck_required)
         self.assertEqual(package.sab_material_current_ek,150)
 
@@ -520,10 +521,12 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(req.quantity_to_order, 9)
         self.assertEqual(package.sab_material_change_ids.changed_by_id, user)
         self.assertFalse(package.sab_material_recheck_required)
-        req.with_user(user).action_create_purchase_orders()
+        order_action = package.sab_material_group_ids.with_user(user).action_prepare_purchase()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
         self.assertEqual(req.odoo_purchase_line_id.product_id, self.replacement.odoo_product_id)
         self.assertEqual(req.odoo_purchase_line_id.product_qty, 9)
         self.assertEqual(req.odoo_purchase_order_id.state, 'draft')
+        self.assertFalse(req.purchase_order_line_id)
 
     def test_39_product_swap_releases_old_article_and_reserves_new_article_only(self):
         self.receive(self.product, 20)
@@ -645,7 +648,10 @@ class TestMaterialControl(TransactionCase):
         cabinets.line_ids.supplier_product_id = self.supplier_product(self.product)
         package = self.package(order, cabinets)
         package.action_release_for_purchase()
-        package.purchase_requirement_ids.action_create_purchase_orders()
+        order_action = package.purchase_requirement_ids.action_create_purchase_orders()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertTrue(package.purchase_requirement_ids.odoo_purchase_line_id)
+        self.assertFalse(package.purchase_requirement_ids.purchase_order_line_id)
         rows_before = package._sab_material_rows()
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.edit(package.sab_material_group_ids)
@@ -773,9 +779,12 @@ class TestMaterialControl(TransactionCase):
         purchase_review.action_confirm()
         req = package.purchase_requirement_ids
         self.assertEqual(req.unit_purchase_price, 0)
-        req.action_create_purchase_orders()
+        self.assertEqual(req.supplier_product_id, supplier_product)
+        order_action = req.action_create_purchase_orders()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
         self.assertEqual(req.odoo_purchase_order_id.state, 'draft')
         self.assertEqual(req.odoo_purchase_line_id.price_unit, 0)
+        self.assertFalse(req.purchase_order_line_id)
 
     def test_51_initial_offer_proposal_generation_has_no_technical_change_audit(self):
         cabinets = self.cabinets(self.order())
@@ -1013,3 +1022,77 @@ class TestMaterialControl(TransactionCase):
             self.apply(wizard)
         self.assertEqual(package.line_ids.quantity, 6)
         self.assertEqual(cabinets.line_ids.odoo_product_id, self.replacement.odoo_product_id)
+
+    def test_67_article_group_previews_new_supplier_before_creating_native_order(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        requirement = package.purchase_requirement_ids
+        supplier_product = self.supplier_product(self.product)
+        supplier_product.purchase_price = 13
+
+        action = package.sab_material_group_ids.action_prepare_purchase()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        self.assertTrue(action['res_id'])
+        wizard = self.env['sab.supplier.choice.wizard'].browse(action['res_id'])
+        self.assertEqual(wizard.line_ids.requirement_id, requirement)
+        self.assertEqual(wizard.line_ids.supplier_product_id, supplier_product)
+        self.assertEqual(wizard.line_ids.original_total_ek, 60)
+        self.assertEqual(wizard.line_ids.selected_total_ek, 78)
+        self.assertEqual(wizard.line_ids.edit_delta_ek, 18)
+        self.assertFalse(requirement.supplier_product_id)
+        self.assertFalse(requirement.odoo_purchase_line_id)
+        self.assertFalse(requirement.purchase_order_line_id)
+        self.assertEqual(package.sab_material_current_ek, 60)
+        self.assertFalse(package.sab_material_change_ids)
+
+        order_action = wizard.action_continue()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(requirement.odoo_purchase_order_id.state, 'draft')
+        self.assertEqual(requirement.odoo_purchase_line_id.product_qty, 6)
+        self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 13)
+        self.assertFalse(requirement.purchase_order_line_id)
+        self.assertEqual(cabinets.line_ids.unit_purchase_price, 13)
+        self.assertEqual(package.line_ids.unit_purchase_price, 13)
+        self.assertEqual(requirement.unit_purchase_price, 13)
+        self.assertEqual(package.sab_material_current_ek, 78)
+        self.assertEqual(package.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinets.sab_material_release_ek, 60)
+        self.assertEqual(len(package.sab_material_change_ids), 1)
+
+    def test_68_mixed_managed_and_legacy_selection_orders_every_selected_requirement(self):
+        supplier_product = self.supplier_product(self.product)
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        cabinets.line_ids.supplier_product_id = supplier_product
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+
+        legacy_order = self.order(names=('ALT',))
+        legacy_bom = self.env['sab.project.bom'].create({
+            'name': 'Legacy material selection', 'order_id': legacy_order.id,
+            'project_id': self.project.id, 'bom_scope': 'total',
+            'line_ids': [Command.create({
+                'product_id': self.product.id, 'odoo_product_id': self.product.odoo_product_id.id,
+                'quantity': 2, 'unit': 'pcs', 'supplier_product_id': supplier_product.id,
+                'unit_purchase_price': 10,
+            })],
+        })
+        legacy_bom.action_release()
+        legacy_bom.write({'purchase_release_state': 'released'})
+        legacy_requirement = self.env['sab.purchase.requirement'].create({
+            'bom_line_id': legacy_bom.line_ids.id,
+        })
+        legacy_requirement._sab_prepare_order_quantities(force=True)
+        self.assertFalse(legacy_bom.sab_cabinet_first)
+        self.assertEqual(legacy_requirement.quantity_to_order, 2)
+
+        requirements = package.purchase_requirement_ids | legacy_requirement
+        action = requirements.action_create_purchase_orders()
+        self.assertEqual(action['res_model'], 'purchase.order')
+        self.assertEqual(len(requirements.mapped('odoo_purchase_line_id')), 2)
+        self.assertEqual(set(requirements.mapped('odoo_purchase_order_id.state')), {'draft'})
+        self.assertEqual(package.purchase_requirement_ids.odoo_purchase_line_id.product_qty, 6)
+        self.assertEqual(legacy_requirement.odoo_purchase_line_id.product_qty, 2)
+        self.assertFalse(requirements.mapped('purchase_order_line_id'))
