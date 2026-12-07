@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Zusätzliche Community-Integration – 07.12.2026
+
+Siehe [separater Odoo-19-Community-Workflow](ODOO19_COMMUNITY_INTEGRATION_CI_2026-12-07.md). Dieser ergänzt die isolierten Schnelltests um einen unabhängigen, frischen Community-Datenbanklauf mit synthetischen Testdaten. Die vollständige Odoo.sh-/Enterprise-/Upgrade-Abnahme bleibt separat erforderlich. Das Ergebnis des ersten Community-Laufs muss am tatsächlichen Workflow-Commit ausgewertet werden.
+
 ## Entwicklungsstand: 07.12.2026, Version 19.0.5.121.0
 
 Ausgangscommit `fe43a294b604225cb83f7785ac4815598e63d26f`: [GitHub Actions 47838017292](https://github.com/spreyer-prog/sab-p/actions/runs/47838017292) erfolgreich; kein Odoo.sh-Commitstatus. Das neue Paket härtet den reinen Bestellfreigabeschreibschutz. 11 isolierte Testmethoden bestanden, drei Odoo-Regressionen vorbereitet, nicht ausgeführt. [Paketnachweis](PURCHASE_APPROVER_SCOPE_19.0.5.121.0.md). Der aktuelle Integrationsnachweis ist offen; keine Abnahme aus älteren Logs ableiten.

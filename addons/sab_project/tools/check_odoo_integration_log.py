@@ -1,0 +1,77 @@
+"""Check real Odoo test evidence, not just the process exit code."""
+import argparse
+import ast
+import re
+from pathlib import Path
+
+
+TARGETS = {
+    'test_bom_material_control.py': 'TestMaterialControl',
+    'test_material_supplier_selection.py': 'TestMaterialSupplierSelection',
+    'test_material_order_locking.py': 'TestMaterialOrderLocking',
+    'test_standard_purchase_approver_edit_security.py': 'TestSabStandardPurchaseApproverEditSecurity',
+    'test_standard_purchase_approval.py': 'TestSabStandardPurchaseApproval',
+    'test_minimum_stock_and_delivery_overdue.py': 'TestSabMinimumStockAndDeliveryOverdue',
+}
+SUMMARY = re.compile(r'(\d+) failed,\s*(\d+) error\(s\) of (\d+) tests when loading database')
+START = re.compile(r'\bStarting (\w+\.test_\w+)\s+\.\.\.')
+SKIP = re.compile(r'Test suite halted|Remaining tests will be skipped|\bSKIP(?:PED)?:\s*Test', re.I)
+
+
+def expected_tests(directory, targets=TARGETS):
+    expected = set()
+    for filename, class_name in targets.items():
+        tree = ast.parse((directory / filename).read_text(encoding='utf-8'))
+        classes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name]
+        if len(classes) != 1:
+            raise ValueError(f'Expected exactly one {class_name} in {filename}')
+        methods = [node.name for node in classes[0].body
+                   if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith('test_')]
+        if not methods or len(methods) != len(set(methods)):
+            raise ValueError(f'Missing or duplicate test methods in {class_name}')
+        expected.update(f'{class_name}.{method}' for method in methods)
+    if not expected:
+        raise ValueError('No targeted tests')
+    return expected
+
+
+def verify(log, expected):
+    if not expected:
+        raise ValueError('No expected tests')
+    summaries = list(SUMMARY.finditer(log))
+    if len(summaries) != 1:
+        raise ValueError(f'Expected one Odoo test result, found {len(summaries)}')
+    summary = summaries[0]
+    failures, errors, count = map(int, summary.groups())
+    if failures or errors:
+        raise ValueError(f'Odoo reported {failures} failures and {errors} errors')
+    if SKIP.search(log):
+        raise ValueError('Odoo reported skipped or halted tests')
+    missing = expected - set(START.findall(log[:summary.start()]))
+    if missing:
+        raise ValueError('Missing test execution: ' + ', '.join(sorted(missing)))
+    if count < len(expected):
+        raise ValueError(f'Odoo counted only {count} of {len(expected)} expected tests')
+    return count
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tests-dir', type=Path, default=Path(__file__).resolve().parents[1] / 'tests')
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--tags', action='store_true')
+    group.add_argument('--check', type=Path)
+    args = parser.parse_args()
+    try:
+        expected = expected_tests(args.tests_dir)
+        if args.tags:
+            print(','.join('/sab_project:' + name for name in TARGETS.values()))
+        else:
+            count = verify(args.check.read_text(encoding='utf-8', errors='replace'), expected)
+            print(f'Odoo Community integration: {count} reported tests, all {len(expected)} targeted methods started, zero failures/errors.')
+    except (OSError, SyntaxError, ValueError) as error:
+        parser.exit(1, f'Integration evidence rejected: {error}\n')
+
+
+if __name__ == '__main__':
+    main()
