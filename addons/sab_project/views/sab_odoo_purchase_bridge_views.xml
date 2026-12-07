@@ -13,6 +13,8 @@
                 <attribute name="groups">sab_project.group_sab_purchasing</attribute>
             </xpath>
             <field name="purchase_order_id" position="after">
+                <field name="sab_purchase_signal" string="Artikel-Ampel" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'" optional="show"/>
+                <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" optional="hide"/>
                 <field name="odoo_purchase_order_id" string="Odoo-Bestellung" optional="show"/>
                 <field name="odoo_purchase_state" string="Bestellstatus" widget="badge" optional="show"/>
                 <field name="odoo_receipt_status" string="Wareneingang" widget="badge" optional="show"/>
@@ -30,6 +32,8 @@
         <field name="priority">500</field>
         <field name="arch" type="xml">
             <field name="purchase_order_state" position="after">
+                <field name="sab_purchase_signal" string="Artikel-Ampel" readonly="1" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
                 <field name="odoo_purchase_order_id" readonly="1"/>
                 <field name="odoo_purchase_state" readonly="1" widget="badge"/>
                 <field name="odoo_receipt_status" readonly="1" widget="badge"/>
@@ -139,6 +143,8 @@
                 </group>
             </xpath>
             <xpath expr="//field[@name='order_line']/list/field[@name='product_id']" position="after">
+                <field name="sab_purchase_signal" string="Artikel-Ampel" readonly="1" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'" optional="show"/>
+                <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" readonly="1" optional="hide"/>
                 <field name="sab_project_id" string="Projekt" readonly="1" optional="show"/>
                 <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show"/>
                 <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>

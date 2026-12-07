@@ -1,13 +1,13 @@
 {
     "name": "SAB-P Suite",
     "summary": "SAB-P Suite für Projekt, Kalkulation, Fertigung, Einkauf, Lager, Dokumente, Zeiterfassung, Nachkalkulation, Mitarbeiter-Mobile und Kundenportal",
-    "version": "19.0.5.115.0",
+    "version": "19.0.5.116.0",
     "category": "Services/Project",
     "author": "SAB-P GmbH",
     "license": "LGPL-3",
     "depends": ["auth_signup", "mail", "portal", "project", "sale_management", "purchase_stock"],
     "data": [
-        "security/sab_security.xml", "security/ir.model.access.csv", "security/sab_wizard_access.xml", "security/sab_record_rules.xml",
+        "security/sab_security.xml", "security/sab_purchase_signal_security.xml", "security/ir.model.access.csv", "security/sab_wizard_access.xml", "security/sab_record_rules.xml",
         "data/sab_default_language.xml", "data/sab_production_print_profiles.xml", "data/sab_production_original_profile_sync.xml", "data/sab_offer_print_template.xml", "data/sab_classification_data.xml", "data/sab_calculation_sequence.xml", "data/sab_stock_sequence.xml", "data/sab_procurement_request_sequence.xml", "data/sab_work_area_data.xml", "data/sab_system_admin_bootstrap.xml",
         "data/sab_purchase_mail_template.xml", "data/sab_delivery_overdue_data.xml", "data/sab_receipt_open_move_repair.xml",
         "views/sab_menu_views.xml", "views/sab_employee_admin_views.xml", "views/sab_employee_confidential_views.xml",

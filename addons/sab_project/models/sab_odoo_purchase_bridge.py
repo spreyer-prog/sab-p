@@ -17,6 +17,17 @@ class SabPurchaseRequirementOdooBridge(models.Model):
         ondelete="restrict",
         index=True,
     )
+    sab_purchase_signal = fields.Selection(
+        related="odoo_product_id.product_tmpl_id.sab_purchase_signal",
+        string="Artikel-Ampel",
+        readonly=True,
+    )
+    sab_purchase_max_quantity = fields.Float(
+        related="odoo_product_id.product_tmpl_id.sab_purchase_max_quantity",
+        string="Gelbe Höchstmenge",
+        readonly=True,
+    )
+
     odoo_purchase_order_id = fields.Many2one(
         related="odoo_purchase_line_id.order_id",
         string="Odoo-Bestellung",
@@ -356,6 +367,17 @@ class PurchaseOrderLineSabBridge(models.Model):
         ondelete="restrict",
         index=True,
     )
+    sab_purchase_signal = fields.Selection(
+        related="product_id.product_tmpl_id.sab_purchase_signal",
+        string="Artikel-Ampel",
+        readonly=True,
+    )
+    sab_purchase_max_quantity = fields.Float(
+        related="product_id.product_tmpl_id.sab_purchase_max_quantity",
+        string="Gelbe Höchstmenge",
+        readonly=True,
+    )
+
     sab_project_id = fields.Many2one(
         related="sab_purchase_requirement_id.project_id",
         string="SAB-P Projekt",

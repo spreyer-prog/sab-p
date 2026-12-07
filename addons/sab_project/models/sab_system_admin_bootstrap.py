@@ -23,6 +23,8 @@ class ResUsersSabSystemAdminBootstrap(models.Model):
                 "sab_project.group_sab_employee",
                 "sab_project.group_sab_purchasing",
                 "sab_project.group_sab_purchase_approver",
+                "sab_project.group_sab_purchasing_manager",
+                "sab_project.group_sab_management",
                 "sab_project.group_sab_warehouse",
                 "sab_project.group_sab_customer_release",
                 "sab_project.group_sab_confidential_hr",
