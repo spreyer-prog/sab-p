@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Regression der Altpaket-Freigabe – 07.12.2026
+
+Der vom Nutzer gezeigte Odoo.sh-Testfehler in `test_standard_purchase_bridge.py:281` (1 Failure, 0 Errors, 429 Tests laut Screenshot; genaue SHA-Zuordnung offen) tritt bereits bei der SQL-Testdatenerzeugung auf, vor der Bestellerzeugung. Auf Basis `a4498c400a99d1080224cbfdd0f4a4a8e71f4966` wird der ORM-Flush der drei Freigabefelder vor der SQL-Manipulation ergänzt. Alle bisherigen Assertions bleiben unverändert. Hypothese: ausstehende ORM-Schreibvorgänge überschreiben den künstlichen Altstatus beim Cache-Invalidieren. Kein Anwendungs- oder Migrationscode geändert; Bestätigung durch echten Odoo.sh-Test bleibt erforderlich. GitHub Community und Schnelltests der Ausgangsbasis waren erfolgreich, nicht automatisch die des neuen Commits.
+
 ## Community-Integration – erster echter Datenbanklauf, 07.12.2026
 
 Ausgangscommit `901dfb2225848b9024434cadefbcdd7b8c4b3c6c`, Version `19.0.5.121.0`: [Actions 47874491278](https://github.com/spreyer-prog/sab-p/actions/runs/47874491278) meldet **2 fehlgeschlagene, 0 fehlerhafte von 101 Tests**. Beide Abbrüche betreffen die falsche Annahme eines fehlenden Verkaufsauftrags-Lesezugriffs trotz impliziter Odoo-Lagerrechte. Zwei Testvarianten je Einkaufsablauf (native Standardrolle sowie tatsächlich gesperrter Verkaufszugriff in der Testdatenbank) sind vorbereitet; keine installierten Rechte geändert. Details und neue Abnahmegrenzen: [Einkäufer-Rollentests](ODOO19_PURCHASER_ROLE_REGRESSION_2026-12-07.md). Kein aktueller Odoo.sh-Nachweis.

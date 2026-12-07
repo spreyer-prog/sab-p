@@ -264,6 +264,11 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         )
         self.assertEqual(package.purchase_release_state, "released")
 
+        # Flush pending ORM writes before simulating a legacy row with SQL.
+        # Otherwise invalidate_recordset() may flush the old approval back.
+        package.flush_recordset(
+            ["purchase_release_state", "purchase_released_at", "purchase_released_by_id"]
+        )
         self.env.cr.execute(
             """
             UPDATE sab_project_bom
