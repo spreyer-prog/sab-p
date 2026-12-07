@@ -61,3 +61,4 @@ from . import test_material_supplier_selection
 from . import test_material_order_locking
 from . import test_bom_load_fix
 from . import test_purchase_signal_revision
+from . import test_purchase_signal_line_revision

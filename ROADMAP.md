@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 07.12.2026: `19.0.5.122.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.123.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -29,6 +29,8 @@ Version `19.0.5.120.0` ergänzt die schreibgeschützte Artikel-Ampel einschließ
 Version `19.0.5.121.0` härtet den serverseitigen Schreibschutz der reinen Bestellfreigaberolle gegen manipulierbare Kontextvorgaben und unzulässige Bestell-/Positionszuordnungen. Die Artikel-Ampelfreigabe bleibt separat offen; siehe [Freigabe-Schreibschutz](docs/PURCHASE_APPROVER_SCOPE_19.0.5.121.0.md).
 
 Version `19.0.5.122.0` ergänzt die systemseitige, monotone Ampel-Regelrevision am Produktstamm und schließt die Lücke in der Community-Testauswahl für die native Einkaufsbrücke. Noch kein verbindlicher Ampel-Bestellschutz; siehe [Regelrevision](docs/PURCHASE_SIGNAL_RULE_REVISION_19.0.5.122.0.md).
+
+Version `19.0.5.123.0` ergänzt die systemseitige Positionsrevision für explizite Änderungen am nativen Bestellpositions-Geltungsbereich. Kein aktiver Gelb-/Rot-Bestellschutz; siehe [Positionsrevision](docs/PURCHASE_SIGNAL_LINE_REVISION_19.0.5.123.0.md).
 
 Es wird in vollständigen fachlichen Paketen gearbeitet und erst nach lokalen Prüfungen gebündelt auf den Entwicklungsbranch gepusht. Die stündlich eingerichtete Fortsetzung ist keine garantierte ununterbrochene Laufzeit. Keine Änderungen an `main`, keine Produktivdatenbank und kein automatischer Merge.
 
@@ -155,7 +157,7 @@ Für **jedes SAB-Produkt / jeden bestellbaren Artikel** wird die bereits angeleg
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.122.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.123.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,

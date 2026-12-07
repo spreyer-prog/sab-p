@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Entwicklungspaket 19.0.5.123.0 – 08.12.2026
+
+Die Ausgangsbasis `6e070d66be9fe5f4868c767465fd1a44182d4a04` ist in beiden GitHub-Workflows erfolgreich (Schnelltests 47929346252, Community 47929346338). Kein Odoo.sh-Commitstatus. Das neue Paket ergänzt die explizite Positionsrevision und drei verpflichtende Community-Regressionen; vier isolierte Tests lokal grün und neue Python-Dateien syntaktisch geprüft. Aktuelle Datenbank-/Upgrade-Abnahme noch offen. [Paketnachweis](PURCHASE_SIGNAL_LINE_REVISION_19.0.5.123.0.md).
+
 ## Ampel-Regelrevision und Community-Testlücke – 07.12.2026
 
 Ausgangscommit `b6d79902830422e44db70bd1bea723c891e2d8e7`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/47925339469) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/47925339354) erfolgreich. Der Community-Workflow wählte `TestSabStandardPurchaseBridge` jedoch nicht aus; der vorherige Regressionstest zur Altpaketfreigabe ist dadurch nicht nachgewiesen. Die Testauswahl wird um diese Klasse und die vier neuen ORM-Regressionsmethoden ergänzt. Drei isolierte Revisions-Tests und die Syntax aller drei neuen Python-Dateien wurden lokal erfolgreich geprüft; deren Git-Blob-SHAs stimmen mit den geprüften Dateien überein. Version `19.0.5.122.0`: [Paketbeschreibung und Abnahmegrenzen](PURCHASE_SIGNAL_RULE_REVISION_19.0.5.122.0.md). Kein Odoo.sh-Status der Ausgangsbasis verfügbar. Neue Datenbank-/Upgrade-Abnahme offen.
