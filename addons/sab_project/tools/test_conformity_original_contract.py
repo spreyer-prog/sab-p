@@ -1,0 +1,56 @@
+"""Isolated original-document/UI contract checks, without Odoo or PostgreSQL.
+
+Original SAB-P six-page conformity set: page 1 overview, page 2 inspection
+checklist, pages 3-6 manufacturer, DGUV V3, EMV and low-voltage declarations.
+These checks protect structure; they are not a visual PDF comparison.
+"""
+from pathlib import Path
+import unittest
+from lxml import etree
+
+ROOT = Path(__file__).resolve().parents[1]
+VIEW = ROOT / "views/sab_production_document_views.xml"
+REPORT = ROOT / "report/sab_production_document_report_conformity.xml"
+
+class TestConformityOriginalContract(unittest.TestCase):
+    def test_inspector_and_date_are_editable_for_conformity(self):
+        document = etree.parse(str(VIEW))
+        fields = document.xpath(
+            "//record[@id='view_sab_production_document_form']"
+            "//group[@string='Prüfer und Prüfdatum']"
+        )
+        self.assertEqual(len(fields), 1)
+        self.assertIn("'conformity'", fields[0].get("invisible", ""))
+        self.assertEqual(
+            [field.get("name") for field in fields[0].xpath("./field")],
+            ["inspector_name", "inspection_date"],
+        )
+
+    def test_original_six_page_order_and_dynamic_identification(self):
+        document = etree.parse(str(REPORT))
+        pages = document.xpath("//div[@class='sab-conf-page']")
+        self.assertEqual(len(pages), 6)
+        markers = ("Deckblatt", "Prüfprotokoll", "Erklärung des Herstellers",
+                   "Bestätigung der DGUV V3", "(EMV)", "(Niederspannungsrichtlinie)")
+        for index, marker in enumerate(markers):
+            rendered = etree.tostring(pages[index], encoding="unicode")
+            self.assertIn(marker, rendered)
+            self.assertIn("doc.inspection_date", rendered)
+            self.assertIn("doc.inspector_name", rendered)
+
+    def test_original_inspection_checklist_rows_are_not_lost(self):
+        document = etree.parse(str(REPORT))
+        page = document.xpath("//div[@class='sab-conf-page']")[1]
+        rows = [text.strip() for text in page.xpath(".//td[1]/text()") if text.strip()]
+        expected = (
+            [f"1.{i}" for i in range(8)] +
+            [f"2.{i}" for i in range(4)] +
+            [f"3.{i}" for i in range(5)] +
+            [f"4.{i}" for i in range(4)] +
+            ["5.0"] +
+            [f"6.{i}" for i in range(3)]
+        )
+        self.assertEqual([x for x in rows if x in expected], expected)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

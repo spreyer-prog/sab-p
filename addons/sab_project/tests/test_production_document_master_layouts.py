@@ -68,6 +68,23 @@ class TestSabProductionDocumentMasterLayouts(TransactionCase):
         self.assertIn("height: 7.4mm", xml)
         self.assertIn("height: 31mm", xml)
 
+    def test_conformity_form_exposes_inspector_and_inspection_date(self):
+        """The six-page legacy set prints both values; they must be editable."""
+        arch = self._view_arch("sab_project.view_sab_production_document_form")
+        shared_groups = arch.xpath(".//group[@string='Prüfer und Prüfdatum']")
+        self.assertEqual(len(shared_groups), 1)
+        shared = shared_groups[0]
+        self.assertIn("'conformity'", shared.get("invisible", ""))
+        self.assertEqual(
+            [field.get("name") for field in shared.xpath("./field")],
+            ["inspector_name", "inspection_date"],
+        )
+        test_groups = arch.xpath(".//group[@string='Prüfdaten']")
+        self.assertEqual(len(test_groups), 1)
+        self.assertNotIn("'conformity'", test_groups[0].get("invisible", ""))
+        self.assertFalse(test_groups[0].xpath("./field[@name='inspector_name']"))
+        self.assertFalse(test_groups[0].xpath("./field[@name='inspection_date']"))
+
     def test_conformity_master_contains_complete_six_page_legacy_set(self):
         arch = self._view_arch(
             "sab_project.report_sab_production_document_conformity"

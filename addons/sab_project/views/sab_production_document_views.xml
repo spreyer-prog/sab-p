@@ -97,9 +97,11 @@
                         <field name="test_voltage"/>
                         <field name="insulation_resistance"/>
                         <field name="protective_conductor_resistance"/>
+                        <field name="next_maintenance_date"/>
+                    </group>
+                    <group string="Prüfer und Prüfdatum" col="4" invisible="document_type not in ('production_test','final_inspection','info_sheet','conformity')">
                         <field name="inspector_name"/>
                         <field name="inspection_date"/>
-                        <field name="next_maintenance_date"/>
                     </group>
                     <group>
                         <field name="note"/>
