@@ -300,12 +300,18 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
                         "\nLieferanten-Art.-Nr.: "
                         + supplier_product.supplier_article_number
                     )
-                unit_price = (
-                    requirement.unit_purchase_price
-                    or supplier_product.net_purchase_price
-                    or product.standard_price
-                    or 0.0
-                )
+                # The material editor explicitly accepts and audits zero EK.
+                # A truthiness fallback would silently replace that reviewed
+                # price while creating the order and break cost transparency.
+                if requirement.bom_id.sab_cabinet_first and requirement.bom_id.bom_scope == 'procurement':
+                    unit_price = requirement.unit_purchase_price
+                else:
+                    unit_price = (
+                        requirement.unit_purchase_price
+                        or supplier_product.net_purchase_price
+                        or product.standard_price
+                        or 0.0
+                    )
                 line_commands.append(
                     Command.create(
                         {

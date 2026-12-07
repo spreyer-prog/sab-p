@@ -14,6 +14,12 @@
                 <field name="unit_purchase_price"/>
                 <field name="currency_id" column_invisible="1"/>
                 <field name="purchase_total" sum="Material-EK"/>
+                <field name="offer_known" column_invisible="1"/>
+                <field name="technical_known" column_invisible="1"/>
+                <field name="offer_ek" invisible="not offer_known" optional="show"/>
+                <field name="offer_delta" invisible="not offer_known" optional="show"/>
+                <field name="technical_ek" invisible="not technical_known" optional="hide"/>
+                <field name="technical_delta" invisible="not technical_known" optional="show"/>
                 <field name="allocation_text"/>
                 <button name="action_open_requirement_details" type="object" string="Bedarf / Bestellstatus" icon="fa-list"/>
                 <button name="action_edit_allocations" type="object" string="Zuordnung / Material bearbeiten"
@@ -37,9 +43,6 @@
                 <attribute name="name">action_review_purchase_costs</attribute>
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="action_review_material_costs" type="object" string="Einkaufsänderung technisch prüfen"
-                        class="btn-primary" invisible="bom_scope != 'cabinet' or not sab_material_recheck_required"
-                        groups="project.group_project_manager,base.group_system"/>
                 <button name="action_open_material_groups" type="object" string="Gesamtmaterial bearbeiten"
                         invisible="bom_scope != 'procurement' or not sab_cabinet_first"/>
             </xpath>
@@ -49,11 +52,8 @@
                 <field name="sab_material_percent_known" invisible="1"/>
                 <field name="sab_material_release_known" invisible="1"/>
                 <field name="sab_material_handover_known" invisible="1"/>
-                <field name="sab_material_recheck_required" invisible="1"/>
-                <div class="alert alert-warning" role="alert" invisible="not sab_material_recheck_required">
-                    Der Einkauf hat technische Materialdaten geändert. Einzel- und Gesamtstückliste sind aktualisiert;
-                    die betroffenen Einzelstücklisten müssen vor Bestellung/Fertigungsfreigabe erneut geprüft werden.
-                </div>
+                <field name="sab_material_technical_known" invisible="1"/>
+                <field name="sab_material_technical_percent_known" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="sab_material_comparison_known">
                     Für diesen Altbestand wurde bei der Erzeugung keine unveränderliche Kalkulationsbasis gespeichert.
                     Die ursprünglichen Einkaufskosten werden nicht aus dem bereits bearbeiteten Stand geraten.
@@ -65,7 +65,9 @@
                     <field name="sab_material_delta_percent" invisible="not sab_material_percent_known"/>
                     <field name="sab_material_optional_ek"/>
                     <field name="sab_material_zero_price_count" invisible="not sab_material_zero_price_count"/>
-                    <field name="sab_material_release_ek" invisible="not sab_material_release_known"/>
+                    <field name="sab_material_technical_ek" invisible="not sab_material_technical_known"/>
+                    <field name="sab_material_technical_delta" invisible="not sab_material_technical_known"/>
+                    <field name="sab_material_technical_percent" invisible="not sab_material_technical_percent_known"/>
                     <field name="sab_material_revision"/>
                     <field name="sab_material_handover_ek" invisible="not sab_material_handover_known"/>
                     <field name="sab_material_handover_at" invisible="not sab_material_handover_known"/>
@@ -83,6 +85,11 @@
                         <field name="unit_purchase_price"/>
                         <field name="currency_id" column_invisible="1"/>
                         <field name="purchase_total"/>
+                        <field name="offer_known" column_invisible="1"/>
+                        <field name="technical_known" column_invisible="1"/>
+                        <field name="offer_ek" invisible="not offer_known" optional="show"/>
+                        <field name="offer_delta" invisible="not offer_known" optional="show"/>
+                        <field name="technical_delta" invisible="not technical_known" optional="show"/>
                         <field name="allocation_text"/>
                         <button name="action_edit_allocations" type="object" string="Zuordnung / Material bearbeiten"
                                 icon="fa-pencil" groups="sab_project.group_sab_purchasing,base.group_system"/>
@@ -103,16 +110,33 @@
             <xpath expr="//field[@name='line_ids']/list/field[@name='unit_purchase_price']" position="attributes">
                 <attribute name="string">Material-EK je Einheit</attribute>
                 <attribute name="optional"/>
+                <attribute name="readonly">parent.state != 'draft'</attribute>
             </xpath>
             <xpath expr="//field[@name='line_ids']/list/field[@name='purchase_total']" position="attributes">
                 <attribute name="string">Material-EK gesamt</attribute>
                 <attribute name="optional"/>
             </xpath>
+            <xpath expr="//field[@name='line_ids']/list/field[@name='purchase_total']" position="after">
+                <field name="sab_cost_currency_id" column_invisible="1"/>
+                <field name="sab_offer_reference_known" column_invisible="1"/>
+                <field name="sab_offer_percent_known" column_invisible="1"/>
+                <field name="sab_offer_product" optional="show"/>
+                <field name="sab_offer_quantity" invisible="not sab_offer_reference_known" optional="hide"/>
+                <field name="sab_offer_unit_price" invisible="not sab_offer_reference_known" optional="hide"/>
+                <field name="sab_offer_line_ek" invisible="not sab_offer_reference_known" optional="show"/>
+                <field name="sab_offer_delta_ek" invisible="not sab_offer_reference_known" optional="show"/>
+                <field name="sab_offer_delta_percent" invisible="not sab_offer_percent_known" optional="hide"/>
+            </xpath>
             <xpath expr="//group[field[@name='sab_material_summary']]" position="attributes">
                 <attribute name="invisible">bom_scope != 'procurement' or sab_cabinet_first</attribute>
             </xpath>
             <xpath expr="//sheet" position="inside">
-                <group string="Nachvollziehbare Einkaufsänderungen" invisible="not sab_material_change_ids">
+                <notebook name="sab_material_cost_comparison" invisible="not sab_cabinet_first">
+                    <page string="Kostenvergleich je Position, Schrank und Projekt">
+                        <field name="sab_material_comparison_html" readonly="1" nolabel="1"/>
+                    </page>
+                </notebook>
+                <group string="Nachvollziehbare Materialänderungen" invisible="not sab_material_change_ids">
                     <field name="sab_material_change_ids" readonly="1" nolabel="1">
                         <list create="0" edit="0" delete="0">
                             <field name="changed_at"/>
@@ -134,12 +158,11 @@
         <field name="priority">10000</field>
         <field name="arch" type="xml">
             <xpath expr="//list" position="attributes">
-                <attribute name="decoration-success">bom_scope == 'cabinet' and state == 'released' and not sab_handover_package_id and not sab_material_recheck_required</attribute>
-                <attribute name="decoration-info">(sab_handover_package_id or bom_scope == 'procurement') and not sab_material_recheck_required</attribute>
-                <attribute name="decoration-warning">sab_material_recheck_required</attribute>
+                <attribute name="decoration-success">bom_scope == 'cabinet' and state == 'released' and not sab_handover_package_id</attribute>
+                <attribute name="decoration-info">sab_handover_package_id or bom_scope == 'procurement'</attribute>
+                <attribute name="decoration-warning"/>
             </xpath>
             <xpath expr="//list" position="inside">
-                <field name="sab_material_recheck_required" column_invisible="1"/>
                 <field name="sab_material_currency_id" column_invisible="1"/>
                 <field name="sab_material_calculated_ek" optional="show" invisible="not sab_material_comparison_known"/>
                 <field name="sab_material_current_ek" optional="show"/>
@@ -147,7 +170,7 @@
                 <field name="sab_material_comparison_known" optional="hide"/>
             </xpath>
             <xpath expr="//field[@name='sab_engineering_status']" position="attributes">
-                <attribute name="decoration-warning">sab_engineering_status == 'recheck'</attribute>
+                <attribute name="decoration-warning"/>
             </xpath>
         </field>
     </record>
@@ -188,59 +211,98 @@
             <form string="Material und Schrankaufteilung bearbeiten">
                 <field name="available_cabinet_ids" invisible="1"/>
                 <field name="currency_id" invisible="1"/>
+                <field name="preview_valid" invisible="1"/>
                 <group col="4">
                     <field name="bom_id"/>
                     <field name="group_id"/>
                     <field name="old_quantity"/>
-                    <field name="new_quantity"/>
+                    <field name="new_quantity" invisible="not preview_valid"/>
                     <field name="old_ek"/>
-                    <field name="new_ek"/>
+                    <field name="new_ek" invisible="not preview_valid"/>
                     <field name="current_total_ek"/>
-                    <field name="preview_total_ek"/>
+                    <field name="preview_total_ek" invisible="not preview_valid"/>
+                    <field name="preview_optional_ek" invisible="not preview_valid"/>
                     <field name="comparison_known" invisible="1"/>
+                    <field name="technical_known" invisible="1"/>
                     <field name="offer_delta_percent_known" invisible="1"/>
                     <field name="edit_delta_percent_known" invisible="1"/>
+                    <field name="technical_delta_percent_known" invisible="1"/>
                     <field name="base_ek" string="Ursprünglicher Angebots-Material-EK" readonly="1" invisible="not comparison_known"/>
-                    <field name="offer_delta_ek" string="Mehr-/Minderkosten gegenüber Angebot" readonly="1" invisible="not comparison_known"/>
+                    <field name="offer_delta_ek" string="Mehr-/Minderkosten gegenüber Angebot" readonly="1" invisible="not comparison_known or not preview_valid"/>
                     <field name="offer_delta_percent" string="Abweichung zum Angebot (%)" readonly="1" invisible="not offer_delta_percent_known"/>
-                    <field name="edit_delta_ek" string="Änderung dieser Bearbeitung" readonly="1"/>
+                    <field name="technical_ek" readonly="1" invisible="not technical_known"/>
+                    <field name="technical_delta_ek" readonly="1" invisible="not technical_known or not preview_valid"/>
+                    <field name="technical_delta_percent" readonly="1" invisible="not technical_delta_percent_known"/>
+                    <field name="edit_delta_ek" string="Änderung dieser Bearbeitung" readonly="1" invisible="not preview_valid"/>
                     <field name="edit_delta_percent" string="Änderung dieser Bearbeitung (%)" readonly="1" invisible="not edit_delta_percent_known"/>
                 </group>
+                <div class="alert alert-warning" role="status" invisible="preview_valid">
+                    <strong>Kostenvorschau unvollständig:</strong> <field name="preview_error" readonly="1"/>
+                </div>
+                <div class="alert alert-warning" role="status" invisible="not preview_valid or not preview_zero_price_count">
+                    <field name="preview_zero_price_count" readonly="1"/> Positionen haben EK 0,00.
+                    Bitte den Materialpreis prüfen; vorhandener Lagerbestand ist nicht automatisch kostenlos.
+                </div>
                 <div class="alert alert-warning" role="status" invisible="comparison_known">
                     Für diesen Altbestand fehlt die gesicherte Angebots-Kostenbasis. Ein zuverlässiger Vergleich ist nicht möglich.
                 </div>
                 <div class="alert alert-warning" role="status">Jede Änderung wirkt auf die zugeordneten Einzelstücklisten.
                     Mengen werden ausdrücklich je Schrank/LV festgelegt, niemals pauschal verteilt.
-                    Zum Löschen „Entfernen“ markieren. Bei technischem Mehrbedarf oder Produkttausch ist eine neue technische Prüfung nötig.
+                    Zum Löschen „Entfernen“ markieren. Der Einkauf übernimmt die Optimierung nach der Technikfreigabe.
+                    Geänderter Materialbedarf aktualisiert Reservierungen, Fehlbestand und Bestellmenge.
                     Reine Verpackungs-/Bestellmehrmengen gehören nicht in diesen technischen Bedarf.</div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" delete="0">
                         <field name="package_line_id" column_invisible="1"/>
                         <field name="legacy_product_id" column_invisible="1"/>
+                        <field name="currency_id" column_invisible="1"/>
+                        <field name="offer_line_known" column_invisible="1"/>
+                        <field name="technical_line_known" column_invisible="1"/>
                         <field name="cabinet_bom_id" readonly="package_line_id"
                                domain="[('id', 'in', parent.available_cabinet_ids)]"
                                options="{'no_create': True, 'no_create_edit': True}"/>
                         <field name="lv_position" readonly="package_line_id"/>
                         <field name="odoo_product_id" options="{'no_create': True, 'no_create_edit': True}"/>
+                        <field name="purchase_signal" widget="badge" optional="show"
+                               decoration-success="purchase_signal == 'green'" decoration-warning="purchase_signal == 'yellow'" decoration-danger="purchase_signal == 'red'"/>
+                        <field name="purchase_max_quantity" optional="hide" invisible="purchase_signal != 'yellow'"/>
+                        <field name="stock_on_hand" optional="show"/>
+                        <field name="stock_uom_name" optional="show"/>
+                        <field name="stock_unit_cost" optional="hide"/>
                         <field name="quantity"/>
                         <field name="unit"/>
                         <field name="optional"/>
                         <field name="unit_purchase_price"/>
                         <field name="before_line_ek" readonly="1"/>
-                        <field name="after_line_ek" readonly="1"/>
-                        <field name="line_delta_ek" readonly="1"/>
+                        <field name="after_line_ek" readonly="1" invisible="not parent.preview_valid"/>
+                        <field name="line_delta_ek" readonly="1" invisible="not parent.preview_valid"/>
+                        <field name="offer_product" optional="hide"/>
+                        <field name="offer_line_ek" invisible="not offer_line_known" optional="show"/>
+                        <field name="offer_line_delta_ek" invisible="not offer_line_known or not parent.preview_valid" optional="show"/>
+                        <field name="technical_product" optional="hide"/>
+                        <field name="technical_line_ek" invisible="not technical_line_known" optional="hide"/>
+                        <field name="technical_line_delta_ek" invisible="not technical_line_known or not parent.preview_valid" optional="show"/>
                         <field name="supplier_product_id" optional="hide" options="{'no_create': True}"/>
+                        <field name="supplier_unit_cost" optional="hide"/>
                         <field name="note" optional="show"/>
                         <field name="remove" readonly="not package_line_id"/>
                     </list>
                 </field>
+                <div class="text-muted">Odoo-Lagerbestand und interner Bewertungs-EK beziehen sich auf die angezeigte Lagereinheit.
+                    Der Bestand ist noch keine Reservierungszusage. Lieferanten-EK und Material-EK bleiben getrennt sichtbar.
+                    Die Einkaufsampel wird bei der späteren Bestellung weiterhin geprüft.</div>
+                <notebook invisible="not preview_valid">
+                    <page string="Vorschau je Schrank und Position">
+                        <field name="cost_comparison_html" readonly="1" nolabel="1"/>
+                    </page>
+                </notebook>
                 <group>
                     <field name="reason" required="1" placeholder="Was wird warum für welche Schränke geändert?"/>
                     <field name="confirm_allocation"/>
                 </group>
                 <footer>
                     <button name="action_apply" type="object" string="Änderungen in Einzel- und Gesamtstückliste übernehmen"
-                            class="btn-primary"/>
+                            class="btn-primary" invisible="not preview_valid"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

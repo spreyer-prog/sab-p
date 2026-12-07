@@ -173,10 +173,12 @@ class BomCabinetFirst(models.Model):
                 + Markup('').join(rows) + Markup('</tbody></table>')) if rows else False
 
     def _sab_lock_technical_boms(self):
-        managed = self.filtered(lambda b: b.order_id.sab_bom_cabinet_first)
+        managed = self.filtered(lambda b: b.sab_cabinet_first
+            or b._sab_purchase_workflow_order().sab_bom_cabinet_first)
         if managed:
             managed.check_access('write')
-            managed.mapped('order_id')._sab_lock_bom_order()
+            for bom in managed.sorted(lambda b: (b.order_id.id, b.id)):
+                bom._sab_purchase_workflow_order()._sab_lock_bom_order()
             self.env.cr.execute('SELECT id FROM sab_project_bom WHERE id IN %s ORDER BY id FOR UPDATE',
                                 [tuple(sorted(managed.ids))])
             managed.invalidate_recordset(['state', 'sab_handover_package_id'])
@@ -315,12 +317,13 @@ class BomCabinetFirst(models.Model):
     def _sab_purchase_workflow_order(self):
         """Internal access to the linked order for the purchase workflow only."""
         self.ensure_one()
-        self.check_access('read')
+        (self._origin or self).check_access('read')
         order = self.order_id
         if self.env.is_superuser():
             return order
         if not (self.env.user.has_group('base.group_system')
-                or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
+                or self.env.user.has_group('sab_project.group_sab_purchase_approver')
+                or self.env.user.has_group('sab_project.group_sab_purchasing')):
             return order
         company_ids = self.env.companies.ids
         order = order.sudo()
@@ -418,31 +421,75 @@ class CabinetFirstPackageWizard(models.TransientModel):
 class TechnicalBomLine(models.Model):
     _inherit = 'sab.project.bom.line'
 
-    def _sab_new_product_values(self, values):
+    def _sab_technical_supplier_values(self, values):
+        """Use a selected supplier's price without replacing explicit costs.
+
+        Product identity comes from the pending change first, then the current
+        line. A shared native product is the authoritative identity when it is
+        present; a legacy supplier link cannot excuse a different native part.
+        """
+        vals = dict(values)
+        if not vals.get('supplier_product_id'):
+            return vals
+        supplier = self.env['sab.supplier.product'].browse(vals['supplier_product_id']).exists()
+        native = (self.env['product.product'].browse(vals.get('odoo_product_id')).exists()
+                  if 'odoo_product_id' in vals else self.odoo_product_id)
+        legacy = (self.env['sab.product'].browse(vals.get('product_id')).exists()
+                  if 'product_id' in vals else self.product_id)
+        native = native or legacy.odoo_product_id
+        supplier_native = supplier.odoo_product_id or supplier.product_id.odoo_product_id
+        matches = bool(supplier and (
+            supplier_native == native if native else legacy and supplier.product_id == legacy))
+        if not matches:
+            raise ValidationError(_('Der Lieferantenartikel gehört nicht zum ausgewählten Materialprodukt.'))
+        vals.setdefault('unit_purchase_price', supplier.net_purchase_price)
+        return vals
+
+    def _sab_new_product_values(self, values, bom=None):
         """Keep native/legacy identities consistent when engineering swaps parts."""
         vals = dict(values)
+        default_price = None
         if vals.get('product_id'):
             product = self.env['sab.product'].browse(vals['product_id']).exists()
             vals['odoo_product_id'] = product.odoo_product_id.id or False
-            vals.setdefault('unit_purchase_price', product.calculated_purchase_price)
+            default_price = product.calculated_purchase_price
             vals.setdefault('supplier_product_id', False)
         elif vals.get('odoo_product_id'):
             product = self.env['product.product'].browse(vals['odoo_product_id']).exists()
             vals['product_id'] = False
-            vals.setdefault('unit_purchase_price', product.standard_price)
+            effective_bom = bom or self.bom_id
+            company = effective_bom._sab_purchase_workflow_order().company_id if effective_bom else False
+            default_price = product.with_company(company).standard_price if company else product.standard_price
             vals.setdefault('supplier_product_id', False)
+        # A supplied material/supplier pair takes its net supplier EK before a
+        # catalog fallback. Explicit offer snapshot, zero and negotiated prices
+        # are preserved because neither step overwrites an existing price key.
+        vals = self._sab_technical_supplier_values(vals)
+        if default_price is not None:
+            vals.setdefault('unit_purchase_price', default_price)
         return vals
 
     @api.onchange('product_id')
     def _onchange_technical_legacy_product(self):
-        if self.bom_id.bom_scope == 'cabinet' and self.bom_id.order_id.sab_bom_cabinet_first and self.product_id:
+        if (self.bom_id.bom_scope == 'cabinet' and self.bom_id.state == 'draft'
+                and self.bom_id.order_id.sab_bom_cabinet_first and self.product_id):
             self.update(self._sab_new_product_values({'product_id': self.product_id.id}))
 
     @api.onchange('odoo_product_id')
     def _onchange_technical_native_product(self):
-        if (self.bom_id.bom_scope == 'cabinet' and self.bom_id.order_id.sab_bom_cabinet_first
+        if (self.bom_id.bom_scope == 'cabinet' and self.bom_id.state == 'draft'
+                and self.bom_id.order_id.sab_bom_cabinet_first
                 and self.odoo_product_id and self.product_id.odoo_product_id != self.odoo_product_id):
             self.update(self._sab_new_product_values({'odoo_product_id': self.odoo_product_id.id}))
+
+    @api.onchange('supplier_product_id')
+    def _onchange_technical_supplier(self):
+        for line in self:
+            bom = line.bom_id
+            if (bom.bom_scope == 'cabinet' and bom.state == 'draft'
+                    and bom.order_id.sab_bom_cabinet_first and line.supplier_product_id):
+                line.update(line._sab_technical_supplier_values({
+                    'supplier_product_id': line.supplier_product_id.id}))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -450,8 +497,8 @@ class TechnicalBomLine(models.Model):
         self.env['sab.project.bom'].browse([v['bom_id'] for v in vals_list if v.get('bom_id')])._sab_lock_technical_boms()
         for vals in vals_list:
             bom = self.env['sab.project.bom'].browse(vals.get('bom_id')).exists()
-            if bom.bom_scope == 'cabinet' and bom.order_id.sab_bom_cabinet_first:
-                vals = self._sab_new_product_values(vals)
+            if bom.bom_scope == 'cabinet' and bom.state == 'draft' and bom.order_id.sab_bom_cabinet_first:
+                vals = self._sab_new_product_values(vals, bom=bom)
             prepared.append(vals)
         return super().create(prepared)
 
@@ -460,17 +507,21 @@ class TechnicalBomLine(models.Model):
         (self.mapped('bom_id') | target)._sab_lock_technical_boms()
         if target.state == 'released':
             raise ValidationError(_('Positionen dürfen nicht in eine freigegebene Stückliste verschoben werden.'))
-        if {'product_id', 'odoo_product_id'}.intersection(vals):
+        if {'product_id', 'odoo_product_id', 'supplier_product_id'}.intersection(vals):
             for line in self:
                 current = dict(vals)
-                if line.bom_id.bom_scope == 'cabinet' and line.bom_id.order_id.sab_bom_cabinet_first:
+                bom = target or line.bom_id
+                if bom.bom_scope == 'cabinet' and bom.state == 'draft' and bom.order_id.sab_bom_cabinet_first:
                     old_sab, old_native = line.product_id.id, line.odoo_product_id.id
                     if ('odoo_product_id' in vals and vals['odoo_product_id'] != old_native
                             and not vals.get('product_id')):
                         current['product_id'] = False
                     if ('product_id' in current and current['product_id'] != old_sab
                             or 'odoo_product_id' in current and current['odoo_product_id'] != old_native):
-                        current = line._sab_new_product_values(current)
+                        current = line._sab_new_product_values(current, bom=bom)
+                    if ('supplier_product_id' in vals
+                            and vals['supplier_product_id'] != line.supplier_product_id.id):
+                        current = line._sab_technical_supplier_values(current)
                 super(TechnicalBomLine, line).write(current)
             return True
         return super().write(vals)

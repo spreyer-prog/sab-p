@@ -19,6 +19,7 @@ from .sab_material_logic import aggregate, comparison, fingerprint, totals, vali
 _SERVICE = ContextVar('sab_material_control_service', default=False)
 _PROTECTED = {'sab_material_baseline', 'sab_material_baseline_known',
               'sab_material_recheck', 'sab_material_release_ek', 'sab_material_release_known',
+              'sab_material_release_rows', 'sab_material_release_rows_known',
               'sab_material_revision', 'sab_material_reviewed_by_id', 'sab_material_reviewed_at',
               'sab_material_handover_ek', 'sab_material_handover_known', 'sab_material_handover_at'}
 
@@ -89,9 +90,20 @@ class MaterialBom(models.Model):
     sab_material_percent_known = fields.Boolean(compute='_compute_material_ek')
     sab_material_comparison_known = fields.Boolean(compute='_compute_material_ek')
     sab_material_zero_price_count = fields.Integer(string='Positionen mit EK 0,00', compute='_compute_material_ek')
-    sab_material_release_ek = fields.Monetary(string='Material-EK letzte technische Freigabe',
+    sab_material_release_ek = fields.Monetary(string='Material-EK bei technischer Freigabe',
         currency_field='sab_material_currency_id', readonly=True, copy=False)
     sab_material_release_known = fields.Boolean(readonly=True, copy=False)
+    sab_material_release_rows = fields.Json(string='Materialstand bei technischer Freigabe',
+        readonly=True, copy=False)
+    sab_material_release_rows_known = fields.Boolean(readonly=True, copy=False)
+    sab_material_technical_ek = fields.Monetary(string='Material-EK Technikstand',
+        currency_field='sab_material_currency_id', compute='_compute_material_ek')
+    sab_material_technical_known = fields.Boolean(compute='_compute_material_ek')
+    sab_material_technical_delta = fields.Monetary(string='Abweichung zum Technikstand',
+        currency_field='sab_material_currency_id', compute='_compute_material_ek')
+    sab_material_technical_percent = fields.Float(string='Abweichung zum Technikstand (%)',
+        digits=(16, 2), compute='_compute_material_ek')
+    sab_material_technical_percent_known = fields.Boolean(compute='_compute_material_ek')
     sab_material_handover_ek = fields.Monetary(string='Material-EK bei erster Einkaufsfreigabe',
         currency_field='sab_material_currency_id', readonly=True, copy=False)
     sab_material_handover_known = fields.Boolean(readonly=True, copy=False)
@@ -99,15 +111,16 @@ class MaterialBom(models.Model):
     sab_material_revision = fields.Integer(string='Materialrevision', readonly=True, copy=False)
     sab_material_reviewed_by_id = fields.Many2one('res.users', string='Materialprüfung durch', readonly=True, copy=False)
     sab_material_reviewed_at = fields.Datetime(string='Materialprüfung am', readonly=True, copy=False)
-    sab_material_recheck = fields.Boolean(string='Einkaufsänderung technisch prüfen', readonly=True, copy=False)
-    sab_material_recheck_required = fields.Boolean(compute='_compute_material_ek', string='Technische Prüfung offen')
+    sab_material_recheck = fields.Boolean(string='Historischer technischer Prüfvermerk', readonly=True, copy=False)
+    sab_material_recheck_required = fields.Boolean(compute='_compute_material_ek', string='Historische Prüfsperre')
     sab_material_group_ids = fields.One2many('sab.bom.material.group', 'bom_id', string='Gesamtmaterial nach Artikel', readonly=True)
     sab_material_change_ids = fields.One2many('sab.bom.material.change', 'bom_id', string='Materialänderungsprotokoll', readonly=True)
     sab_engineering_status = fields.Selection(selection_add=[('recheck', 'Einkaufsänderung – technische Prüfung offen')])
 
     def _sab_material_rows(self):
         self.ensure_one()
-        return [line._sab_material_row() for line in self.line_ids.sorted('id')]
+        return [line._sab_material_row() for line in self.line_ids.sorted(
+            key=lambda line: (line.sequence, line._origin.id or line.id or 0))]
 
     def _sab_material_baseline_rows(self):
         self.ensure_one()
@@ -117,9 +130,31 @@ class MaterialBom(models.Model):
                     [r for c in cabinets for r in (c.sab_material_baseline or [])])
         return self.sab_material_baseline_known, self.sab_material_baseline or []
 
+    def _sab_material_technical_rows(self):
+        """Return the immutable first technical release, never current rows.
+
+        Older records can retain a known aggregate without detailed snapshots.
+        Those details deliberately remain unknown instead of being backfilled
+        from a purchasing revision that happened after technical approval.
+        """
+        self.ensure_one()
+        cabinets = self.source_cabinet_bom_ids if (
+            self.bom_scope == 'procurement' and self.sab_cabinet_first) else self
+        return (bool(cabinets) and all(c.sab_material_release_rows_known for c in cabinets),
+                [row for cabinet in cabinets for row in (cabinet.sab_material_release_rows or [])])
+
+    def _sab_material_technical_cost(self):
+        self.ensure_one()
+        cabinets = self.source_cabinet_bom_ids if (
+            self.bom_scope == 'procurement' and self.sab_cabinet_first) else self
+        known = bool(cabinets) and all(c.sab_material_release_known for c in cabinets)
+        return known, sum(cabinets.mapped('sab_material_release_ek')) if known else 0.0
+
     @api.depends('line_ids.quantity', 'line_ids.unit_purchase_price', 'line_ids.optional',
         'line_ids.sab_material_removed', 'sab_material_baseline', 'sab_material_baseline_known',
         'source_cabinet_bom_ids.sab_material_baseline', 'source_cabinet_bom_ids.sab_material_baseline_known',
+        'sab_material_release_ek', 'sab_material_release_known',
+        'source_cabinet_bom_ids.sab_material_release_ek', 'source_cabinet_bom_ids.sab_material_release_known',
         'sab_material_recheck', 'source_cabinet_bom_ids.sab_material_recheck')
     def _compute_material_ek(self):
         for bom in self:
@@ -133,17 +168,23 @@ class MaterialBom(models.Model):
             bom.sab_material_percent_known = data['percent'] is not None
             bom.sab_material_comparison_known = known
             bom.sab_material_zero_price_count = data['zero_prices']
-            bom.sab_material_recheck_required = bom.sab_material_recheck or any(
-                bom.source_cabinet_bom_ids.mapped('sab_material_recheck'))
+            technical_known, technical_cost = bom._sab_material_technical_cost()
+            bom.sab_material_technical_ek = technical_cost
+            bom.sab_material_technical_known = technical_known
+            bom.sab_material_technical_delta = data['current'] - technical_cost if technical_known else 0.0
+            bom.sab_material_technical_percent_known = bool(technical_known and technical_cost)
+            bom.sab_material_technical_percent = (
+                bom.sab_material_technical_delta / technical_cost * 100.0
+                if bom.sab_material_technical_percent_known else 0.0)
+            # Retain saved flags as historical metadata, not a second approval
+            # gate. Purchasing may revise the released material independently.
+            bom.sab_material_recheck_required = False
 
     @api.depends('bom_scope', 'state', 'order_id.sab_bom_cabinet_first', 'sab_cabinet_first',
         'purchase_release_state', 'sab_handover_package_id', 'sab_handover_package_id.purchase_release_state',
         'sab_material_recheck', 'source_cabinet_bom_ids.sab_material_recheck')
     def _compute_engineering_status(self):
         super()._compute_engineering_status()
-        for bom in self:
-            if bom.sab_material_recheck_required:
-                bom.sab_engineering_status = 'recheck'
 
     def _sab_material_metadata(self, values):
         if set(values) - _PROTECTED:
@@ -172,7 +213,7 @@ class MaterialBom(models.Model):
         return super().write(vals)
 
     def _sab_check_technical_content(self):
-        managed = self.filtered(lambda b: b.order_id.sab_bom_cabinet_first)
+        managed = self.filtered('sab_cabinet_first')
         for bom in managed:
             lines = bom.line_ids.filtered(lambda l: not l.sab_material_removed)
             if not lines:
@@ -184,8 +225,13 @@ class MaterialBom(models.Model):
         return True
 
     def _sab_assert_material_ready(self):
-        if self.filtered('sab_material_recheck_required'):
-            raise ValidationError(_('Einkaufsänderungen müssen zuerst technisch geprüft werden. Bitte die betroffenen Einzelstücklisten freigeben.'))
+        for bom in self.filtered('sab_cabinet_first'):
+            if bom.state != 'released':
+                raise ValidationError(_('Die Stückliste muss zuerst technisch freigegeben werden.'))
+            if bom.bom_scope == 'procurement' and (
+                    not bom.source_cabinet_bom_ids
+                    or bom.source_cabinet_bom_ids.filtered(lambda c: c.state != 'released')):
+                raise ValidationError(_('Alle enthaltenen Einzelstücklisten müssen zuerst technisch freigegeben werden.'))
         return True
 
     def _sab_validate_selection(self, order):
@@ -209,14 +255,18 @@ class MaterialBom(models.Model):
         return _window(wizard._name, wizard, _('Material-EK vor Freigabe vergleichen'))
 
     def action_release(self):
+        self._sab_lock_technical_boms()
+        pending = self.filtered(lambda b: b.bom_scope == 'cabinet'
+            and b.sab_cabinet_first and b.state != 'released')
         result = super().action_release()
-        for bom in self.filtered(lambda b: b.bom_scope == 'cabinet' and b.order_id.sab_bom_cabinet_first):
-            bom._sab_material_metadata({'sab_material_release_ek': bom.sab_material_current_ek,
-                'sab_material_release_known': True, 'sab_material_recheck': False,
-                'sab_material_reviewed_by_id': self.env.user.id,
-                'sab_material_reviewed_at': fields.Datetime.now()})
-            if bom.sab_handover_package_id:
-                bom.sab_handover_package_id._sab_push_to_procurement_workspace()
+        for bom in pending:
+            if not bom.sab_material_release_known:
+                bom._sab_material_metadata({'sab_material_release_ek': bom.sab_material_current_ek,
+                    'sab_material_release_known': True, 'sab_material_recheck': False,
+                    'sab_material_release_rows': bom._sab_material_rows(),
+                    'sab_material_release_rows_known': True,
+                    'sab_material_reviewed_by_id': self.env.user.id,
+                    'sab_material_reviewed_at': fields.Datetime.now()})
         return result
 
     def action_create_production_order(self):
@@ -244,8 +294,7 @@ class MaterialBom(models.Model):
         return result
 
     def _sab_push_to_procurement_workspace(self):
-        ready = self.filtered(lambda b: not b.sab_material_recheck_required)
-        return super(MaterialBom, ready)._sab_push_to_procurement_workspace() if ready else True
+        return super()._sab_push_to_procurement_workspace()
 
     def action_generate_purchase_requirements(self):
         self.ensure_one()
@@ -299,16 +348,109 @@ class MaterialBom(models.Model):
             return self.action_open_material_groups()
         return action
 
+    def _sab_lock_material_edit(self):
+        """Lock a checked purchasing package and its exact source cabinets.
+
+        Purchasers do not need general sales or production access. The linked
+        order accessor only permits the order belonging to a readable BOM in
+        an active company; no elevated recordset is returned to the wizard.
+        """
+        self.ensure_one()
+        _purchaser(self.env)
+        self.check_access('write')
+        if not (self.sab_cabinet_first and self.bom_scope == 'procurement'):
+            raise ValidationError(_('Materialänderungen benötigen eine Einkaufs-Gesamtstückliste.'))
+        order = self._sab_purchase_workflow_order()
+        order._sab_lock_bom_order()
+        self.invalidate_recordset(['source_cabinet_bom_ids', 'state', 'purchase_release_state'])
+        cabinets = self.source_cabinet_bom_ids
+        cabinets.check_access('write')
+        if cabinets.filtered(lambda c: c.order_id.id != order.id
+                or c.project_id != self.project_id or c.bom_scope != 'cabinet'):
+            raise ValidationError(_('Die Schrankzuordnung gehört nicht zum gewählten Beschaffungspaket.'))
+        records = self | cabinets
+        self.env.cr.execute('SELECT id FROM sab_project_bom WHERE id IN %s ORDER BY id FOR UPDATE',
+                            [tuple(sorted(records.ids))])
+        records.invalidate_recordset(['state', 'sab_handover_package_id', 'sab_material_revision'])
+        self._sab_assert_material_ready()
+        return cabinets
+
+    def _sab_check_material_production(self, cabinets):
+        self.ensure_one()
+        self.check_access('read')
+        if cabinets - self.source_cabinet_bom_ids:
+            raise ValidationError(_('Fremde Schrankzuordnung.'))
+        # A buyer can check the existence of manufacturing history without
+        # acquiring permission to read confidential production records.
+        if cabinets and self.env['sab.production.order'].sudo().search_count([
+                ('bom_id', 'in', cabinets.ids)]):
+            raise ValidationError(_('Für einen betroffenen Schrank besteht bereits ein Fertigungsauftrag. Bitte eine abgestimmte technische Revision durchführen.'))
+        return True
+
+    def _sab_sync_changed_material_requirements(self, changed_lines, reset_quantity_lines=None):
+        """Rebuild only this revision's demand after the explicit handover.
+
+        The editor has already released reservations under their OLD product
+        and unit before modifying any line. Do not refresh unrelated positions
+        or keep a manually entered order quantity for a replaced component.
+        Price/supplier/note-only changes retain existing reservations and the
+        buyer's explicit quantity when a narrower reset set is supplied.
+        """
+        self.ensure_one()
+        if not _SERVICE.get():
+            raise AccessError(_('Kein freigegebener Materialänderungsvorgang.'))
+        _purchaser(self.env)
+        self.check_access('write')
+        self._sab_assert_material_ready()
+        if changed_lines - self.line_ids:
+            raise ValidationError(_('Fremde Materialposition.'))
+        reset_lines = changed_lines if reset_quantity_lines is None else reset_quantity_lines
+        if reset_lines - changed_lines:
+            raise ValidationError(_('Bestellmengen dürfen nur für geänderte Positionen neu berechnet werden.'))
+        requirements = self._sab_check_changeable_material(changed_lines)
+        if self.purchase_release_state != 'released':
+            return requirements
+        Requirement = self.env['sab.purchase.requirement'].with_company(
+            self._sab_purchase_workflow_order().company_id)
+        affected = Requirement.browse()
+        recalculate = Requirement.browse()
+        for line in changed_lines.sorted('id'):
+            requirement = requirements.filtered(lambda r: r.bom_line_id == line)
+            cancelled = line.sab_material_removed or line.optional
+            if not requirement and not cancelled:
+                requirement = Requirement.create({'bom_line_id': line.id})
+                reset_lines |= line
+            if not requirement:
+                continue
+            values = {
+                'quantity': line.quantity,
+                'unit_purchase_price': line.unit_purchase_price,
+                'supplier_product_id': line.supplier_product_id.id or False,
+                'note': line.note,
+                'state': 'cancel' if cancelled else 'open',
+            }
+            if cancelled or line in reset_lines:
+                values.update(quantity_to_order=0.0, quantity_to_order_manual=False)
+                recalculate |= requirement
+            requirement.with_context(sab_prepare_order_quantity=True).write(values)
+            affected |= requirement
+        affected.invalidate_recordset()
+        active = recalculate.filtered(lambda r: r.state == 'open' and not r.optional)
+        active._reserve_available_stock()
+        active._sab_prepare_order_quantities(force=True)
+        return affected
+
     def _sab_check_changeable_material(self, lines):
         """Do not rewrite supplier orders, stock postings or production history."""
         self.ensure_one()
+        self.check_access('write')
+        self._sab_purchase_workflow_order()
         if not (self.bom_scope == 'procurement' and self.sab_cabinet_first and self.state == 'released'):
             raise ValidationError(_('Nur eine freigegebene Einkaufs-Gesamtstückliste des neuen Ablaufs kann bearbeitet werden.'))
         if lines - self.line_ids:
             raise ValidationError(_('Fremde Materialposition.'))
         cabinets = lines.mapped('source_cabinet_bom_id')
-        if cabinets.filtered(lambda c: c.production_order_ids):
-            raise ValidationError(_('Für einen betroffenen Schrank besteht bereits ein Fertigungsauftrag. Bitte eine abgestimmte technische Revision durchführen.'))
+        self._sab_check_material_production(cabinets)
         Requirement = self.env['sab.purchase.requirement'].sudo()
         reqs = Requirement.search([('bom_line_id', 'in', lines.ids)])
         if reqs.filtered(lambda r: r.state not in ('open', 'cancel')
@@ -319,7 +461,9 @@ class MaterialBom(models.Model):
         if reqs and self.env['stock.move'].sudo().search_count([
                 ('sab_purchase_requirement_id', 'in', reqs.ids), ('state', '!=', 'cancel')]):
             raise ValidationError(_('Es bestehen Lagerbewegungen für diese Position. Bitte zuerst den Lagerablauf klären.'))
-        return reqs
+        result = self.env['sab.purchase.requirement'].browse(reqs.ids)
+        result.check_access('write')
+        return result
 
 
 class MaterialBomLine(models.Model):
@@ -341,13 +485,17 @@ class MaterialBomLine(models.Model):
         self.ensure_one()
         native = self.odoo_product_id or self.product_id.odoo_product_id
         cabinet = self.bom_id if self.bom_id.bom_scope == 'cabinet' else self.source_cabinet_bom_id
-        return {'id': self.id, 'product_id': self.product_id.id or False,
+        source = self.source_cabinet_line_id
+        # Inline form edits use virtual NewId records. Preserve the persisted
+        # allocation identity for reference matching; genuinely new rows have
+        # no reference until saved and must never leak a NewId into JSON.
+        return {'id': self._origin.id or self.id or False, 'product_id': self.product_id.id or False,
             'odoo_product_id': native.id or False, 'product': (native or self.product_id).display_name,
             'quantity': self.quantity, 'unit': self.unit, 'optional': self.optional,
             'unit_purchase_price': self.unit_purchase_price, 'removed': self.sab_material_removed,
-            'cabinet_id': cabinet.id or False, 'cabinet': self.sab_cabinet_label,
+            'cabinet_id': cabinet._origin.id or cabinet.id or False, 'cabinet': self.sab_cabinet_label,
             'lv': self.sab_lv_position or '', 'supplier_product_id': self.supplier_product_id.id or False,
-            'source_id': self.source_cabinet_line_id.id or False,
+            'source_id': source._origin.id or source.id or False,
             'note': self.note or '', 'write_date': str(self.write_date or '')}
 
     def _sab_validate_material_values(self):
@@ -477,7 +625,8 @@ class MaterialGroup(models.Model):
         if not self:
             raise ValidationError(_('Bitte Artikel für den Bestellvorschlag markieren.'))
         packages = self.mapped('bom_id')
-        packages.mapped('order_id')._sab_lock_bom_order()
+        for package in packages.sorted(lambda b: (b.order_id.id, b.id)):
+            package._sab_purchase_workflow_order()._sab_lock_bom_order()
         packages._sab_assert_material_ready()
         if packages.filtered(lambda b: b.purchase_release_state != 'released'):
             raise ValidationError(_('Die ausgewählten Gesamtstücklisten müssen zuerst an den Einkauf freigegeben werden.'))
@@ -509,12 +658,174 @@ class MaterialPackageWizard(models.TransientModel):
 class MaterialRequirementGuard(models.Model):
     _inherit = 'sab.purchase.requirement'
 
-    def action_create_purchase_orders(self):
-        self.mapped('order_id')._sab_lock_bom_order()
+    def _sab_lock_material_ordering(self):
+        """Serialize every order entry with material edits, then refresh it.
+
+        The native list/selection entry points can bypass the older action.
+        Their supplier and price decisions must see the requirement AFTER a
+        concurrent material edit commits, not a previously prefetched value.
+        """
+        _purchaser(self.env)
+        self.check_access('read')
         boms = self.mapped('bom_id')
-        (boms | boms.mapped('source_cabinet_bom_ids')).invalidate_recordset(['sab_material_recheck'])
+        for bom in boms.sorted(lambda b: (b.order_id.id, b.id)):
+            bom._sab_purchase_workflow_order()._sab_lock_bom_order()
+        managed = boms.filtered('sab_cabinet_first')
+        locked_boms = managed | managed.mapped('source_cabinet_bom_ids')
+        if locked_boms:
+            self.env.cr.execute('SELECT id FROM sab_project_bom WHERE id IN %s ORDER BY id FOR UPDATE',
+                                [tuple(sorted(locked_boms.ids))])
+        if self:
+            self.env.cr.execute('SELECT id FROM sab_purchase_requirement WHERE id IN %s ORDER BY id FOR UPDATE',
+                                [tuple(sorted(self.ids))])
+            self.invalidate_recordset()
+            lines = self.mapped('bom_line_id')
+            (lines | lines.mapped('source_cabinet_line_id')).invalidate_recordset()
+        (boms | locked_boms).invalidate_recordset(['state', 'purchase_release_state'])
         boms._sab_assert_material_ready()
+        return True
+
+    def _sab_supplier_selection_state(self):
+        """Only server-observed demand/source values form a supplier snapshot."""
+        self.ensure_one()
+        self.check_access('read')
+        self.bom_id._sab_purchase_workflow_order()
+        line = self.bom_line_id
+        source = line.source_cabinet_line_id
+        return {'id': self.id, 'bom_id': self.bom_id.id,
+            'product_id': self.odoo_product_id.id or False,
+            'quantity': self.quantity, 'unit': self.unit, 'optional': self.optional,
+            'unit_purchase_price': self.unit_purchase_price,
+            'supplier_product_id': self.supplier_product_id.id or False,
+            'quantity_to_order': self.quantity_to_order,
+            'quantity_to_order_manual': self.quantity_to_order_manual,
+            'state': self.state, 'odoo_purchase_line_id': self.odoo_purchase_line_id.id or False,
+            'purchase_order_line_id': self.purchase_order_line_id.id or False,
+            'bom_state': self.bom_id.state, 'purchase_release_state': self.bom_id.purchase_release_state,
+            'line': line._sab_material_row(), 'source': source._sab_material_row() if source else None}
+
+    def _sab_validate_material_supplier(self, supplier):
+        self.ensure_one()
+        supplier = supplier.exists()
+        if not supplier or len(supplier) != 1:
+            raise ValidationError(_('Bitte einen gültigen Lieferantenartikel auswählen.'))
+        supplier.check_access('read')
+        product = supplier.odoo_product_id or supplier.product_id.odoo_product_id
+        if product != self.odoo_product_id:
+            raise ValidationError(_('Der Lieferantenartikel gehört nicht zum aktuellen Materialprodukt.'))
+        today = fields.Date.context_today(self)
+        if (not supplier.active or not supplier.supplier_id.partner_id
+                or (supplier.valid_from and supplier.valid_from > today)
+                or (supplier.valid_until and supplier.valid_until < today)):
+            raise ValidationError(_('Der Lieferantenartikel ist nicht aktiv oder zum heutigen Datum nicht gültig.'))
+        company = self.bom_id._sab_purchase_workflow_order().company_id
+        if product.company_id and product.company_id != company:
+            raise ValidationError(_('Das Materialprodukt gehört zu einem anderen Unternehmen.'))
+        return True
+
+    def _sab_apply_supplier_costs(self, selections):
+        """Apply reviewed supplier prices without changing physical demand.
+
+        ``selections`` maps every selected requirement ID to supplier_product_id
+        and unit_purchase_price. It cannot change products, quantities or source
+        allocations. The caller wraps this and native ordering in one savepoint.
+        """
+        _purchaser(self.env)
+        self.check_access('write')
+        if set(selections) != set(self.ids):
+            raise ValidationError(_('Die Lieferantenauswahl enthält fehlende oder fremde Materialpositionen.'))
+        self._sab_lock_material_ordering()
+        prepared = []
+        for requirement in self:
+            selected = selections[requirement.id]
+            if set(selected) != {'supplier_product_id', 'unit_purchase_price'}:
+                raise ValidationError(_('Unzulässige Daten in der Lieferantenauswahl.'))
+            supplier = self.env['sab.supplier.product'].browse(selected['supplier_product_id'])
+            requirement._sab_validate_material_supplier(supplier)
+            price = selected['unit_purchase_price']
+            if not isinstance(price, (int, float)) or isinstance(price, bool) or not math.isfinite(price) or price < 0:
+                raise ValidationError(_('Der gewählte Material-EK muss endlich und nicht negativ sein.'))
+            if (requirement.state != 'open' or requirement.optional
+                    or requirement.odoo_purchase_line_id or requirement.purchase_order_line_id
+                    or requirement.bom_id.purchase_release_state != 'released'):
+                raise ValidationError(_('Die Materialposition ist nicht mehr frei zur Lieferantenauswahl. Bitte die Auswahl neu öffnen.'))
+            managed = requirement.bom_id.sab_cabinet_first and requirement.bom_id.bom_scope == 'procurement'
+            changed = supplier != requirement.supplier_product_id or price != requirement.unit_purchase_price
+            if managed and changed:
+                package = requirement.bom_id
+                line = requirement.bom_line_id
+                package._sab_check_changeable_material(line)
+                source = line.source_cabinet_line_id
+                if (not source or source.bom_id not in package.source_cabinet_bom_ids
+                        or source.bom_id != line.source_cabinet_bom_id or source.bom_id.state != 'released'):
+                    raise ValidationError(_('Die verbindliche Schrankzuordnung der Lieferantenauswahl ist ungültig.'))
+                for key in ('product_id', 'odoo_product_id', 'quantity', 'unit', 'optional',
+                            'unit_purchase_price', 'supplier_product_id', 'sab_lv_position', 'sab_material_removed'):
+                    source_value, line_value = source[key], line[key]
+                    if key == 'sab_lv_position':
+                        source_value, line_value = source_value or '', line_value or ''
+                    if source_value != line_value:
+                        raise ValidationError(_('Einzel- und Gesamtstückliste weichen voneinander ab. Bitte vor der Lieferantenauswahl klären.'))
+                if (requirement.quantity != line.quantity or requirement.unit != line.unit
+                        or requirement.optional != line.optional
+                        or requirement.odoo_product_id != (line.odoo_product_id or line.product_id.odoo_product_id)
+                        or requirement.unit_purchase_price != line.unit_purchase_price
+                        or requirement.supplier_product_id != line.supplier_product_id):
+                    raise ValidationError(_('Materialanforderung und Stückliste weichen voneinander ab. Bitte vor der Lieferantenauswahl klären.'))
+            prepared.append((requirement, supplier, float(price), managed, changed))
+        with self.env.cr.savepoint(), _service():
+            packages = self.mapped('bom_id').filtered(lambda b: b.sab_cabinet_first and b.bom_scope == 'procurement')
+            for package in packages:
+                entries = [entry for entry in prepared if entry[0].bom_id == package and entry[4]]
+                if not entries:
+                    continue
+                before = package._sab_material_rows()
+                old_cost = package.sab_material_current_ek
+                changed_lines = self.env['sab.project.bom.line']
+                cabinets = self.env['sab.project.bom']
+                for requirement, supplier, price, _managed, _changed in entries:
+                    line = requirement.bom_line_id
+                    values = {'supplier_product_id': supplier.id, 'unit_purchase_price': price}
+                    line.source_cabinet_line_id.sudo()._sab_apply_controlled_values(values)
+                    line.sudo()._sab_apply_controlled_values(values)
+                    changed_lines |= line
+                    cabinets |= line.source_cabinet_bom_id
+                for cabinet in cabinets:
+                    cabinet._sab_material_metadata({'sab_material_revision': cabinet.sab_material_revision + 1})
+                package._sab_material_metadata({'sab_material_revision': package.sab_material_revision + 1})
+                self.env['sab.bom.material.change'].sudo().create({
+                    'bom_id': package.id, 'reason': _('Lieferantenauswahl'),
+                    'before_values': before, 'after_values': package._sab_material_rows(),
+                    'changed_by_id': self.env.user.id, 'cabinet_ids': [Command.set(cabinets.ids)],
+                    'before_ek': old_cost, 'after_ek': package.sab_material_current_ek,
+                })
+                package._sab_sync_material_groups()
+                package._sab_sync_changed_material_requirements(
+                    changed_lines, reset_quantity_lines=self.env['sab.project.bom.line'])
+                for bom in package | cabinets:
+                    bom.message_post(body=_('Lieferantenauswahl und geprüfter Material-EK übernommen. Technikstand, Mengen und Reservierungen bleiben erhalten.'))
+            for requirement, supplier, price, managed, _changed in prepared:
+                if not managed:
+                    requirement.write({'supplier_product_id': supplier.id, 'unit_purchase_price': price})
+        return True
+
+    def _sab_standard_purchase_requirements(self):
+        requirements = super()._sab_standard_purchase_requirements()
+        for requirement in requirements.filtered(lambda r: r.bom_id.sab_cabinet_first):
+            requirement._sab_validate_material_supplier(requirement.supplier_product_id)
+        return requirements
+
+    def action_create_purchase_orders(self):
+        self._sab_lock_material_ordering()
         return super().action_create_purchase_orders()
+
+    def action_create_standard_purchase_orders(self):
+        self._sab_lock_material_ordering()
+        return super().action_create_standard_purchase_orders()
+
+    def action_create_standard_purchase_orders_from_selection(self):
+        self._sab_lock_material_ordering()
+        return super().action_create_standard_purchase_orders_from_selection()
 
 
 class MaterialChange(models.Model):

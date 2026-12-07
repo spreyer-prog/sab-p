@@ -18,13 +18,13 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Statusabgleich 21.11.2026:** Der aktuelle Modulstand auf `agent/leitfaden-gesamtstand` ist `19.0.5.113.0`. Letzter Commit mit Odoo-Moduldateien: `44eb6eb20a2760df701d106b622718590980926e` (29.10.2026); spätere CI- und Dokumentationscommits haben keinen Odoo-Modulcode geändert. Ein grüner Odoo.sh-Build dieses Entwicklungsstands ist **nicht nachgewiesen**: Die letzten abgefragten Entwicklungscommits liefern keinen `ci/odoo.sh (dev)`-Commitstatus, und die Odoo.sh-Buildlogs sind über die vorhandene Verbindung nicht abrufbar. Kein automatischer Merge nach `main`.
+**Entwicklungspaket vom 07.12.2026: `19.0.5.118.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
-Der ältere grüne Odoo.sh-Härtungsstand `19.0.5.35.0` sowie der im Leitfaden dokumentierte Basisstand vom 20.08.2026 sind historische Referenzen und keine Freigabe für `19.0.5.113.0`. Die in dieser Roadmap ursprünglich als aktuell bezeichnete Version `19.0.5.53.0` ist ebenfalls überholt.
+Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
-GitHub Actions meldete am 17.11.2026 isolierte Python- und JavaScript-Tests erfolgreich; diese starten weder Odoo noch PostgreSQL und bestätigen daher kein Odoo.sh-Upgrade. Maßgeblich für aktuelle Buildnachweise ist `docs/BUILD_STATUS.md`; die produktive Abnahme bleibt gesondert.
+Es wird in vollständigen fachlichen Paketen gearbeitet und erst nach lokalen Prüfungen gebündelt auf den Entwicklungsbranch gepusht. Die stündlich eingerichtete Fortsetzung ist keine garantierte ununterbrochene Laufzeit. Keine Änderungen an `main`, keine Produktivdatenbank und kein automatischer Merge.
 
-Bis zur Verfügbarkeit eines echten Odoo.sh-Builds dürfen neue Moduländerungen nicht als integrationsgetestet oder grün bezeichnet werden.
+Isolierte Python-/JavaScript-Tests und ein Odoo-Modulimport ersetzen keinen Registryaufbau, kein Datenbankupgrade und keine Odoo-Integrationstests. Der echte Odoo.sh-Nachweis für jeden neuen Paketcommit bleibt erforderlich und wird separat in `docs/BUILD_STATUS.md` geführt. Bis dahin wird der Stand nicht als produktiv abgenommen bezeichnet.
 
 ---
 

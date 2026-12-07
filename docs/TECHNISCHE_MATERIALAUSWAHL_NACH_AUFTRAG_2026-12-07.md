@@ -2,6 +2,12 @@
 
 Stand 07.12.2026. Ergänzung zum `docs/LEITFADEN_GESAMTSTAND.md`, fachliche Präzisierung der Phasen A–D.
 
+## Aktueller Implementierungsstand
+
+Das gebündelte Entwicklungspaket **19.0.5.118.0** setzt die unten zuletzt festgelegte Reihenfolge ohne pauschale Rückfreigabe um und erweitert die Kostenbezüge, Änderungsprotokolle und Disposition. Details und verbleibende Laufzeitabnahme stehen in [MATERIAL_WORKFLOW_19.0.5.118.0.md](MATERIAL_WORKFLOW_19.0.5.118.0.md). Die technischen Entwurfsstücklisten waren bereits vorher bearbeitbar; der einkaufsgebundene Wizard ist der nachgelagerte Bearbeitungsschritt. Er muss nicht pauschal für die Technik geöffnet werden.
+
+Die als „Abgleich mit Code“ und „noch zu implementieren“ formulierten Befunde weiter unten beschreiben den historischen Stand vor diesem Paket. Sie sind keine erneute Aufgabenliste für bereits vorhandenen Code. Der aktuelle Stand ist noch nicht durch ein vollständiges Odoo.sh-Upgrade und Odoo-Transaktionstests abgenommen.
+
 ## Grundprinzip
 
 Eine beauftragte Angebotskalkulation erzeugt **nur eine unverbindliche technische Materialvorschlagsliste**. Das kalkulierte Material ist die **unveränderliche wirtschaftliche Referenz**; es darf ohne technischen Abgleich nicht automatisch zur tatsächlichen Lieferantenbestellung werden.
@@ -28,11 +34,11 @@ Eine beauftragte Angebotskalkulation erzeugt **nur eine unverbindliche technisch
 
 Die Delta-Anzeige wird beim Bearbeiten aktualisiert und muss Mengen, Einheit, Währung und Preisgültigkeit prüfen. Die Differenz ist **interne EK-Abweichung**, keine automatische Kunden-Nachtragsforderung.
 
-## Abgleich mit Code am 07.12.2026
+## Historischer Abgleich vor Entwicklungspaket 19.0.5.118.0
 
 **Bereits vorhanden:** Baseline-Snapshot, kalkulierter/aktueller Material-EK, Delta EUR/Prozent, Nullpreiswarnung, Materialrevisionen, Schrank-/LV-Zuordnung, Änderungsprotokoll und Wizard (`sab_bom_material_control.py`, `sab_bom_material_wizards.py`).
 
-**Wesentliche Lücke:** Der derzeitige Materialänderungswizard ist ausschließlich für **Einkaufsberechtigte** freigegeben (`_purchaser`); diese Rolle entspricht nicht dem hier geforderten primären technischen Ersteller. Der Wizard vergleicht außerdem bereits eine vorliegende Materialliste, während der technische Detailauswahl-Prozess zeitlich **vor** der ersten verbindlichen Einkaufsfreigabe durchlaufen werden muss.
+**Damals erkannte Lücke:** Der Materialänderungswizard ist ausschließlich für **Einkaufsberechtigte** freigegeben (`_purchaser`). Die technische Bearbeitung erfolgt bereits an der vorgelagerten Entwurfsstückliste. Zu ergänzen waren durchgehende Positionsvergleiche, feste Technikreferenzen und der endgültig abgestimmte Einkaufsablauf; eine bloße Öffnung des Einkaufswizards für Technikrollen hätte diese Lücken nicht geschlossen.
 
 **Implementierungs-/Abnahmekriterien:**
 - Einen technisch berechtigten Auswahl- und Austausch-Workflow vor der ersten Einkaufsübergabe bereitstellen (mit eindeutigem Rollen-/Berechtigungsmodell; kein pauschales `sudo()`).

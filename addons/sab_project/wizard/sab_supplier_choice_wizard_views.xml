@@ -7,18 +7,35 @@
             <form string="Lieferant auswählen">
                 <sheet>
                     <div class="alert alert-info" role="alert">
-                        Für Produkte mit mehreren hinterlegten Lieferanten bitte den gewünschten Lieferanten auswählen. Preis und Lieferzeit werden aus dem gewählten Lieferantenartikel übernommen.
+                        Lieferant und Einkaufspreis prüfen. Der Materialvergleich bewertet den gesamten Bedarf einschließlich Lageranteil; der Bestellwert verwendet nur die jetzt gewählte Bestellmenge.
+                        Bei unverändertem Lieferanten bleibt der bereits festgelegte EK erhalten. Fehlende Angebots- oder Technikwerte bleiben leer.
                     </div>
                     <field name="line_ids" nolabel="1">
                         <list editable="bottom" create="0" delete="0">
                             <field name="requirement_id" readonly="1"/>
                             <field name="odoo_product_id" readonly="1"/>
+                            <field name="currency_id" column_invisible="1"/>
+                            <field name="offer_line_known" column_invisible="1"/>
+                            <field name="technical_line_known" column_invisible="1"/>
+                            <field name="preview_valid" column_invisible="1"/>
                             <field name="supplier_product_id"/>
-                            <field name="supplier_id" readonly="1"/>
-                            <field name="supplier_article_number" readonly="1"/>
-                            <field name="net_purchase_price" readonly="1"/>
-                            <field name="delivery_time_days" readonly="1"/>
-                            <field name="preferred" readonly="1"/>
+                            <field name="selected_unit_purchase_price"/>
+                            <field name="original_quantity" readonly="1"/>
+                            <field name="original_total_ek" readonly="1"/>
+                            <field name="selected_total_ek" readonly="1" invisible="not preview_valid"/>
+                            <field name="edit_delta_ek" readonly="1" invisible="not preview_valid" decoration-danger="edit_delta_ek &gt; 0" decoration-success="edit_delta_ek &lt; 0"/>
+                            <field name="offer_line_ek" readonly="1" invisible="not offer_line_known"/>
+                            <field name="offer_line_delta_ek" readonly="1" invisible="not offer_line_known or not preview_valid"/>
+                            <field name="technical_line_ek" readonly="1" invisible="not technical_line_known"/>
+                            <field name="technical_line_delta_ek" readonly="1" invisible="not technical_line_known or not preview_valid"/>
+                            <field name="selected_order_quantity" readonly="1"/>
+                            <field name="selected_order_total_ek" readonly="1" invisible="not preview_valid"/>
+                            <field name="preview_error" readonly="1" invisible="preview_valid"/>
+                            <field name="supplier_id" readonly="1" optional="hide"/>
+                            <field name="supplier_article_number" readonly="1" optional="hide"/>
+                            <field name="net_purchase_price" readonly="1" optional="hide"/>
+                            <field name="delivery_time_days" readonly="1" optional="show"/>
+                            <field name="preferred" readonly="1" optional="hide"/>
                         </list>
                     </field>
                 </sheet>

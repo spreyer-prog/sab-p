@@ -66,6 +66,7 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
         today = fields.Date.today()
         needs_choice = False
         no_supplier = self.env["sab.purchase.requirement"]
+        legacy_choices = []
 
         for requirement in requirements:
             candidates = SupplierProduct.search(
@@ -90,12 +91,12 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
                 continue
             supplier_product = candidates[0]
             if requirement.supplier_product_id != supplier_product:
-                requirement.write(
-                    {
-                        "supplier_product_id": supplier_product.id,
-                        "unit_purchase_price": supplier_product.net_purchase_price,
-                    }
-                )
+                if requirement.bom_id.sab_cabinet_first and requirement.bom_id.bom_scope == 'procurement':
+                    # Even a single candidate changes the reviewed material EK.
+                    # Show that difference before the buyer continues.
+                    needs_choice = True
+                else:
+                    legacy_choices.append((requirement, supplier_product))
 
         if no_supplier:
             raise ValidationError(
@@ -104,15 +105,23 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
             )
 
         if needs_choice:
+            context = {"active_ids": requirements.ids, "sab_requirement_ids": requirements.ids}
+            # Persist the server snapshots before displaying the dialog. A
+            # default-only action would capture them too late, on confirmation.
+            wizard = self.env['sab.supplier.choice.wizard'].with_context(**context).create({})
             return {
                 "type": "ir.actions.act_window",
                 "name": _("Lieferant auswählen"),
                 "res_model": "sab.supplier.choice.wizard",
+                "res_id": wizard.id,
                 "view_mode": "form",
                 "target": "new",
-                "context": {
-                    "active_ids": requirements.ids,
-                    "sab_requirement_ids": requirements.ids,
-                },
+                "context": context,
             }
-        return requirements.action_create_standard_purchase_orders()
+        with self.env.cr.savepoint():
+            # Validate the complete selection before any legacy auto-choice;
+            # failures in later order creation must not leave partial changes.
+            for requirement, supplier_product in legacy_choices:
+                requirement.write({"supplier_product_id": supplier_product.id,
+                                   "unit_purchase_price": supplier_product.net_purchase_price})
+            return requirements.action_create_standard_purchase_orders()

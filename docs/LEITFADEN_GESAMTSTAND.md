@@ -1,12 +1,12 @@
 # SAB-P Suite – Leitfaden Gesamtstand
 
-Stand: 20.08.2026
+Grundstand: 20.08.2026; Materialworkflow und Entwicklungsrhythmus präzisiert am 07.12.2026.
 
 Dieser Leitfaden ist die verbindliche fachliche Reihenfolge für die weitere Entwicklung der SAB-P Suite. Neue Anforderungen, Screenshots, Excel-/PDF-/Word-Dateien und sonstige Vorlagen werden zuerst analysiert und anschließend in diesen Leitfaden oder einen eindeutig verlinkten Sammelstand übernommen. Erst danach wird die Funktion implementiert.
 
 ## 1. Grundregel zur weiteren Entwicklung
 
-Die Entwicklung erfolgt in kleinen, kontrollierten Schritten. Jeder fachlich abgeschlossene Schritt wird separat committed und anschließend durch automatisierte Tests bzw. Odoo.sh-Builds abgesichert.
+Die Entwicklung erfolgt selbstständig in vollständigen, kontrollierbaren Funktionspaketen. Zusammengehörige Modell-, Oberflächen-, Test- und Dokumentationsänderungen werden zuerst lokal geprüft und anschließend gemeinsam committed und gepusht. Unnötige Einzelpushes und wiederholte Builds für Kleinständerungen entfallen. Der Nutzer muss nicht jeden weiteren Entwicklungsschritt erneut anstoßen.
 
 ### Priorität
 
@@ -74,11 +74,13 @@ Unter Technik gehören mindestens:
 
 ### Phase B – Technik und Stücklistenfreigabe
 
-8. Gesamtstückliste erzeugen.
-9. Einzelstücklisten je Verteiler/Schaltschrank erzeugen.
-10. Gesamtstückliste technisch freigeben.
-11. Vor Einkaufsübergabe Abfrage anzeigen, ob die Einzelstücklisten zusätzlich einzeln geprüft/freigegeben werden sollen.
-12. Für die Einkaufsübergabe reicht grundsätzlich die freigegebene Gesamtstückliste. Nur bei ausdrücklicher Auswahl müssen die Einzelstücklisten zusätzlich einzeln freigegeben sein.
+8. Materialvorschläge aus dem beauftragten Angebot je Verteiler/Schaltschrank erzeugen und die Angebots-EK-Basis unveränderlich sichern.
+9. Technik bearbeitet Komponenten, Lieferantenartikel und Mengen; sie darf Positionen ergänzen und entfernen. Der Vergleich zum Angebot ist je Position, Schrank und Projekt sichtbar.
+10. Technik prüft die Einzelstücklisten und gibt sie frei; Artikel, Mengen, EK, Bearbeiter und Zeitpunkt bilden einen festen Referenzstand.
+11. Ausgewählte freigegebene Schränke zu einer Einkaufs-Gesamtstückliste zusammenfassen und ausdrücklich an den Einkauf übergeben.
+12. Einkauf darf das freigegebene Material weiter optimieren, austauschen und mengenmäßig ändern. Kostenabweichungen zu Angebot und Technikstand sowie die Wirkung der aktuellen Änderung werden angezeigt. **Keine pauschale zweite Technikfreigabe.** Artikelampel und Bestellfreigabe bleiben getrennte Regeln. Bestehende gebuchte Bestell-/Lager-/Fertigungsabläufe werden nicht rückwirkend überschrieben.
+
+Diese Reihenfolge ersetzt für den neuen Schrankablauf die frühere optionale Einzelstücklistenprüfung. Verbindliche Details: `TECHNISCHE_MATERIALAUSWAHL_NACH_AUFTRAG_2026-12-07.md`; Implementierungsstand und Prüflücken: `MATERIAL_WORKFLOW_19.0.5.118.0.md`.
 
 ### Phase C – Materialbedarf und Lagerprüfung
 

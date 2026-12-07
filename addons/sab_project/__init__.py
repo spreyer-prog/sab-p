@@ -9,4 +9,6 @@ from .models import sab_offer_project_price_binding
 from .models import sab_offer_position_dialog
 from .models import sab_bom_cabinet_first
 from .models import sab_bom_material_control
+from .models import sab_bom_material_comparison
 from .models import sab_bom_material_wizards
+from .models import sab_bom_material_technical_audit
