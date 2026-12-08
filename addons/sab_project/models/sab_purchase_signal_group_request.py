@@ -1,10 +1,11 @@
-"""Private group audit persistence; no UI, mail or purchase transition gate yet."""
+"""Private group audit persistence; public UI in a separate extension, no purchase gate yet."""
 from psycopg2.errors import LockNotAvailable
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_signal_group_storage import authorize_group_decision, prepare_group_request
+from .sab_purchase_signal_group_labels import group_quantity_labels
 
 
 class PurchaseSignalGroupRequest(models.Model):
@@ -16,6 +17,15 @@ class PurchaseSignalGroupRequest(models.Model):
     company_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
     order_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
     product_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
+    order_label = fields.Char(readonly=True)
+    product_label = fields.Char(readonly=True)
+    quantity_label = fields.Char(string='Gesamtmenge', readonly=True)
+    maximum_label = fields.Char(string='Gelbe Höchstmenge', readonly=True)
+    notification_count = fields.Integer(string='E-Mail-Aufträge bei Antragstellung', readonly=True)
+    notification_status = fields.Selection([
+        ('not_recorded', 'Nicht erfasst (Altantrag)'), ('queued', 'E-Mail-Aufträge angelegt'),
+        ('incomplete', 'Empfänger fehlen – Rollen/E-Mail prüfen'),
+    ], string='Benachrichtigung bei Antragstellung', readonly=True, default='not_recorded')
     approval_key = fields.Text(required=True, readonly=True, copy=False)
     key_digest = fields.Char(required=True, readonly=True, copy=False)
     required_role = fields.Selection([
@@ -65,15 +75,38 @@ class PurchaseSignalGroupRequest(models.Model):
         keys, identity = self._sab_open_signal_group(order_id, product_id, 'write')
         try:
             values = prepare_group_request(keys, identity, reason)
+            product = self.env['product.product'].browse(product_id)
+            values.update(group_quantity_labels(values['approval_key'], product.uom_id.name))
         except ValueError as error:
             raise ValidationError(str(error)) from error
         store = self.with_context({}).sudo()
         if store.search_count([('key_digest', '=', values['key_digest'])]):
             raise ValidationError('Für diesen Gruppenstand existiert bereits ein Antrag.')
+        values.update(order_label=self.env['purchase.order'].browse(order_id).name,
+                      product_label=product.display_name)
         values.update(company_snapshot_id=identity[0], order_snapshot_id=identity[1],
                       product_snapshot_id=identity[2], requested_by_uid=self.env.uid,
                       requested_at=fields.Datetime.now(), decided_by_uid=0, decided_at=False)
-        return super(PurchaseSignalGroupRequest, store).create(values).id
+        plan, notification_status = self.env['sab.purchase.signal.request']._sab_signal_notification_plan(
+            identity[0], values['required_role'])
+        values.update(notification_count=len(plan), notification_status=notification_status)
+        record = super(PurchaseSignalGroupRequest, store).create(values)
+        record._sab_queue_group_notifications(plan)
+        return record.id
+
+    def _sab_queue_group_notifications(self, plan):
+        self.ensure_one()
+        queue = self.env['mail.mail'].with_context({}).sudo()
+        for partner_id, purpose in sorted(plan.items()):
+            subject = f'SAB-P Artikel-Gruppenfreigabe #{self.id}: ' + (
+                'Entscheidung erforderlich' if purpose == 'decision' else 'Zur Information'
+            )
+            queue.create({
+                'subject': subject,
+                'body_html': '<p>Bitte prüfen Sie den Antrag in SAB-P unter Einkauf / Lager – Artikel-Gruppenfreigaben.</p>',
+                'recipient_ids': [(6, 0, [partner_id])],
+                'auto_delete': False,
+            })
 
     @api.model
     def _sab_decide_group_request(self, request_id, decision):

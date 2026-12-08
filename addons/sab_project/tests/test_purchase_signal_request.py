@@ -201,8 +201,7 @@ class TestPurchaseSignalRequest(TransactionCase):
             record.write({'state': 'approved'})
         with self.assertRaises(AccessError):
             record.unlink()
-        with self.assertRaises(AccessError):
-            buyer.search([])
+        self.assertIn(record.id, buyer.search([]).ids)
         second.write({'product_qty': 3})
         second.write({'product_qty': 2})
         with self.assertRaises(ValidationError):
@@ -228,3 +227,58 @@ class TestPurchaseSignalRequest(TransactionCase):
         self.assertEqual(record.decided_by_uid, self.director.id)
         with self.assertRaises(ValidationError):
             store.with_user(self.director)._sab_decide_group_request(request_id, 'approved')
+
+    def test_group_ui_and_notification(self):
+        first = self._line('yellow')
+        self._line('yellow')
+        self.product.product_tmpl_id.write({'sab_purchase_max_quantity': 3})
+        self.manager.partner_id.email = 'group-manager@example.invalid'
+        self.director.partner_id.email = 'group-director@example.invalid'
+        order = self.order.with_user(self.buyer)
+        action = order.action_sab_open_signal_group_request()
+        self.assertEqual(action['context']['default_order_id'], order.id)
+        wizard = self.env['sab.purchase.signal.group.request.wizard'].with_user(self.buyer).create({
+            'order_id': order.id, 'line_id': first.id, 'reason': 'Vertraulicher Gruppenbedarf',
+        })
+        self.assertEqual(wizard.action_submit()['type'], 'ir.actions.act_window_close')
+        store = self.env['sab.purchase.signal.group.request']
+        record = store.with_user(self.buyer).search([('order_snapshot_id', '=', order.id)])
+        self.assertEqual(len(record), 1)
+        self.assertEqual(record.order_label, order.name)
+        self.assertTrue(record.quantity_label.startswith('4 '))
+        self.assertTrue(record.maximum_label.startswith('3 '))
+        other = new_test_user(self.env, login='group_other_buyer', groups='sab_project.group_sab_purchasing')
+        self.assertFalse(store.with_user(other).search([('id', '=', record.id)]))
+        with self.assertRaises(AccessError):
+            record.with_user(other).action_approve()
+        with self.assertRaises(AccessError):
+            record.action_approve()
+        messages = self.env['mail.mail'].sudo().search([
+            ('subject', 'like', f'SAB-P Artikel-Gruppenfreigabe #{record.id}: %'),
+        ])
+        self.assertEqual(record.notification_count, len(messages))
+        self.assertEqual(record.notification_status, 'queued')
+        self.assertIn(self.manager.partner_id, messages.mapped('recipient_ids'))
+        self.assertIn(self.director.partner_id, messages.mapped('recipient_ids'))
+        self.assertNotIn(self.vendor, messages.mapped('recipient_ids'))
+        self.assertTrue(all('Vertraulicher Gruppenbedarf' not in (msg.body_html or '') for msg in messages))
+        record.with_user(self.manager).action_approve()
+        self.assertEqual(record.sudo().state, 'approved')
+        self.assertEqual(self.order.state, 'draft')
+
+    def test_group_ui_rejects_foreign_order_and_red_manager_decision(self):
+        line = self._line('red')
+        other_order = self.env['purchase.order'].create({'partner_id': self.vendor.id})
+        wizard_model = self.env['sab.purchase.signal.group.request.wizard'].with_user(self.buyer)
+        wizard = wizard_model.create({'order_id': other_order.id, 'line_id': line.id, 'reason': 'Falsch'})
+        with self.assertRaises(ValidationError):
+            wizard.action_submit()
+        wizard = wizard_model.create({'order_id': self.order.id, 'line_id': line.id, 'reason': 'Rot'})
+        wizard.action_submit()
+        store = self.env['sab.purchase.signal.group.request']
+        record = store.with_user(self.buyer).search([('order_snapshot_id', '=', self.order.id)])
+        self.assertEqual(len(record), 1)
+        with self.assertRaises(AccessError):
+            record.with_user(self.manager).action_approve()
+        record.with_user(self.director).action_deny()
+        self.assertEqual(record.sudo().state, 'denied')

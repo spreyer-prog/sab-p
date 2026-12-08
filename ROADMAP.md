@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.139.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.140.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -186,6 +186,8 @@ Version `19.0.5.137.0` ergänzt eine geschützte monotone Bestellmitgliedschafts
 Version `19.0.5.138.0` verbindet die vollständige gesperrte Bestellpositionsabfrage mit dem kanonischen Gruppenschlüssel einschließlich der monotonen Mitgliedschaftsrevision. Siehe [Gruppenschlüsselresolver](docs/PURCHASE_SIGNAL_LOCKED_GROUP_KEYS_19.0.5.138.0.md). Persistente Gruppenentscheidungen, Paralleltransaktionsnachweis und operative Sperren bleiben offen.
 
 Version `19.0.5.139.0` ergänzt die private, geschützte Persistenz von Gruppenanträgen und einmaligen Entscheidungen. Siehe [Gruppenfreigabe-Persistenz](docs/PURCHASE_SIGNAL_GROUP_STORAGE_19.0.5.139.0.md). Öffentliche Gruppenmaske, Benachrichtigung, operative Sperren und Paralleltransaktionsnachweis bleiben offen.
+
+Version `19.0.5.140.0` ergänzt Gruppenantragsmaske, rollen- und firmengebundene Lese-/Entscheidungsrechte, unveränderliche Mengenanzeige und rollenbezogene E-Mail-Warteschlange. Siehe [Gruppenfreigabe-Oberfläche](docs/PURCHASE_SIGNAL_GROUP_UI_19.0.5.140.0.md). Operative Bestell-/Versandsperren und Paralleltransaktionsnachweis bleiben offen.
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 

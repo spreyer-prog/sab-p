@@ -24,3 +24,4 @@ from .models import sab_purchase_signal_membership_revision
 from .models import sab_purchase_signal_request
 from .models import sab_purchase_signal_ui
 from .models import sab_purchase_signal_group_request
+from .models import sab_purchase_signal_group_ui

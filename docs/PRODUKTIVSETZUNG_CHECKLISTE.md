@@ -185,3 +185,5 @@ Legende:
 - [ ] Smoke-Test nach Upgrade: Projekt/A26-Nummer, Angebot, Mitarbeiterverwaltung, Mitarbeiter-App, Portal, Dokumentdownload.
 
 - [ ] Gruppenfreigabe-Persistenz `19.0.5.139.0`: Odoo-Upgrade und Regressionstests für Mengenaufteilung, Revisionsrückänderung, Rollentrennung, Firmenzugriff, unveränderliches Audit und konkurrierende Entscheidungen. Keine operative Gruppenfreigabe vor Abnahme. Siehe `docs/PURCHASE_SIGNAL_GROUP_STORAGE_19.0.5.139.0.md`.
+
+- [ ] Gruppenfreigabe-Oberfläche `19.0.5.140.0`: Odoo-Upgrade, Rollen-/Firmenabgrenzung, gruppierte Gesamtmenge, Altanträge, Mailwarteschlange und Browser-Abnahme prüfen. Bestell-/Versandsperre noch separat umzusetzen. Siehe `docs/PURCHASE_SIGNAL_GROUP_UI_19.0.5.140.0.md`.
