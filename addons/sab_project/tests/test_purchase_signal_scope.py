@@ -1,0 +1,59 @@
+from decimal import Decimal
+
+from odoo import fields
+from odoo.exceptions import ValidationError
+from odoo.tests.common import TransactionCase
+
+from ..models.sab_purchase_signal_storage import encode_key
+
+
+class TestPurchaseSignalScope(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.vendor = cls.env['res.partner'].create({'name': 'Ampel Geltungsbereich Lieferant'})
+        cls.unit = cls.env.ref('uom.product_uom_unit')
+        cls.pack = cls.env['uom.uom'].create({
+            'name': 'Ampel 6er-Pack', 'relative_uom_id': cls.unit.id, 'relative_factor': 6,
+        })
+        cls.product = cls.env['product.product'].create({
+            'name': 'Ampel Geltungsbereich', 'type': 'service', 'uom_id': cls.unit.id,
+        })
+        cls.order = cls.env['purchase.order'].create({'partner_id': cls.vendor.id})
+
+    def _line(self, quantity=1, uom=None):
+        return self.env['purchase.order.line'].create({
+            'order_id': self.order.id, 'product_id': self.product.id,
+            'name': self.product.name, 'product_qty': quantity,
+            'product_uom_id': (uom or self.unit).id, 'price_unit': 10,
+            'date_planned': fields.Datetime.now(),
+        })
+
+    def test_green_and_yellow_boundary(self):
+        line = self._line(2, self.pack)
+        self.assertIsNone(line._sab_current_signal_scope())
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'yellow', 'sab_purchase_max_quantity': 12})
+        self.assertIsNone(line._sab_current_signal_scope())
+        line.write({'product_qty': 3})
+        key = line._sab_current_signal_scope()
+        self.assertEqual(key[8:12], (Decimal('3'), Decimal('18'), 'yellow', Decimal('12')))
+        self.assertEqual(key[:6], (self.order.company_id.id, self.order.id, line.id,
+                                   self.product.id, self.pack.id, self.unit.id))
+
+    def test_red_and_changed_revision(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        line = self._line()
+        old = encode_key(line._sab_current_signal_scope())
+        line.write({'product_qty': 2})
+        line.write({'product_qty': 1})
+        self.assertNotEqual(old, encode_key(line._sab_current_signal_scope()))
+        self.assertEqual(line._sab_current_signal_scope()[10], 'red')
+
+    def test_text_line_and_invalid_quantity(self):
+        note = self.env['purchase.order.line'].create({
+            'order_id': self.order.id, 'display_type': 'line_note', 'name': 'Hinweis',
+        })
+        self.assertIsNone(note._sab_current_signal_scope())
+        line = self._line(0)
+        with self.assertRaises(ValidationError):
+            line._sab_current_signal_scope()

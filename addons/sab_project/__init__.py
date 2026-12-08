@@ -15,3 +15,4 @@ from .models import sab_bom_material_technical_audit
 from .models import sab_material_signal_visibility
 from .models import sab_purchase_signal_revision
 from .models import sab_purchase_signal_line_revision
+from .models import sab_purchase_signal_scope
