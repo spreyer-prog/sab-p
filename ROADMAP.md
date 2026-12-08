@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.130.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.131.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -139,6 +139,8 @@ Die bereits umgesetzten Bereiche Angebotskalkulation, Stückliste, Einkauf/Lager
 ---
 
 Version `19.0.5.129.0` ergänzt private persistente Artikelanträge und einmalige rollen- und revisionsgebundene Entscheidungen. Operative UI und verbindlicher Bestellschutz bleiben offen; siehe [Antragsmodell](docs/PURCHASE_SIGNAL_REQUEST_19.0.5.129.0.md).
+
+Version `19.0.5.131.0` ergänzt firmenbezogene interne E-Mail-Aufträge bei Antragstellung. Gelb an Einkaufsleitung und Geschäftsführung zur Entscheidung; Rot an Geschäftsführung zur Entscheidung und Einkaufsleitung zur Information. Benutzerrollen, Firmenzuordnung und Benutzer-E-Mail bestimmen die Empfänger. Zustellung, Empfängerkonfiguration in der Praxis und verbindliche Bestell-/Versandsperren bleiben offen; siehe [Benachrichtigung](docs/PURCHASE_SIGNAL_NOTIFICATION_19.0.5.131.0.md).
 
 ## 4. Verbindlich vorgemerkt: vollständiger Artikel-Ampel-Freigabeworkflow
 

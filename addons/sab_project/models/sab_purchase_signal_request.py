@@ -7,6 +7,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_signal_storage import authorize_decision, prepare_request
+from .sab_purchase_signal_notification import notification_plan
 
 
 class PurchaseSignalRequest(models.Model):
@@ -37,6 +38,11 @@ class PurchaseSignalRequest(models.Model):
     requested_at = fields.Datetime(required=True, readonly=True)
     decided_by_uid = fields.Integer(readonly=True)
     decided_at = fields.Datetime(readonly=True)
+    notification_count = fields.Integer(string='E-Mail-Aufträge bei Antragstellung', readonly=True)
+    notification_status = fields.Selection([
+        ('not_recorded', 'Nicht erfasst (Altantrag)'), ('queued', 'E-Mail-Aufträge angelegt'),
+        ('incomplete', 'Empfänger fehlen – Rollen/E-Mail prüfen'),
+    ], string='Benachrichtigung bei Antragstellung', readonly=True, default='not_recorded')
 
     _unique_scope = models.Constraint('UNIQUE(key_digest)', 'Für diesen Artikelstand existiert bereits ein Antrag.')
 
@@ -91,8 +97,46 @@ class PurchaseSignalRequest(models.Model):
                       line_snapshot_id=key[2], product_snapshot_id=key[3], key_digest=digest,
                       requested_by_uid=self.env.uid, requested_at=fields.Datetime.now(),
                       decided_by_uid=0, decided_at=False)
+        plan, notification_status = self._sab_signal_notification_plan(key[0], values['required_role'])
+        values.update(notification_count=len(plan), notification_status=notification_status)
         record = super(PurchaseSignalRequest, store).create(values)
+        record._sab_queue_signal_notifications(plan)
         return record.with_env(self.env)
+
+    @api.model
+    def _sab_signal_notification_plan(self, company_id, required_role):
+        users = self.env['res.users'].with_context({}).sudo().search([
+            ('active', '=', True), ('share', '=', False), ('company_ids', 'in', [company_id]),
+        ])
+        candidates = [
+            (user.partner_id.id,
+             user.has_group('sab_project.group_sab_purchasing_manager'),
+             user.has_group('sab_project.group_sab_management'),
+             bool(user.partner_id.email))
+            for user in users
+        ]
+        plan = notification_plan(required_role, candidates)
+        complete = 'decision' in plan.values() and (
+            required_role != 'management' or any(manager and has_email
+                for _partner_id, manager, _director, has_email in candidates)
+        )
+        return plan, 'queued' if complete else 'incomplete'
+
+    def _sab_queue_signal_notifications(self, plan):
+        self.ensure_one()
+        # Queue only; the transaction (including the audit) must commit first.
+        # Do not place article, reason, price or vendor data in the email.
+        queue = self.env['mail.mail'].with_context({}).sudo()
+        for partner_id, purpose in sorted(plan.items()):
+            subject = f'SAB-P Artikelfreigabe #{self.id}: ' + (
+                'Entscheidung erforderlich' if purpose == 'decision' else 'Zur Information'
+            )
+            queue.create({
+                'subject': subject,
+                'body_html': '<p>Bitte prüfen Sie den Antrag in SAB-P unter Lager / Artikel-Ampelfreigaben.</p>',
+                'recipient_ids': [(6, 0, [partner_id])],
+                'auto_delete': False,
+            })
 
     def _sab_decide_signal_request(self, decision):
         self.ensure_one()

@@ -77,6 +77,8 @@
                             <field name="product_snapshot_id"/>
                             <field name="requested_by_uid"/>
                             <field name="requested_at"/>
+                            <field name="notification_status"/>
+                            <field name="notification_count"/>
                             <field name="decided_by_uid"/>
                             <field name="decided_at"/>
                         </group>

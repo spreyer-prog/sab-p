@@ -117,3 +117,34 @@ class TestPurchaseSignalRequest(TransactionCase):
         with self.assertRaises(AccessError):
             restricted.action_deny()
         self.assertEqual(record.sudo().state, 'pending')
+
+    def test_notification_routing_red_and_yellow(self):
+        self.buyer.email = 'buyer@example.invalid'
+        self.manager.email = 'manager@example.invalid'
+        self.director.email = 'director@example.invalid'
+        self.vendor.email = 'vendor@example.invalid'
+        other_company = self.env['res.company'].create({'name': 'Ampel Mail Zweitfirma'})
+        outsider = new_test_user(self.env, login='signal_mail_outside',
+            groups='sab_project.group_sab_management', company_id=other_company.id,
+            company_ids=[(6, 0, [other_company.id])], email='outside@example.invalid')
+        mail = self.env['mail.mail'].sudo()
+        for signal in ('red', 'yellow'):
+            record = self._request(self._line(signal), 'Vertrauliche Begründung').sudo()
+            messages = mail.search([('subject', 'like', f'SAB-P Artikelfreigabe #{record.id}: %')])
+            self.assertEqual(record.notification_count, len(messages))
+            self.assertEqual(record.notification_status, 'queued')
+            self.assertTrue(all(message.state == 'outgoing' for message in messages))
+            recipients = messages.mapped('recipient_ids')
+            self.assertIn(self.manager.partner_id, recipients)
+            self.assertIn(self.director.partner_id, recipients)
+            self.assertNotIn(self.vendor, recipients)
+            self.assertNotIn(self.buyer.partner_id, recipients)
+            self.assertNotIn(outsider.partner_id, recipients)
+            manager_message = messages.filtered(lambda m: self.manager.partner_id in m.recipient_ids)
+            self.assertEqual(len(manager_message), 1)
+            self.assertIn('Zur Information' if signal == 'red' else 'Entscheidung erforderlich', manager_message.subject)
+            self.assertTrue(all('Vertrauliche Begründung' not in (message.body_html or '') for message in messages))
+            before = len(messages)
+            with self.assertRaises(ValidationError):
+                self._request(self.env['purchase.order.line'].browse(record.line_snapshot_id))
+            self.assertEqual(mail.search_count([('subject', 'like', f'SAB-P Artikelfreigabe #{record.id}: %')]), before)

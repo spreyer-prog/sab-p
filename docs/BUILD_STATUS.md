@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Entwicklungspaket 19.0.5.131.0 – 08.12.2026
+
+Ausgangscommit `f89c8ffdc46cd72923e9a25dff3d11016d67632c`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48000018495) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48000018483) erfolgreich; kein Odoo.sh-Commitstatus. Vier isolierte Empfängertests lokal bestanden, neue Methoden-/Testausschnitte kompiliert. Neue Odoo-Mailwarteschlangenprüfung, Registry, Upgrade und Zustellprüfung offen. [Paketnachweis](PURCHASE_SIGNAL_NOTIFICATION_19.0.5.131.0.md).
+
 ## Entwicklungspaket 19.0.5.130.0 – 08.12.2026
 
 Ausgangscommit `805ab67a9b412ff6bca23bd40938562bc56ba394`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/47990983826) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/47990983866) erfolgreich; kein Odoo.sh-Commitstatus. Neue Antragsoberfläche, Firmen- und Rollenregeln, vier isolierte Quellcode-/XML-Tests lokal bestanden, drei Odoo-Regressionen ergänzt. [Paketnachweis](PURCHASE_SIGNAL_UI_19.0.5.130.0.md). Neue Registry-/ACL-/UI- und Upgradeprüfung offen; keine verbindliche Bestellsperre.
