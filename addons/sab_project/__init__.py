@@ -17,3 +17,4 @@ from .models import sab_purchase_signal_revision
 from .models import sab_purchase_signal_line_revision
 from .models import sab_purchase_signal_scope
 from .models import sab_purchase_signal_order_revision
+from .models import sab_purchase_signal_uom_revision
