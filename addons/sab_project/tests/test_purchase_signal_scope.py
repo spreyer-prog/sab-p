@@ -80,3 +80,25 @@ class TestPurchaseSignalScope(TransactionCase):
         restored = line._sab_current_signal_scope()
         self.assertEqual(original[:12], restored[:12])
         self.assertNotEqual(encode_key(original), encode_key(restored))
+
+    def test_locked_scope_batch_refreshes_and_preserves_notes(self):
+        line = self._line(2, self.pack)
+        note = self.env['purchase.order.line'].create({
+            'order_id': self.order.id, 'display_type': 'line_note', 'name': 'Hinweis',
+        })
+        batch = line | note
+        self.assertEqual(batch._sab_locked_signal_scopes(), {line.id: None, note.id: None})
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        original = batch._sab_locked_signal_scopes()
+        self.assertEqual(original[line.id], line._sab_current_signal_scope())
+        self.assertIsNone(original[note.id])
+        self.pack.write({'relative_factor': 8})
+        changed = batch._sab_locked_signal_scopes()
+        self.assertNotEqual(original[line.id], changed[line.id])
+        self.assertEqual(changed[line.id], line._sab_current_signal_scope())
+
+    def test_locked_scope_invalid_quantity_and_empty_batch(self):
+        self.assertEqual(self.env['purchase.order.line']._sab_locked_signal_scopes(), {})
+        line = self._line(0)
+        with self.assertRaises(ValidationError):
+            line._sab_locked_signal_scopes()
