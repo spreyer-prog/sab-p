@@ -148,3 +148,37 @@ class TestPurchaseSignalRequest(TransactionCase):
             with self.assertRaises(ValidationError):
                 self._request(self.env['purchase.order.line'].browse(record.line_snapshot_id))
             self.assertEqual(mail.search_count([('subject', 'like', f'SAB-P Artikelfreigabe #{record.id}: %')]), before)
+
+    def test_selected_line_guard_requires_exact_current_approval(self):
+        line = self._line('yellow')
+        buyer_line = line.with_user(self.buyer).with_context(sab_skip_signal_approval=True)
+        with self.assertRaises(ValidationError):
+            buyer_line._sab_assert_signal_approvals()
+        record = self._request(line)
+        with self.assertRaises(ValidationError):
+            buyer_line._sab_assert_signal_approvals()
+        record.with_user(self.manager)._sab_decide_signal_request('approved')
+        self.assertTrue(buyer_line._sab_assert_signal_approvals())
+        line.write({'product_qty': 3})
+        with self.assertRaises(ValidationError):
+            buyer_line._sab_assert_signal_approvals()
+        fresh = self._request(line)
+        fresh.with_user(self.manager)._sab_decide_signal_request('denied')
+        with self.assertRaises(ValidationError):
+            buyer_line._sab_assert_signal_approvals()
+        self.assertEqual(self.order.state, 'draft')
+
+    def test_selected_line_guard_green_and_red(self):
+        line = self._line('green')
+        buyer_line = line.with_user(self.buyer)
+        self.assertTrue(buyer_line._sab_assert_signal_approvals())
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        with self.assertRaises(ValidationError):
+            buyer_line._sab_assert_signal_approvals()
+        record = self._request(line)
+        record.with_user(self.director)._sab_decide_signal_request('approved')
+        self.assertTrue(buyer_line._sab_assert_signal_approvals())
+        second = self._line('red')
+        with self.assertRaises(ValidationError):
+            (buyer_line | second.with_user(self.buyer))._sab_assert_signal_approvals()
+        self.assertEqual(self.order.state, 'draft')

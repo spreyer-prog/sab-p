@@ -3,10 +3,14 @@
 This is a private, read-only (apart from row locks) building block. It is not
 wired into purchasing transitions and does not authorize or persist decisions.
 """
+from hashlib import sha256
+
 from psycopg2.errors import LockNotAvailable
 
 from odoo import models
 from odoo.exceptions import ValidationError
+
+from .sab_purchase_signal_storage import encode_key, is_approved
 
 
 _TABLES = frozenset({'purchase_order', 'purchase_order_line', 'product_product',
@@ -86,3 +90,50 @@ class PurchaseOrderLineSignalLocking(models.Model):
             raise ValidationError('Artikelfreigabe wird gleichzeitig bearbeitet. Bitte erneut versuchen.') from error
         except ValueError as error:
             raise ValidationError(str(error)) from error
+
+    def _sab_assert_signal_approvals(self):
+        """Check selected lines against protected V2 decisions under scope locks.
+
+        Private building block only: callers must independently secure complete
+        order membership and perform the transition in the same transaction.
+        No context bypass and no mutation of requests or business records.
+        """
+        scopes = self._sab_locked_signal_scopes()
+        if set(scopes) != set(self.ids):
+            raise ValidationError('Unvollständige Prüfung der Artikelfreigaben.')
+        required = {}
+        for line_id, key in scopes.items():
+            if key is None:
+                continue
+            if not isinstance(key, tuple) or len(key) != 15 or key[2] != line_id:
+                raise ValidationError('Ungültiger aktueller Artikelfreigabeschlüssel.')
+            try:
+                digest = sha256(encode_key(key).encode('utf-8')).hexdigest()
+            except (TypeError, ValueError) as error:
+                raise ValidationError('Ungültiger aktueller Artikelfreigabeschlüssel.') from error
+            if digest in required:
+                raise ValidationError('Mehrdeutiger Artikelfreigabeschlüssel.')
+            required[digest] = (line_id, key)
+        if not required:
+            return True
+        # Operational users may not read another user's audit record. The
+        # private check needs the protected decision, not its confidential data.
+        store = self.env['sab.purchase.signal.request'].with_context({}).sudo()
+        records = store.search([('key_digest', 'in', sorted(required)), ('state', '=', 'approved')])
+        matched = set()
+        for record in records:
+            if record.key_digest not in required:
+                continue
+            line_id, key = required[record.key_digest]
+            role = 'management' if key[10] == 'red' else 'purchasing_manager'
+            if (is_approved(key, record.approval_key, record.state)
+                    and (record.company_snapshot_id, record.order_snapshot_id,
+                         record.line_snapshot_id, record.product_snapshot_id) == key[:4]
+                    and record.required_role == role
+                    and record.decided_by_uid > 0 and record.decided_at):
+                matched.add(line_id)
+        missing = sorted({line_id for line_id, _key in required.values()} - matched)
+        if missing:
+            raise ValidationError('Gültige Artikelfreigabe fehlt für Bestellposition(en): '
+                                  + ', '.join(map(str, missing)))
+        return True
