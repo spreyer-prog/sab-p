@@ -49,3 +49,21 @@ def is_group_approved(keys, identity, stored):
         return _matches(keys, identity, stored)
     except (TypeError, ValueError):
         return False
+
+def group_approval_digests(keys):
+    """Validate all gated keys before querying the protected audit store."""
+    return tuple(sorted({_current_group(keys, identity)['key_digest'] for identity in keys}))
+
+
+def missing_group_approvals(keys, records):
+    """Return every unapproved identity; records are keyed by stored digest."""
+    missing = []
+    for identity in sorted(keys):
+        digest = _current_group(keys, identity)['key_digest']
+        record = records.get(digest, {})
+        snapshot = tuple(record.get(field) for field in (
+            'company_snapshot_id', 'order_snapshot_id', 'product_snapshot_id'))
+        if (any(type(value) is not int for value in snapshot) or snapshot != identity
+                or not is_group_approved(keys, identity, record)):
+            missing.append(identity)
+    return tuple(missing)

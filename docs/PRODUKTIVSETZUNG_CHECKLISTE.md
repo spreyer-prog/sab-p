@@ -187,3 +187,5 @@ Legende:
 - [ ] Gruppenfreigabe-Persistenz `19.0.5.139.0`: Odoo-Upgrade und Regressionstests für Mengenaufteilung, Revisionsrückänderung, Rollentrennung, Firmenzugriff, unveränderliches Audit und konkurrierende Entscheidungen. Keine operative Gruppenfreigabe vor Abnahme. Siehe `docs/PURCHASE_SIGNAL_GROUP_STORAGE_19.0.5.139.0.md`.
 
 - [ ] Gruppenfreigabe-Oberfläche `19.0.5.140.0`: Odoo-Upgrade, Rollen-/Firmenabgrenzung, gruppierte Gesamtmenge, Altanträge, Mailwarteschlange und Browser-Abnahme prüfen. Bestell-/Versandsperre noch separat umzusetzen. Siehe `docs/PURCHASE_SIGNAL_GROUP_UI_19.0.5.140.0.md`.
+
+- [ ] Gruppenfreigabeprüfung `19.0.5.141.0`: Odoo-Tests für vollständige Gruppen, aktuelle und veraltete Entscheidungen sowie Rollen/Firmen; operative Bestell-/Versandpfade und parallele Transaktionen gesondert absichern. Siehe `docs/PURCHASE_SIGNAL_GROUP_GUARD_19.0.5.141.0.md`.

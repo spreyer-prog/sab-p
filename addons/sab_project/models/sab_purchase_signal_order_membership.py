@@ -5,10 +5,11 @@ from fractions import Fraction
 from psycopg2.errors import LockNotAvailable
 
 from odoo import models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_signal_aggregate import SignalDemand, aggregate_signal_demand
 from .sab_purchase_signal_group_key import SignalMember, group_approval_keys
+from .sab_purchase_signal_group_storage import group_approval_digests, missing_group_approvals
 from .sab_purchase_signal_locking import lock_rows
 
 
@@ -100,3 +101,32 @@ class PurchaseOrderSignalMembership(models.Model):
             raise ValidationError('Bestellpositionen werden gleichzeitig bearbeitet. Bitte erneut versuchen.') from error
         except ValueError as error:
             raise ValidationError(str(error)) from error
+
+    def _sab_assert_signal_group_approvals(self):
+        """Private complete-order guard; caller must preserve locks until action ends."""
+        self.check_access('read')
+        if any(order.company_id not in self.env.companies for order in self):
+            raise AccessError('Keine Berechtigung für diese Firma.')
+        keys = self._sab_locked_signal_group_keys()
+        self.check_access('read')
+        if any(order.company_id not in self.env.companies for order in self):
+            raise AccessError('Keine Berechtigung für diese Firma.')
+        if not keys:
+            return True
+        try:
+            digests = group_approval_digests(keys)
+            # No caller-supplied key, audit record or context bypass is accepted.
+            audit = self.env['sab.purchase.signal.group.request'].with_context({}).sudo()
+            records = audit.search([('key_digest', 'in', list(digests))])
+            fields = ('company_snapshot_id', 'order_snapshot_id', 'product_snapshot_id',
+                      'approval_key', 'key_digest', 'required_role', 'state')
+            stored = {record.key_digest: {field: record[field] for field in fields}
+                      for record in records}
+            missing = missing_group_approvals(keys, stored)
+        except ValueError as error:
+            raise ValidationError(str(error)) from error
+        if missing:
+            details = ', '.join(f'Bestellung #{order_id} / Artikel #{product_id}'
+                                for _, order_id, product_id in missing)
+            raise ValidationError('Aktuelle Artikel-Gruppenfreigabe fehlt: ' + details)
+        return True

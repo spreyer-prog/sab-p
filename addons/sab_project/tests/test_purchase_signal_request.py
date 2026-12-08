@@ -282,3 +282,37 @@ class TestPurchaseSignalRequest(TransactionCase):
             record.with_user(self.manager).action_approve()
         record.with_user(self.director).action_deny()
         self.assertEqual(record.sudo().state, 'denied')
+
+    def test_group_guard_split_and_stale(self):
+        first = self._line('yellow')
+        second = self._line('yellow')
+        self.product.product_tmpl_id.write({'sab_purchase_max_quantity': 3})
+        order = self.order.with_user(self.buyer).with_context(sab_skip_signal_approval=True)
+        store = self.env['sab.purchase.signal.group.request']
+        with self.assertRaises(ValidationError):
+            order._sab_assert_signal_group_approvals()
+        request_id = store.with_user(self.buyer)._sab_create_group_request(
+            order.id, self.product.id, 'Gesamtmenge')
+        with self.assertRaises(ValidationError):
+            order._sab_assert_signal_group_approvals()
+        store.with_user(self.manager)._sab_decide_group_request(request_id, 'approved')
+        self.assertTrue(order._sab_assert_signal_group_approvals())
+        second.write({'product_qty': 3})
+        second.write({'product_qty': 2})
+        with self.assertRaises(ValidationError):
+            order._sab_assert_signal_group_approvals()
+        self.assertEqual(first.product_qty, 2)
+        self.assertEqual(order.state, 'draft')
+
+    def test_group_guard_green_and_denied_red(self):
+        self._line('green')
+        order = self.order.with_user(self.buyer)
+        self.assertTrue(order._sab_assert_signal_group_approvals())
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        store = self.env['sab.purchase.signal.group.request']
+        request_id = store.with_user(self.buyer)._sab_create_group_request(
+            order.id, self.product.id, 'Rot')
+        store.with_user(self.director)._sab_decide_group_request(request_id, 'denied')
+        with self.assertRaises(ValidationError):
+            order._sab_assert_signal_group_approvals()
+        self.assertEqual(order.state, 'draft')
