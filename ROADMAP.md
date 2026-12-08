@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.135.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.136.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -178,6 +178,8 @@ Version `19.0.5.133.0` ergänzt die private, revisionsgebundene Sammelprüfung a
 Version `19.0.5.134.0` ergänzt die isolierte, exakt rechnende Summenregel je Firma, Bestellung und Produktvariante als Grundlage gegen Aufteilung gelber Artikel auf mehrere Positionen. Siehe [Summenregel](docs/PURCHASE_SIGNAL_AGGREGATE_19.0.5.134.0.md). Vollständige transaktionssichere Bestellmitgliedschaft, revisionsgebundene Gruppenentscheidungen und Aktivierung bleiben offen.
 
 Version `19.0.5.135.0` ergänzt den isolierten kanonischen Gruppenfreigabeschlüssel einschließlich Positionsmitgliedern und Mengen-, Regel-, Bestell-, Mitgliedschafts- und Mengeneinheitenrevisionen. Siehe [Gruppenschlüssel](docs/PURCHASE_SIGNAL_GROUP_KEY_19.0.5.135.0.md). Die gesperrte Ermittlung des vollständigen Bestellstands, monotone Mitgliedschaftsrevision, geschützte Gruppenentscheidungen und operative Sperren bleiben offen.
+
+Version `19.0.5.136.0` ergänzt den privaten Resolver sämtlicher im Transaktionssnapshot sichtbarer Bestellpositionen mit geordneten Kopf-/Positionssperren, erneuter Mitgliedschaftsprüfung und exakter rationaler Mengenumrechnung. Siehe [Bestellmitgliedschaft](docs/PURCHASE_SIGNAL_ORDER_MEMBERSHIP_19.0.5.136.0.md). Monotone Mitgliedschaftsrevision, echte Paralleltransaktionen und operative Sperren bleiben offen.
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 

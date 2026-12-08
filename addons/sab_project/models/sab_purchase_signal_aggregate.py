@@ -30,6 +30,10 @@ class SignalGroup(NamedTuple):
 
 
 def _positive(value):
+    if isinstance(value, Fraction):
+        if value <= 0:
+            raise ValueError('Menge muss positiv und endlich sein')
+        return value
     if isinstance(value, bool):
         raise ValueError('Ungültige Menge')
     try:

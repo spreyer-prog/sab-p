@@ -102,3 +102,29 @@ class TestPurchaseSignalScope(TransactionCase):
         line = self._line(0)
         with self.assertRaises(ValidationError):
             line._sab_locked_signal_scopes()
+
+    def test_complete_order_groups_include_all_products_and_notes(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'yellow', 'sab_purchase_max_quantity': 10})
+        first = self._line(1, self.pack)
+        second = self._line(6)
+        self.env['purchase.order.line'].create({
+            'order_id': self.order.id, 'display_type': 'line_note', 'name': 'Hinweis',
+        })
+        other = self.env['purchase.order'].create({'partner_id': self.vendor.id})
+        self._line(9).write({'order_id': other.id})
+        groups = (self.order | other)._sab_locked_signal_groups()
+        key = (self.order.company_id.id, self.order.id, self.product.id)
+        self.assertEqual(groups[key].total, 12)
+        self.assertEqual(groups[key].line_ids, tuple(sorted((first.id, second.id))))
+        self.assertEqual(groups[key].required_role, 'purchasing_manager')
+        other_key = (other.company_id.id, other.id, self.product.id)
+        self.assertIsNone(groups[other_key].required_role)
+        second.write({'product_qty': 4})
+        self.assertIsNone(self.order._sab_locked_signal_groups()[key].required_role)
+
+    def test_complete_order_groups_empty_and_invalid_quantity(self):
+        self.assertEqual(self.order._sab_locked_signal_groups(), {})
+        self.assertEqual(self.env['purchase.order']._sab_locked_signal_groups(), {})
+        self._line(0)
+        with self.assertRaises(ValidationError):
+            self.order._sab_locked_signal_groups()
