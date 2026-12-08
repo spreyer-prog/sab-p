@@ -15,6 +15,7 @@ Legende:
 - [ ] Modul `sab_project` auf einer bestehenden, produktionsnahen Datenbank explizit als Upgrade testen.
 - [ ] Odoo.sh-Buildlog und SAB-P-Integrationstests für `19.0.5.113.0` ohne Failures und Errors nachgewiesen.
 - [ ] Aktuelles Odoo.sh-Buildlog auf SAB-P-Warnings geprüft.
+- [ ] Vier ORM-Warnungen aus Odoo.sh-Build `43534176` nach Korrektur `19.0.5.132.0` nicht mehr vorhanden; direkte und Legacy-Artikelrelationen, gleiche Transaktion, Gelb-Grenzänderung und Produktwechsel prüfen. Siehe `docs/MATERIAL_SIGNAL_DEPENDENCIES_19.0.5.132.0.md`.
 - [x] Im historischen Härtungsbuild `19.0.5.35.0` wurden die damals festgestellten 1 Failure / 2 Errors behoben und ein grüner Build dokumentiert.
 - [x] Im damaligen vollständig geprüften Buildlog wurden keine SAB-P-bezogenen Warnings festgestellt.
 - [x] Automatisierter End-to-End-Test vorhanden; aktueller Stand bindet einen echten aktiven SAB-P Mitarbeiterzugang und Arbeitsbereiche ein.

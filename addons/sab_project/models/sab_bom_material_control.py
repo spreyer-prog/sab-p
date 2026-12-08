@@ -580,7 +580,7 @@ class MaterialGroup(models.Model):
 
     @api.depends('line_ids', 'line_ids.quantity', 'line_ids.unit_purchase_price', 'line_ids.sab_lv_position',
         'line_ids.sab_cabinet_label', 'line_ids.sab_material_removed', 'line_ids.odoo_product_id',
-        'line_ids.product_id', 'line_ids.unit', 'line_ids.optional')
+        'line_ids.product_id', 'line_ids.product_id.odoo_product_id', 'line_ids.unit', 'line_ids.optional')
     def _compute_values(self):
         for group in self:
             values = aggregate([line._sab_material_row() for line in group.line_ids])

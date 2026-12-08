@@ -64,6 +64,52 @@ class TestMaterialControl(TransactionCase):
             'unit_cost': product.fixed_purchase_price,
         })
 
+    def test_signal_dependency_paths_are_searchable(self):
+        import warnings
+
+        for model in ('sab.project.bom.line', 'sab.bom.material.group'):
+            for name in ('sab_purchase_signal', 'sab_purchase_max_quantity'):
+                field = self.env[model]._fields[name]
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter('always')
+                    paths = list(field.resolve_depends(self.env.registry))
+                self.assertFalse([str(w.message) for w in caught
+                                  if 'should be searchable' in str(w.message)])
+                self.assertTrue(any(path[-1].model_name == 'product.template'
+                                    and path[-1].name == name for path in paths))
+
+    def test_signal_cache_tracks_master_color_and_limit_changes(self):
+        template = self.product.odoo_product_id.product_tmpl_id
+        template.write({'sab_purchase_signal': 'green', 'sab_purchase_max_quantity': 0})
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        lines = cabinets.mapped('line_ids') | package.line_ids
+        group = package.sab_material_group_ids
+        self.assertEqual(len(group), 1)
+        baseline = package.sab_material_calculated_ek
+        for color, limit in [('green', 0), ('yellow', 5), ('yellow', 9), ('red', 9), ('green', 0)]:
+            template.write({'sab_purchase_signal': color, 'sab_purchase_max_quantity': limit})
+            # Keep cached recordsets; do not mask missing invalidation with a reload.
+            self.assertEqual(set(lines.mapped('sab_purchase_signal')), {color})
+            self.assertEqual(set(lines.mapped('sab_purchase_max_quantity')), {limit})
+            self.assertEqual(group.sab_purchase_signal, color)
+            self.assertEqual(group.sab_purchase_max_quantity, limit)
+            self.assertEqual(package.sab_material_calculated_ek, baseline)
+
+    def test_signal_cache_tracks_technical_product_substitution(self):
+        self.product.odoo_product_id.product_tmpl_id.write({'sab_purchase_signal': 'green'})
+        self.replacement.odoo_product_id.product_tmpl_id.write({
+            'sab_purchase_signal': 'yellow', 'sab_purchase_max_quantity': 3})
+        cabinet = self.cabinets(self.order(names=('UV1',)))[0]
+        row = cabinet.line_ids
+        self.assertEqual(row.sab_purchase_signal, 'green')
+        row.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        self.assertEqual(row.sab_signal_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(row.sab_purchase_signal, 'yellow')
+        self.assertEqual(row.sab_purchase_max_quantity, 3)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+
     def test_cost_preview_shows_offer_and_current_edit_deltas(self):
         order = self.order()
         cabinets = self.cabinets(order)
