@@ -182,3 +182,49 @@ class TestPurchaseSignalRequest(TransactionCase):
         with self.assertRaises(ValidationError):
             (buyer_line | second.with_user(self.buyer))._sab_assert_signal_approvals()
         self.assertEqual(self.order.state, 'draft')
+
+    def test_group_request_split_yellow_and_stale_membership(self):
+        first = self._line('yellow')
+        second = self._line('yellow')
+        self.product.product_tmpl_id.write({'sab_purchase_max_quantity': 3})
+        store = self.env['sab.purchase.signal.group.request']
+        buyer = store.with_user(self.buyer)
+        manager = store.with_user(self.manager)
+        request_id = buyer._sab_create_group_request(self.order.id, self.product.id, '  Mengenüberschreitung  ')
+        record = store.sudo().browse(request_id)
+        self.assertEqual(record.reason, 'Mengenüberschreitung')
+        self.assertEqual(record.required_role, 'purchasing_manager')
+        self.assertEqual(record.requested_by_uid, self.buyer.id)
+        with self.assertRaises(ValidationError):
+            buyer._sab_create_group_request(self.order.id, self.product.id, 'Doppelt')
+        with self.assertRaises(AccessError):
+            record.write({'state': 'approved'})
+        with self.assertRaises(AccessError):
+            record.unlink()
+        with self.assertRaises(AccessError):
+            buyer.search([])
+        second.write({'product_qty': 3})
+        second.write({'product_qty': 2})
+        with self.assertRaises(ValidationError):
+            manager._sab_decide_group_request(request_id, 'approved')
+        fresh_id = buyer._sab_create_group_request(self.order.id, self.product.id, 'Neuer Stand')
+        manager._sab_decide_group_request(fresh_id, 'approved')
+        fresh = store.sudo().browse(fresh_id)
+        self.assertEqual(fresh.state, 'approved')
+        self.assertEqual(fresh.decided_by_uid, self.manager.id)
+        self.assertEqual(record.state, 'pending')
+        self.assertEqual(first.product_qty, 2)
+        self.assertEqual(self.order.state, 'draft')
+
+    def test_group_request_red_roles_and_terminal_decision(self):
+        self._line('red')
+        store = self.env['sab.purchase.signal.group.request']
+        request_id = store.with_user(self.buyer)._sab_create_group_request(self.order.id, self.product.id, 'Rot')
+        with self.assertRaises(AccessError):
+            store.with_user(self.manager)._sab_decide_group_request(request_id, 'approved')
+        store.with_user(self.director)._sab_decide_group_request(request_id, 'denied')
+        record = store.sudo().browse(request_id)
+        self.assertEqual(record.state, 'denied')
+        self.assertEqual(record.decided_by_uid, self.director.id)
+        with self.assertRaises(ValidationError):
+            store.with_user(self.director)._sab_decide_group_request(request_id, 'approved')

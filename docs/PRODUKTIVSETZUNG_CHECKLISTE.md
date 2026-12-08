@@ -183,3 +183,5 @@ Legende:
 - [ ] Erst danach Merge von `agent/leitfaden-gesamtstand` nach `main`.
 - [ ] Produktivupgrade kontrolliert ausführen.
 - [ ] Smoke-Test nach Upgrade: Projekt/A26-Nummer, Angebot, Mitarbeiterverwaltung, Mitarbeiter-App, Portal, Dokumentdownload.
+
+- [ ] Gruppenfreigabe-Persistenz `19.0.5.139.0`: Odoo-Upgrade und Regressionstests für Mengenaufteilung, Revisionsrückänderung, Rollentrennung, Firmenzugriff, unveränderliches Audit und konkurrierende Entscheidungen. Keine operative Gruppenfreigabe vor Abnahme. Siehe `docs/PURCHASE_SIGNAL_GROUP_STORAGE_19.0.5.139.0.md`.
