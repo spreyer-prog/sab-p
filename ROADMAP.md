@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.137.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.138.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -182,6 +182,8 @@ Version `19.0.5.135.0` ergänzt den isolierten kanonischen Gruppenfreigabeschlü
 Version `19.0.5.136.0` ergänzt den privaten Resolver sämtlicher im Transaktionssnapshot sichtbarer Bestellpositionen mit geordneten Kopf-/Positionssperren, erneuter Mitgliedschaftsprüfung und exakter rationaler Mengenumrechnung. Siehe [Bestellmitgliedschaft](docs/PURCHASE_SIGNAL_ORDER_MEMBERSHIP_19.0.5.136.0.md). Monotone Mitgliedschaftsrevision, echte Paralleltransaktionen und operative Sperren bleiben offen.
 
 Version `19.0.5.137.0` ergänzt eine geschützte monotone Bestellmitgliedschaftsrevision für native ORM-Positionsänderungen. Siehe [Mitgliedschaftsrevision](docs/PURCHASE_SIGNAL_MEMBERSHIP_REVISION_19.0.5.137.0.md). Einbindung in den Gruppenschlüsselresolver, Paralleltransaktionsnachweis, persistente Gruppenentscheidungen und operative Sperren bleiben offen.
+
+Version `19.0.5.138.0` verbindet die vollständige gesperrte Bestellpositionsabfrage mit dem kanonischen Gruppenschlüssel einschließlich der monotonen Mitgliedschaftsrevision. Siehe [Gruppenschlüsselresolver](docs/PURCHASE_SIGNAL_LOCKED_GROUP_KEYS_19.0.5.138.0.md). Persistente Gruppenentscheidungen, Paralleltransaktionsnachweis und operative Sperren bleiben offen.
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 

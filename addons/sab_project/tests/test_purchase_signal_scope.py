@@ -128,3 +128,37 @@ class TestPurchaseSignalScope(TransactionCase):
         self._line(0)
         with self.assertRaises(ValidationError):
             self.order._sab_locked_signal_groups()
+
+    def test_group_key_uses_membership_revision_even_after_restoration(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'yellow', 'sab_purchase_max_quantity': 10})
+        self._line(1, self.pack)
+        self._line(6)
+        identity = (self.order.company_id.id, self.order.id, self.product.id)
+        groups, keys = self.order._sab_locked_signal_group_snapshot()
+        original = keys[identity]
+        self.assertEqual(groups[identity].total, 12)
+        self.assertEqual(original[0], 'purchasing_manager')
+        self.assertEqual(keys, self.order._sab_locked_signal_group_keys())
+        note = self.env['purchase.order.line'].create({
+            'order_id': self.order.id, 'display_type': 'line_note', 'name': 'Hinweis',
+        })
+        self.assertNotEqual(original, self.order._sab_locked_signal_group_keys()[identity])
+        note.unlink()
+        restored_groups, restored_keys = self.order._sab_locked_signal_group_snapshot()
+        self.assertEqual(groups, restored_groups)
+        self.assertNotEqual(original, restored_keys[identity])
+
+    def test_group_key_uses_all_lines_and_quantity_revisions(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'yellow', 'sab_purchase_max_quantity': 10})
+        first = self._line(6)
+        second = self._line(6)
+        original = self.order._sab_locked_signal_group_keys()
+        self.assertTrue(original)
+        first.write({'product_qty': 5})
+        second.write({'product_qty': 7})
+        self.assertNotEqual(original, self.order._sab_locked_signal_group_keys())
+        first.write({'product_qty': 6})
+        second.write({'product_qty': 6})
+        self.assertNotEqual(original, self.order._sab_locked_signal_group_keys())
+        second.write({'product_qty': 4})
+        self.assertEqual(self.order._sab_locked_signal_group_keys(), {})
