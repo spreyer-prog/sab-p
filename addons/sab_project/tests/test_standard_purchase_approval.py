@@ -231,3 +231,27 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         self.assertEqual(order.state, 'sent')
         self.assertEqual(order.order_line, lines)
         self.assertEqual(order.sab_purchase_membership_revision, revision)
+
+    def test_open_dispatch_blocks_missing_group_approval(self):
+        order = self._create_sab_purchase_order()
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        buyer = order.with_user(self.purchasing_user).with_context(sab_skip_signal_approval=True)
+        with self.assertRaises(ValidationError):
+            buyer.action_rfq_send()
+        with self.assertRaises(ValidationError):
+            buyer.print_quotation()
+        self.assertEqual(order.state, 'draft')
+
+    def test_composer_rechecks_after_open_and_rejects_mass_mail(self):
+        order = self._create_sab_purchase_order()
+        buyer = order.with_user(self.purchasing_user)
+        action = buyer.action_rfq_send()
+        self.assertEqual(action['res_model'], 'mail.compose.message')
+        composer = self.env['mail.compose.message'].with_user(self.purchasing_user).with_context(
+            **action['context']).create({})
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        with self.assertRaises(ValidationError):
+            composer._action_send_mail_comment(order.ids)
+        with self.assertRaises(ValidationError):
+            composer._action_send_mail_mass_mail(order.ids)
+        self.assertEqual(order.state, 'draft')

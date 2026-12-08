@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.145.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.146.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -199,9 +199,11 @@ Version `19.0.5.144.0` schützt explizite native Positionszuordnungen und effekt
 
 Version `19.0.5.145.0` schützt bereits versendete RFQs vor Zusammenführung, prüft alle Gruppen vor Schreibzugriffen und trennt Entwürfe nach Lieferant, Firma, Währung und Lieferweg. Siehe [Merge-Vorprüfung](docs/PURCHASE_MERGE_PREFLIGHT_19.0.5.145.0.md). Tatsächlicher Mail-/Druckversand und Paralleltransaktionsnachweis bleiben offen.
 
+Version `19.0.5.146.0` bindet die aktuelle Gruppenfreigabe in den nativen RFQ-Dialog, die RFQ-Druckaktion und die Kommentarmail-Erzeugung des Odoo-Composers ein. Offene SAB-P-Bestellungen werden nicht über den Massenmailmodus versandt. Direkte Report-/Mailpfade, bereits gerenderte Anlagen, Warteschlange und Paralleltransaktionsnachweis bleiben offen; siehe [Versandvorprüfung](docs/PURCHASE_DISPATCH_GUARD_19.0.5.146.0.md).
+
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.145.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.146.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,

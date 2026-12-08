@@ -197,3 +197,5 @@ Legende:
 - [ ] Positionszuordnung `19.0.5.144.0`: Odoo-Upgrade und Regressionen für explizite create/write-Zuordnung, Kontextdefaults, gemischte Batches, SAB-P-zu-SAB-P, normale Bestellungen, X2many-Pfade, Rollen und konkurrierende Transaktionen prüfen; Versand und umfassende Linkintegrität bleiben offen. Siehe `docs/PURCHASE_LINE_ASSIGNMENT_GUARD_19.0.5.144.0.md`.
 
 - [ ] Merge-Vorprüfung `19.0.5.145.0`: Odoo-Regressionen für versendete RFQs, unveränderte Einzelbelege, Entwurfszusammenführung, Rollen, Firmen-/Währungs-/Lieferwegtrennung, Bedarfslinks und Paralleltransaktionen prüfen. Kein Wiederöffnen stornierter RFQs; Versand bleibt separat offen. Siehe `docs/PURCHASE_MERGE_PREFLIGHT_19.0.5.145.0.md`.
+
+- [ ] Versandvorprüfung `19.0.5.146.0`: native RFQ-Aktion, Druckaktion, Composer-Zielauflösung, erneute Prüfung nach Dialogöffnung, Gelb/Rot und aktuelle Entscheidungen, interne Kommunikation, Standardbestellungen und Historie, alternative Reports, Mailwarteschlange und Paralleltransaktionen praktisch testen. Keine vollständige SMTP-/PDF-Sperre nachgewiesen. Siehe `docs/PURCHASE_DISPATCH_GUARD_19.0.5.146.0.md`.
