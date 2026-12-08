@@ -199,3 +199,5 @@ Legende:
 - [ ] Merge-Vorprüfung `19.0.5.145.0`: Odoo-Regressionen für versendete RFQs, unveränderte Einzelbelege, Entwurfszusammenführung, Rollen, Firmen-/Währungs-/Lieferwegtrennung, Bedarfslinks und Paralleltransaktionen prüfen. Kein Wiederöffnen stornierter RFQs; Versand bleibt separat offen. Siehe `docs/PURCHASE_MERGE_PREFLIGHT_19.0.5.145.0.md`.
 
 - [ ] Versandvorprüfung `19.0.5.146.0`: native RFQ-Aktion, Druckaktion, Composer-Zielauflösung, erneute Prüfung nach Dialogöffnung, Gelb/Rot und aktuelle Entscheidungen, interne Kommunikation, Standardbestellungen und Historie, alternative Reports, Mailwarteschlange und Paralleltransaktionen praktisch testen. Keine vollständige SMTP-/PDF-Sperre nachgewiesen. Siehe `docs/PURCHASE_DISPATCH_GUARD_19.0.5.146.0.md`.
+
+- [ ] Report-Versandgrenze `19.0.5.147.0`: PDF/HTML/Text vor Renderer/Cache prüfen; echte HTTP-Download- und Direktpfade, Primär-/Replica-Routing, Rollen, reguläre und historische Bestellungen, gültige und veraltete Freigaben, Portale und parallele Transaktionen abnehmen. Mailwarteschlange und bereits erzeugte Anlagen weiterhin offen. Siehe `docs/PURCHASE_REPORT_DISPATCH_19.0.5.147.0.md`.
