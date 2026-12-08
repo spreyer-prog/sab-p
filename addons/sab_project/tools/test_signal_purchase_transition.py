@@ -1,0 +1,128 @@
+"""Isolated execution of the actual transition methods with fake recordsets.
+
+This proves ordering and scope only, not ORM access rules or PostgreSQL locks.
+"""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+
+
+class AccessError(Exception):
+    pass
+
+
+class ValidationError(Exception):
+    pass
+
+
+class Recordset:
+    def __init__(self, rows=(), events=None, allowed=True, blocked=False):
+        self.rows = tuple(rows)
+        self.events = events if events is not None else []
+        self.allowed = allowed
+        self.blocked = blocked
+        self.env = SimpleNamespace(is_superuser=lambda: False, user=SimpleNamespace(
+            has_group=lambda group: self.allowed, display_name='Freigeber'))
+
+    def __bool__(self):
+        return bool(self.rows)
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def subset(self, rows):
+        return type(self)(rows, self.events, self.allowed, self.blocked)
+
+    def filtered(self, predicate):
+        if isinstance(predicate, str):
+            return self.subset(row for row in self if getattr(row, predicate))
+        return self.subset(row for row in self if predicate(row))
+
+    def __sub__(self, other):
+        return self.subset(row for row in self if row not in other.rows)
+
+    def check_access(self, mode):
+        self.events.append(('access', mode))
+
+    def _sab_check_purchase_action_user(self):
+        self.events.append(('role',))
+        if not self.allowed:
+            raise AccessError()
+
+    def _sab_assert_signal_group_approvals(self):
+        self.events.append(('guard', tuple(row.id for row in self)))
+        if self.blocked:
+            raise ValidationError()
+
+    def button_confirm(self):
+        self.events.append(('native_confirm', tuple(row.id for row in self)))
+        return True
+
+    def button_approve(self, force=False):
+        self.events.append(('native_approve', force))
+        return True
+
+
+def row(identifier, suite, state, events):
+    return SimpleNamespace(id=identifier, sab_is_suite_order=suite, state=state,
+        _confirmation_error_message=lambda: False,
+        order_line=SimpleNamespace(_validate_analytic_distribution=lambda: events.append(('analytic',))),
+        _add_supplier_to_product=lambda: events.append(('supplier',)),
+        write=lambda vals: events.append(('write', vals)),
+        message_post=lambda **kw: events.append(('message',)))
+
+
+source = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_approval.py'
+# Execute the actual class, replacing only the imported Odoo dependencies.
+tree = ast.parse(source.read_text(encoding='utf-8'), filename=str(source))
+tree.body = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+namespace = {'models': SimpleNamespace(Model=Recordset), 'AccessError': AccessError,
+             'ValidationError': ValidationError}
+exec(compile(tree, str(source), 'exec'), namespace)
+Order = namespace['PurchaseOrderSabMandatoryApproval']
+
+
+class TestSignalPurchaseTransition(unittest.TestCase):
+    def orders(self, specs, **kwargs):
+        events = []
+        return Order([row(i, suite, state, events) for i, suite, state in specs], events, **kwargs)
+
+    def test_confirm_blocks_whole_batch_before_side_effects(self):
+        orders = self.orders([(1, True, 'draft'), (2, False, 'draft'), (3, True, 'sent')], blocked=True)
+        with self.assertRaises(ValidationError):
+            orders.button_confirm()
+        self.assertEqual(orders.events, [('access', 'write'), ('role',), ('guard', (1, 3))])
+
+    def test_confirm_green_passes_and_regular_order_uses_native(self):
+        orders = self.orders([(1, True, 'draft'), (2, False, 'draft')])
+        self.assertTrue(orders.button_confirm())
+        self.assertEqual(orders.events[:3], [('access', 'write'), ('role',), ('guard', (1,))])
+        self.assertIn(('write', {'state': 'to approve'}), orders.events)
+        self.assertEqual(orders.events[-1], ('native_confirm', (2,)))
+
+    def test_approval_force_does_not_skip_guard(self):
+        orders = self.orders([(1, True, 'to approve')], blocked=True)
+        with self.assertRaises(ValidationError):
+            orders.button_approve(force=True)
+        self.assertEqual(orders.events, [('access', 'write'), ('guard', (1,))])
+
+    def test_approval_rechecks_pending_and_calls_native(self):
+        orders = self.orders([(1, True, 'to approve'), (2, False, 'draft')])
+        self.assertTrue(orders.button_approve())
+        self.assertEqual(orders.events, [('access', 'write'), ('guard', (1,)), ('native_approve', False)])
+
+    def test_regular_and_cancelled_not_regated(self):
+        orders = self.orders([(1, False, 'draft'), (2, True, 'cancel')], blocked=True)
+        self.assertTrue(orders.button_approve())
+        self.assertEqual(orders.events, [('native_approve', False)])
+
+    def test_unauthorized_approver_never_runs_guard(self):
+        orders = self.orders([(1, True, 'to approve')], allowed=False)
+        with self.assertRaises(AccessError):
+            orders.button_approve()
+        self.assertEqual(orders.events, [])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

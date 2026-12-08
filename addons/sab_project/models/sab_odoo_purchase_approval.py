@@ -12,6 +12,12 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
         )
         regular_orders = self - sab_orders
 
+        # Check the whole SAB-P batch before supplier updates or state changes.
+        if sab_orders:
+            sab_orders.check_access("write")
+            sab_orders._sab_check_purchase_action_user()
+            sab_orders._sab_assert_signal_group_approvals()
+
         for order in sab_orders:
             error_message = order._confirmation_error_message()
             if error_message:
@@ -48,6 +54,14 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
                 "hinterlegten Bestellfreigeber oder einen Systemadministrator "
                 "bestätigt werden."
             )
+        # Never reuse the first confirmation's result: quantities/rules can
+        # change before the final native approval. Do not re-gate history.
+        pending_orders = protected_orders.filtered(
+            lambda order: order.state in ("draft", "sent", "to approve")
+        )
+        if pending_orders:
+            pending_orders.check_access("write")
+            pending_orders._sab_assert_signal_group_approvals()
         result = super().button_approve(force=force)
         for order in protected_orders.filtered(
             lambda record: record.state == "purchase"

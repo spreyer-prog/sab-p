@@ -189,3 +189,5 @@ Legende:
 - [ ] Gruppenfreigabe-Oberfläche `19.0.5.140.0`: Odoo-Upgrade, Rollen-/Firmenabgrenzung, gruppierte Gesamtmenge, Altanträge, Mailwarteschlange und Browser-Abnahme prüfen. Bestell-/Versandsperre noch separat umzusetzen. Siehe `docs/PURCHASE_SIGNAL_GROUP_UI_19.0.5.140.0.md`.
 
 - [ ] Gruppenfreigabeprüfung `19.0.5.141.0`: Odoo-Tests für vollständige Gruppen, aktuelle und veraltete Entscheidungen sowie Rollen/Firmen; operative Bestell-/Versandpfade und parallele Transaktionen gesondert absichern. Siehe `docs/PURCHASE_SIGNAL_GROUP_GUARD_19.0.5.141.0.md`.
+
+- [ ] Bestellaktionen `19.0.5.142.0`: Odoo-Regressionen für Gelb-Mengenaufteilung, fehlende und veraltete Rot-Freigaben, erneute Prüfung bei finaler Bestellfreigabe, unveränderte Standardbestellungen und bestehende Rollen; direkte Status-/Kennzeichenänderungen, Versand und parallele Transaktionen noch separat absichern. Siehe `docs/PURCHASE_SIGNAL_CONFIRMATION_19.0.5.142.0.md`.
