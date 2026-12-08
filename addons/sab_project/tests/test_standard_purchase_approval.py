@@ -178,3 +178,30 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         with self.assertRaises(AccessError):
             regular.write({'sab_is_suite_order': True})
         self.assertFalse(regular.sab_is_suite_order)
+
+    def test_suite_line_cannot_be_moved_to_regular_order(self):
+        suite = self._create_sab_purchase_order()
+        regular = self._create_sab_purchase_order(suite=False)
+        target = self._create_sab_purchase_order()
+        line = suite.order_line
+        with self.assertRaises(AccessError):
+            line.with_user(self.purchasing_user).write({'order_id': regular.id})
+        self.assertEqual(line.order_id, suite)
+        with self.assertRaises(AccessError):
+            (regular.order_line | line).write({'order_id': regular.id})
+        self.assertEqual(line.order_id, suite)
+        line.write({'order_id': target.id})
+        self.assertEqual(line.order_id, target)
+
+    def test_regular_order_rejects_requirement_context_and_direct_link(self):
+        regular = self._create_sab_purchase_order(suite=False)
+        # The guard must reject before any requirement lookup or bridge write.
+        probe_id = 2147483647
+        with self.assertRaises(AccessError):
+            regular.order_line.write({'sab_purchase_requirement_id': probe_id})
+        with self.assertRaises(AccessError):
+            self.env['purchase.order.line'].with_context(
+                default_order_id=regular.id,
+                default_sab_purchase_requirement_id=probe_id,
+            ).create({'name': 'Unzulässige Zuordnung'})
+        self.assertFalse(regular.order_line.sab_purchase_requirement_id)

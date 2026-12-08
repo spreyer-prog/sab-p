@@ -193,3 +193,5 @@ Legende:
 - [ ] Bestellaktionen `19.0.5.142.0`: Odoo-Regressionen für Gelb-Mengenaufteilung, fehlende und veraltete Rot-Freigaben, erneute Prüfung bei finaler Bestellfreigabe, unveränderte Standardbestellungen und bestehende Rollen; direkte Status-/Kennzeichenänderungen, Versand und parallele Transaktionen noch separat absichern. Siehe `docs/PURCHASE_SIGNAL_CONFIRMATION_19.0.5.142.0.md`.
 
 - [ ] Statusschutz `19.0.5.143.0`: Odoo-Regressionen für direkte create/write-Umgehungen einschließlich Kontextdefaults, gemischte Batches, native Bestätigungs-/Freigabe-/Stornoaktionen, reguläre Bestellungen, Kennzeichenschutz und konkurrierende Datenbanktransaktionen prüfen. Versand und Zuordnung von Materialpositionen zu unmarkierten Bestellungen bleiben offen. Siehe `docs/PURCHASE_STATE_GUARD_19.0.5.143.0.md`.
+
+- [ ] Positionszuordnung `19.0.5.144.0`: Odoo-Upgrade und Regressionen für explizite create/write-Zuordnung, Kontextdefaults, gemischte Batches, SAB-P-zu-SAB-P, normale Bestellungen, X2many-Pfade, Rollen und konkurrierende Transaktionen prüfen; Versand und umfassende Linkintegrität bleiben offen. Siehe `docs/PURCHASE_LINE_ASSIGNMENT_GUARD_19.0.5.144.0.md`.
