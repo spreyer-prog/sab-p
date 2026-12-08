@@ -191,3 +191,5 @@ Legende:
 - [ ] Gruppenfreigabeprüfung `19.0.5.141.0`: Odoo-Tests für vollständige Gruppen, aktuelle und veraltete Entscheidungen sowie Rollen/Firmen; operative Bestell-/Versandpfade und parallele Transaktionen gesondert absichern. Siehe `docs/PURCHASE_SIGNAL_GROUP_GUARD_19.0.5.141.0.md`.
 
 - [ ] Bestellaktionen `19.0.5.142.0`: Odoo-Regressionen für Gelb-Mengenaufteilung, fehlende und veraltete Rot-Freigaben, erneute Prüfung bei finaler Bestellfreigabe, unveränderte Standardbestellungen und bestehende Rollen; direkte Status-/Kennzeichenänderungen, Versand und parallele Transaktionen noch separat absichern. Siehe `docs/PURCHASE_SIGNAL_CONFIRMATION_19.0.5.142.0.md`.
+
+- [ ] Statusschutz `19.0.5.143.0`: Odoo-Regressionen für direkte create/write-Umgehungen einschließlich Kontextdefaults, gemischte Batches, native Bestätigungs-/Freigabe-/Stornoaktionen, reguläre Bestellungen, Kennzeichenschutz und konkurrierende Datenbanktransaktionen prüfen. Versand und Zuordnung von Materialpositionen zu unmarkierten Bestellungen bleiben offen. Siehe `docs/PURCHASE_STATE_GUARD_19.0.5.143.0.md`.

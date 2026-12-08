@@ -3,6 +3,7 @@
 This proves ordering and scope only, not ORM access rules or PostgreSQL locks.
 """
 import ast
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -78,7 +79,8 @@ source = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_app
 tree = ast.parse(source.read_text(encoding='utf-8'), filename=str(source))
 tree.body = [node for node in tree.body if isinstance(node, ast.ClassDef)]
 namespace = {'models': SimpleNamespace(Model=Recordset), 'AccessError': AccessError,
-             'ValidationError': ValidationError}
+             'ValidationError': ValidationError,
+             '_sab_native_state_scope': lambda orders, target: nullcontext()}
 exec(compile(tree, str(source), 'exec'), namespace)
 Order = namespace['PurchaseOrderSabMandatoryApproval']
 

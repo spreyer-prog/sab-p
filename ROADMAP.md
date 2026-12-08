@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.142.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.143.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -193,9 +193,11 @@ Version `19.0.5.141.0` ergänzt die private vollständige Prüfung aller aktuell
 
 Version `19.0.5.142.0` bindet die vollständige Gruppenfreigabeprüfung in die nativen Bestätigungs- und Freigabeaktionen offener SAB-P-Bestellungen ein. Direkte Status-/Kennzeichenänderungen, RFQ-/Mailversand und Paralleltransaktionsnachweis bleiben offen. Siehe [Bestellaktionen](docs/PURCHASE_SIGNAL_CONFIRMATION_19.0.5.142.0.md).
 
+Version `19.0.5.143.0` schützt direkte native Bestellstatus- und Kennzeichenänderungen durch einen privaten aktionsgebundenen Schreibbereich und prüft effektive Erstellungsdefaults. RFQ-/Mailversand, Zuordnung von Materialpositionen zu unmarkierten Bestellungen und echte Paralleltransaktionen bleiben offen. Siehe [Statusschutz](docs/PURCHASE_STATE_GUARD_19.0.5.143.0.md).
+
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.124.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.143.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,

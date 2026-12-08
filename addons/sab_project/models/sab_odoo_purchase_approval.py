@@ -1,6 +1,8 @@
 from odoo import fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_purchase_state_guard import _sab_native_state_scope
+
 
 class PurchaseOrderSabMandatoryApproval(models.Model):
     _inherit = "purchase.order"
@@ -24,7 +26,8 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
                 raise ValidationError(error_message)
             order.order_line._validate_analytic_distribution()
             order._add_supplier_to_product()
-            order.write({"state": "to approve"})
+            with _sab_native_state_scope(order, "to approve"):
+                order.write({"state": "to approve"})
             order.message_post(
                 body=(
                     "Die SAB-P-Bestellung wurde zur verbindlichen "
@@ -62,7 +65,8 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
         if pending_orders:
             pending_orders.check_access("write")
             pending_orders._sab_assert_signal_group_approvals()
-        result = super().button_approve(force=force)
+        with _sab_native_state_scope(pending_orders, "purchase"):
+            result = super().button_approve(force=force)
         for order in protected_orders.filtered(
             lambda record: record.state == "purchase"
         ):
@@ -86,7 +90,8 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
                 "SAB-P-Bestellungen dürfen nur durch den Einkauf oder einen "
                 "Systemadministrator storniert werden."
             )
-        return super().button_cancel()
+        with _sab_native_state_scope(protected_orders, "cancel"):
+            return super().button_cancel()
 
     def button_draft(self):
         if self.filtered("sab_is_suite_order"):

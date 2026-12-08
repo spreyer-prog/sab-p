@@ -50,11 +50,11 @@ class TestSabStandardPurchaseApproval(TransactionCase):
             }
         )
 
-    def _create_sab_purchase_order(self):
+    def _create_sab_purchase_order(self, suite=True):
         return self.env["purchase.order"].create(
             {
                 "partner_id": self.vendor.id,
-                "sab_is_suite_order": True,
+                "sab_is_suite_order": suite,
                 "order_line": [
                     (
                         0,
@@ -134,3 +134,47 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         with self.assertRaises(ValidationError):
             order.with_user(self.purchasing_user).button_confirm()
         self.assertEqual(order.state, 'draft')
+
+    def test_direct_suite_state_and_marker_writes_are_rejected(self):
+        order = self._create_sab_purchase_order()
+        buyer = order.with_user(self.purchasing_user).with_context(
+            sab_purchase_approval_transition=True, sab_skip_signal_approval=True)
+        for vals in ({'state': 'to approve'}, {'state': 'purchase'},
+                     {'state': 'cancel'}, {'sab_is_suite_order': False}):
+            with self.assertRaises(AccessError):
+                buyer.write(vals)
+        with self.assertRaises(AccessError):
+            order.sudo().write({'state': 'purchase'})
+        self.assertEqual(order.state, 'draft')
+        self.assertTrue(order.sab_is_suite_order)
+        buyer.button_confirm()
+        order.with_user(self.approver_user).button_approve()
+        self.assertEqual(order.state, 'purchase')
+        with self.assertRaises(AccessError):
+            buyer.write({'state': 'draft'})
+        with self.assertRaises(AccessError):
+            buyer.write({'state': 'cancel'})
+        buyer.button_cancel()
+        self.assertEqual(order.state, 'cancel')
+        with self.assertRaises(AccessError):
+            buyer.write({'state': 'purchase'})
+
+    def test_suite_create_defaults_and_mixed_state_write(self):
+        model = self.env['purchase.order']
+        with self.assertRaises(AccessError):
+            model.with_context(default_sab_is_suite_order=True,
+                               default_state='purchase').create({'partner_id': self.vendor.id})
+        with self.assertRaises(AccessError):
+            model.create({'partner_id': self.vendor.id, 'sab_is_suite_order': True,
+                          'state': 'to approve'})
+        order = self._create_sab_purchase_order()
+        regular = self._create_sab_purchase_order(suite=False)
+        with self.assertRaises(AccessError):
+            (regular | order).write({'state': 'to approve'})
+        self.assertEqual(order.state, 'draft')
+        self.assertEqual(regular.state, 'draft')
+        regular.write({'state': 'to approve'})
+        self.assertEqual(regular.state, 'to approve')
+        with self.assertRaises(AccessError):
+            regular.write({'sab_is_suite_order': True})
+        self.assertFalse(regular.sab_is_suite_order)
