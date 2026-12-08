@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.129.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.130.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -57,6 +57,8 @@ Isolierte Python-/JavaScript-Tests und ein Odoo-Modulimport ersetzen keinen Regi
 - SAB-P Projektübersicht,
 - Angebote und Angebotsrevisionen,
 - Projektstatus, Klassifikationen, Kommission, Liefertermin und Wiedervorlage.
+
+Version `19.0.5.130.0` ergänzt den Antragsdialog an der nativen Bestellung und die rollen- und firmenbezogene, schreibgeschützte Entscheidungsliste. Benachrichtigung, Bestellmitgliedschaft und verbindliche Bestell-/Versandsperren bleiben offen; siehe [Freigabeoberfläche](docs/PURCHASE_SIGNAL_UI_19.0.5.130.0.md).
 
 ### 3.2 Kalkulationsartikel / Produkte / Einkaufspreise
 

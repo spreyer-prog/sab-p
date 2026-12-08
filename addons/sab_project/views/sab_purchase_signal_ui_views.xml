@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="rule_signal_request_company" model="ir.rule">
+        <field name="name">Artikelanträge: aktive Firmen</field>
+        <field name="model_id" ref="model_sab_purchase_signal_request"/>
+        <field name="domain_force">[('company_snapshot_id', 'in', company_ids)]</field>
+    </record>
+    <record id="rule_signal_request_own" model="ir.rule">
+        <field name="name">Artikelanträge: eigene Anträge</field>
+        <field name="model_id" ref="model_sab_purchase_signal_request"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing'))]"/>
+        <field name="domain_force">[('requested_by_uid', '=', user.id)]</field>
+    </record>
+    <record id="rule_signal_request_review" model="ir.rule">
+        <field name="name">Artikelanträge: Freigeber und Systemprüfung</field>
+        <field name="model_id" ref="model_sab_purchase_signal_request"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing_manager')), (4, ref('group_sab_management')), (4, ref('base.group_system'))]"/>
+        <field name="domain_force">[]</field>
+    </record>
+    <record id="view_signal_request_wizard" model="ir.ui.view">
+        <field name="name">sab.purchase.signal.request.wizard.form</field>
+        <field name="model">sab.purchase.signal.request.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Artikelfreigabe beantragen">
+                <group>
+                    <field name="order_id"/>
+                    <field name="line_id" domain="[('order_id', '=', order_id), ('display_type', '=', False)]" options="{'no_create': True, 'no_open': True}"/>
+                    <field name="reason" placeholder="Warum ist dieser Artikel bzw. diese Menge erforderlich?"/>
+                </group>
+                <footer>
+                    <button name="action_submit" type="object" string="Antrag stellen" class="oe_highlight"/>
+                    <button string="Abbrechen" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_signal_request_list" model="ir.ui.view">
+        <field name="name">sab.purchase.signal.request.list</field>
+        <field name="model">sab.purchase.signal.request</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" decoration-success="state == 'approved'" decoration-danger="state == 'denied'">
+                <field name="order_label"/>
+                <field name="product_label"/>
+                <field name="quantity_label"/>
+                <field name="required_role"/>
+                <field name="state"/>
+                <field name="requested_at"/>
+                <field name="requested_by_uid"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_signal_request_form" model="ir.ui.view">
+        <field name="name">sab.purchase.signal.request.form</field>
+        <field name="model">sab.purchase.signal.request</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0">
+                <header>
+                    <button name="action_approve" type="object" string="Freigeben" class="oe_highlight" groups="sab_project.group_sab_management" invisible="state != 'pending'"/>
+                    <button name="action_deny" type="object" string="Ablehnen" groups="sab_project.group_sab_management" invisible="state != 'pending'"/>
+                    <button name="action_approve" type="object" string="Freigeben" class="oe_highlight" groups="sab_project.group_sab_purchasing_manager,!sab_project.group_sab_management" invisible="state != 'pending' or required_role != 'purchasing_manager'"/>
+                    <button name="action_deny" type="object" string="Ablehnen" groups="sab_project.group_sab_purchasing_manager,!sab_project.group_sab_management" invisible="state != 'pending' or required_role != 'purchasing_manager'"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group string="Artikelstand bei Antragstellung">
+                            <field name="order_label"/>
+                            <field name="product_label"/>
+                            <field name="quantity_label"/>
+                            <field name="required_role"/>
+                            <field name="reason"/>
+                        </group>
+                        <group string="Antrag und Entscheidung">
+                            <field name="company_snapshot_id"/>
+                            <field name="order_snapshot_id"/>
+                            <field name="line_snapshot_id"/>
+                            <field name="product_snapshot_id"/>
+                            <field name="requested_by_uid"/>
+                            <field name="requested_at"/>
+                            <field name="decided_by_uid"/>
+                            <field name="decided_at"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_signal_request_audit" model="ir.actions.act_window">
+        <field name="name">Artikel-Ampelfreigaben</field>
+        <field name="res_model">sab.purchase.signal.request</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <menuitem id="menu_signal_request_audit" name="Artikel-Ampelfreigaben" parent="sab_stock_root_menu" action="action_signal_request_audit" sequence="45" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchasing_manager,sab_project.group_sab_management"/>
+    <record id="view_signal_request_purchase_order" model="ir.ui.view">
+        <field name="name">purchase.order.sab.signal.request.form</field>
+        <field name="model">purchase.order</field>
+        <field name="inherit_id" ref="purchase.purchase_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/header" position="inside">
+                <button name="action_sab_open_signal_request" type="object" string="Artikelfreigabe beantragen" groups="sab_project.group_sab_purchasing" invisible="state not in ('draft', 'sent', 'to approve')"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

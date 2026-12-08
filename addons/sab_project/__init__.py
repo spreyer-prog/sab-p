@@ -20,3 +20,4 @@ from .models import sab_purchase_signal_order_revision
 from .models import sab_purchase_signal_uom_revision
 from .models import sab_purchase_signal_locking
 from .models import sab_purchase_signal_request
+from .models import sab_purchase_signal_ui

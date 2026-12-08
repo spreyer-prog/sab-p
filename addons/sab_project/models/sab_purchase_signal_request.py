@@ -21,6 +21,9 @@ class PurchaseSignalRequest(models.Model):
     order_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
     line_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
     product_snapshot_id = fields.Integer(required=True, readonly=True)
+    order_label = fields.Char(readonly=True)
+    product_label = fields.Char(readonly=True)
+    quantity_label = fields.Char(readonly=True)
     approval_key = fields.Text(required=True, readonly=True, copy=False)
     key_digest = fields.Char(required=True, readonly=True, copy=False)
     required_role = fields.Selection([
@@ -67,10 +70,12 @@ class PurchaseSignalRequest(models.Model):
         return key
 
     @api.model
-    def _sab_create_signal_request(self, line_id, reason):
+    def _sab_create_signal_request(self, line_id, reason, expected_order_id=None):
         if not self.env.user.has_group('sab_project.group_sab_purchasing'):
             raise AccessError('Nur der Einkauf darf Artikelanträge stellen.')
         key = self._sab_open_signal_line(line_id, 'write')
+        if expected_order_id is not None and key[1] != expected_order_id:
+            raise ValidationError('Die Position gehört nicht zur ausgewählten Bestellung.')
         try:
             values = prepare_request(key, reason)
         except ValueError as error:
@@ -79,6 +84,9 @@ class PurchaseSignalRequest(models.Model):
         store = self.with_context({}).sudo()
         if store.search_count([('key_digest', '=', digest)]):
             raise ValidationError('Für diesen Artikelstand existiert bereits ein Antrag.')
+        line = self.env['purchase.order.line'].browse(line_id)
+        values.update(order_label=line.order_id.name, product_label=line.product_id.display_name,
+                      quantity_label=f'{key[8]:f} {line.product_uom_id.name}')
         values.update(company_snapshot_id=key[0], order_snapshot_id=key[1],
                       line_snapshot_id=key[2], product_snapshot_id=key[3], key_digest=digest,
                       requested_by_uid=self.env.uid, requested_at=fields.Datetime.now(),

@@ -66,3 +66,54 @@ class TestPurchaseSignalRequest(TransactionCase):
         fresh = self._request(line)
         fresh.with_user(self.manager)._sab_decide_signal_request('denied')
         self.assertEqual(fresh.sudo().state, 'denied')
+
+    def test_ui_request_and_role_visibility(self):
+        line = self._line('red')
+        order = self.order.with_user(self.buyer)
+        action = order.action_sab_open_signal_request()
+        self.assertEqual(action['context']['default_order_id'], order.id)
+        wizard = self.env['sab.purchase.signal.request.wizard'].with_user(self.buyer).create({
+            'order_id': order.id, 'line_id': line.id, 'reason': 'Benötigter Ersatzartikel',
+        })
+        self.assertEqual(wizard.action_submit()['type'], 'ir.actions.act_window_close')
+        store = self.env['sab.purchase.signal.request']
+        record = store.with_user(self.buyer).search([('line_snapshot_id', '=', line.id)])
+        self.assertEqual(len(record), 1)
+        self.assertEqual(record.order_label, order.name)
+        self.assertEqual(record.product_label, line.product_id.display_name)
+        self.assertTrue(record.quantity_label)
+        other = new_test_user(self.env, login='signal_other_buyer', groups='sab_project.group_sab_purchasing')
+        self.assertFalse(store.with_user(other).search([('id', '=', record.id)]))
+        with self.assertRaises(AccessError):
+            record.with_user(other).action_approve()
+        with self.assertRaises(AccessError):
+            record.action_approve()
+        with self.assertRaises(AccessError):
+            record.with_user(self.manager).action_approve()
+        record.with_user(self.director).action_approve()
+        self.assertEqual(record.state, 'approved')
+
+    def test_ui_wizard_rejects_foreign_order_and_standard_user(self):
+        line = self._line('yellow')
+        other_order = self.env['purchase.order'].create({'partner_id': self.vendor.id})
+        wizard = self.env['sab.purchase.signal.request.wizard'].with_user(self.buyer).create({
+            'order_id': other_order.id, 'line_id': line.id, 'reason': 'Falsche Zuordnung',
+        })
+        with self.assertRaises(ValidationError):
+            wizard.action_submit()
+        self.assertFalse(self.env['sab.purchase.signal.request'].sudo().search([
+            ('line_snapshot_id', '=', line.id),
+        ]))
+        native = new_test_user(self.env, login='signal_native_buyer', groups='purchase.group_purchase_user')
+        with self.assertRaises(AccessError):
+            self.order.with_user(native).action_sab_open_signal_request()
+
+    def test_ui_company_rule_blocks_review_outside_active_company(self):
+        record = self._request(self._line('yellow'))
+        other_company = self.env['res.company'].create({'name': 'Ampel Test Zweitfirma'})
+        self.manager.write({'company_ids': [(4, other_company.id)]})
+        restricted = record.with_user(self.manager).with_context(allowed_company_ids=[other_company.id])
+        self.assertFalse(restricted.search([('id', '=', record.id)]))
+        with self.assertRaises(AccessError):
+            restricted.action_deny()
+        self.assertEqual(record.sudo().state, 'pending')
