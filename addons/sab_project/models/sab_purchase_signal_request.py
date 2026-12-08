@@ -1,0 +1,117 @@
+"""Private persistence for article requests; not yet a purchase transition gate."""
+from hashlib import sha256
+
+from psycopg2.errors import LockNotAvailable
+
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+from .sab_purchase_signal_storage import authorize_decision, prepare_request
+
+
+class PurchaseSignalRequest(models.Model):
+    _name = 'sab.purchase.signal.request'
+    _description = 'Artikel-Ampel Freigabeantrag'
+    _order = 'id desc'
+    _rec_name = 'reason'
+
+    # Snapshot identifiers intentionally have no foreign keys to business
+    # records: deleting a draft must neither erase nor be blocked by its audit.
+    company_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
+    order_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
+    line_snapshot_id = fields.Integer(required=True, readonly=True, index=True)
+    product_snapshot_id = fields.Integer(required=True, readonly=True)
+    approval_key = fields.Text(required=True, readonly=True, copy=False)
+    key_digest = fields.Char(required=True, readonly=True, copy=False)
+    required_role = fields.Selection([
+        ('purchasing_manager', 'Einkaufsleitung'), ('management', 'Geschäftsführung'),
+    ], required=True, readonly=True)
+    reason = fields.Text(required=True, readonly=True)
+    state = fields.Selection([
+        ('pending', 'Offen'), ('approved', 'Freigegeben'), ('denied', 'Abgelehnt'),
+    ], required=True, readonly=True, default='pending')
+    requested_by_uid = fields.Integer(required=True, readonly=True)
+    requested_at = fields.Datetime(required=True, readonly=True)
+    decided_by_uid = fields.Integer(readonly=True)
+    decided_at = fields.Datetime(readonly=True)
+
+    _unique_scope = models.Constraint('UNIQUE(key_digest)', 'Für diesen Artikelstand existiert bereits ein Antrag.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError('Artikelanträge werden ausschließlich systemseitig angelegt.')
+
+    def write(self, vals):
+        raise AccessError('Artikelanträge können nicht direkt geändert werden.')
+
+    @api.ondelete(at_uninstall=False)
+    def _unlink_signal_audit(self):
+        raise AccessError('Artikelanträge dürfen nicht gelöscht werden.')
+
+    @api.model
+    def _sab_open_signal_line(self, line_id, access):
+        if type(line_id) is not int or line_id <= 0:
+            raise ValidationError('Ungültige Bestellposition.')
+        line = self.env['purchase.order.line'].browse(line_id).exists()
+        if not line:
+            raise ValidationError('Bestellposition ist nicht mehr vorhanden.')
+        line.check_access(access)
+        key = line._sab_locked_signal_scopes()[line.id]
+        line.check_access(access)
+        order = line.order_id
+        order.check_access('read')
+        if order.company_id not in self.env.companies:
+            raise AccessError('Keine Berechtigung für diese Firma.')
+        if order.state not in ('draft', 'sent', 'to approve') or key is None:
+            raise ValidationError('Keine offene freigabepflichtige Bestellposition.')
+        return key
+
+    @api.model
+    def _sab_create_signal_request(self, line_id, reason):
+        if not self.env.user.has_group('sab_project.group_sab_purchasing'):
+            raise AccessError('Nur der Einkauf darf Artikelanträge stellen.')
+        key = self._sab_open_signal_line(line_id, 'write')
+        try:
+            values = prepare_request(key, reason)
+        except ValueError as error:
+            raise ValidationError(str(error)) from error
+        digest = sha256(values['approval_key'].encode('utf-8')).hexdigest()
+        store = self.with_context({}).sudo()
+        if store.search_count([('key_digest', '=', digest)]):
+            raise ValidationError('Für diesen Artikelstand existiert bereits ein Antrag.')
+        values.update(company_snapshot_id=key[0], order_snapshot_id=key[1],
+                      line_snapshot_id=key[2], product_snapshot_id=key[3], key_digest=digest,
+                      requested_by_uid=self.env.uid, requested_at=fields.Datetime.now(),
+                      decided_by_uid=0, decided_at=False)
+        record = super(PurchaseSignalRequest, store).create(values)
+        return record.with_env(self.env)
+
+    def _sab_decide_signal_request(self, decision):
+        self.ensure_one()
+        roles = {role for role, group in (
+            ('purchasing_manager', 'sab_project.group_sab_purchasing_manager'),
+            ('management', 'sab_project.group_sab_management'),
+        ) if self.env.user.has_group(group)}
+        if not roles:
+            raise AccessError('Keine Berechtigung für Artikelfreigaben.')
+        record = self.with_context({}).sudo().exists()
+        if not record:
+            raise ValidationError('Artikelantrag ist nicht mehr vorhanden.')
+        key = self._sab_open_signal_line(record.line_snapshot_id, 'read')
+        try:
+            with self.env.cr.savepoint(flush=False):
+                self.env.cr.execute('SELECT id FROM sab_purchase_signal_request WHERE id = %s FOR UPDATE NOWAIT',
+                                    [record.id])
+                if not self.env.cr.fetchone():
+                    raise ValidationError('Artikelantrag ist nicht mehr vorhanden.')
+                record.invalidate_recordset(flush=False)
+                state = authorize_decision(key, record.approval_key, record.state, decision, roles)
+                return super(PurchaseSignalRequest, record).write({
+                    'state': state, 'decided_by_uid': self.env.uid, 'decided_at': fields.Datetime.now(),
+                })
+        except LockNotAvailable as error:
+            raise ValidationError('Artikelantrag wird gleichzeitig bearbeitet.') from error
+        except PermissionError as error:
+            raise AccessError(str(error)) from error
+        except ValueError as error:
+            raise ValidationError(str(error)) from error

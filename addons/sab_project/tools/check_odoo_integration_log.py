@@ -10,6 +10,7 @@ TARGETS = {
     'test_purchase_signal_revision.py': 'TestPurchaseSignalRevision',
     'test_purchase_signal_line_revision.py': 'TestPurchaseSignalLineRevision',
     'test_purchase_signal_scope.py': 'TestPurchaseSignalScope',
+    'test_purchase_signal_request.py': 'TestPurchaseSignalRequest',
     'test_purchase_signal_order_revision.py': 'TestPurchaseSignalOrderRevision',
     'test_purchase_signal_uom_revision.py': 'TestPurchaseSignalUomRevision',
     'test_bom_material_control.py': 'TestMaterialControl',
