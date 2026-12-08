@@ -205,3 +205,29 @@ class TestSabStandardPurchaseApproval(TransactionCase):
                 default_sab_purchase_requirement_id=probe_id,
             ).create({'name': 'Unzulässige Zuordnung'})
         self.assertFalse(regular.order_line.sab_purchase_requirement_id)
+
+    def test_sent_rfq_merge_rejected_before_any_order_changes(self):
+        draft = self._create_sab_purchase_order()
+        sent = self._create_sab_purchase_order()
+        sent.with_user(self.purchasing_user).write({'state': 'sent'})
+        line_ids = (draft.order_line.ids, sent.order_line.ids)
+        revisions = (draft.sab_purchase_membership_revision,
+                     sent.sab_purchase_membership_revision)
+        with self.assertRaises(ValidationError):
+            (draft | sent).with_user(self.purchasing_user).action_sab_merge_selected_orders()
+        self.assertEqual((draft.state, sent.state), ('draft', 'sent'))
+        self.assertEqual((draft.order_line.ids, sent.order_line.ids), line_ids)
+        self.assertEqual((draft.sab_purchase_membership_revision,
+                          sent.sab_purchase_membership_revision), revisions)
+
+    def test_single_sent_rfq_remains_unchanged_in_merge_selection(self):
+        order = self._create_sab_purchase_order()
+        buyer = order.with_user(self.purchasing_user)
+        buyer.write({'state': 'sent'})
+        lines = order.order_line
+        revision = order.sab_purchase_membership_revision
+        action = buyer.action_sab_merge_selected_orders()
+        self.assertEqual(action['domain'], [('id', 'in', order.ids)])
+        self.assertEqual(order.state, 'sent')
+        self.assertEqual(order.order_line, lines)
+        self.assertEqual(order.sab_purchase_membership_revision, revision)

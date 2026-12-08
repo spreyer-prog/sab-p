@@ -5,6 +5,20 @@ from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
 
+def _sab_merge_group_key(order):
+    # Never move lines between companies, currencies or delivery routes.
+    return (order.partner_id.id, order.company_id.id, order.currency_id.id,
+            order.picking_type_id.id, order.dest_address_id.id)
+
+
+def _sab_assert_merge_group(orders):
+    if len(orders) > 1 and any(order.state == "sent" for order in orders):
+        raise ValidationError(_(
+            "Bereits versendete Angebotsanfragen dürfen nicht zusammengeführt werden. "
+            "Bitte einzeln weiterverarbeiten oder einen neuen Entwurf erstellen."
+        ))
+
+
 class PurchaseOrderSabBulkAndMerge(models.Model):
     _inherit = "purchase.order"
 
@@ -12,6 +26,12 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
         orders = self.exists()
         if not orders:
             raise ValidationError(_("Bitte mindestens einen Bestellvorschlag auswählen."))
+        orders.check_access("write")
+        orders._sab_check_purchase_action_user()
+        orders._sab_lock_membership_heads()
+        refresh = ["state", "sab_is_suite_order", "partner_id", "company_id",
+                   "currency_id", "picking_type_id", "dest_address_id", "order_line"]
+        orders.invalidate_recordset(refresh)
         if any(not order.sab_is_suite_order for order in orders):
             raise ValidationError(_("Es dürfen nur SAB-P-Bestellvorschläge verarbeitet werden."))
         invalid = orders.filtered(lambda order: order.state not in ("draft", "sent"))
@@ -22,17 +42,21 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
 
         grouped = defaultdict(lambda: self.env["purchase.order"])
         for order in orders:
-            grouped[order.partner_id.id] |= order
+            grouped[_sab_merge_group_key(order)] |= order
+
+        # Validate every group before cancelling or moving any line. A sent
+        # RFQ is external history, not a draft which may be cancelled/reset.
+        for supplier_orders in grouped.values():
+            _sab_assert_merge_group(supplier_orders)
 
         targets = self.env["purchase.order"]
-        for _partner_id, supplier_orders in grouped.items():
+        for supplier_orders in grouped.values():
             supplier_orders = supplier_orders.sorted(key=lambda order: order.id)
             target = supplier_orders[0]
             sources = supplier_orders - target
-
-            if target.state == "sent" and sources:
-                target.button_cancel()
-                target.button_draft()
+            if not sources:
+                targets |= target
+                continue
 
             project_ids = set(target.sab_project_ids.ids)
             procurement_ids = set(target.sab_procurement_bom_ids.ids)
@@ -43,12 +67,10 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
             }
 
             for source in sources:
-                if source.partner_id != target.partner_id:
+                if _sab_merge_group_key(source) != _sab_merge_group_key(target):
                     raise ValidationError(
-                        _("Bestellvorschläge verschiedener Lieferanten dürfen niemals in denselben Beleg gelangen.")
+                        _("Bestellvorschläge mit abweichender Liefer- oder Firmenzuordnung dürfen nicht zusammengeführt werden.")
                     )
-                if source.state == "sent":
-                    source.button_cancel()
                 source.order_line.write({"order_id": target.id})
                 project_ids.update(source.sab_project_ids.ids)
                 procurement_ids.update(source.sab_procurement_bom_ids.ids)
@@ -57,8 +79,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                     for part in (source.origin or "").split(",")
                     if part.strip()
                 )
-                if source.state != "cancel":
-                    source.button_cancel()
+                source.button_cancel()
 
             target.write(
                 {

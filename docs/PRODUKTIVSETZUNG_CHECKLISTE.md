@@ -195,3 +195,5 @@ Legende:
 - [ ] Statusschutz `19.0.5.143.0`: Odoo-Regressionen für direkte create/write-Umgehungen einschließlich Kontextdefaults, gemischte Batches, native Bestätigungs-/Freigabe-/Stornoaktionen, reguläre Bestellungen, Kennzeichenschutz und konkurrierende Datenbanktransaktionen prüfen. Versand und Zuordnung von Materialpositionen zu unmarkierten Bestellungen bleiben offen. Siehe `docs/PURCHASE_STATE_GUARD_19.0.5.143.0.md`.
 
 - [ ] Positionszuordnung `19.0.5.144.0`: Odoo-Upgrade und Regressionen für explizite create/write-Zuordnung, Kontextdefaults, gemischte Batches, SAB-P-zu-SAB-P, normale Bestellungen, X2many-Pfade, Rollen und konkurrierende Transaktionen prüfen; Versand und umfassende Linkintegrität bleiben offen. Siehe `docs/PURCHASE_LINE_ASSIGNMENT_GUARD_19.0.5.144.0.md`.
+
+- [ ] Merge-Vorprüfung `19.0.5.145.0`: Odoo-Regressionen für versendete RFQs, unveränderte Einzelbelege, Entwurfszusammenführung, Rollen, Firmen-/Währungs-/Lieferwegtrennung, Bedarfslinks und Paralleltransaktionen prüfen. Kein Wiederöffnen stornierter RFQs; Versand bleibt separat offen. Siehe `docs/PURCHASE_MERGE_PREFLIGHT_19.0.5.145.0.md`.
