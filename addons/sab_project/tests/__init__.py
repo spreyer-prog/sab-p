@@ -63,3 +63,4 @@ from . import test_bom_load_fix
 from . import test_purchase_signal_revision
 from . import test_purchase_signal_line_revision
 from . import test_purchase_signal_scope
+from . import test_purchase_signal_order_revision
