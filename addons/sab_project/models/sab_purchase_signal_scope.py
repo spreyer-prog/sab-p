@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation, localcontext, ROUND_CEILING
 from odoo import models
 from odoo.exceptions import ValidationError
 
-from .sab_purchase_signal_policy import approval_key, required_role
+from .sab_purchase_signal_policy import approval_key_v2, required_role
 
 
 def reference_quantity(quantity, source_factor, target_factor):
@@ -57,13 +57,16 @@ class PurchaseOrderLineSignalScope(models.Model):
             signal, maximum = template.sab_purchase_signal, template.sab_purchase_max_quantity
             if not required_role(signal, converted, maximum):
                 return None
-            return approval_key(
+            return approval_key_v2(
                 company_id=order.company_id.id, order_id=order.id, line_id=self.id,
                 product_id=product.id, order_uom_id=order_uom.id,
                 reference_uom_id=reference_uom.id, quantity=self.product_qty,
                 reference_quantity=converted, signal=signal, maximum=maximum,
                 rule_revision=template.sab_purchase_rule_revision,
                 line_revision=self.sab_purchase_line_revision,
+                order_revision=order.sab_purchase_order_revision,
+                order_uom_chain=order_uom._sab_signal_revision_chain(),
+                reference_uom_chain=reference_uom._sab_signal_revision_chain(),
             )
         except ValueError as error:
             raise ValidationError(str(error)) from error

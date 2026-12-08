@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.126.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 08.12.2026: `19.0.5.127.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -37,6 +37,8 @@ Version `19.0.5.124.0` ergänzt den serverseitigen Freigabe-Geltungsbereich der 
 Version `19.0.5.125.0` ergänzt die monotone Bestellrevision bei expliziten Firmenwechseln. Die Einbindung in den Freigabeschlüssel, gemeinsame Sperrordnung und verbindliche Bestellprüfung bleiben offen; siehe [Bestellrevision](docs/PURCHASE_SIGNAL_ORDER_REVISION_19.0.5.125.0.md).
 
 Version `19.0.5.126.0` ergänzt die monotone Mengeneinheitenrevision und die lesbare Revisionskette einschließlich übergeordneter Referenzeinheiten. Einbindung in den Freigabeschlüssel, gemeinsame Sperrung und Bestellschutz bleiben offen; siehe [Mengeneinheitenrevision](docs/PURCHASE_SIGNAL_UOM_REVISION_19.0.5.126.0.md).
+
+Version `19.0.5.127.0` verbindet alle bisher implementierten Revisionen im versionierten Freigabeschlüssel v2 einschließlich beider vollständigen Mengeneinheitenketten. Gemeinsame Sperrung, persistente Entscheidungen und Bestellschutz bleiben offen; siehe [Freigabeschlüssel v2](docs/PURCHASE_SIGNAL_KEY_V2_19.0.5.127.0.md).
 
 Es wird in vollständigen fachlichen Paketen gearbeitet und erst nach lokalen Prüfungen gebündelt auf den Entwicklungsbranch gepusht. Die stündlich eingerichtete Fortsetzung ist keine garantierte ununterbrochene Laufzeit. Keine Änderungen an `main`, keine Produktivdatenbank und kein automatischer Merge.
 

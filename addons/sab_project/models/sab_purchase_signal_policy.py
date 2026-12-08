@@ -80,6 +80,43 @@ def approval_key(*, company_id, order_id, line_id, product_id, order_uom_id,
             _decimal(maximum) if signal == 'yellow' else None)
 
 
+
+def _revision_chain(chain, leaf_id):
+    """Validate the leaf-to-root sequence without accepting ambiguous identities."""
+    if not isinstance(chain, tuple) or not chain:
+        raise ValueError('Mengeneinheitenrevision fehlt')
+    seen = set()
+    for entry in chain:
+        if not isinstance(entry, tuple) or len(entry) != 2:
+            raise ValueError('Ungültige Mengeneinheitenrevision')
+        unit, revision = map(_identifier, entry)
+        if unit in seen:
+            raise ValueError('Zyklische Mengeneinheitenrevision')
+        seen.add(unit)
+    if chain[0][0] != leaf_id:
+        raise ValueError('Mengeneinheitenrevision passt nicht zur Mengeneinheit')
+    return chain
+
+
+def approval_key_v2(*, order_revision, order_uom_chain, reference_uom_chain, **scope):
+    """Extend v1 with the order revision and both complete UoM revision chains.
+
+    Shared ancestors must have identical suffixes. This detects inconsistent
+    observations but does NOT replace locking and refreshing the ORM records.
+    """
+    base = approval_key(**scope)
+    order_revision = _identifier(order_revision)
+    source = _revision_chain(order_uom_chain, base[4])
+    target = _revision_chain(reference_uom_chain, base[5])
+    target_indices = {unit: index for index, (unit, _) in enumerate(target)}
+    if source[-1] != target[-1]:
+        raise ValueError('Mengeneinheiten haben keine gemeinsame konsistente Referenz')
+    for index, (unit, _) in enumerate(source):
+        if unit in target_indices and source[index:] != target[target_indices[unit]:]:
+            raise ValueError('Widersprüchliche Mengeneinheitenrevision')
+    return (*base, order_revision, source, target)
+
+
 def matches_approval(current_key, approved_key, decision):
     """Reject absent, pending, denied or stale decisions without modifying history."""
     return (decision == 'approved' and current_key is not None

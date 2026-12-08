@@ -75,6 +75,7 @@ Legende:
 - [ ] Monotone Mengeneinheitenrevision, Rückänderung, Referenzhierarchie, Mehrfachänderung, Kopie, Upgrade und parallele Transaktionen nachweisen; beide vollständigen Revisionsketten im neuen Freigabeschlüssel sperren und prüfen; siehe `docs/PURCHASE_SIGNAL_UOM_REVISION_19.0.5.126.0.md`.
 - [ ] Separate serverseitige Gelb-/Rot-Freigabe mit Rollen, Pflichtbegründung, unveränderlicher Entscheidung und Sperre aller Bestell-/Versandwege nachweisen; siehe `docs/MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md`.
 - [ ] Bestellfreigabe mit reiner Freigeberrolle in echter Odoo-Datenbank prüfen: Kontextmanipulation, Ziel-/Quellbestellung, Standardfreigabe und bedarfsbezogene Bestellsnapshots; siehe `docs/PURCHASE_APPROVER_SCOPE_19.0.5.121.0.md`.
+- [ ] Freigabeschlüssel v2 mit Bestellrevision und beiden vollständigen Mengeneinheitenketten, Altformat-Ablehnung, Rückänderungen sowie gemeinsamer Sperrung und Cache-Aktualisierung in Odoo 19 nachweisen; siehe `docs/PURCHASE_SIGNAL_KEY_V2_19.0.5.127.0.md`.
 - [ ] Mindestbestandsauffüllung für mehrere Anforderungen desselben Produkts mit einem Odoo-19-Integrationstest auf mögliche doppelte Auffüllung prüfen; siehe `docs/BUILD_STATUS.md` (Codeprüfung 21.11.2026).
 
 ## F. Mitarbeiterverwaltung, Fertigung und Mitarbeiteroberfläche

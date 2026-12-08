@@ -57,3 +57,26 @@ class TestPurchaseSignalScope(TransactionCase):
         line = self._line(0)
         with self.assertRaises(ValidationError):
             line._sab_current_signal_scope()
+
+    def test_v2_scope_contains_order_revision_and_both_chains(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        line = self._line(2, self.pack)
+        key = line._sab_current_signal_scope()
+        self.assertEqual(key[12:], (self.order.sab_purchase_order_revision,
+                                   self.pack._sab_signal_revision_chain(),
+                                   self.unit._sab_signal_revision_chain()))
+        self.assertIn('sab-purchase-signal-v2', encode_key(key))
+
+    def test_ancestor_factor_restoration_invalidates_v2_scope(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        case = self.env['uom.uom'].create({
+            'name': 'Ampel Karton', 'relative_uom_id': self.pack.id, 'relative_factor': 4,
+        })
+        line = self._line(2, case)
+        original = line._sab_current_signal_scope()
+        self.pack.write({'relative_factor': 8})
+        self.assertNotEqual(original, line._sab_current_signal_scope())
+        self.pack.write({'relative_factor': 6})
+        restored = line._sab_current_signal_scope()
+        self.assertEqual(original[:12], restored[:12])
+        self.assertNotEqual(encode_key(original), encode_key(restored))
