@@ -230,3 +230,5 @@ Legende:
 - [ ] Native Beschaffungsdeckung `19.0.5.164.0`: bestätigte und bedingte RFQ-Deckung in derselben gesperrten Odoo-Transaktion mit vollständigen Bruttofehlmengen und eindeutigen Kopf-/Positions-/Backorder-Identitäten prüfen; Entwürfe dürfen keine Reservierungen ändern. Persistente Lagerzuordnung und operative Aktivierung bleiben offen. Siehe `docs/MINIMUM_STOCK_COVERAGE_19.0.5.164.0.md`.
 
 - [ ] Native Quant-Evidenz `19.0.5.165.0`: echte ORM-Tests zu Lager-/Firmenabgrenzung, Fremdeigentum, negativen Quants, Los-/Paketbeständen, archivierten Orten, Zugriffsrechten und Zuordnung nativer Reservierungen zu SAB-P-Bedarfen; keine Doppelverrechnung, vollständige gesperrte Momentaufnahme vor operativer Aktivierung. Siehe `docs/MINIMUM_STOCK_NATIVE_QUANTS_19.0.5.165.0.md`.
+
+- [ ] Native Reservierungszuordnung `19.0.5.166.0`: echte ORM-Tests zu Quant-/Move-Line-Abgleich, Los-/Quellpaket, Teilreservierung, Entreservierung, Fremdeigentum, Bedarfsbindung, Record Rules und Paralleltransaktionen; Ledger-Überlappung separat nachweisen. Siehe `docs/MINIMUM_STOCK_RESERVATION_MATCH_19.0.5.166.0.md`.
