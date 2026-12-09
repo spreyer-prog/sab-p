@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 09.12.2026: `19.0.5.157.1`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 09.12.2026: `19.0.5.158.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.157.1` vereinfacht Schrankköpfe im Schaltplan-Angebot auf LV-Position und Namen, erhält die manuelle LV-Referenz beim Speichern und kennzeichnet Eingaben hellgrau sowie Schrankabschlusszeilen durchgehend grau. Beim Zusammenfassen erklären konkrete Hinweise fehlende, noch nicht technisch freigegebene oder bereits zusammengefasste Einzelstücklisten. Fehlende Lieferanten werden im Einkauf nach ausdrücklicher Nachfrage direkt bei den bereits ausgewählten Artikeln zugeordnet; anschließend folgt der bestehende Lieferanten-/Kostenvergleich. Die Patchversion korrigiert die Hinweisbox und eine doppelte veraltete Reportdefinition, die Modulupdates blockierte; die endgültige Druckvorlage bleibt identisch. Der erwartete Eindeutigkeitsfehler im Versandaufnahme-Negativtest wird gezielt geprüft, ohne eine rote SQL-Fehlermeldung zu erzeugen; Ausnahmeart und Datenbankregel werden ausdrücklich geprüft. Keine automatische Technikfreigabe, Bestellung oder Datenmigration. Siehe [Schrankzeilen und Auswahlführung](docs/SCHALTPLAN_SCHRANKZEILEN_2026-12-09.md) und [Lieferantenzuordnung im Einkauf](docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
 
@@ -215,7 +215,7 @@ Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kauf
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.157.1`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.158.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,
@@ -252,3 +252,5 @@ Version `19.0.5.154.0` ergänzt einen privaten, noch nicht aktiv aufgerufenen Od
 Version `19.0.5.155.0` ergänzt eine geschützte, einmalige persistente Versandaufnahme pro Mail mit Benutzer-, Firmen-, Bestell- und Nachrichtenidentität sowie drei Digests. Keine aktive Versandfreigabe und keine Änderung bestehender Mails oder Bestellungen; Herkunft, Aktualität der PDF und SMTP-Prüfung bleiben offen. Beide GitHub-Prüfungen der Version 19.0.5.154.0 erfolgreich. Siehe [Versandaufnahme-Persistenz](docs/PURCHASE_DISPATCH_BINDING_19.0.5.155.0.md).
 
 Version `19.0.5.156.0` ergänzt fünf registrierte Odoo-ORM-/ACL-Regressionen für die private Versandaufnahme. Keine operative Versandänderung. Beide GitHub-Prüfungen der Version 19.0.5.155.0 erfolgreich (173 Community-Tests); bewusst fehlende ACL im Registry-Log sichtbar. Siehe [ORM-/ACL-Regressionen](docs/PURCHASE_DISPATCH_BINDING_ORM_19.0.5.156.0.md).
+
+Version `19.0.5.158.0` ergänzt die isolierte gemeinsame Mindestbestandsplanung je Firma, Lager, Produktvariante und Referenzeinheit mit einer einzigen ausdrücklich ausgewählten Auffüllzuordnung. Noch keine operative Änderung; Bestands-/Zugangsadapter, echte Transaktionssperren und Odoo-Integration bleiben offen. Siehe [Mindestbestandsplanung](docs/MINIMUM_STOCK_PLAN_19.0.5.158.0.md).
