@@ -7,6 +7,7 @@ from psycopg2.errors import LockNotAvailable
 from odoo import models
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_purchase_dispatch_document import dispatch_document_digest_from_order
 from .sab_purchase_signal_aggregate import SignalDemand, aggregate_signal_demand
 from .sab_purchase_signal_group_key import SignalMember, dispatch_signal_digest, group_approval_keys
 from .sab_purchase_signal_group_storage import group_approval_digests, missing_group_approvals
@@ -80,13 +81,25 @@ class PurchaseOrderSignalMembership(models.Model):
         _, keys, digest = self._sab_locked_signal_group_snapshot(dispatch=True)
         return keys, digest
 
-    def _sab_locked_signal_group_snapshot(self, *, dispatch=False):
+    def _sab_locked_dispatch_document_snapshot(self):
+        """Return keys and both digests from the same locked order/lines.
+
+        Internal value snapshot only; not a permission to send. Related
+        master data, actual attachments and approval records are not bound.
+        """
+        _, keys, signal, document = self._sab_locked_signal_group_snapshot(
+            dispatch=True, document=True)
+        return keys, signal, document
+
+    def _sab_locked_signal_group_snapshot(self, *, dispatch=False, document=False):
         """Return aggregates and group keys from one locked server snapshot.
 
         Membership writers now advance a parent revision. Its coverage and
         concurrent transaction behavior still need database verification.
         NOT an approval gate; no decision is stored or accepted here.
         """
+        if document and not dispatch:
+            raise ValueError('Document snapshot requires dispatch mode')
         if dispatch:
             self.ensure_one()
         self.check_access('read')
@@ -105,6 +118,9 @@ class PurchaseOrderSignalMembership(models.Model):
                 lines._sab_locked_signal_scopes()
                 if rows != lock_order_line_membership(env.cr, self.ids):
                     raise ValidationError('Bestellpositionen wurden geändert. Bitte erneut prüfen.')
+                if document:
+                    env.invalidate_all(flush=False)
+                    lines.check_access('read')
                 if any(line.order_id.id != order_id for line, (_, order_id) in zip(lines, rows)):
                     raise ValidationError('Bestellzuordnung wurde geändert. Bitte erneut prüfen.')
                 members = tuple(signal_member_from_line(line)
@@ -122,6 +138,8 @@ class PurchaseOrderSignalMembership(models.Model):
                     order_revision=self.sab_purchase_order_revision,
                     membership_revision=self.sab_purchase_membership_revision,
                 )
+                if document:
+                    return (*snapshot, digest, dispatch_document_digest_from_order(self, lines))
                 return (*snapshot, digest)
         except LockNotAvailable as error:
             raise ValidationError('Bestellpositionen werden gleichzeitig bearbeitet. Bitte erneut versuchen.') from error

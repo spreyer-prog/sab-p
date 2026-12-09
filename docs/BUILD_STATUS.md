@@ -183,3 +183,7 @@ Am 16.08.2026 war die Rückmeldung von Odoo.sh-Commitstatus an GitHub als aktivi
 5. Erst nach bestandenem Odoo-19-Integrationstest und neuem grünen Odoo.sh-Build eine technische Korrektur als verifiziert bezeichnen.
 
 **Status:** Verdachtsfall dokumentiert; **kein** Odoo-Modellcode, keine Bestellungen und keine Produktivdaten geändert. Die isolierten GitHub-Actions-Tests decken diese Mehrfachkonstellation derzeit nicht ab.
+
+## 09.12.2026 – Versand-Belegadapter 19.0.5.152.0
+
+Ausgangscommit `2af05b85fa34825ea8a583515398b8732a2ce76b`: [isolierte CI](https://github.com/spreyer-prog/sab-p/actions/runs/48217733087) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48217733100) erfolgreich. Kein Odoo.sh-Commitstatus. Neuer Adapter: 7 isolierte Tests und Syntax der beiden Modellmodule und des Testmoduls bestanden; zwei zusätzliche Odoo-Testmethoden syntaktisch geprüft, noch nicht in Odoo ausgeführt. Neue CI und Odoo.sh separat nachweisen; keine Produktivdaten oder operative Versandänderung.

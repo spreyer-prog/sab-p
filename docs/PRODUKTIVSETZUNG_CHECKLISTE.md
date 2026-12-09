@@ -208,3 +208,5 @@ Legende:
 - [ ] Gesperrter Versand-Snapshot `19.0.5.150.0`: beide Odoo-Regressionen (Grün-Mengenänderung/Rückänderung sowie leere/rote Bestellmitgliedschaft) nachweisen; gleichzeitige Datenbanktransaktionen, vollständigen Beleginhalt, Empfänger/Anlagen, Queue und SMTP separat absichern. Keine neue operative Versandfreigabe. Siehe `docs/PURCHASE_DISPATCH_LOCKED_SNAPSHOT_19.0.5.150.0.md`.
 
 - [ ] Kaufmännischer Beleg-Fingerabdruck `19.0.5.151.0`: Odoo-Feldadapter, gesperrte vollständige Mitgliedschaft inklusive Textzeilen, referenzierte Stammdaten, Anlagenbytes, Empfänger, Queue-/SMTP-Grenze und Paralleltransaktionen nachweisen. Reiner Wertehash noch keine Freigabe oder Revisionszählung. Siehe `docs/PURCHASE_DISPATCH_DOCUMENT_19.0.5.151.0.md`.
+
+- [ ] Versand-Belegadapter `19.0.5.152.0`: Odoo-Regressionen für Preis-/Text-/Kopfänderungen, leere und rote Bestellungen, unveränderte Gruppenschlüssel und native Feldtypen nachweisen; Steuerrelationen, Stammdaten, Berichtskontext, Empfänger/Anlagen, Paralleltransaktionen und Queue-/SMTP-Sperre separat absichern. Siehe `docs/PURCHASE_DISPATCH_ADAPTER_19.0.5.152.0.md`.

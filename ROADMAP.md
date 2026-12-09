@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 09.12.2026: `19.0.5.151.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 09.12.2026: `19.0.5.152.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -240,3 +240,5 @@ Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kauf
 - Interne Informationen dürfen niemals automatisch ungefiltert an Kunden veröffentlicht werden.
 - Kundenfreigaben müssen bewusst und serverseitig berechtigt erfolgen.
 - Ohne grüne technische Abnahme und vollständige Dokumentation erfolgt kein Merge in `main`.
+
+Version `19.0.5.152.0` ergänzt den privaten Odoo-Feldadapter und den kombinierten gesperrten Signal-/Belegsnapshot einschließlich Anzeigezeilen. Noch keine operative Versandfreigabe. Siehe [Versand-Belegadapter](docs/PURCHASE_DISPATCH_ADAPTER_19.0.5.152.0.md).
