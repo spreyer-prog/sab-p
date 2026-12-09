@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 09.12.2026: `19.0.5.153.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 09.12.2026: `19.0.5.154.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -213,7 +213,7 @@ Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kauf
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.153.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.154.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,
@@ -244,3 +244,5 @@ Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kauf
 Version `19.0.5.152.0` ergänzt den privaten Odoo-Feldadapter und den kombinierten gesperrten Signal-/Belegsnapshot einschließlich Anzeigezeilen. Noch keine operative Versandfreigabe. Siehe [Versand-Belegadapter](docs/PURCHASE_DISPATCH_ADAPTER_19.0.5.152.0.md).
 
 Version `19.0.5.153.0` ergänzt isolierte, getrennte Fingerabdrücke für Mailpayload (Empfänger, Inhalte, tatsächliche Anlagenbytes) und finalen SMTP-Umschlag/MIME. Keine operative Queue-/SMTP-Sperre; siehe [Versand-Umschlag](docs/PURCHASE_DISPATCH_ENVELOPE_19.0.5.153.0.md). Beide GitHub-Prüfungen der Version 19.0.5.152.0 erfolgreich.
+
+Version `19.0.5.154.0` ergänzt einen privaten, noch nicht aktiv aufgerufenen Odoo-Mailadapter und einen Fingerabdruck der vollständigen vorbereiteten Varianten vor MIME-Aufbau. Kein Queue-/SMTP-Eingriff. Beide GitHub-Prüfungen der Version 19.0.5.153.0 erfolgreich. Siehe [Native Mailvarianten](docs/PURCHASE_DISPATCH_PREPARED_19.0.5.154.0.md).

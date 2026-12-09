@@ -112,3 +112,4 @@ from . import sab_receipt_line_delete_fix
 from . import sab_offer_print_template
 from . import sab_montage_time
 from . import sab_purchase_report_dispatch
+from . import sab_purchase_mail_prepared_adapter

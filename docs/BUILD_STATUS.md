@@ -191,3 +191,7 @@ Ausgangscommit `2af05b85fa34825ea8a583515398b8732a2ce76b`: [isolierte CI](https:
 ## 09.12.2026 – Versand-Umschlag 19.0.5.153.0
 
 Ausgangscommit `a3575991475405ec4daa3589c1d84590dc6ef11d`: [isolierte CI](https://github.com/spreyer-prog/sab-p/actions/runs/48225781320) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48225781283) erfolgreich. Kein Odoo.sh-Commitstatus. 7 neue isolierte Python-Tests und Syntax der beiden neuen Python-Dateien lokal erfolgreich. Keine operative Versandänderung. Neue CI und Odoo.sh gesondert nachweisen. [Paketnachweis](PURCHASE_DISPATCH_ENVELOPE_19.0.5.153.0.md).
+
+## 09.12.2026 – Native Mailvarianten 19.0.5.154.0
+
+Ausgangscommit `aa41ee19dff328641ecedfaba45ac2151f8eb4ec`: [isolierte CI](https://github.com/spreyer-prog/sab-p/actions/runs/48232389159) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48232389191) erfolgreich. Kein Odoo.sh-Commitstatus. 9 isolierte Tests (6 Datenvertrag, 3 private Adaptermethode mit Mocks) und Syntax der drei Python-Dateien lokal erfolgreich; getestete Blobs geprüft. Keine operative Mailänderung. Neue CI und Odoo.sh separat nachweisen. [Paketnachweis](PURCHASE_DISPATCH_PREPARED_19.0.5.154.0.md).
