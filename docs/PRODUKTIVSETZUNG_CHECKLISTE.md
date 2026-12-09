@@ -238,3 +238,5 @@ Legende:
 - [ ] Reservierungszyklus-Korrektur `19.0.5.167.1`: den nach Odoo-19-Feldschema korrigierten Test vollständig erneut ausführen. Fehler in 167.0: `Invalid field 'name' in 'stock.move'`; keine Sollprüfung entfernen. Neuer Community- und Odoo.sh-Nachweis erforderlich. Siehe [Testfixture-Korrektur](MINIMUM_STOCK_RESERVATION_CYCLE_FIX_19.0.5.167.1.md).
 
 - [ ] Lagerplanungsnachweis `19.0.5.168.0`: Odoo-Registry/Upgrade, private Erfassung, Rollentrennung, Manipulations-/Duplikatschutz und unveränderte Geschäftsdaten prüfen. Vor Aktivierung Änderungsrevisionen, gesperrte Aktualitätsprüfung, Historienabgleich und parallele Transaktionen nachweisen. Siehe [Lagerplanungsnachweis](MINIMUM_STOCK_SCOPE_BINDING_19.0.5.168.0.md).
+
+- [ ] Lagerplanungsrevision `19.0.5.169.0`: echte Odoo-Regression für Lagerwechsel/Rückwechsel, unveränderte Erstzuordnung, Pflichtbegründung, veraltete erwartete Revision und direkten Manipulationsschutz; Upgrade, Mehrfirmenrollen und konkurrierende Inserts separat prüfen. Keine operative Bestell-/Reservierungsanbindung. Siehe [Lagerplanungsrevision](MINIMUM_STOCK_SCOPE_REVISION_19.0.5.169.0.md).

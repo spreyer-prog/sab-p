@@ -676,6 +676,37 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             binding.write({'warehouse_snapshot_id': warehouse.id + 1})
         with self.assertRaises(AccessError):
             binding.unlink()
+        # Explicit second warehouse: fixture only; the private action uses caller rights.
+        other = self.env['stock.warehouse'].sudo().create({
+            'name': 'SAB Scope Revision Test',
+            'code': 'SR169',
+            'company_id': requirement.order_id.company_id.id,
+            'reception_steps': 'one_step',
+        }).with_env(self.env)
+        revisions = self.env['sab.minimum.stock.scope.revision']
+        with self.assertRaises(ValidationError):
+            revisions._sab_revise_scope_candidate(requirement, warehouse, 0, 'Unverändert')
+        with self.assertRaises(ValidationError):
+            revisions._sab_revise_scope_candidate(requirement, other, 0, ' ')
+        first = revisions.sudo().browse(
+            revisions._sab_revise_scope_candidate(requirement, other, 0, 'Lagerwechsel'))
+        self.assertEqual((first.binding_snapshot_id, first.revision_no, first.warehouse_snapshot_id),
+                         (binding.id, 1, other.id))
+        self.assertEqual(first.reason, 'Lagerwechsel')
+        self.assertEqual(first.captured_by_uid, self.env.uid)
+        with self.assertRaises(ValidationError):
+            revisions._sab_revise_scope_candidate(requirement, warehouse, 0, 'Veralteter Stand')
+        second = revisions.sudo().browse(
+            revisions._sab_revise_scope_candidate(requirement, warehouse, 1, 'Rückwechsel'))
+        self.assertEqual((second.revision_no, second.warehouse_snapshot_id), (2, warehouse.id))
+        self.assertEqual(first.warehouse_snapshot_id, other.id)
+        self.assertEqual(binding.warehouse_snapshot_id, warehouse.id)
+        with self.assertRaises(AccessError):
+            revisions.sudo().create({'revision_no': 3})
+        with self.assertRaises(AccessError):
+            first.write({'reason': 'Manipulation'})
+        with self.assertRaises(AccessError):
+            second.unlink()
         requirement.invalidate_recordset()
         self.assertEqual(before, (requirement.state, requirement.quantity_to_order,
                                   requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id))
