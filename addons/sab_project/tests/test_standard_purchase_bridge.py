@@ -387,6 +387,12 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             and picking.state != "cancel"
         )
         self.assertEqual(len(first_receipt), 1)
+        from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
+        warehouse = purchase_order.picking_type_id.warehouse_id
+        product = purchase_order.order_line.product_id
+        initial = read_confirmed_native_receipts(warehouse, product)
+        self.assertEqual([(row.source_id, row.remaining) for row in initial],
+                         [(first_receipt.move_ids.id, 6)])
         first_receipt.write(
             {
                 "sab_supplier_delivery_note_number": "LS-TEIL-0001",
@@ -423,6 +429,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             requirement,
         )
         self.assertEqual(backorder.move_ids.product_uom_qty, 4.0)
+        outstanding = read_confirmed_native_receipts(warehouse, product)
+        self.assertEqual([(row.source_id, row.remaining) for row in outstanding],
+                         [(backorder.move_ids.id, 4)])
 
         backorder.write(
             {
@@ -440,6 +449,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(requirement.state, "received")
         self.assertEqual(requirement.stock_status, "received")
         self.assertEqual(requirement.shortage_quantity, 0.0)
+        self.assertEqual(read_confirmed_native_receipts(warehouse, product), ())
 
     def test_deleted_receipt_row_is_kept_as_zero_for_the_next_receipt(self):
         _cabinet, _total, _package, requirement, purchase_order = (
