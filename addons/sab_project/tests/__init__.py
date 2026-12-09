@@ -10,6 +10,7 @@ from . import test_offer_reuse_library
 from . import test_offer_structure_spacing
 from . import test_schematic_switchboard
 from . import test_cabinet_offer_rows
+from . import test_production_report_upgrade
 from . import test_calculation_audit_and_bom
 from . import test_production_workflow
 from . import test_production_document_cabinet_quantity

@@ -41,7 +41,7 @@ keine Änderung historischer Beschaffungspakete beim Öffnen des Dialogs.
 Ausgangsstand: `df7099f2f0f160de96355fb81158ced8bb28d499`,
 Modulversion `19.0.5.156.0`, ausschließlich `agent/leitfaden-gesamtstand`.
 
-Umgesetzt in `19.0.5.157.0`: eng begrenzte XML-Ansicht und eigener Listenrenderer
+Umgesetzt in `19.0.5.157.1`: eng begrenzte XML-Ansicht und eigener Listenrenderer
 für `sab_calculation_line_ids`, dazu Erhalt der manuellen Schrank-LV-Referenz.
 Der Renderer erlaubt am Schrankkopf ausschließlich die beiden vorgesehenen
 Eingaben und sperrt Datenzellen der Abschlusszeile. Bestehende Freigabe- und

@@ -2,8 +2,9 @@
 <odoo>
     <!--
         Layoutgetreuer Neuaufbau der bereitgestellten SAB-P-Fertigungsblätter.
-        Der bestehende Report-XMLID wird bewusst überschrieben, damit Einzel- und
-        Sammeldruck weiterhin dieselbe technische Reportaktion verwenden.
+        Einzige Basisdefinition des bestehenden Report-XMLID, damit Einzel- und
+        Sammeldruck weiterhin dieselbe technische Reportaktion verwenden und
+        Modulupdates keine veraltete Zwischenarchitektur laden.
     -->
     <template id="report_sab_production_document">
         <t t-call="web.html_container">

@@ -2,11 +2,12 @@
 
 No SMTP calls, no production data, no operational dispatch authorization.
 """
-from psycopg2 import IntegrityError
+from psycopg2.errors import UniqueViolation
 
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase, new_test_user
+from odoo.tools import mute_logger
 
 from ..models.sab_purchase_dispatch_binding import PurchaseDispatchBinding, candidate_values
 
@@ -70,9 +71,19 @@ class TestPurchaseDispatchBinding(TransactionCase):
         values = self._values(self._mail())
         first = self._seed(values)
         self.store.flush_model()
-        with self.assertRaises(IntegrityError), self.env.cr.savepoint():
+        # The duplicate is deliberate. Keep its database assertion, but do not
+        # classify this expected SQL error as a failed Odoo.sh build.
+        with (
+            self.assertRaises(UniqueViolation) as raised,
+            self.env.cr.savepoint(),
+            mute_logger('odoo.sql_db'),
+        ):
             self._seed(dict(values, prepared_digest='d' * 64))
             self.store.flush_model()
+        self.assertEqual(
+            raised.exception.diag.constraint_name,
+            'sab_purchase_dispatch_binding_unique_mail',
+        )
         self.assertEqual(self.store.search([('mail_snapshot_id', '=', values['mail_snapshot_id'])]), first)
         self.assertEqual(first.prepared_digest, 'c' * 64)
 

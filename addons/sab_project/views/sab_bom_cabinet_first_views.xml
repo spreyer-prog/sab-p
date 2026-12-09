@@ -99,7 +99,7 @@
                 <attribute name="domain">[('order_id','=',order_id),('bom_scope','=','cabinet'),('state','=','released'),('sab_handover_package_id','=',False)] if sab_cabinet_first else [('order_id','=',order_id),('bom_scope','=','cabinet')]</attribute>
             </xpath>
             <xpath expr="//field[@name='cabinet_bom_ids']" position="before">
-                <div class="alert alert-info" role="note" colspan="2" invisible="not sab_cabinet_first">
+                <div class="alert alert-info" role="status" colspan="2" invisible="not sab_cabinet_first">
                     Hier stehen nur technisch freigegebene Einzelstücklisten dieses Auftrags zur Auswahl,
                     die noch keiner Gesamtstückliste zugeordnet sind. Wählen Sie die gewünschten Schränke
                     ausdrücklich aus; es wird kein Schrank automatisch hinzugefügt.

@@ -1,5 +1,82 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Hinweisbox, sicherer Modulupdate-Pfad und gezieltes Testlogging 19.0.5.157.1 – 09.12.2026
+
+Das Funktionspaket `a37c09e804c985fab05918e5fc4679806cd04487`
+(`19.0.5.157.0`) ist in beiden GitHub-Läufen erfolgreich:
+[Schnelltests: 330 Python-Tests und 47 JavaScript-Prüfungen](https://github.com/spreyer-prog/sab-p/actions/runs/48266052812),
+[Community: 0 Fehler, alle 219 Zielmethoden ausgeführt](https://github.com/spreyer-prog/sab-p/actions/runs/48266052772).
+Der letzte Lauf wies auf eine ungültige Accessibility-Rolle der neuen
+Informationsbox im Zusammenfassungsdialog hin. `role="note"` wird auf die
+von Odoo unterstützte Informationsrolle `role="status"` korrigiert.
+Fachlogik, Eingaben, Berechtigungen und Freigaben bleiben identisch.
+
+XML- und Manifest-Syntax sind geprüft. Die tatsächlich importierte Odoo-19-
+Methode `IrUiView._validate_classes` akzeptiert das neue Element ohne Warnung;
+der Vergleich mit `role="note"` reproduziert die ursprüngliche Warnung.
+
+Der zusätzliche gezielte Community-Upgradeversuch von der eigenen synthetischen
+`19.0.5.157.0`-Testdatenbank deckte einen bestehenden Ladefehler auf:
+`report_sab_production_document` wurde zuerst mit veralteter Architektur und
+erst danach mit der kanonischen Fassung aus `_report_exact.xml` geschrieben.
+Bereits installierte Erweiterungen erwarten `//style` und weitere Elemente der
+kanonischen Fassung; die sofortige Viewvalidierung brach daher vor den Tests ab
+(Exit 255, 0 gestartete Tests, keine erfolgreiche Modulaktualisierung).
+
+Die veraltete doppelte Basisdefinition wird aus der ersten Datei entfernt.
+Reportaktion, bestehender XMLID, UTF-8-Kopf und PDF-Reset bleiben erhalten;
+die endgültige Basisvorlage und ihre Erweiterungen werden nicht verändert.
+Eine neue Odoo-Regression lädt die Dateien im Update-Modus erneut und vergleicht
+Basis- und kombinierte Architektur sowie die Identität von View und Reportaktion.
+Der notwendige erneute Upgrade-Lauf endete am 09.12.2026 um 10:08 Uhr MEZ mit
+**0 failed, 0 error(s) of 34 tests**; alle 34 erwarteten Methoden der drei
+gezielten Klassen wurden gestartet. Odoo und der Vollständigkeitsprüfer
+lieferten Exitcode 0. Die Datenbank meldet nun `19.0.5.157.1` statt
+`19.0.5.157.0`; View- und Reportaktionsidentitäten blieben auch über das
+vollständige Modulupdate erhalten. Alle 457 Addondateien waren während des
+Laufs unverändert; die eigene PostgreSQL-Instanz wurde sauber beendet.
+
+Beim frühen Laden der Basisansicht erschien einmal noch die Warnung der zuvor
+gespeicherten Childansicht. Die neue Childansicht wurde danach geladen; die
+abschließende rein lesende Datenbankprüfung bestätigte `role="status"` und
+kein `role="note"` im gespeicherten Endstand. Der zusätzliche Warnungsfilter
+des lokalen Wrappers meldete deshalb Exitcode 1, während Odoo und alle Tests
+erfolgreich waren. Es wird kein vollständig warnungsfreier Upgrade behauptet.
+Die bestehende Meldung zur absichtlich fehlenden öffentlichen ACL des privaten
+Versandaufnahmemodells bleibt getrennt davon bestehen.
+
+Alle Python-/XML-Dateien des korrigierten Pakets sind syntaktisch geprüft;
+die elf isolierten Prüfungen des Integrationslog-Prüfers sind erfolgreich.
+Die neue Reportregression ist verbindlich in die GitHub-Auswahl aufgenommen;
+zusammen mit den fünf Versandaufnahmeprüfungen umfasst die nächste frische
+Community-Installation 225 Zielmethoden.
+
+Der Odoo.sh-Zugang ist inzwischen authentifiziert und direkt lesbar. Auf dem
+Entwicklungsbranch wurde Build **43631708** zu `a37c09e8` geprüft. Die Oberfläche
+zeigt **„Test: Failed“**, während `install.log` am 09.12.2026 um 10:02:05 Uhr MEZ
+**0 failed, 0 error(s) of 512 tests** meldet. Der Fehlerfilter zeigt den bewusst
+ausgelösten SQL-Eindeutigkeitskonflikt in
+`TestPurchaseDispatchBinding.test_database_unique_mail_identity`:
+`sab_purchase_dispatch_binding_unique_mail`. Diese Differenz zwischen Log-
+Gesamtergebnis und Buildanzeige ist ausdrücklich keine grüne Odoo.sh-Abnahme.
+
+Der Negativtest prüft künftig genau `UniqueViolation` und den Namen der
+betroffenen Datenbankregel. Nur die absichtlich doppelte Anlage und ihr Flush
+werden mit Odoos `mute_logger('odoo.sql_db')` umschlossen. Erstanlage,
+Savepoint-Behandlung und anschließende Unveränderlichkeitsprüfungen bleiben
+ungefiltert. Es wird keine Anwendungsvalidierung oder Datenbankregel entfernt.
+Der gezielte echte Community-Lauf auf der eigenen synthetischen Testdatenbank
+endete am 09.12.2026 um 10:17 Uhr MEZ mit **0 failed, 0 error(s) of 5 tests**.
+Alle fünf Methoden starteten; Odoo und der Teilmengen-Vollständigkeitsprüfer
+lieferten Exitcode 0. Es gab keine ERROR-/CRITICAL-Zeile. Die 457 Addondateien
+blieben unverändert und die eigene PostgreSQL-Instanz wurde sauber beendet.
+
+Auch der Anwendungszugriff über CONNECT wurde am Build 43631708 geprüft:
+Die als temporäre Entwicklungsdatenbank gekennzeichnete Odoo-Startseite und
+die SAB-P-Projektübersicht sind erreichbar. Der direkte Odoo.sh-Nachweis für
+die Patchversion und die praktische Browserabnahme des Lieferantendialogs
+bleiben bis zum neuen Build offen.
+
 ## Schrankzeilen, Auswahlführung und Lieferantenzuordnung 19.0.5.157.0 – 09.12.2026
 
 Ausgangscommit `df7099f2f0f160de96355fb81158ced8bb28d499` (`19.0.5.156.0`):

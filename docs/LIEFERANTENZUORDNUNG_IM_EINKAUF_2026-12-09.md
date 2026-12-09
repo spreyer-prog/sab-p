@@ -39,7 +39,7 @@ deshalb die tatsächliche Einheit erhalten und unpassende Zuordnungen ablehnen.
 
 ## Umsetzung und Prüfung
 
-Teil des gebündelten Entwicklungspakets `19.0.5.157.0`, Ausgangscommit
+Teil des gebündelten Entwicklungspakets `19.0.5.157.1`, Ausgangscommit
 `df7099f2f0f160de96355fb81158ced8bb28d499`, ausschließlich
 `agent/leitfaden-gesamtstand`.
 
