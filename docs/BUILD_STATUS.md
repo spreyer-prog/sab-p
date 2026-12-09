@@ -385,3 +385,7 @@ Ausgangscommit `d95cc640c2dd6be081709e63bb85bde8dd07817a`: [Schnelltests](https:
 ## Entwicklungspaket 19.0.5.162.0 – 09.12.2026
 
 Neun isolierte Regressionstests für die explizite Lagervorprüfung und Python-Syntax bestanden. Neuer Odoo-Test syntaktisch als Methodenauszug geprüft; Integration noch offen. Nach Veröffentlichung der unabhängigen Lieferanten-UI auf `5b08c87ef3001c92375ad78a4f2129845c28be9b` wurden die geprüften neuen Dateien ohne Änderung auf diesen Stand übernommen; bestehende Planerbasis und Testdatei sind unverändert, alle parallelen UI-Änderungen bleiben erhalten. Schnelltests der Zwischenversion 161.0 erfolgreich, Community-Integration beim Abgleich noch laufend. Kein direkter Odoo.sh-Nachweis für die neue SHA; siehe dokumentierten 514-Test-Nachweis zur früheren SHA `5647cbeb` oben. Keine operative Bestell-/Reservierungsänderung. [Paketnachweis](MINIMUM_STOCK_REQUIREMENT_SCOPE_19.0.5.162.0.md).
+
+## Entwicklungspaket 19.0.5.163.0 – 09.12.2026
+
+Ausgangscommit `a03b1bdcd81cc3611e038adc074224201b98c2be`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48309818980) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48309819023) erfolgreich. Kein Odoo.sh-Commitstatus. Zehn isolierte Reservierungsdiagnosetests und Syntax der zwei neuen Python-Dateien bestanden. Keine operative Bestell-/Reservierungsänderung. Neue CI und Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_RESERVATION_AUDIT_19.0.5.163.0.md).
