@@ -401,3 +401,7 @@ Ausgangscommit `d3a79bd0846a10329c7b1e59b77ed1a132dfc980`: [Schnelltests](https:
 ## Entwicklungspaket 19.0.5.168.0 – 09.12.2026
 
 Ausgangscommit `9631127c66936532e0d11a2f36e47d27d442fd21`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48380677619) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48380677591) erfolgreich. Kein Odoo.sh-Commitstatus. Drei isolierte Datenvertragstests und Python-Syntax der neuen Dateien sowie des neuen Odoo-Methodenauszugs lokal erfolgreich. Neue CI und Odoo.sh getrennt nachweisen. Keine operative Lagerzuordnung. [Paketnachweis](MINIMUM_STOCK_SCOPE_BINDING_19.0.5.168.0.md).
+
+## Entwicklungspaket 19.0.5.171.0 – 10.12.2026
+
+Ausgangscommit `1017020c1abee2d5c682fa1b806494a289024540`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48416725384) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48416725374) erfolgreich; kein Odoo.sh-Commitstatus. Vier neue Python-Dateien syntaktisch und fünf isolierte Sperrvertragstests lokal geprüft. Neuer Odoo-Test registriert, nicht lokal ausgeführt. Keine operative Bestell-/Reservierungsänderung. [Paketnachweis](MINIMUM_STOCK_TRANSACTION_GATE_19.0.5.171.0.md).

@@ -115,3 +115,4 @@ from . import sab_purchase_report_dispatch
 from . import sab_purchase_mail_prepared_adapter
 from . import sab_purchase_dispatch_binding
 from . import sab_minimum_stock_scope_binding
+from . import sab_minimum_stock_gate_store

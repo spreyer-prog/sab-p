@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 09.12.2026: `19.0.5.170.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.171.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.161.0` öffnet nach der Nachfrage im Einkauf sofort die tatsächliche Lieferantenliste für den ersten Artikel ohne Zuordnung. Der Artikelname steht im Dialogtitel; weitere offene Artikel sind über einen eigenen Button erreichbar. Abbrechen lässt die Zuordnungstabelle bedienbar. Die Auswahl wird zunächst nur in der betreffenden Dialogzeile vorgemerkt; Stammzuordnung und anschließender Kostenvergleich benötigen weiterhin die ausdrückliche Übernahme. Die unabhängig ergänzte Mindestbestandsplanung bis `19.0.5.160.0` bleibt erhalten. Siehe [Lieferantenzuordnung im Einkauf](docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
 
@@ -217,7 +217,7 @@ Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kauf
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.168.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.171.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,
@@ -280,3 +280,5 @@ Version `19.0.5.168.0` speichert einen privaten unveränderlichen Lagerplanungsn
 Version `19.0.5.169.0` ergänzt private unveränderliche Änderungsnachweise zur Lagerplanung mit erwarteter Revision, Pflichtbegründung und Datenbank-Eindeutigkeit; ursprüngliche Zuordnung bleibt erhalten. Beide GitHub-Workflows von 168.0 erfolgreich. Keine operative Aktivierung; gemeinsame Geschäftsdaten-/Bestellsperren und Odoo.sh-Nachweis offen. Siehe [Lagerplanungsrevision](docs/MINIMUM_STOCK_SCOPE_REVISION_19.0.5.169.0.md).
 
 Version `19.0.5.170.0` ergänzt die rein lesende erneute Prüfung der letzten gespeicherten Lagerplanungsrevision gegen die aktuellen Geschäftsdaten und erwartete Revision. Beide GitHub-Workflows von 169.0 erfolgreich. Keine operative Aktivierung; gemeinsame Transaktionssperren, Historienabgleich und Odoo.sh-Nachweis offen. Siehe [Aktualitätsprüfung](docs/MINIMUM_STOCK_SCOPE_CURRENT_19.0.5.170.0.md).
+
+Version `19.0.5.171.0` ergänzt eine private, lagerübergreifende Transaktionssperre je Firma und Produkt mit tatsächlicher Zeilenversionierung. Keine operative Aktivierung; gemeinsame Schreibpfade, echte Paralleltransaktionen und Retry-Grenze bleiben offen. Beide GitHub-Prüfungen von 170.0 erfolgreich. Siehe [Transaktionssperre](docs/MINIMUM_STOCK_TRANSACTION_GATE_19.0.5.171.0.md).

@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 TARGETS = {
+    'test_minimum_stock_transaction_gate.py': 'TestMinimumStockTransactionGate',
     'test_purchase_dispatch_binding.py': 'TestPurchaseDispatchBinding',
     'test_production_report_upgrade.py': 'TestSabProductionReportUpgrade',
     'test_cabinet_offer_rows.py': 'TestSabCabinetOfferRows',
