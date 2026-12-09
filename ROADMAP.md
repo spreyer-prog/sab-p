@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 09.12.2026: `19.0.5.167.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 09.12.2026: `19.0.5.167.1`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.161.0` öffnet nach der Nachfrage im Einkauf sofort die tatsächliche Lieferantenliste für den ersten Artikel ohne Zuordnung. Der Artikelname steht im Dialogtitel; weitere offene Artikel sind über einen eigenen Button erreichbar. Abbrechen lässt die Zuordnungstabelle bedienbar. Die Auswahl wird zunächst nur in der betreffenden Dialogzeile vorgemerkt; Stammzuordnung und anschließender Kostenvergleich benötigen weiterhin die ausdrückliche Übernahme. Die unabhängig ergänzte Mindestbestandsplanung bis `19.0.5.160.0` bleibt erhalten. Siehe [Lieferantenzuordnung im Einkauf](docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
 
@@ -272,3 +272,5 @@ Version `19.0.5.165.0` ergänzt die rein lesende native Quant-Evidenz je Firma, 
 Version `19.0.5.166.0` ergänzt den lesenden Abgleich nativer Quant- und Bewegungszeilenreservierungen je Lagerort, Los und Paket, mit bedarfsbezogener Diagnose nur bei exakter Übereinstimmung. Beide GitHub-Workflows der Version 165.0 erfolgreich. Keine operative Aktivierung; siehe [Reservierungszuordnung](docs/MINIMUM_STOCK_RESERVATION_MATCH_19.0.5.166.0.md).
 
 Version `19.0.5.167.0` härtet die isolierte Reservierungszuordnung gegen Scheinzuordnungen mit Nullmenge und unterstützt exakte rationale Mengen. Eine echte Odoo-Regression für Wareneingang, konkurrierende Materialbewegungen, Teilreservierung und Entreservierung ist im bereits ausgewählten Community-Testfall ergänzt; Ausführung im neuen CI-Lauf noch offen. Beide GitHub-Workflows der Version 166.0 erfolgreich. Keine operative Aktivierung; siehe [Reservierungszyklus](docs/MINIMUM_STOCK_RESERVATION_CYCLE_19.0.5.167.0.md).
+
+Version `19.0.5.167.1` korrigiert die Odoo-19-Testfixture des nativen Reservierungszyklus: `stock.move` akzeptiert das alte Feld `name` nicht. Der Community-Lauf für 167.0 meldete 0 Failures und 1 Error bei 228 Tests. Keine Änderung der operativen Lagerlogik oder der fünf Sollprüfungen. Neuer Community-/Odoo.sh-Nachweis offen. Siehe [Testfixture-Korrektur](docs/MINIMUM_STOCK_RESERVATION_CYCLE_FIX_19.0.5.167.1.md).

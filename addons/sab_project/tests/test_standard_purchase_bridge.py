@@ -666,8 +666,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         legacy_before = read_legacy_reservation_audit(product)
 
         def make_move(req_id=False):
+            # Odoo 19 stock.move no longer accepts the legacy name field.
             move = Move.create({
-                'name': 'SAB-P reservation evidence test',
                 'product_id': product.id,
                 'product_uom_qty': 4.0,
                 'product_uom': product.uom_id.id,

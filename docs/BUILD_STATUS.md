@@ -393,3 +393,7 @@ Ausgangscommit `a03b1bdcd81cc3611e038adc074224201b98c2be`: [Schnelltests](https:
 ## Entwicklungspaket 19.0.5.165.0 – 09.12.2026
 
 Ausgangscommit `b6a12f5afaf3462b665303cf89eadf7d04492ded`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48331103283) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48331103352) erfolgreich. Kein Odoo.sh-Commitstatus. Neun isolierte Quant-Tests und Python-Syntax bestanden. Keine operative Änderung; neuer CI-/Odoo.sh-Nachweis offen. [Paketnachweis](MINIMUM_STOCK_NATIVE_QUANTS_19.0.5.165.0.md).
+
+## Entwicklungspaket 19.0.5.167.1 – 09.12.2026
+
+Ausgangscommit `d3a79bd0846a10329c7b1e59b77ed1a132dfc980`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48369351484) erfolgreich; [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48369351651) fehlgeschlagen (0 failed, 1 error(s) of 228 tests, 18:06:49 UTC). Ursache im neuen Reservierungszyklus: ungültiges Legacy-Feld `name` beim Anlegen von `stock.move`. Keine Odoo.sh-Statusmeldung. Korrektur ausschließlich Testfixture, keine Änderung der Sollwerte. Neun isolierte Reservierungsabgleichstests erneut erfolgreich, Syntax des korrigierten Methodenauszugs geprüft. Neuer Community-/Odoo.sh-Nachweis offen. [Paketnachweis](MINIMUM_STOCK_RESERVATION_CYCLE_FIX_19.0.5.167.1.md).
