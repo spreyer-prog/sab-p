@@ -614,3 +614,32 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             linked_lines.sab_source_cabinet_bom_id,
             requirement.source_cabinet_bom_id,
         )
+
+    def test_explicit_requirement_scope_is_read_only(self):
+        from odoo.addons.sab_project.models.sab_minimum_stock_requirement_scope import (
+            resolve_unbound_requirement_scope,
+        )
+
+        _cabinet, _total, _package, requirement = self._create_released_package()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', requirement.order_id.company_id.id),
+            ('reception_steps', '=', 'one_step'),
+        ], limit=1)
+        self.assertTrue(warehouse)
+        self.assertFalse(requirement.stock_movement_ids)
+        before = (requirement.state, requirement.quantity_to_order,
+                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id)
+        candidate = resolve_unbound_requirement_scope(requirement, warehouse)
+        self.assertEqual(candidate.scope.company_id, requirement.order_id.company_id.id)
+        self.assertEqual(candidate.scope.warehouse_id, warehouse.id)
+        self.assertEqual(candidate.scope.product_id, requirement.odoo_product_id.id)
+        self.assertEqual(candidate.scope.uom_id, requirement.odoo_product_id.uom_id.id)
+        self.assertEqual(candidate.incoming_type_id, warehouse.in_type_id.id)
+        self.assertEqual(candidate.required, 6)
+        requirement.invalidate_recordset()
+        self.assertEqual(before, (requirement.state, requirement.quantity_to_order,
+                                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id))
+        requirement.action_create_standard_purchase_orders()
+        self.assertTrue(requirement.odoo_purchase_line_id)
+        with self.assertRaises(ValueError):
+            resolve_unbound_requirement_scope(requirement, warehouse)

@@ -381,3 +381,7 @@ Ausgangscommit `9d184ff3d3ce14d23069442036a6bce697550584`: [Schnelltests](https:
 ## Entwicklungspaket 19.0.5.160.0 – 09.12.2026
 
 Ausgangscommit `d95cc640c2dd6be081709e63bb85bde8dd07817a`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48288000509) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48288000478) erfolgreich; kein Odoo.sh-Commitstatus. 11 isolierte RFQ-Adaptertests mit ORM-Doubles und Python-Syntax der neuen Dateien bestanden. Neue echte Odoo-Regression ergänzt; Community-CI und Odoo.sh für den neuen Commit noch offen. Keine operative Bestelländerung. [Paketnachweis](MINIMUM_STOCK_NATIVE_RFQS_19.0.5.160.0.md).
+
+## Entwicklungspaket 19.0.5.162.0 – 09.12.2026
+
+Neun isolierte Regressionstests für die explizite Lagervorprüfung und Python-Syntax bestanden. Neuer Odoo-Test syntaktisch als Methodenauszug geprüft; Integration noch offen. Nach Veröffentlichung der unabhängigen Lieferanten-UI auf `5b08c87ef3001c92375ad78a4f2129845c28be9b` wurden die geprüften neuen Dateien ohne Änderung auf diesen Stand übernommen; bestehende Planerbasis und Testdatei sind unverändert, alle parallelen UI-Änderungen bleiben erhalten. Schnelltests der Zwischenversion 161.0 erfolgreich, Community-Integration beim Abgleich noch laufend. Kein direkter Odoo.sh-Nachweis für die neue SHA; siehe dokumentierten 514-Test-Nachweis zur früheren SHA `5647cbeb` oben. Keine operative Bestell-/Reservierungsänderung. [Paketnachweis](MINIMUM_STOCK_REQUIREMENT_SCOPE_19.0.5.162.0.md).
