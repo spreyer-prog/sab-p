@@ -389,3 +389,7 @@ Neun isolierte Regressionstests für die explizite Lagervorprüfung und Python-S
 ## Entwicklungspaket 19.0.5.163.0 – 09.12.2026
 
 Ausgangscommit `a03b1bdcd81cc3611e038adc074224201b98c2be`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48309818980) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48309819023) erfolgreich. Kein Odoo.sh-Commitstatus. Zehn isolierte Reservierungsdiagnosetests und Syntax der zwei neuen Python-Dateien bestanden. Keine operative Bestell-/Reservierungsänderung. Neue CI und Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_RESERVATION_AUDIT_19.0.5.163.0.md).
+
+## Entwicklungspaket 19.0.5.165.0 – 09.12.2026
+
+Ausgangscommit `b6a12f5afaf3462b665303cf89eadf7d04492ded`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48331103283) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48331103352) erfolgreich. Kein Odoo.sh-Commitstatus. Neun isolierte Quant-Tests und Python-Syntax bestanden. Keine operative Änderung; neuer CI-/Odoo.sh-Nachweis offen. [Paketnachweis](MINIMUM_STOCK_NATIVE_QUANTS_19.0.5.165.0.md).
