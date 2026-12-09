@@ -249,9 +249,36 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         self.assertEqual(action['res_model'], 'mail.compose.message')
         composer = self.env['mail.compose.message'].with_user(self.purchasing_user).with_context(
             **action['context']).create({})
+        # Complete deferred template/attachment computation while the order is
+        # still green, as at the end of the actual dialog-opening RPC.
+        self.env.flush_all()
         self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
         with self.assertRaises(ValidationError):
             composer._action_send_mail_comment(order.ids)
         with self.assertRaises(ValidationError):
             composer._action_send_mail_mass_mail(order.ids)
         self.assertEqual(order.state, 'draft')
+
+    def test_native_purchase_renderers_block_before_document_generation(self):
+        order = self._create_sab_purchase_order()
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        reports = self.env['ir.actions.report'].with_user(self.purchasing_user).with_context(
+            sab_skip_signal_approval=True)
+        for report_ref in ('purchase.report_purchaseorder', 'purchase.report_purchasequotation'):
+            for renderer in (reports._render_qweb_pdf, reports._render_qweb_html,
+                             reports._render_qweb_text):
+                with self.assertRaises(ValidationError):
+                    renderer(report_ref, order.ids)
+        self.assertEqual(order.state, 'draft')
+
+    def test_native_purchase_report_guard_preserves_regular_and_historical_orders(self):
+        regular = self._create_sab_purchase_order(suite=False)
+        historical = self._create_sab_purchase_order()
+        historical.with_user(self.purchasing_user).button_confirm()
+        historical.with_user(self.approver_user).button_approve()
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        reports = self.env['ir.actions.report'].with_user(self.purchasing_user)
+        for report_ref in ('purchase.report_purchaseorder', 'purchase.report_purchasequotation'):
+            reports._sab_check_native_purchase_report(report_ref, (regular | historical).ids)
+        self.assertEqual(regular.state, 'draft')
+        self.assertEqual(historical.state, 'purchase')

@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 08.12.2026: `19.0.5.147.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 09.12.2026: `19.0.5.148.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -203,9 +203,11 @@ Version `19.0.5.146.0` bindet die aktuelle Gruppenfreigabe in den nativen RFQ-Di
 
 Version `19.0.5.147.0` ergänzt die Freigabeprüfung vor der tatsächlichen nativen PDF-/HTML-/Text-Berichtserzeugung und wählt für die beiden nativen Einkaufsberichte gezielt die Primärdatenbank. Keine vollständige SMTP-/Anlagensperre; direkte HTTP-/Odoo.sh-Integration noch offen. Siehe [Report-Versandgrenze](docs/PURCHASE_REPORT_DISPATCH_19.0.5.147.0.md).
 
+Version `19.0.5.148.0` korrigiert die zeitliche Trennung von Composer-Anlagenberechnung und Rot-Änderung im Community-Regressionstest und ergänzt zwei verpflichtende Report-Regressionen. Die Schutzlogik bleibt unverändert. Community-Fehler der Ausgangsbasis dokumentiert; neuer Lauf offen. Siehe [Report-Regression](docs/PURCHASE_REPORT_REGRESSION_19.0.5.148.0.md).
+
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.147.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.148.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,
