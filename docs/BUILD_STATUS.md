@@ -199,3 +199,7 @@ Ausgangscommit `aa41ee19dff328641ecedfaba45ac2151f8eb4ec`: [isolierte CI](https:
 ## 09.12.2026 – Versandaufnahme-Persistenz 19.0.5.155.0
 
 Ausgangscommit `cc3269aeb034f275c538e035924b500d86c84615`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48241513317) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48241513300) erfolgreich. Kein Odoo.sh-Commitstatus. 8 isolierte Python-Tests mit simulierten ORM-Aufrufen und Syntaxprüfung der beiden neuen Python-Dateien bestanden; Blob-SHAs identisch. Neue private Tabelle ohne operative Aufrufe; Odoo-Registry, Upgrade und neue CI noch nicht bestätigt. [Paketnachweis](PURCHASE_DISPATCH_BINDING_19.0.5.155.0.md).
+
+## 09.12.2026 – Versandaufnahme ORM-/ACL 19.0.5.156.0
+
+Ausgangscommit `9d184ff3d3ce14d23069442036a6bce697550584`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48249580246) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48249580222) erfolgreich; 0 failed, 0 error(s) of 173 tests. Erwartete Warnung wegen bewusst fehlender öffentlicher ACL für den privaten Store bestätigt. Kein Odoo.sh-Commitstatus. Fünf neue Odoo-Regressionen syntaktisch geprüft, noch nicht in Odoo ausgeführt; keine operative Versandänderung. [Paketnachweis](PURCHASE_DISPATCH_BINDING_ORM_19.0.5.156.0.md).

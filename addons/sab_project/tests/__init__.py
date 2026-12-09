@@ -67,3 +67,4 @@ from . import test_purchase_signal_order_revision
 from . import test_purchase_signal_uom_revision
 from . import test_purchase_signal_request
 from . import test_purchase_signal_membership_revision
+from . import test_purchase_dispatch_binding
