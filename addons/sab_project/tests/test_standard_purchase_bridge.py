@@ -646,6 +646,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
 
     def test_persistent_requirement_scope_candidate(self):
         from odoo.exceptions import AccessError
+        from ..models.sab_minimum_stock_scope_current import read_current_requirement_scope
 
         _cabinet, _total, _package, requirement = self._create_released_package()
         warehouse = self.env['stock.warehouse'].search([
@@ -657,7 +658,12 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         before = (requirement.state, requirement.quantity_to_order,
                   requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id)
         store = self.env['sab.minimum.stock.scope.binding']
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 0)
         binding = store.sudo().browse(store._sab_capture_scope_candidate(requirement, warehouse))
+        current = read_current_requirement_scope(requirement, 0)
+        self.assertEqual((current.binding_id, current.revision, current.candidate.scope.warehouse_id),
+                         (binding.id, 0, warehouse.id))
         self.assertEqual(binding.requirement_snapshot_id, requirement.id)
         self.assertEqual(binding.company_snapshot_id, requirement.order_id.company_id.id)
         self.assertEqual(binding.warehouse_snapshot_id, warehouse.id)
@@ -694,11 +700,19 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                          (binding.id, 1, other.id))
         self.assertEqual(first.reason, 'Lagerwechsel')
         self.assertEqual(first.captured_by_uid, self.env.uid)
+        self.assertEqual(read_current_requirement_scope(requirement, 1).candidate.scope.warehouse_id,
+                         other.id)
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 0)
         with self.assertRaises(ValidationError):
             revisions._sab_revise_scope_candidate(requirement, warehouse, 0, 'Veralteter Stand')
         second = revisions.sudo().browse(
             revisions._sab_revise_scope_candidate(requirement, warehouse, 1, 'Rückwechsel'))
         self.assertEqual((second.revision_no, second.warehouse_snapshot_id), (2, warehouse.id))
+        self.assertEqual(read_current_requirement_scope(requirement, 2).candidate.scope.warehouse_id,
+                         warehouse.id)
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 0)
         self.assertEqual(first.warehouse_snapshot_id, other.id)
         self.assertEqual(binding.warehouse_snapshot_id, warehouse.id)
         with self.assertRaises(AccessError):
@@ -710,6 +724,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         requirement.invalidate_recordset()
         self.assertEqual(before, (requirement.state, requirement.quantity_to_order,
                                   requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id))
+        requirement.action_create_standard_purchase_orders()
+        self.assertTrue(requirement.odoo_purchase_line_id)
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 2)
 
     def test_native_quant_reservation_assignment_and_release(self):
         """Use actual stock moves and quants, not synthetic reservation balances."""
