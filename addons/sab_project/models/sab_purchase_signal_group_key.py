@@ -5,6 +5,7 @@ Membership revisions must advance on membership changes, including restoration.
 Existing V2 single-line decisions are deliberately not group decisions.
 """
 import json
+from hashlib import sha256
 from typing import NamedTuple
 
 from .sab_purchase_signal_aggregate import SignalDemand, aggregate_signal_demand, _positive
@@ -34,6 +35,10 @@ def group_approval_keys(members):
     reference quantities must already have been derived by the locked resolver.
     Validate even green groups so inconsistent snapshots cannot be ignored.
     """
+    return _group_scope_keys(members, include_ungated=False)
+
+
+def _group_scope_keys(members, *, include_ungated):
     members = tuple(members)
     if any(not isinstance(member, SignalMember) for member in members):
         raise ValueError('Ungültiger Gruppenstand')
@@ -68,7 +73,7 @@ def group_approval_keys(members):
             _ratio(_positive(row.reference_quantity)), source]
     result = {}
     for identity, group in groups.items():
-        if group.required_role is None:
+        if group.required_role is None and not include_ungated:
             continue
         payload = ['sab-purchase-signal-group-v1', identity,
             order_stamps[identity[1]], group_stamps[identity],
@@ -77,3 +82,27 @@ def group_approval_keys(members):
             _ratio(group.total), [line_tokens[line] for line in group.line_ids]]
         result[identity] = (group.required_role, json.dumps(payload, separators=(',', ':')))
     return result
+
+
+def dispatch_signal_digest(members, *, company_id, order_id, order_revision,
+                           membership_revision):
+    """Fingerprint the complete signal scope of exactly one locked order.
+
+    Include green and within-limit yellow groups, not just approval keys.
+    Empty orders still have an explicit identity and revision. The caller must
+    supply all non-display members and current header revisions. This digest
+    is NOT an approval, a document-content hash or a permission to send.
+    """
+    header = tuple(map(_identifier, (company_id, order_id, order_revision,
+                                     membership_revision)))
+    members = tuple(members)
+    for member in members:
+        if not isinstance(member, SignalMember) or not isinstance(member.demand, SignalDemand):
+            raise ValueError('Ungültiger Versand-Gruppenstand')
+        if (member.demand.company_id, member.demand.order_id, member.order_revision,
+                member.membership_revision) != header:
+            raise ValueError('Versand-Gruppenstand passt nicht zur Bestellung')
+    keys = _group_scope_keys(members, include_ungated=True)
+    payload = ['sab-purchase-dispatch-signal-v1', header,
+               [keys[identity][1] for identity in sorted(keys)]]
+    return sha256(json.dumps(payload, separators=(',', ':')).encode('utf-8')).hexdigest()

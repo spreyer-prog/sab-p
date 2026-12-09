@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Entwicklungspaket 19.0.5.149.0 – 09.12.2026
+
+Ausgangscommit `4e7e6bc980e6978625bc90cafa163616934b8e32`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48192599969) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48192600018) erfolgreich; kein Odoo.sh-Commitstatus. 6 neue und 6 vorhandene isolierte Gruppenschlüssel-/Digest-Tests lokal bestanden; Syntaxprüfung bestanden. Keine operative Queue-Änderung. Neue CI, Odoo.sh, gesperrte Datenbankintegration und Beleginhaltsbindung offen. [Paketnachweis](PURCHASE_DISPATCH_SIGNAL_DIGEST_19.0.5.149.0.md).
+
 ## Entwicklungspaket 19.0.5.148.0 – 09.12.2026
 
 Ausgangscommit `58209eb9fc2070c78cf4881e5ca619d1e484aa9f`: Schnelltests [48182224674](https://github.com/spreyer-prog/sab-p/actions/runs/48182224674) erfolgreich, Community [48182224629](https://github.com/spreyer-prog/sab-p/actions/runs/48182224629) fehlgeschlagen (0 failures, 1 error of 167 tests). Ursache: verzögerte PDF-Anlagenberechnung im Composer-Test beim Flush vor dem Ausnahmeblock. Testphasen getrennt und zwei Report-Regressionen ergänzt; Schutzlogik unverändert. Syntax der drei Methoden lokal geprüft; neues Community-Ergebnis und Odoo.sh nicht bestätigt. [Paketnachweis](PURCHASE_REPORT_REGRESSION_19.0.5.148.0.md).

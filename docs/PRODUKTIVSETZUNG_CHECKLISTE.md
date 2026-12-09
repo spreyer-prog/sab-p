@@ -202,3 +202,5 @@ Legende:
 
 - [ ] Report-Versandgrenze `19.0.5.147.0`: PDF/HTML/Text vor Renderer/Cache prüfen; echte HTTP-Download- und Direktpfade, Primär-/Replica-Routing, Rollen, reguläre und historische Bestellungen, gültige und veraltete Freigaben, Portale und parallele Transaktionen abnehmen. Mailwarteschlange und bereits erzeugte Anlagen weiterhin offen. Siehe `docs/PURCHASE_REPORT_DISPATCH_19.0.5.147.0.md`.
 - [ ] Report-Regression `19.0.5.148.0`: roten Community-Ausgangslauf durch korrekt getrennte Composer-Phasen beheben; beide nativen Reportnamen in PDF/HTML/Text blockieren, normale und historische Bestellungen im Guard unverändert lassen. Neuen Community-Lauf und Odoo.sh gesondert nachweisen; siehe `docs/PURCHASE_REPORT_REGRESSION_19.0.5.148.0.md`.
+
+- [ ] Versand-Signalstand `19.0.5.149.0`: vollständige gesperrte Bestellmitgliedschaft einschließlich Grün/Gelb unter Grenze, Headerrevisionen und unveränderte Freigabeschlüssel in Odoo nachweisen; Beleginhalt, Anlagenbytes, Empfänger, Queue-Persistenz, SMTP-Grenze und konkurrierende Transaktionen separat absichern. Siehe `docs/PURCHASE_DISPATCH_SIGNAL_DIGEST_19.0.5.149.0.md`.
