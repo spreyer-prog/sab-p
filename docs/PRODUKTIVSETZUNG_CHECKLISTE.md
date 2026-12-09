@@ -210,3 +210,5 @@ Legende:
 - [ ] Kaufmännischer Beleg-Fingerabdruck `19.0.5.151.0`: Odoo-Feldadapter, gesperrte vollständige Mitgliedschaft inklusive Textzeilen, referenzierte Stammdaten, Anlagenbytes, Empfänger, Queue-/SMTP-Grenze und Paralleltransaktionen nachweisen. Reiner Wertehash noch keine Freigabe oder Revisionszählung. Siehe `docs/PURCHASE_DISPATCH_DOCUMENT_19.0.5.151.0.md`.
 
 - [ ] Versand-Belegadapter `19.0.5.152.0`: Odoo-Regressionen für Preis-/Text-/Kopfänderungen, leere und rote Bestellungen, unveränderte Gruppenschlüssel und native Feldtypen nachweisen; Steuerrelationen, Stammdaten, Berichtskontext, Empfänger/Anlagen, Paralleltransaktionen und Queue-/SMTP-Sperre separat absichern. Siehe `docs/PURCHASE_DISPATCH_ADAPTER_19.0.5.152.0.md`.
+
+- [ ] Versand-Umschlag `19.0.5.153.0`: Odoo-Adapter für tatsächlich aufgelöste Empfänger/Absender, Anlagebytes, Mailvarianten und finale MIME-Serialisierung; geschützte Queue-Persistenz, aktuelle Freigabe am SMTP-Pfad, Retry/Teilversand/Altmail, parallele Transaktionen und Standardmail-Verhalten nachweisen. Reine Fingerabdrücke noch keine operative Versandsperre. Siehe `docs/PURCHASE_DISPATCH_ENVELOPE_19.0.5.153.0.md`.
