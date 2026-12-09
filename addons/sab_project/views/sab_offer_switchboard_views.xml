@@ -5,6 +5,9 @@
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sab_project.sab_sale_order_form_lv_rules"/>
         <field name="arch" type="xml">
+            <xpath expr="//page[@name='sab_calculation']/group/field[@name='sab_calculation_line_ids']" position="attributes">
+                <attribute name="widget">sab_calculation_lines</attribute>
+            </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='sab_calculation_line_ids']/list" position="attributes">
                 <attribute name="decoration-info">line_type == 'cabinet'</attribute>
             </xpath>
@@ -20,7 +23,8 @@
                 <field name="parent_cabinet_id" column_invisible="1"/>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='lv_position']" position="attributes">
-                <attribute name="invisible">line_type in ('info', 'section_end', 'cabinet', 'cabinet_end') or parent_section_id</attribute>
+                <attribute name="invisible">line_type in ('info', 'section_end', 'cabinet_end') or parent_section_id</attribute>
+                <attribute name="optional"/>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='is_ntg']" position="attributes">
                 <attribute name="invisible">line_type in ('info', 'section_end', 'cabinet', 'cabinet_end') or parent_section_id</attribute>
@@ -31,6 +35,10 @@
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='description']" position="attributes">
                 <attribute name="invisible">line_type in ('section_end', 'cabinet_end')</attribute>
+                <attribute name="string">Text / Schaltschrankname</attribute>
+                <attribute name="required">line_type == 'cabinet'</attribute>
+                <attribute name="optional"/>
+                <attribute name="width">240px</attribute>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='section_total']" position="after">
                 <field name="cabinet_total" string="Schaltschrank gesamt" readonly="1" invisible="line_type != 'cabinet'"/>

@@ -120,9 +120,43 @@ class SaleOrderCabinetFirst(models.Model):
 
     def action_open_procurement_package_wizard(self):
         self.ensure_one()
-        if not self.sab_bom_cabinet_first:
+        self.check_access('read')
+        if (not self.sab_bom_cabinet_first and self.sab_bom_ids
+                or self.state not in ('sale', 'done')
+                or self.sab_calculation_source != 'schematic'):
+            # Keep existing historical BOMs on their original route. Opening
+            # the selector must never activate or migrate an order's workflow.
             return super().action_open_procurement_package_wizard()
-        return self.env['sab.project.bom']._sab_selection_action(self)
+        action = self.env['sab.project.bom']._sab_selection_action(self)  # role check
+        cabinets = self.sab_bom_ids.filtered(lambda b: b.bom_scope == 'cabinet')
+        if not cabinets:
+            raise ValidationError(_(
+                'Für diesen Auftrag wurden noch keine Einzelstücklisten erzeugt. '
+                'Bitte zuerst „Einzelstücklisten erzeugen / öffnen“ verwenden. '
+                'Danach muss die Technik die Schrankstücklisten bearbeiten und '
+                'mit „Technik abschließen und freigeben“ freigeben.'
+            ))
+        available = cabinets.filtered(
+            lambda b: b.state == 'released' and not b.sab_handover_package_id)
+        if not available:
+            drafts = cabinets.filtered(
+                lambda b: b.state == 'draft' and not b.sab_handover_package_id)
+            if drafts:
+                names = ', '.join(drafts.sorted('id')[:5].mapped('name'))
+                if len(drafts) > 5:
+                    names += ' …'
+                raise ValidationError(_(
+                    'Noch keine Einzelstückliste ist für die Zusammenfassung freigegeben. '
+                    'In technischer Bearbeitung: %s.\n\n'
+                    'Bitte über „Einzelstücklisten erzeugen / öffnen“ die Stücklisten '
+                    'bearbeiten und anschließend „Technik abschließen und freigeben“ verwenden.'
+                ) % names)
+            raise ValidationError(_(
+                'Alle vorhandenen Einzelstücklisten sind bereits in einer Gesamtstückliste enthalten. '
+                'Bitte über „Stücklisten öffnen“ die bestehende Gesamtstückliste öffnen. '
+                'Eine erneute Zusammenfassung derselben Schränke ist nicht zulässig.'
+            ))
+        return action
 
 
 class BomCabinetFirst(models.Model):

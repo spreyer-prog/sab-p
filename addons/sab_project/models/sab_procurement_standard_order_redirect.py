@@ -99,9 +99,8 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
                     legacy_choices.append((requirement, supplier_product))
 
         if no_supplier:
-            raise ValidationError(
-                _("Für folgende Positionen ist kein gültiger Lieferant hinterlegt: %s")
-                % ", ".join(no_supplier.mapped("odoo_product_id.display_name"))
+            return self.env['sab.supplier.assignment.wizard']._open(
+                requirements=requirements, ask_confirmation=True, resume_order=True,
             )
 
         if needs_choice:

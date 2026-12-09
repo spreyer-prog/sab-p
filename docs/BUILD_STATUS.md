@@ -1,5 +1,58 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Schrankzeilen, Auswahlführung und Lieferantenzuordnung 19.0.5.157.0 – 09.12.2026
+
+Ausgangscommit `df7099f2f0f160de96355fb81158ced8bb28d499` (`19.0.5.156.0`):
+[Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48257876830)
+und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48257876695)
+erfolgreich. GitHub meldet für diese SHA keine separaten Odoo.sh-Commitstatus.
+
+Lokal: 330 vorhandene isolierte Python-Tests, 8 Entwurfsaktualisierungs- und
+32 Positionsdialogprüfungen, 7 neue Rendererprüfungen sowie 5 isolierte Fälle
+der tatsächlichen Positionsaufbereitung bestanden. Python-Syntax von 299
+SAB-P-Dateien und JavaScript-Syntax des neuen Renderers geprüft, 139 XML-Dateien
+geparst, neue SCSS-Datei mit libsass kompiliert, alle Manifest-Verweise vorhanden.
+Diese Prüfungen benötigen keine Odoo-Datenbank. Neue Odoo-Regressionen für
+Schrankkopf/zusammengesetzte View, Zusammenfassung und Lieferantenzuordnung
+werden im Community-Lauf ausdrücklich ausgewählt.
+
+Eine separate lokale Laufzeit wurde gefunden: Odoo 19.0 Quellcommit
+`18c56866f92a529afb278aa2bee118dab8f14f6a`, Python 3.12.16, PostgreSQL 16.2.
+Für diesen Lauf wurde ausschließlich ein neuer eigener Cluster mit synthetischen
+Testdaten über `127.0.0.1:56157` verwendet; keine vorhandene Datenbank.
+Der erste vollständige Lauf erreichte alle 219 Zielmethoden und meldete
+`0 failed, 10 error(s) of 219 tests`. Alle zehn Fehler lagen in zwei neuen
+Negativtests: Odoos `TransactionCase.assertRaises` akzeptiert keine Tupel von
+Ausnahmearten. Vier Assertionstellen wurden auf die konkret erwarteten Klassen
+`AccessError` beziehungsweise `ValidationError` berichtigt. Der fachliche Code
+blieb dabei unverändert.
+
+Die vollständige Wiederholung auf der weiteren, anfangs leeren Datenbank
+`sab_project_regression_157_run2` endete am 09.12.2026 um 09:56 Uhr MEZ mit
+**0 failed, 0 error(s) of 219 tests**. Alle 219 erwarteten Zielmethoden wurden
+gestartet; Odoo und der repositoryeigene Vollständigkeitsprüfer lieferten
+Exitcode 0. Es wurden 84 Module installiert, einschließlich der neuen Views
+und ACL. Alle 456 Addondateien waren vor und nach dem Lauf identisch; der
+getestete Addon-Gitbaum lautet `7cec474a61941a0f538cf64fec6257d577f883e7`.
+Die eigene PostgreSQL-Instanz wurde anschließend sauber beendet.
+Dieser Nachweis betrifft eine frische Community-Installation; der Upgrade-
+und Browsernachweis auf Odoo.sh bleibt offen. Neue GitHub-Actions-Ergebnisse
+werden nach dem gebündelten Branchupdate anhand dessen SHA geprüft.
+
+Separater Nutzernachweis `Eingefügter Text(4).txt`: Odoo.sh-Build **43627718**
+meldet am 09.12.2026 um 08:11:15 (Logzeit) **0 failed, 0 error(s) of 495 tests**.
+Der SQL-Fehler `sab_purchase_dispatch_binding_unique_mail` entsteht im
+Negativtest `TestPurchaseDispatchBinding.test_database_unique_mail_identity`
+und wird dort mit `assertRaises(IntegrityError)` erwartet. Der Ausschnitt
+enthält keinen eindeutigen Git-SHA/Modulversionswert und beginnt mitten im
+Testlauf. Er ist daher kein Nachweis für dieses neue Paket. Eine
+Übersetzungswarnung im Merge-Helper sowie die bewusst fehlende öffentliche
+ACL des privaten Versandaufnahmemodells bleiben separat zu bewerten.
+
+Aktueller Odoo.sh-Upgrade- und Browsernachweis für das neue Paket bleiben offen.
+Einzelheiten und praktische Abnahme: [Schrankzeilen](SCHALTPLAN_SCHRANKZEILEN_2026-12-09.md)
+und [Lieferantenzuordnung](LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
+
 ## Entwicklungspaket 19.0.5.151.0 – 09.12.2026
 
 Ausgangscommit `1a27c3dfa17e0b7c6423a79047aa33fca7bd2ff1`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48209938984) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48209938922) erfolgreich; kein Odoo.sh-Commitstatus. 6 neue reine Python-Regressionen und Syntax beider neuer Python-Dateien lokal bestanden; Blob-SHAs identisch. Keine operative Änderung; neue CI und Odoo.sh nicht bestätigt. [Paketnachweis](PURCHASE_DISPATCH_DOCUMENT_19.0.5.151.0.md).

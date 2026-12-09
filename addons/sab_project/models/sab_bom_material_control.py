@@ -643,6 +643,16 @@ class MaterialGroup(models.Model):
         wizard = self.env['sab.bom.material.edit'].create({'group_id': self.id})
         return _window(wizard._name, wizard, _('Material und Schrankaufteilung bearbeiten'))
 
+    def action_assign_suppliers(self):
+        """Reach supplier master assignment without changing material/history."""
+        _purchaser(self.env)
+        self.check_access('read')
+        if not self:
+            raise ValidationError(_('Bitte Artikel für die Lieferantenzuordnung markieren.'))
+        return self.env['sab.supplier.assignment.wizard']._open(
+            groups=self, ask_confirmation=False,
+        )
+
 
 class MaterialPackageWizard(models.TransientModel):
     _inherit = 'sab.procurement.package.wizard'

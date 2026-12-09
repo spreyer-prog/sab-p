@@ -44,7 +44,16 @@ class SabOfferCalculationLineSchematicLv(models.Model):
         if not order or not order.sab_project_id:
             return vals
 
-        line_type = vals.get("line_type", "item")
+        line_type = vals.get("line_type") or (
+            self.line_type if len(self) == 1 else "item"
+        )
+        # A cabinet header's manual LV reference identifies the whole cabinet;
+        # it is not an article mapping or an automatically allocated NTG.
+        # Keep it even in the project's first schematic quotation, including
+        # writes that only contain lv_position and no explicit line_type.
+        if line_type == "cabinet":
+            return vals
+
         has_lv_basis = self._sab_has_prior_lv_offer(order)
 
         # A schematic/switchboard quotation may be the first quotation in a

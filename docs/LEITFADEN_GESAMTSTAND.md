@@ -72,6 +72,11 @@ Unter Technik gehören mindestens:
 6. Angebot freigeben und versenden.
 7. Auftrag erhalten / Verkaufsauftrag bestätigen.
 
+Für Schaltplan-Angebote sind am Schrankkopf ausschließlich LV-Position und
+Schaltschrankname einzugeben. Bearbeitbare Kalkulationszellen sind hellgrau,
+die nicht bearbeitbare Schrankabschlusszeile durchgehend grau. Verbindliche
+Details und Abnahme: [Schrankzeilen vom 09.12.2026](SCHALTPLAN_SCHRANKZEILEN_2026-12-09.md).
+
 ### Phase B – Technik und Stücklistenfreigabe
 
 8. Materialvorschläge aus dem beauftragten Angebot je Verteiler/Schaltschrank erzeugen und die Angebots-EK-Basis unveränderlich sichern.
@@ -96,6 +101,13 @@ Diese Reihenfolge ersetzt für den neuen Schrankablauf die frühere optionale Ei
 22. Verpackungseinheiten und Mindestbestellmengen des Lieferanten sind als Einkaufshinweis zu berücksichtigen; sie dürfen den realen Projektfehlbestand nicht ungefragt erhöhen.
 
 ### Phase D – Bestellvorschlag und Bestellung
+
+Fehlt im Einkauf ein gültiger Lieferant, fragt der Bestellvorgang unmittelbar
+**„Lieferanten jetzt zuordnen?“**. Nach Bestätigung öffnet sich die Zuordnung
+für die bereits gewählten Artikel, anschließend der Lieferanten-/Preisvergleich.
+Der Einkauf kann diese Zuordnung auch direkt in der Gesamtmaterialliste öffnen.
+Die Stammdatenzuordnung allein ändert keine bestehenden Bedarfe, Bestellungen
+oder Freigaben. Details: [Lieferantenzuordnung](LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
 
 23. Fehlbestände nach dem tatsächlichen Lieferanten gruppieren.
 24. je Lieferant einen Bestellvorschlag erzeugen.

@@ -49,7 +49,8 @@ class TestMaterialSupplierSelection(TransactionCase):
             'supplier_article_number': 'ALTERNATIVE-B', 'purchase_price': 17,
         })
 
-    def _package(self, quantity=6, unit_price=10, second_product=False, cabinet_names=('UV1',)):
+    def _package(self, quantity=6, unit_price=10, second_product=False, cabinet_names=('UV1',),
+                 source_values=None, release_purchase=True):
         calculation_lines = []
         for index, name in enumerate(cabinet_names):
             sequence = index * 30
@@ -70,6 +71,7 @@ class TestMaterialSupplierSelection(TransactionCase):
         cabinet.line_ids.write({
             'quantity': quantity, 'unit_purchase_price': unit_price,
             'supplier_product_id': self.current_supplier.id,
+            **(source_values or {}),
         })
         for source in cabinet:
             if second_product:
@@ -88,11 +90,42 @@ class TestMaterialSupplierSelection(TransactionCase):
         })
         package = self.env['sab.project.bom'].browse(
             package_wizard.action_create_procurement_package()['res_id'])
-        purchase_review = self.env['sab.bom.material.review'].browse(
-            package.action_review_purchase_costs()['res_id'])
-        purchase_review.acknowledge_unknown = True
-        purchase_review.action_confirm()
+        if release_purchase:
+            purchase_review = self.env['sab.bom.material.review'].browse(
+                package.action_review_purchase_costs()['res_id'])
+            purchase_review.acknowledge_unknown = True
+            purchase_review.action_confirm()
         return cabinet, package, package.purchase_requirement_ids
+
+    def _unassigned_package(self, unit='pcs', **kwargs):
+        uom = self.env.ref({
+            'pcs': 'uom.product_uom_unit', 'm': 'uom.product_uom_meter',
+            'kg': 'uom.product_uom_kgm',
+        }[unit])
+        product = self.env['product.product'].create({
+            'name': 'Native material without supplier %s' % unit, 'uom_id': uom.id,
+        })
+        return self._package(source_values={
+            'product_id': False, 'odoo_product_id': product.id,
+            'supplier_product_id': False, 'unit': unit,
+        }, **kwargs)
+
+    def _assignment(self, requirements, user=None):
+        requirements = requirements.with_user(user) if user else requirements
+        action = requirements.action_create_standard_purchase_orders_from_selection()
+        self.assertEqual(action['res_model'], 'sab.supplier.assignment.wizard')
+        wizard = requirements.env[action['res_model']].browse(action['res_id']).exists()
+        self.assertEqual(len(wizard), 1)
+        return wizard
+
+    def _fill_assignment(self, wizard, price=7.5):
+        wizard.ensure_one()
+        for line in wizard.line_ids:
+            line.write({
+                'supplier_id': self.alternative_supplier.supplier_id.id,
+                'supplier_article_number': 'ASSIGNED-%s' % line.odoo_product_id.id,
+                'purchase_price': price,
+            })
 
     def _choice(self, requirements, user=None):
         requirements = requirements.with_user(user) if user else requirements
@@ -357,9 +390,239 @@ class TestMaterialSupplierSelection(TransactionCase):
         self.current_supplier.active = False
         self.other_supplier.active = False
         before = self._state(cabinet, package, requirements)
-        with self.assertRaises(ValidationError):
-            requirements.action_create_standard_purchase_orders_from_selection()
+        wizard = self._assignment(requirements)
+        self.assertEqual(wizard.state, 'confirm')
+        self.assertEqual(wizard.requirement_ids, requirements)
+        self.assertEqual(wizard.line_ids.odoo_product_id, self.other_product.odoo_product_id)
         self.assertEqual(self._state(cabinet, package, requirements), before)
+        wizard.action_start_assignment()
+        # A buyer can select a supplier article that became available after
+        # opening the confirmation; the existing article is not overwritten.
+        self.other_supplier.active = True
+        supplier_count = self.env['sab.supplier.product'].search_count([])
+        wizard.line_ids.existing_supplier_product_id = self.other_supplier
+        action = wizard.action_apply()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        choice = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(set(choice.line_ids.requirement_id.ids), set(requirements.ids))
+        self.assertEqual(len(choice.line_ids), len(requirements))
+        self.assertEqual(self.env['sab.supplier.product'].search_count([]), supplier_count)
+        self.assertEqual(self.other_supplier.net_purchase_price, 17)
+        self.assertEqual(self._state(cabinet, package, requirements), before)
+        choice.action_continue()
+        self.assertEqual(len(requirements.odoo_purchase_line_id), len(requirements))
+
+    def test_missing_native_supplier_confirmation_and_cancel_leave_material_untouched(self):
+        cabinet, package, requirement = self._unassigned_package()
+        product = requirement.odoo_product_id
+        self.assertFalse(requirement.product_id)
+        self.assertFalse(self.env['sab.supplier.product'].search_count([
+            ('odoo_product_id', '=', product.id),
+        ]))
+        before = self._state(cabinet, package, requirement)
+        purchase_count = self.env['purchase.order'].search_count([])
+        wizard = self._assignment(requirement)
+        self.assertEqual(wizard.state, 'confirm')
+        self.assertEqual(wizard.requirement_ids, requirement)
+        self.assertEqual(wizard.line_ids.odoo_product_id, product)
+        self.assertFalse(wizard.line_ids.supplier_id)
+        self.assertFalse(wizard.line_ids.supplier_article_number)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+
+        action = wizard.action_start_assignment()
+        self.assertEqual(action['res_model'], wizard._name)
+        self.assertEqual(action['res_id'], wizard.id)
+        self.assertEqual(wizard.state, 'assign')
+        self.assertEqual(wizard.line_ids.odoo_product_id, product)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        # Cancelling closes the modal without an apply RPC. The unfinished
+        # transient row must have no effect on suppliers, material or orders.
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        self.assertEqual(self.env['purchase.order'].search_count([]), purchase_count)
+        self.assertFalse(self.env['sab.supplier.product'].search_count([
+            ('odoo_product_id', '=', product.id),
+        ]))
+
+    def test_new_supplier_assignment_returns_cost_review_before_order(self):
+        cabinet, package, requirement = self._unassigned_package()
+        before = self._state(cabinet, package, requirement)
+        wizard = self._assignment(requirement)
+        wizard.action_start_assignment()
+        self._fill_assignment(wizard)
+        action = wizard.action_apply()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        choice = self.env[action['res_model']].browse(action['res_id'])
+        supplier = choice.line_ids.supplier_product_id
+        self.assertEqual(len(supplier), 1)
+        self.assertEqual(supplier.odoo_product_id, requirement.odoo_product_id)
+        self.assertFalse(supplier.product_id)
+        self.assertEqual(supplier.supplier_article_number,
+                         'ASSIGNED-%s' % requirement.odoo_product_id.id)
+        self.assertEqual(supplier.net_purchase_price, 7.5)
+        self.assertEqual(choice.line_ids.selected_unit_purchase_price, 7.5)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        self.assertFalse(requirement.odoo_purchase_line_id)
+
+        choice.action_continue()
+        self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 7.5)
+        self.assertEqual(requirement.odoo_purchase_line_id.product_qty, 6)
+        self.assertEqual(cabinet.line_ids.supplier_product_id, supplier)
+        self.assertEqual(package.line_ids.supplier_product_id, supplier)
+        self.assertEqual(cabinet.sab_material_baseline, before['offer'])
+        self.assertEqual(cabinet.sab_material_release_rows, before['technical'])
+        self.assertEqual(package.sab_material_change_ids.changed_by_id, self.env.user)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual(self.env['sab.supplier.product'].search_count([
+            ('odoo_product_id', '=', requirement.odoo_product_id.id),
+        ]), 1)
+
+    def test_direct_group_assignment_needs_no_order_quantity_or_purchase_release(self):
+        for release_purchase in (False, True):
+            with self.subTest(release_purchase=release_purchase):
+                cabinet, package, requirements = self._unassigned_package(
+                    release_purchase=release_purchase)
+                if release_purchase:
+                    requirements.quantity_to_order = 0
+                else:
+                    self.assertNotEqual(package.purchase_release_state, 'released')
+                before = self._state(cabinet, package, requirements)
+                purchase_count = self.env['purchase.order'].search_count([])
+                group = package.sab_material_group_ids
+                self.assertEqual(len(group), 1)
+                action = group.action_assign_suppliers()
+                self.assertEqual(action['res_model'], 'sab.supplier.assignment.wizard')
+                wizard = self.env[action['res_model']].browse(action['res_id'])
+                self.assertEqual(wizard.state, 'assign')
+                self.assertFalse(wizard.resume_order)
+                self.assertEqual(wizard.line_ids.odoo_product_id, group.odoo_product_id)
+                self._fill_assignment(wizard)
+                self.assertEqual(wizard.action_apply()['type'], 'ir.actions.act_window_close')
+                self.assertEqual(self._state(cabinet, package, requirements), before)
+                self.assertEqual(self.env['purchase.order'].search_count([]), purchase_count)
+                self.assertEqual(self.env['sab.supplier.product'].search_count([
+                    ('odoo_product_id', '=', group.odoo_product_id.id),
+                ]), 1)
+
+    def test_pure_purchaser_can_assign_supplier_without_sales_access(self):
+        cabinet, package, requirement = self._unassigned_package()
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Supplier assignment purchaser', 'login': 'sab-supplier-assignment-purchaser',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([
+                self.env.ref('base.group_user').id,
+                self.env.ref('sab_project.group_sab_purchasing').id,
+            ])],
+        })
+        self.assertFalse(user.has_group('base.group_system'))
+        self.assertFalse(user.has_group('project.group_project_manager'))
+        self.assertFalse(user.has_group('sab_project.group_sab_purchase_approver'))
+        restrict_sales_access(self, user, package.order_id)
+        before = self._state(cabinet, package, requirement)
+        wizard = self._assignment(requirement, user=user)
+        wizard.action_start_assignment()
+        self._fill_assignment(wizard)
+        action = wizard.action_apply()
+        choice = wizard.env['sab.supplier.choice.wizard'].browse(action['res_id'])
+        self.assertEqual(choice.line_ids.supplier_product_id.create_uid, user)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        choice.action_continue()
+        self.assertEqual(package.sab_material_change_ids.changed_by_id, user)
+        self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 7.5)
+
+    def test_assignment_scope_and_products_cannot_be_forged(self):
+        cabinet, package, requirement = self._unassigned_package()
+        before = self._state(cabinet, package, requirement)
+        wizard = self._assignment(requirement)
+        wizard.action_start_assignment()
+        line = wizard.line_ids
+        for values in ({'odoo_product_id': self.other_product.odoo_product_id.id},
+                       {'unit': 'kg'}, {'wizard_id': False}):
+            with self.subTest(values=values):
+                with self.assertRaises(ValidationError):
+                    line.with_context(sab_supplier_assignment_build=True).write(values)
+        for values in ({'requirement_ids': [Command.clear()]},
+                       {'group_ids': [Command.set(package.sab_material_group_ids.ids)]},
+                       {'resume_order': False}, {'expected_fingerprint': 'forged'}):
+            with self.subTest(values=values):
+                with self.assertRaises(ValidationError):
+                    wizard.with_context(sab_supplier_assignment_build=True).write(values)
+        for context in ({'sab_supplier_assignment_build': True},
+                        {'default_resume_order': True, 'default_requirement_ids': requirement.ids}):
+            with self.subTest(context=context):
+                with self.assertRaises(AccessError):
+                    self.env['sab.supplier.assignment.wizard'].with_context(**context).create({})
+        with self.assertRaises(AccessError):
+            self.env['sab.supplier.assignment.wizard.line'].with_context(
+                sab_supplier_assignment_build=True).create({
+                    'wizard_id': wizard.id, 'odoo_product_id': self.other_product.odoo_product_id.id,
+                    'unit': 'pcs',
+                })
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.existing_supplier_product_id = self.other_supplier
+            wizard.action_apply()
+        self.assertEqual(line.odoo_product_id, requirement.odoo_product_id)
+        self.assertEqual(wizard.requirement_ids, requirement)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+
+    def test_stale_or_other_company_assignment_cannot_create_supplier_article(self):
+        cabinet, package, requirement = self._unassigned_package()
+        wizard = self._assignment(requirement)
+        wizard.action_start_assignment()
+        self._fill_assignment(wizard)
+        company = self.env['res.company'].create({'name': 'Supplier assignment other company'})
+        before = self._state(cabinet, package, requirement)
+        with self.assertRaises(AccessError):
+            wizard.with_context(allowed_company_ids=company.ids).action_apply()
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+
+        material = self.env['sab.bom.material.edit'].create({
+            'group_id': package.sab_material_group_ids.id,
+            'reason': 'Materialmenge nach Öffnen der Lieferantenzuordnung geändert',
+        })
+        material.line_ids.write({'quantity': 9})
+        material.confirm_allocation = True
+        material.action_apply()
+        current = self._state(cabinet, package, requirement)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual(self._state(cabinet, package, requirement), current)
+        self.assertFalse(self.env['sab.supplier.product'].search_count([
+            ('odoo_product_id', '=', requirement.odoo_product_id.id),
+        ]))
+
+    def test_assignment_preserves_meter_kilogram_and_explicit_zero_ek(self):
+        for unit in ('m', 'kg'):
+            with self.subTest(unit=unit):
+                cabinet, package, requirement = self._unassigned_package(unit=unit, unit_price=0)
+                requirement.odoo_product_id.standard_price = 99
+                before = self._state(cabinet, package, requirement)
+                wizard = self._assignment(requirement)
+                self.assertEqual(wizard.line_ids.unit, unit)
+                self.assertEqual(wizard.line_ids.purchase_price, 0)
+                wizard.action_start_assignment()
+                self._fill_assignment(wizard, price=0)
+                action = wizard.action_apply()
+                choice = self.env['sab.supplier.choice.wizard'].browse(action['res_id'])
+                supplier = choice.line_ids.supplier_product_id
+                self.assertEqual(supplier.unit, unit)
+                self.assertTrue(supplier.sab_purchase_price_explicit)
+                supplier._sab_sync_supplierinfo()
+                self.assertEqual(supplier.odoo_supplierinfo_id.price, 0)
+                self.assertEqual(supplier.odoo_supplierinfo_id.product_uom_id,
+                                 requirement._sab_expected_odoo_uom())
+                self.assertEqual(choice.line_ids.selected_unit_purchase_price, 0)
+                self.assertEqual(self._state(cabinet, package, requirement), before)
+                choice.action_continue()
+                self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 0)
+                self.assertEqual(requirement.odoo_purchase_line_id.product_qty, 6)
+                self.assertEqual(requirement.odoo_purchase_line_id.product_uom_id,
+                                 requirement._sab_expected_odoo_uom())
+                self.assertEqual(requirement.unit, unit)
+                self.assertEqual(requirement.unit_purchase_price, 0)
+                self.assertEqual(cabinet.sab_material_baseline, before['offer'])
+                self.assertEqual(cabinet.sab_material_release_rows, before['technical'])
 
     def test_pure_purchaser_applies_choice_with_actual_actor_and_no_sales_access(self):
         self._exercise_pure_purchaser_choice(restrict_sales=True)

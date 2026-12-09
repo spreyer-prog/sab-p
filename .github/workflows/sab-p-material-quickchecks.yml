@@ -46,3 +46,4 @@ jobs:
         run: |
           node addons/sab_project/tools/test_offer_draft_refresh.mjs
           node addons/sab_project/tools/test_position_dialog.mjs
+          node addons/sab_project/tools/test_calculation_lines.mjs

@@ -191,6 +191,77 @@ class TestCabinetFirstBom(TransactionCase):
         blank = self.env['sab.procurement.package.wizard'].with_context(**action['context']).default_get(['order_id', 'cabinet_bom_ids', 'sab_cabinet_first'])
         self.assertEqual(blank['cabinet_bom_ids'], [Command.set([])])
 
+    def test_selection_without_boms_explains_first_step_without_writes(self):
+        order = self.order(names=('UV12',))
+        tracked = ('sab.project.bom', 'sab.project.bom.line',
+                   'sab.procurement.package.wizard', 'sab.purchase.requirement',
+                   'purchase.order', 'stock.move')
+        before = {name: self.env[name].search_count([]) for name in tracked}
+        order_before = order.read(['state', 'sab_offer_release_state', 'write_date'])[0]
+        # No savepoint rollback here: accidental writes before the message
+        # would remain visible to the assertions below.
+        with self.assertRaisesRegex(ValidationError, 'Einzelstücklisten erzeugen / öffnen'):
+            order.action_open_procurement_package_wizard()
+        self.assertEqual({name: self.env[name].search_count([]) for name in tracked}, before)
+        self.assertFalse(order.sab_bom_cabinet_first)
+        self.assertFalse(order.sab_bom_ids)
+        self.assertEqual(order.read(['state', 'sab_offer_release_state', 'write_date'])[0], order_before)
+
+    def test_selection_with_draft_uv12_explains_technical_release(self):
+        order = self.order(names=('UV12',))
+        cabinets = self.cabinets(order)
+        fields = ['state', 'sab_technical_released_at', 'sab_technical_released_by_id',
+                  'sab_handover_package_id', 'write_date']
+        before = cabinets.read(fields)
+        before_wizards = self.env['sab.procurement.package.wizard'].search_count([])
+        with self.assertRaisesRegex(ValidationError, 'UV12') as failure:
+            order.action_open_procurement_package_wizard()
+        self.assertIn('Technik abschließen und freigeben', str(failure.exception))
+        self.assertEqual(cabinets.read(fields), before)
+        self.assertEqual(order.sab_bom_ids, cabinets)
+        self.assertEqual(self.env['sab.procurement.package.wizard'].search_count([]), before_wizards)
+        self.assertFalse(cabinets.purchase_requirement_ids)
+
+    def test_selection_with_ready_cabinet_opens_without_automatic_selection(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].action_release()
+        action = order.action_open_procurement_package_wizard()
+        self.assertEqual(action['res_model'], 'sab.procurement.package.wizard')
+        self.assertEqual(action['context']['default_order_id'], order.id)
+        self.assertTrue(action['context']['default_sab_cabinet_first'])
+        self.assertEqual(action['context']['default_cabinet_bom_ids'], [Command.set([])])
+        self.assertEqual(cabinets[0].state, 'released')
+        self.assertEqual(cabinets[1].state, 'draft')
+        self.assertEqual(set(order.sab_bom_ids.ids), set(cabinets.ids))
+        self.assertFalse(cabinets.mapped('purchase_requirement_ids'))
+
+    def test_selection_with_all_cabinets_grouped_points_to_existing_package(self):
+        order = self.order(names=('UV12',))
+        cabinets = self.cabinets(order)
+        cabinets.action_release()
+        package = self.package(order, cabinets)
+        before_ids = set(order.sab_bom_ids.ids)
+        with self.assertRaisesRegex(ValidationError, 'Stücklisten öffnen'):
+            order.action_open_procurement_package_wizard()
+        self.assertEqual(set(order.sab_bom_ids.ids), before_ids)
+        self.assertEqual(cabinets.sab_handover_package_id, package)
+        self.assertEqual(package.purchase_release_state, 'not_released')
+        self.assertFalse(package.purchase_requirement_ids)
+
+    def test_selection_keeps_existing_legacy_boms_on_legacy_route(self):
+        order = self.order(names=('UV12',))
+        order.action_generate_sab_bom()
+        cabinets = order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'cabinet')
+        cabinets.action_release()
+        before_ids = set(order.sab_bom_ids.ids)
+        action = order.action_open_procurement_package_wizard()
+        self.assertEqual(action['res_model'], 'sab.procurement.package.wizard')
+        self.assertEqual(action['context']['default_cabinet_bom_ids'], cabinets.ids)
+        self.assertFalse(action['context'].get('default_sab_cabinet_first'))
+        self.assertFalse(order.sab_bom_cabinet_first)
+        self.assertEqual(set(order.sab_bom_ids.ids), before_ids)
+
     def test_legacy_total_does_not_auto_approve_unchecked_cabinets_in_new_flow(self):
         order = self.order()
         # Simulate existing old documents. They are preserved, not deleted.
