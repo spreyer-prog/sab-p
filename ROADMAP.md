@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 09.12.2026: `19.0.5.150.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 09.12.2026: `19.0.5.151.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
 
@@ -209,9 +209,11 @@ Version `19.0.5.149.0` ergänzt einen isolierten Digest des vollständigen Beste
 
 Version `19.0.5.150.0` bindet den vollständigen Versand-Signal-Digest an die vorhandene gesperrte Bestellmitgliedschaft: Gruppenfreigabeschlüssel und Digest entstehen aus demselben serverseitigen Snapshot. Bestehende Freigabewege bleiben unverändert; Beleginhalt, Queue und tatsächlicher Versand noch offen. Siehe [Gesperrter Versand-Snapshot](docs/PURCHASE_DISPATCH_LOCKED_SNAPSHOT_19.0.5.150.0.md). Beide GitHub-Prüfungen der Version 19.0.5.149.0 erfolgreich.
 
+Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kaufmännischer Bestellwerte einschließlich Textpositionen, Preise, Rabatte, Liefer-/Zahlungsbedingungen und Steuerzuordnung. Noch kein ORM-Adapter, keine Freigabe und keine operative Versandsperre. Siehe [Beleg-Fingerabdruck](docs/PURCHASE_DISPATCH_DOCUMENT_19.0.5.151.0.md). Beide GitHub-Prüfungen der Version 19.0.5.150.0 erfolgreich.
+
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.150.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.151.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,

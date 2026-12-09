@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Entwicklungspaket 19.0.5.151.0 – 09.12.2026
+
+Ausgangscommit `1a27c3dfa17e0b7c6423a79047aa33fca7bd2ff1`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48209938984) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48209938922) erfolgreich; kein Odoo.sh-Commitstatus. 6 neue reine Python-Regressionen und Syntax beider neuer Python-Dateien lokal bestanden; Blob-SHAs identisch. Keine operative Änderung; neue CI und Odoo.sh nicht bestätigt. [Paketnachweis](PURCHASE_DISPATCH_DOCUMENT_19.0.5.151.0.md).
+
 ## Entwicklungspaket 19.0.5.150.0 – 09.12.2026
 
 Ausgangscommit `2bd94ca945d287066d371a3671002705dccc0edc`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48201135878) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48201135822) erfolgreich; kein Odoo.sh-Commitstatus. 7 neue isolierte Snapshot-Adaptertests mit ORM-Doubles und Python-Syntaxprüfung der drei geänderten Python-Dateien bestanden. Zwei Odoo-Regressionen ergänzt, lokal nicht ausgeführt. Neue CI, Odoo.sh, echte parallele Transaktionen und Beleg-/Mailbindung offen. [Paketnachweis](PURCHASE_DISPATCH_LOCKED_SNAPSHOT_19.0.5.150.0.md).
