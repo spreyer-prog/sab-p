@@ -333,3 +333,7 @@ Ausgangscommit `cc3269aeb034f275c538e035924b500d86c84615`: [Schnelltests](https:
 ## 09.12.2026 – Versandaufnahme ORM-/ACL 19.0.5.156.0
 
 Ausgangscommit `9d184ff3d3ce14d23069442036a6bce697550584`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48249580246) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48249580222) erfolgreich; 0 failed, 0 error(s) of 173 tests. Erwartete Warnung wegen bewusst fehlender öffentlicher ACL für den privaten Store bestätigt. Kein Odoo.sh-Commitstatus. Fünf neue Odoo-Regressionen syntaktisch geprüft, noch nicht in Odoo ausgeführt; keine operative Versandänderung. [Paketnachweis](PURCHASE_DISPATCH_BINDING_ORM_19.0.5.156.0.md).
+
+## Entwicklungspaket 19.0.5.160.0 – 09.12.2026
+
+Ausgangscommit `d95cc640c2dd6be081709e63bb85bde8dd07817a`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48288000509) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48288000478) erfolgreich; kein Odoo.sh-Commitstatus. 11 isolierte RFQ-Adaptertests mit ORM-Doubles und Python-Syntax der neuen Dateien bestanden. Neue echte Odoo-Regression ergänzt; Community-CI und Odoo.sh für den neuen Commit noch offen. Keine operative Bestelländerung. [Paketnachweis](MINIMUM_STOCK_NATIVE_RFQS_19.0.5.160.0.md).

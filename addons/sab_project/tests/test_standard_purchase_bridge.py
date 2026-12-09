@@ -378,6 +378,28 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(len(receipt), 1)
         self.assertEqual(receipt.move_ids.product_uom_qty, 8.0)
 
+    def test_native_rfq_commitment_becomes_physical_receipt(self):
+        from ..models.sab_minimum_stock_native_rfqs import read_native_rfq_commitments
+        from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._create_standard_purchase_order()
+        )
+        line = purchase_order.order_line
+        warehouse = purchase_order.picking_type_id.warehouse_id
+        product = line.product_id
+        self.assertEqual(purchase_order.state, "draft")
+        rows = read_native_rfq_commitments(warehouse, product)
+        self.assertEqual([(r.line_id, r.requirement_id, r.quantity) for r in rows],
+                         [(line.id, requirement.id, 6)])
+        self.assertEqual(read_confirmed_native_receipts(warehouse, product), ())
+        purchase_order.button_confirm()
+        if purchase_order.state == "to approve":
+            purchase_order.button_approve()
+        self.assertEqual(purchase_order.state, "purchase")
+        self.assertEqual(read_native_rfq_commitments(warehouse, product), ())
+        self.assertEqual(sum(r.remaining for r in
+                             read_confirmed_native_receipts(warehouse, product)), 6)
+
     def test_standard_purchase_partial_receipt_creates_backorder(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()
