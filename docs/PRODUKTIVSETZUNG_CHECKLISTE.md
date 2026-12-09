@@ -226,3 +226,5 @@ Legende:
 - [ ] Native Zugänge und RFQ-Verpflichtungen getrennt prüfen (`19.0.5.159.0`/`19.0.5.160.0`): Übergang Entwurf → Bestellung → Teilwareneingang/Rückstand, Firmen/Lager/Produkt, echte Einheiten, historische Spiegel, direkte und mehrstufige Lieferwege, vollständige Sichtbarkeit, eindeutige Bedarfsbindung und Paralleltransaktionen. Keine RFQ-Reservierung. Siehe `docs/MINIMUM_STOCK_NATIVE_RFQS_19.0.5.160.0.md`.
 
 - [ ] Lager-Geltungsbereich `19.0.5.162.0`: explizite Auswahl für neue ungebundene Bedarfe, Firmen-/Lagerwechsel, Vorgangsart, Einheiten, Historie, Record Rules und Paralleltransaktionen in Odoo nachweisen. Geschützte Persistenz und tatsächliche Reservierungs-/Bestellanbindung bleiben offen. Siehe `docs/MINIMUM_STOCK_REQUIREMENT_SCOPE_19.0.5.162.0.md`.
+
+- [ ] Native Beschaffungsdeckung `19.0.5.164.0`: bestätigte und bedingte RFQ-Deckung in derselben gesperrten Odoo-Transaktion mit vollständigen Bruttofehlmengen und eindeutigen Kopf-/Positions-/Backorder-Identitäten prüfen; Entwürfe dürfen keine Reservierungen ändern. Persistente Lagerzuordnung und operative Aktivierung bleiben offen. Siehe `docs/MINIMUM_STOCK_COVERAGE_19.0.5.164.0.md`.

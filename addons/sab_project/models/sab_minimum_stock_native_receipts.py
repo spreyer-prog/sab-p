@@ -4,6 +4,8 @@ Not imported by the ORM and not used by ordering. The caller must establish
 complete visibility, lock the stock scope and reconcile all other demand,
 legacy receipts and unconfirmed purchase commitments before using a plan.
 """
+from typing import NamedTuple
+
 from .sab_minimum_stock_plan import Incoming, Scope, _id, _quantity
 
 
@@ -28,7 +30,18 @@ def _reference_quantity(move, target):
     return _quantity(move.product_uom_qty) * a / b
 
 
+class NativeReceiptEvidence(NamedTuple):
+    incoming: Incoming
+    line_id: int
+    order_id: int
+
+
 def read_confirmed_native_receipts(warehouse, product):
+    """Compatibility projection of the native evidence, without identity links."""
+    return tuple(row.incoming for row in read_confirmed_native_receipt_evidence(warehouse, product))
+
+
+def read_confirmed_native_receipt_evidence(warehouse, product):
     """Return stock.move identities and outstanding physical quantities.
 
     This deliberately supports only one-step incoming routes into company-owned
@@ -106,5 +119,6 @@ def read_confirmed_native_receipts(warehouse, product):
                 or any(next_move.state not in ('done', 'cancel') for next_move in move.move_dest_ids)):
             raise ValueError('Chained receipt needs separate route reconciliation')
         remaining = _reference_quantity(move, target)
-        result.append(Incoming(scope, 'native', identity, remaining))
+        result.append(NativeReceiptEvidence(Incoming(scope, 'native', identity, remaining),
+                                            _id(line.id), _id(order.id)))
     return tuple(result)
