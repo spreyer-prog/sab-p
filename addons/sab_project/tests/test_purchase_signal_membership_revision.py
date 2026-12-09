@@ -53,3 +53,32 @@ class TestPurchaseSignalMembershipRevision(TransactionCase):
                 'sab_purchase_membership_revision': 999,
             })
         self.assertEqual(order.copy().sab_purchase_membership_revision, 1)
+
+    def test_dispatch_snapshot_green_quantity_and_restore(self):
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'green'})
+        order = self._order()
+        line = self.Line.create(self._values(order_id=order.id))
+        keys, original = order._sab_locked_dispatch_signal_snapshot()
+        self.assertEqual(keys, {})
+        self.assertEqual(order._sab_locked_dispatch_signal_snapshot(), (keys, original))
+        line.write({'product_qty': 2.0})
+        keys, changed = order._sab_locked_dispatch_signal_snapshot()
+        self.assertEqual(keys, {})
+        self.assertNotEqual(changed, original)
+        line.write({'product_qty': 1.0})
+        self.assertNotIn(order._sab_locked_dispatch_signal_snapshot()[1], (original, changed))
+
+    def test_dispatch_snapshot_empty_and_red_groups(self):
+        order = self._order()
+        keys, empty = order._sab_locked_dispatch_signal_snapshot()
+        self.assertEqual(keys, {})
+        self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})
+        line = self.Line.create(self._values(order_id=order.id))
+        keys, populated = order._sab_locked_dispatch_signal_snapshot()
+        self.assertEqual(keys, order._sab_locked_signal_group_keys())
+        self.assertEqual(len(keys), 1)
+        self.assertNotEqual(populated, empty)
+        line.unlink()
+        keys, restored = order._sab_locked_dispatch_signal_snapshot()
+        self.assertEqual(keys, {})
+        self.assertNotIn(restored, (empty, populated))

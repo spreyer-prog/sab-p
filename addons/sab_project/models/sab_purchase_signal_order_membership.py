@@ -8,7 +8,7 @@ from odoo import models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_signal_aggregate import SignalDemand, aggregate_signal_demand
-from .sab_purchase_signal_group_key import SignalMember, group_approval_keys
+from .sab_purchase_signal_group_key import SignalMember, dispatch_signal_digest, group_approval_keys
 from .sab_purchase_signal_group_storage import group_approval_digests, missing_group_approvals
 from .sab_purchase_signal_locking import lock_rows
 
@@ -70,14 +70,28 @@ class PurchaseOrderSignalMembership(models.Model):
     def _sab_locked_signal_group_keys(self):
         return self._sab_locked_signal_group_snapshot()[1]
 
-    def _sab_locked_signal_group_snapshot(self):
+    def _sab_locked_dispatch_signal_snapshot(self):
+        """Return current group keys and signal digest for exactly one order.
+
+        Both come from the same complete locked membership. This is not a
+        permission to send; current approvals and actual document content
+        must still be checked in the same transaction before delivery.
+        """
+        _, keys, digest = self._sab_locked_signal_group_snapshot(dispatch=True)
+        return keys, digest
+
+    def _sab_locked_signal_group_snapshot(self, *, dispatch=False):
         """Return aggregates and group keys from one locked server snapshot.
 
         Membership writers now advance a parent revision. Its coverage and
         concurrent transaction behavior still need database verification.
         NOT an approval gate; no decision is stored or accepted here.
         """
+        if dispatch:
+            self.ensure_one()
         self.check_access('read')
+        if dispatch and self.company_id not in self.env.companies:
+            raise AccessError('Keine Berechtigung für diese Firma.')
         if not self:
             return {}, {}
         env = self.env
@@ -95,8 +109,20 @@ class PurchaseOrderSignalMembership(models.Model):
                     raise ValidationError('Bestellzuordnung wurde geändert. Bitte erneut prüfen.')
                 members = tuple(signal_member_from_line(line)
                                 for line in lines.filtered(lambda row: not row.display_type))
-                return (aggregate_signal_demand(member.demand for member in members),
-                        group_approval_keys(members))
+                snapshot = (aggregate_signal_demand(member.demand for member in members),
+                            group_approval_keys(members))
+                if not dispatch:
+                    return snapshot
+                # The head lock also covers orders without quantity lines.
+                self.check_access('read')
+                if self.company_id not in env.companies:
+                    raise AccessError('Keine Berechtigung für diese Firma.')
+                digest = dispatch_signal_digest(
+                    members, company_id=self.company_id.id, order_id=self.id,
+                    order_revision=self.sab_purchase_order_revision,
+                    membership_revision=self.sab_purchase_membership_revision,
+                )
+                return (*snapshot, digest)
         except LockNotAvailable as error:
             raise ValidationError('Bestellpositionen werden gleichzeitig bearbeitet. Bitte erneut versuchen.') from error
         except ValueError as error:
