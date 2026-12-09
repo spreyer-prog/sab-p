@@ -4,7 +4,7 @@
         <field name="name">sab.supplier.assignment.wizard.form</field>
         <field name="model">sab.supplier.assignment.wizard</field>
         <field name="arch" type="xml">
-            <form string="Lieferanten zuordnen">
+            <form string="Lieferanten zuordnen" js_class="sab_supplier_assignment_form">
                 <field name="state" invisible="1"/>
                 <field name="resume_order" invisible="1"/>
                 <field name="company_id" invisible="1"/>
@@ -30,7 +30,7 @@
                         <field name="existing_supplier_product_id" string="Vorhandener Lieferantenartikel" optional="hide"
                                domain="[('active', '=', True), ('odoo_product_id', '=', odoo_product_id), ('supplier_id.partner_id', '!=', False)]"
                                options="{'no_create': True, 'no_open': True}"/>
-                        <field name="supplier_id" string="Lieferant" default_focus="1"
+                        <field name="supplier_id" string="Lieferant"
                                required="not existing_supplier_product_id" readonly="existing_supplier_product_id"
                                domain="[('active', '=', True), ('partner_id', '!=', False), ('partner_id.company_id', 'in', [False, parent.company_id])]"
                                options="{'no_create': True, 'no_open': True}"/>
@@ -42,6 +42,8 @@
                 <footer>
                     <button name="action_start_assignment" type="object" string="Ja, Lieferanten auswählen"
                             class="btn-primary" invisible="state != 'confirm'"/>
+                    <button name="action_start_assignment" type="object" string="Weiteren Lieferanten auswählen"
+                            class="btn-secondary" invisible="state != 'assign'"/>
                     <button name="action_apply" type="object" string="Zuordnen und Preise prüfen"
                             class="btn-primary" invisible="state != 'assign' or not resume_order"/>
                     <button name="action_apply" type="object" string="Lieferanten zuordnen"

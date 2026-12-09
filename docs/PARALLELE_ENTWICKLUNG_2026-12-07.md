@@ -39,3 +39,15 @@
 ## Regeln für gleichzeitige Arbeit
 
 Unabhängige Analysen, Regressionstests und Dokumentation parallel vorbereiten. GitHub-Änderungen jedoch in kontrollierten Commits hintereinander übernehmen, jeden SHA prüfen und den neuen Odoo.sh-Status zuordnen. Kein Merge nach `main` und keine Produktivänderungen ohne vollständige fachliche und technische Abnahme.
+
+## Abgegrenztes Bedienpaket am 09.12.2026
+
+`19.0.5.161.0` ergänzt ausschließlich den sofort geöffneten Lieferantenauswahldialog
+des Einkaufswizards, dessen isolierte Frontendprüfungen, Asset-/Viewanbindung und
+Dokumentation. Ausgangs-HEAD ist `5647cbeb06055fb6e95395f8f8b220d816f74120`
+(`19.0.5.160.0`). Die drei seit `95697df7` hinzugekommenen Mindestbestandspakete
+wurden vor Beginn geprüft und unverändert in den isolierten Arbeitsstand übernommen.
+Frontendimplementierung, unabhängige Prüfung und isolierte Laufzeitprüfung sind
+getrennt; nur der koordinierende Lauf aktualisiert den Branch mit erwartetem HEAD.
+Keine zweite Umsetzung der laufenden Mindestbestandsarbeiten, keine Änderung an
+Bestell-/Buchungshistorie und keine zusätzliche technische Freigabe.

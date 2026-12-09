@@ -32,7 +32,7 @@ jobs:
         run: python -m unittest discover -s addons/sab_project/tools -p 'test_*.py' -v
 
   javascript-regressions:
-    name: JavaScript-Angebotsdialoge (kein Odoo-Browser-Ersatz)
+    name: JavaScript-Dialoge (kein Odoo-Browser-Ersatz)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,8 +42,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Angebotsdialog und Entwurf aktualisieren
+      - name: Angebots- und Lieferantendialoge prüfen
         run: |
           node addons/sab_project/tools/test_offer_draft_refresh.mjs
           node addons/sab_project/tools/test_position_dialog.mjs
           node addons/sab_project/tools/test_calculation_lines.mjs
+          node addons/sab_project/tools/test_supplier_assignment_form.mjs

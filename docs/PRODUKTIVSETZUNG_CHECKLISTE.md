@@ -61,7 +61,7 @@ Legende:
 
 ## E. Einkauf und Lager
 
-- [ ] Lieferantenzuordnung `19.0.5.157.0` im Entwicklungsbrowser: Fehlermeldung durch Nachfrage ersetzen, nach Bestätigung unmittelbar Zuordnung für feste Artikel, danach Kostenvergleich mit vollständiger ursprünglicher Auswahl. Abbrechen, direkte Gruppenaktion vor Einkaufsfreigabe/bei Bestellmenge null, reine Einkaufsrolle, Meter/Kilogramm und ausdrücklichen Nullpreis prüfen. Siehe `docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md`.
+- [ ] Lieferantenzuordnung `19.0.5.161.0` im Entwicklungsbrowser: Fehlermeldung durch Nachfrage ersetzen, nach Bestätigung tatsächliche Lieferantenliste ohne weiteren Klick für den festen Artikel öffnen, danach Kostenvergleich mit vollständiger ursprünglicher Auswahl. Dialogtitel mit Artikel, Abbrechen ohne sofortige Wiederöffnung, „Weiteren Lieferanten auswählen“ für Folgeartikel, keine automatische Übernahme prüfen. Direkte Gruppenaktion vor Einkaufsfreigabe/bei Bestellmenge null, reine Einkaufsrolle, Meter/Kilogramm und ausdrücklichen Nullpreis bleiben separate Abnahmepunkte. Siehe `docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md`.
 - [x] Einkaufsbedarf aus freigegebener Stückliste automatisiert geprüft.
 - [x] Optionale Positionen werden nicht automatisch disponiert.
 - [x] Wareneingang erzeugt genau einen Lagerzugang.

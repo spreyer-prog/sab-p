@@ -1,5 +1,49 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Sofortige Lieferantenauswahl 19.0.5.161.0 – 09.12.2026
+
+Ausgangs-HEAD: `5647cbeb06055fb6e95395f8f8b220d816f74120`
+(`19.0.5.160.0`). Die drei unabhängigen Mindestbestandspakete seit `95697df7`
+wurden vor Beginn gelesen und vollständig erhalten. Beide GitHub-Läufe der
+Ausgangs-SHA sind erfolgreich:
+[Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48297981495),
+[Community](https://github.com/spreyer-prog/sab-p/actions/runs/48297981688).
+
+Odoo.sh wurde direkt authentifiziert geprüft: Entwicklungsbuild **43649746**
+gehört zu `5647cbeb`, Oberfläche **Test: Warning**. Das direkt gelesene
+`install.log` meldet am 09.12.2026 um **13:08:15 Uhr MEZ**
+**0 failed, 0 error(s) of 514 tests**. Dies ist ein Nachweis der Ausgangs-SHA,
+nicht der nachfolgenden UI-Ergänzung und keine pauschale Produktivabnahme.
+
+Das neue Paket öffnet die native Lieferantenliste ohne zusätzlichen Klick
+auf eine Tabellenzelle. Lokal bestanden **364 isolierte Python-Tests** und
+**65 JavaScript-Prüfungen** (8 Entwurfs-, 32 Positionsdialog-, 7 Schrankrenderer-
+und 18 neue Lieferantenauswahlprüfungen). Alle **306 Python-Dateien**, **139 XML-
+Dateien**, die neue JavaScript-Syntax und alle Manifest-Verweise sind geprüft.
+Die JavaScript-Tests verwenden Framework-/Service-Stubs und sind kein Browsernachweis.
+
+Der gezielte echte Community-Lauf auf der eigenen synthetischen Testdatenbank
+aktualisierte das Modul von `19.0.5.157.1` auf `19.0.5.161.0`. Das Log meldet
+am 09.12.2026 um **14:09:09 Uhr MEZ** **0 failed, 0 error(s) of 25 tests**.
+Die vollständige Klasse `TestMaterialSupplierSelection` wurde ausgeführt,
+einschließlich reiner Einkaufsrechte, Abbruch, veralteter Dialoge, Firmen- und
+Einheitengrenzen sowie unveränderlicher Angebots-/Technikbasis.
+
+Odoo und Vollständigkeitsprüfer endeten jeweils mit Exit 0; keine ERROR-/CRITICAL-
+Zeile. Die bestehende Warnung zur bewusst fehlenden öffentlichen ACL des privaten
+Versandaufnahmemodells bleibt erhalten. Der anschließende echte Odoo-Assetcheck
+fand die neue Datei genau einmal in beiden Backend-Bundles; die gespeicherte
+Wizardansicht besitzt den passenden `js_class`. Odoo kompilierte das vollständige
+JavaScript-Bundle einschließlich neuem Modul und Registry-Eintrag ohne Fehler.
+Alle 465 Addon-Quelldateien blieben während des Laufs unverändert; die eigene
+PostgreSQL-Instanz wurde sauber beendet. Dieser Nachweis gilt für die lokale
+Community-Laufzeit und behauptet noch keine sichtbare Browserinteraktion.
+
+Die neue SHA erhält erst nach der Veröffentlichung eigene GitHub-/Odoo.sh-
+Ergebnisse. Die sichtbare Lieferantenauswahl einschließlich Abbruch,
+Folgeartikel und Kostenvergleich ist anschließend im Entwicklungsbrowser
+an ausschließlich eigenen synthetischen Testdaten zu prüfen.
+
 ## Hinweisbox, sicherer Modulupdate-Pfad und gezieltes Testlogging 19.0.5.157.1 – 09.12.2026
 
 Das Funktionspaket `a37c09e804c985fab05918e5fc4679806cd04487`
