@@ -644,6 +644,42 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         with self.assertRaises(ValueError):
             resolve_unbound_requirement_scope(requirement, warehouse)
 
+    def test_persistent_requirement_scope_candidate(self):
+        from odoo.exceptions import AccessError
+
+        _cabinet, _total, _package, requirement = self._create_released_package()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', requirement.order_id.company_id.id),
+            ('reception_steps', '=', 'one_step'),
+        ], limit=1)
+        self.assertTrue(warehouse)
+        self.assertFalse(requirement.stock_movement_ids)
+        before = (requirement.state, requirement.quantity_to_order,
+                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id)
+        store = self.env['sab.minimum.stock.scope.binding']
+        binding = store.sudo().browse(store._sab_capture_scope_candidate(requirement, warehouse))
+        self.assertEqual(binding.requirement_snapshot_id, requirement.id)
+        self.assertEqual(binding.company_snapshot_id, requirement.order_id.company_id.id)
+        self.assertEqual(binding.warehouse_snapshot_id, warehouse.id)
+        self.assertEqual(binding.location_snapshot_id, warehouse.lot_stock_id.id)
+        self.assertEqual(binding.product_snapshot_id, requirement.odoo_product_id.id)
+        self.assertEqual(binding.uom_snapshot_id, requirement.odoo_product_id.uom_id.id)
+        self.assertEqual(binding.incoming_type_snapshot_id, warehouse.in_type_id.id)
+        self.assertEqual(binding.captured_by_uid, self.env.uid)
+        self.assertEqual(binding.required_snapshot, '6')
+        self.assertTrue(binding.captured_at)
+        with self.assertRaises(ValidationError):
+            store._sab_capture_scope_candidate(requirement, warehouse)
+        with self.assertRaises(AccessError):
+            store.sudo().create({'requirement_snapshot_id': requirement.id})
+        with self.assertRaises(AccessError):
+            binding.write({'warehouse_snapshot_id': warehouse.id + 1})
+        with self.assertRaises(AccessError):
+            binding.unlink()
+        requirement.invalidate_recordset()
+        self.assertEqual(before, (requirement.state, requirement.quantity_to_order,
+                                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id))
+
     def test_native_quant_reservation_assignment_and_release(self):
         """Use actual stock moves and quants, not synthetic reservation balances."""
         from ..models.sab_minimum_stock_native_quants import read_native_quant_evidence
