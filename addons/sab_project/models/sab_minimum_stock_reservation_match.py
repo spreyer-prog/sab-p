@@ -49,10 +49,11 @@ def _key(value):
 def _qty(value):
     if isinstance(value, bool):
         raise ValueError('Invalid reservation quantity')
-    try:
-        value = Fraction(Decimal(str(value)))
-    except (InvalidOperation, ValueError, TypeError, OverflowError) as error:
-        raise ValueError('Invalid reservation quantity') from error
+    if not isinstance(value, Fraction):
+        try:
+            value = Fraction(Decimal(str(value)))
+        except (InvalidOperation, ValueError, TypeError, OverflowError) as error:
+            raise ValueError('Invalid reservation quantity') from error
     if value < 0:
         raise ValueError('Negative reservation quantity')
     return value
@@ -82,7 +83,9 @@ def match_native_reservations(quants, lines):
                 if row.requirement is None:
                     unrelated += quantity
                 else:
-                    by_requirement[_id(row.requirement)] += quantity
+                    requirement_id = _id(row.requirement)
+                    if quantity:
+                        by_requirement[requirement_id] += quantity
     keys = sorted(totals.keys() | movements.keys(),
                   key=lambda k: (k.location, k.lot or 0, k.package or 0))
     differences = tuple((key, totals[key], movements[key]) for key in keys

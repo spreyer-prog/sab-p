@@ -643,3 +643,61 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertTrue(requirement.odoo_purchase_line_id)
         with self.assertRaises(ValueError):
             resolve_unbound_requirement_scope(requirement, warehouse)
+
+    def test_native_quant_reservation_assignment_and_release(self):
+        """Use actual stock moves and quants, not synthetic reservation balances."""
+        from ..models.sab_minimum_stock_native_quants import read_native_quant_evidence
+        from ..models.sab_minimum_stock_reservation_audit import read_legacy_reservation_audit
+        from ..models.sab_minimum_stock_reservation_match import read_native_reservation_match
+
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        self._receive_full_purchase_order(purchase_order, "LS-RESERVATION-EVIDENCE")
+        # Stock manager fixture access, not a proof of purchaser record rules.
+        warehouse = purchase_order.picking_type_id.warehouse_id.sudo()
+        product = purchase_order.order_line.product_id.with_env(warehouse.env)
+        Move = warehouse.env['stock.move']
+        source = warehouse.lot_stock_id
+        destination = warehouse.env.ref('stock.stock_location_customers')
+        self.assertTrue(product.is_storable)
+        initial = read_native_quant_evidence(warehouse, product)
+        self.assertEqual((initial.on_hand, initial.native_reserved, initial.native_free), (6, 0, 6))
+        legacy_before = read_legacy_reservation_audit(product)
+
+        def make_move(req_id=False):
+            move = Move.create({
+                'name': 'SAB-P reservation evidence test',
+                'product_id': product.id,
+                'product_uom_qty': 4.0,
+                'product_uom': product.uom_id.id,
+                'location_id': source.id,
+                'location_dest_id': destination.id,
+                'company_id': warehouse.company_id.id,
+                'sab_purchase_requirement_id': req_id,
+            })
+            move._action_confirm(merge=False)
+            move._action_assign()
+            return move
+
+        def check(reserved, free, owners, unrelated):
+            evidence = read_native_quant_evidence(warehouse, product)
+            match = read_native_reservation_match(warehouse, product)
+            self.assertEqual((evidence.on_hand, evidence.native_reserved, evidence.native_free),
+                             (6, reserved, free))
+            self.assertFalse(match.differences)
+            self.assertEqual(match.matched_requirements, owners)
+            self.assertEqual(match.unrelated, unrelated)
+            self.assertEqual(read_legacy_reservation_audit(product), legacy_before)
+
+        bound = make_move(requirement.id)
+        check(4, 2, ((requirement.id, 4),), 0)
+        unrelated = make_move()
+        self.assertEqual(unrelated.state, 'partially_available')
+        check(6, 0, ((requirement.id, 4),), 2)
+        bound._action_cancel()
+        check(2, 4, (), 2)
+        unrelated._action_assign()
+        check(4, 2, (), 4)
+        unrelated._action_cancel()
+        check(0, 6, (), 0)

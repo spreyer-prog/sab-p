@@ -59,5 +59,21 @@ class TestReservationMatch(unittest.TestCase):
         self.assertEqual(result.matched_requirements, ((7, Fraction(1, 5)), (8, Fraction(1, 10))))
 
 
+    def test_exact_fraction_quantities(self):
+        result = m.match_native_reservations(
+            [m.QuantReservation(1, self.key, Fraction(1, 3))],
+            [m.MoveReservation(1, self.key, 7, Fraction(1, 3))])
+        self.assertEqual(result.matched_requirements, ((7, Fraction(1, 3)),))
+        self.assertFalse(result.differences)
+        with self.assertRaises(ValueError):
+            m.match_native_reservations([m.QuantReservation(1, self.key, Fraction(-1, 3))], [])
+
+    def test_zero_line_is_not_reservation_ownership(self):
+        result = m.match_native_reservations([], [m.MoveReservation(1, self.key, 7, 0)])
+        self.assertEqual(result, m.ReservationMatch((), Fraction(0), ()))
+        with self.assertRaises(ValueError):
+            m.match_native_reservations([], [m.MoveReservation(1, self.key, 0, 0)])
+
+
 if __name__ == '__main__':
     unittest.main()
