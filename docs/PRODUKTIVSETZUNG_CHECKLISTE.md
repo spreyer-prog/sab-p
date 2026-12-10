@@ -268,3 +268,10 @@ Legende:
 - [ ] Echte ORM-Kette mit offenen und bereits bestellten Bedarfen, Teilzugängen, Backorders, Retouren, RFQs, Record Rules und vollständiger Historie nachweisen.
 - [ ] Projektgebundene Überschüsse, Mindestbestand je Lager/Variante und gemeinsame Transaktionsgrenze vor operativer Verwendung klären; keine automatische Umlenkung oder Auffüllung.
 - [ ] Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_POOLED_COVERAGE_19.0.5.174.0.md).
+
+## 10.12.2026 – Historischer Bestellpositionsabgleich (19.0.5.175.0)
+
+- [x] Zehn isolierte Tests und Syntaxprüfung; bestätigte Zugänge, Rückgaben, stornierte Rückstände und offene Ersatzbewegungen getrennt.
+- [ ] Vollständige ORM-Evidenz, tatsächliche Mengeneinheiten, Retourenverknüpfungen und Abweichungen zur kaufmännischen Empfangsmenge prüfen; echte Odoo-Regression.
+- [ ] Gelieferte, noch nicht kommissionierte Bedarfe, Ledger-Spiegel, Reservierungsabgleich und Transaktionsschutz vor operativer Aktivierung einbinden.
+- [ ] Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_BOUND_RECEIPT_HISTORY_19.0.5.175.0.md).
