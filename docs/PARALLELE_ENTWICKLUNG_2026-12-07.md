@@ -161,3 +161,7 @@ Ausgangs-SHA 664e51878c8d9f6730bef5c4e0bc5fbbe9398e49; isolierter Arbeitsstand a
 ## Wareneingang Sammelbefehle 19.0.5.178.5
 
 Ausgangs-SHA 95f2a92a6023dd2bba3c66da13bbdabb51dab72e; isolierter per SHA gelesener Kandidat, nur Guard in bestehendem Wareneingangsmodell, zwei native und neun isolierte Regressionen, Manifest und Nachweisdokumentation. Keine Aggregation, NTG-, Mindestbestands- oder historische Datenänderung. Vor weiterem Paket HEAD erneut prüfen. Kein authentifizierter Odoo.sh-Zugang; native CI des Kandidaten offen.
+
+## Native Wareneingangs-CI-Korrektur 19.0.5.178.6
+
+Ausgangs-SHA `5019e65d6e1759cb2202d309b9cf8edc3e03ee85`; isolierter SHA-basierter Arbeitsstand ausschließlich Guard-Feldkompatibilität, synthetische Testfixture, Regression, Manifest und Nachweise. Keine parallele frühere Entwicklungsautomation aktiv; kein lokales Odoo oder authentifizierter Odoo.sh-Zugang. Vor weiterer Änderung HEAD erneut prüfen. Keine Aggregation oder historische Datenänderung.

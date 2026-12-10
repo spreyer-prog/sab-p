@@ -42,7 +42,8 @@ def receipt(suite=True, state="assigned", code="incoming"):
     moves = Records([N(id=1, purchase_line_id=N(order_id=N(sab_is_suite_order=True))),
                      N(id=2, purchase_line_id=False)])
     return Receipt(sab_is_suite_receipt=suite, state=state, picking_type_id=N(code=code),
-                   move_ids=moves, move_ids_without_package=moves)
+                   move_ids=moves, move_ids_without_package=moves,
+                   _fields={"move_ids": True, "move_ids_without_package": True})
 
 
 class TestReceiptBulkCommands(unittest.TestCase):
@@ -77,6 +78,15 @@ class TestReceiptBulkCommands(unittest.TestCase):
         row = receipt()
         row.move_ids_without_package = Records([row.move_ids[1]])
         check(Records([row]), {"move_ids_without_package": [(5, 0, 0)]})
+
+    def test_legacy_field_absent_in_odoo19(self):
+        row = receipt()
+        del row._fields["move_ids_without_package"]
+        del row.move_ids_without_package
+        # Native ORM rejects unknown fields; the SAB guard must not dereference them.
+        check(Records([row]), {"move_ids_without_package": [(5, 0, 0)]})
+        with self.assertRaises(ValidationError):
+            check(Records([row]), {"move_ids": [(5, 0, 0)]})
 
     def test_batch_unrelated_move_not_blocked(self):
         check(Records([receipt(), receipt(False)]), {"move_ids": [(2, 2, 0)]})

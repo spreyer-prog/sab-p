@@ -388,3 +388,5 @@ Legende:
 - [ ] Retouren, mehrstufige Lagerwege, fehlende Bewegungen bei noch offenen Pickings und sichere Gegenbuchung gesondert prüfen; keine automatische historische Massenreparatur.
 
 - [ ] Wareneingang 19.0.5.178.5: destruktive Sammelbefehle CLEAR/SET und Mehrfach-DELETE/UNLINK dürfen offene Bestellbewegungen nicht entfernen; einzelne Nullung, Mengenänderungen, normale Transfers und native Backorders müssen weiterhin funktionieren. Reale Community- und Odoo.sh-Abnahme der drei Artikel 4/1/2 → 2/0/1 → Rest 2/1/1 ohne Rechnung; Bestellaggregation aus sieben Bedarfen bleibt eigener Nachweis. Siehe `docs/BENUTZERABNAHME_2026-12-10.md`.
+
+- [ ] 178.6: Native CI von 178.5 meldete drei Fehler (fehlendes Legacy-Feld, fehlender Name in synthetischer Bestellzeile). Kandidatenkorrektur und zehn isolierte Guard-Prüfungen erledigt. Alle nativen Restlieferungs- und Rechnungsassertionen erneut erfolgreich nachweisen; siehe Benutzerabnahme. Odoo.sh und GUI offen.

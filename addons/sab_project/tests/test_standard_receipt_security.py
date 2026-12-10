@@ -73,7 +73,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
                         0,
                         {
                             "product_id": product.id,
-                            "name": product.display_name,
+                            "name": product.name,
                             "product_qty": qty,
                             "product_uom_id": product.uom_id.id,
                             "price_unit": price,
@@ -223,6 +223,8 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         order = receipt.move_ids.purchase_line_id.order_id
         moves = receipt.move_ids
         for field_name in ("move_ids", "move_ids_without_package"):
+            if field_name not in receipt._fields:
+                continue
             for command in (Command.clear(), Command.set([])):
                 with self.subTest(field=field_name, command=command), self.assertRaises(ValidationError):
                     receipt.write({field_name: [command]})
@@ -233,8 +235,12 @@ class TestSabStandardReceiptSecurity(TransactionCase):
 
     def test_three_product_receipt_keeps_zero_row_and_exact_remainder(self):
         first = self.product
-        second = first.copy({"name": "Synthetische Montageplatte 2"})
-        third = first.copy({"name": "Synthetisches Schloss 3"})
+        second, third = [self.env["product.product"].create(
+            {"name": name, "type": "consu", "is_storable": True,
+             "purchase_ok": True, "sale_ok": False, "purchase_method": "receive"})
+            for name in ("Synthetische Montageplatte 2", "Synthetisches Schloss 3")
+        ]
+        self.assertTrue(all(product.name for product in (first, second, third)))
         receipt = self._create_receipt([(first, 4.0, 34.70),
                                         (second, 1.0, 68.50),
                                         (third, 2.0, 24.30)])

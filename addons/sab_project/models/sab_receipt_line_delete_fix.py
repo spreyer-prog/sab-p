@@ -172,7 +172,7 @@ class StockPickingSabReceiptLineDeleteFix(models.Model):
         )
         for receipt in receipts:
             for field_name in ("move_ids", "move_ids_without_package"):
-                if field_name not in values:
+                if field_name not in values or field_name not in receipt._fields:
                     continue
                 protected = set(receipt[field_name].filtered(
                     lambda move: move.purchase_line_id
@@ -200,7 +200,7 @@ class StockPickingSabReceiptLineDeleteFix(models.Model):
 
         normalized = dict(values)
         for field_name in ("move_ids", "move_ids_without_package"):
-            if field_name in normalized:
+            if field_name in normalized and field_name in self._fields:
                 normalized[field_name] = self._sab_keep_open_receipt_move_commands(
                     normalized[field_name]
                 )
