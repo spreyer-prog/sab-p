@@ -333,3 +333,12 @@ Legende:
 - [ ] Vollständige lagerbezogene gemeinsame Bestellmengenlogik, native Historie und parallele Schreibpfade separat abnehmen. Keine automatische Aufteilung in Firmenbestellungen oder nachträgliche Änderung historischer Bestellungen.
 
 [Paketnachweis](NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
+
+## 10.12.2026 – Native Bedarfsidentität (19.0.5.177.3)
+
+- [x] Ausgangs-SHA c2d5a9024412762f6f4e0643ba0f6f147707fbab: 258 reguläre Odoo-Tests und fünf PostgreSQL-Paralleltests erfolgreich; beide Mindestbestands-Solltests 20 statt 15.
+- [x] Elf isolierte Prüfungen des tatsächlichen Guards erfolgreich; fünf neue Prüfungen gegen die lokal rekonstruierte alte Fassung fehlgeschlagen.
+- [ ] Zwei neue native Regressionen der verpflichtenden CI-Auswahl und Odoo.sh separat prüfen.
+- [ ] Direkte nachträgliche Linkänderungen, konkurrierende Neuanlagen, vollständige Mindestbestands-/Historienintegration und GUI-Rollenabnahme separat nachweisen.
+
+[Paketnachweis](NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).

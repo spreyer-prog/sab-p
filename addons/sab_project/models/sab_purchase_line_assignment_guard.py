@@ -1,6 +1,6 @@
 """Prevent moving SAB-P material outside the protected native order flow."""
 from odoo import api, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 
 
 _REQUIREMENT = 'sab_purchase_requirement_id'
@@ -35,6 +35,22 @@ class PurchaseOrderLineSabAssignmentGuard(models.Model):
         for vals in prepared:
             _assert_assignment(False, markers.get(vals.get('order_id'), False),
                                vals.get(_REQUIREMENT))
+        # The inverse link on the requirement is written only after the base
+        # batch create. It cannot detect two rows for the same requirement in
+        # one call. Also check the native forward links: a missing/stale
+        # inverse must never permit a second active order for the same need.
+        requirement_ids = [vals[_REQUIREMENT] for vals in prepared if vals.get(_REQUIREMENT)]
+        if requirement_ids:
+            if len(requirement_ids) != len(set(requirement_ids)):
+                raise ValidationError('Eine Materialposition darf in einem Bestellvorgang nur einmal angelegt werden.')
+            self.env['sab.purchase.requirement'].browse(requirement_ids).check_access('read')
+            # Count only the requested identities, not arbitrary business data.
+            # No records from other companies are returned to the caller.
+            if self.sudo().search_count([
+                (_REQUIREMENT, 'in', requirement_ids),
+                ('order_id.state', '!=', 'cancel'),
+            ], limit=1):
+                raise ValidationError('Mindestens eine Materialposition ist bereits in einer aktiven Odoo-Bestellposition enthalten.')
         # Forward effective defaults explicitly, including the requirement, so
         # the existing bridge sees the same link as this check.
         return super().create(prepared)

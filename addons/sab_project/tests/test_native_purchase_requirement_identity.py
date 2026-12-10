@@ -1,0 +1,79 @@
+"""Native RFQ creation must not duplicate a material requirement."""
+from odoo import fields
+from odoo.exceptions import ValidationError
+
+from .test_standard_purchase_selection_and_supplier_choice import (
+    TestSabStandardPurchaseSelectionAndSupplierChoice,
+)
+
+
+class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionAndSupplierChoice):
+    test_only_explicitly_selected_requirement_is_ordered = None
+    test_multiple_suppliers_require_explicit_choice = None
+    test_draft_purchase_proposal_accepts_manual_product_and_text_lines = None
+
+    def _order_and_requirements(self):
+        first, second = self._create_released_requirements()
+        action = second.action_create_standard_purchase_orders_from_selection()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(order), 1)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, order.order_line)
+        return order, first, second
+
+    def _line_values(self, order, requirement):
+        product = requirement.odoo_product_id
+        return {
+            'order_id': order.id,
+            'product_id': product.id,
+            'name': 'Synthetische Materialposition',
+            'product_qty': 1.0,
+            'product_uom_id': (product.uom_po_id or product.uom_id).id,
+            'price_unit': 10.0,
+            'date_planned': fields.Datetime.now(),
+            'sab_purchase_requirement_id': requirement.id,
+        }
+
+    def test_batch_and_context_defaults_cannot_duplicate_unbound_requirement(self):
+        order, first, second = self._order_and_requirements()
+        lines = self.env['purchase.order.line']
+        before = order.order_line.ids
+        values = self._line_values(order, first)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            lines.create([dict(values), dict(values)])
+        context_values = dict(values)
+        context_values.pop('sab_purchase_requirement_id')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            lines.with_context(default_sab_purchase_requirement_id=first.id).create([
+                dict(context_values), dict(context_values),
+            ])
+        order.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(order.order_line.ids, before)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, order.order_line)
+        # Distinct needs still work; no blanket product/order restriction.
+        first_line = lines.create(values)
+        self.assertEqual(first.odoo_purchase_line_id, first_line)
+        self.assertEqual(len(order.order_line), 2)
+
+    def test_active_forward_link_blocks_duplicate_even_if_inverse_is_missing(self):
+        order, _first, second = self._order_and_requirements()
+        line = order.order_line
+        before = line.read(['product_qty', 'price_unit', 'sab_purchase_requirement_id'])
+        # Deliberately simulate a pre-existing inconsistent inverse link on the
+        # synthetic test database; no automatic historical repair is expected.
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE sab_purchase_requirement SET odoo_purchase_line_id = NULL WHERE id = %s',
+                            [second.id])
+        second.invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+        self.assertFalse(second.odoo_purchase_line_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['purchase.order.line'].create(self._line_values(order, second))
+        order.invalidate_recordset()
+        line.invalidate_recordset()
+        second.invalidate_recordset()
+        self.assertEqual(order.order_line, line)
+        self.assertEqual(line.read(['product_qty', 'price_unit', 'sab_purchase_requirement_id']), before)
+        self.assertFalse(second.odoo_purchase_line_id)

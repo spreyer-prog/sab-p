@@ -18,7 +18,9 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.177.2`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.177.3`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+
+Version `19.0.5.177.3` sperrt doppelte Bedarfsidentitäten bei der nativen Bestellpositionsanlage, auch bei effektiven Kontextdefaults und einem fehlenden Rücklink auf eine bereits aktive Bestellposition. Keine Änderung von Mengen, historischen Links oder Bestandswerten; vollständige Paralleltransaktionen und projektübergreifende Mindestbestandsauffüllung bleiben offen. Siehe [Bedarfsidentität](docs/NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
 
 Version `19.0.5.177.2` prüft bei der tatsächlichen nativen Bestellvorschlagserzeugung die aktive Einkaufsfirma gegen sämtliche ausgewählten Kundenaufträge und weist fremde Firmenvorgaben ab. Mehrere Projekte derselben Firma bleiben gemeinsam bestellbar. Die native Bestellung erhält die Firmen-ID ausdrücklich. Keine Änderung der Mengenlogik oder historischen Buchungen. Siehe [Firmenabgrenzung](docs/NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
 

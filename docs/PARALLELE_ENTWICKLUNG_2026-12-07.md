@@ -126,3 +126,11 @@ Patch 177.1 auf `516190512c1b4328bdfc77a0b5661c341632d3c6`: ausschließlich Zuor
 ## Abgegrenzte Firmenprüfung nativer Bestellvorschläge (10.12.2026)
 
 Patch 177.2 auf `ad1ddf4458c8ca708ac877e446a22cb887849ed3`: native Bestellvorschlagserzeugung prüft die aktive Einkaufsfirma gegen sämtliche tatsächlich gewählten Bedarfe; fremde Kontextvorgaben werden vor Lieferantenauswahl bzw. Bestellerzeugung abgewiesen. Explizite Firma im neuen Bestellentwurf. Kein Eingriff in Mengen, Lager, historische Belege, Mindestbestandsplaner oder parallele Bestellmengenarbeiten. Sechs isolierte Methodenkörperprüfungen erfolgreich, zwei native Regressionen für die reguläre CI ergänzt. Odoo.sh-Ausgangsbuild nicht live prüfbar; daher keine riskante Änderung der Bestellmengenlogik. [Nachweis](NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
+
+## Abgegrenzte Bedarfsidentität nativer Bestellpositionen (10.12.2026)
+
+Patch 177.3 auf c2d5a9024412762f6f4e0643ba0f6f147707fbab: operative
+Batch-Duplikat- und aktive Vorwärtslinkprüfung, isolierte Tests und zwei
+native Regressionen. Keine Mengenänderung und keine Historienkorrektur.
+Kein aktueller Odoo.sh-Ausgangsbuild verfügbar; keine riskante Änderung
+der Bestellmengenlogik. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).

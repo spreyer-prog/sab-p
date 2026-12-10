@@ -3,9 +3,14 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import Mock
 
 
 class AccessError(Exception):
+    pass
+
+
+class ValidationError(Exception):
     pass
 
 
@@ -36,7 +41,10 @@ class Lines:
     def __init__(self, rows=(), defaults=None):
         self.rows = rows
         self.defaults = defaults or {}
-        self.env = {'purchase.order': Orders()}
+        self.requirements = Mock()
+        self.env = {'purchase.order': Orders(), 'sab.purchase.requirement': self.requirements}
+        self.count = Mock(return_value=0)
+        self.sudo = Mock(return_value=NS(search_count=self.count))
         self.calls = []
 
     def __bool__(self):
@@ -80,7 +88,8 @@ path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_line_assig
 tree = ast.parse(path.read_text(encoding='utf-8'))
 tree.body = [node for node in tree.body if not (isinstance(node, ast.ImportFrom)
              and node.module.startswith('odoo'))]
-ns = {'api': NS(model_create_multi=lambda f: f), 'models': NS(Model=Lines), 'AccessError': AccessError}
+ns = {'api': NS(model_create_multi=lambda f: f), 'models': NS(Model=Lines), 'AccessError': AccessError,
+      'ValidationError': ValidationError}
 exec(compile(tree, str(path), 'exec'), ns)
 Guard = ns['PurchaseOrderLineSabAssignmentGuard']
 
@@ -124,6 +133,54 @@ class TestAssignment(unittest.TestCase):
             model.write({'order_id': 4})
         self.assertTrue(model.write({'name': 'Beschreibung'}))
         self.assertEqual(model.calls[-1], ('write', {'name': 'Beschreibung'}))
+
+    def test_duplicate_requirement_in_batch_rejected_even_across_orders(self):
+        model = Guard()
+        with self.assertRaises(ValidationError):
+            model.create([{'order_id': 1, 'sab_purchase_requirement_id': 9},
+                          {'order_id': 3, 'sab_purchase_requirement_id': 9}])
+        self.assertFalse(model.calls)
+        model.sudo.assert_not_called()
+
+    def test_duplicate_effective_context_default_rejected(self):
+        model = Guard(defaults={'order_id': 1, 'sab_purchase_requirement_id': 9})
+        with self.assertRaises(ValidationError):
+            model.create([{}, {}])
+        self.assertFalse(model.calls)
+
+    def test_forward_link_blocks_without_relying_on_inverse(self):
+        model = Guard()
+        model.count.return_value = 1
+        with self.assertRaises(ValidationError):
+            model.create([{'order_id': 1, 'sab_purchase_requirement_id': 9}])
+        self.assertFalse(model.calls)
+        model.requirements.browse.assert_called_once_with([9])
+        model.requirements.browse.return_value.check_access.assert_called_once_with('read')
+        model.count.assert_called_once_with([
+            ('sab_purchase_requirement_id', 'in', [9]), ('order_id.state', '!=', 'cancel'),
+        ], limit=1)
+
+    def test_hidden_requirement_is_not_looked_up_with_elevation(self):
+        model = Guard()
+        model.requirements.browse.return_value.check_access.side_effect = AccessError('hidden')
+        with self.assertRaises(AccessError):
+            model.create([{'order_id': 1, 'sab_purchase_requirement_id': 9}])
+        model.sudo.assert_not_called()
+        self.assertFalse(model.calls)
+
+    def test_distinct_requirements_and_unbound_lines_are_allowed(self):
+        model = Guard()
+        values = [{'order_id': 1, 'sab_purchase_requirement_id': 9},
+                  {'order_id': 3, 'sab_purchase_requirement_id': 10},
+                  {'order_id': 1}, {'order_id': 1, 'sab_purchase_requirement_id': False}]
+        self.assertEqual(model.create(values), values)
+        model.count.assert_called_once_with([
+            ('sab_purchase_requirement_id', 'in', [9, 10]), ('order_id.state', '!=', 'cancel'),
+        ], limit=1)
+        unbound = Guard()
+        self.assertEqual(unbound.create([{'order_id': 1}, {'order_id': 2}]),
+                         [{'order_id': 1}, {'order_id': 2}])
+        unbound.sudo.assert_not_called()
 
 
 if __name__ == '__main__':
