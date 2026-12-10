@@ -246,3 +246,11 @@ Legende:
 - [ ] Transaktionssperre `19.0.5.171.0`: Odoo-Registry/Upgrade, private Sperrtabelle, UPSERT, zwei unabhängige PostgreSQL-Transaktionen (Erstinsert, bestehende Zeile, Rollback, Retry, unterschiedliche Firmen/Produkte, lagerübergreifender Wechsel), vollständige serverseitige Schlüssel und gemeinsame Sperrordnung der beteiligten Schreibwege nachweisen. Keine operative Aktivierung. Siehe [Transaktionssperre](MINIMUM_STOCK_TRANSACTION_GATE_19.0.5.171.0.md).
 
 - [ ] PostgreSQL-Parallelprüfung (CI-Paket 10.12.2026, Modulversion 19.0.5.171.0): fünf neue Szenarien im tatsächlichen Community-CI-Protokoll postgres-gate.log erfolgreich nachweisen; keine Produktivdaten. Odoo-Request-Retry, Deadlocks, alle beteiligten Schreibpfade, tatsächliche Bestellerzeugung und Odoo.sh separat prüfen. Siehe [Parallelprüfung](MINIMUM_STOCK_TRANSACTION_GATE_POSTGRES_CI_2026-12-10.md).
+
+## 10.12.2026 – Gemeinsame physische Fehlmengendiagnose (19.0.5.172.0)
+
+- [x] Acht isolierte Rechen-/Adaptertests; gemeinsamer freier Bestand wird nur einmal berücksichtigt.
+- [x] PostgreSQL-Parallelprüfung des Ausgangs-SHA `0c83639b`: fünf Tests erfolgreich; Community 230 Tests ohne Fehler.
+- [ ] Echte Odoo-Regression der neuen Adapterkette mit vollständigen Bedarfen und unbeteiligten Reservierungen.
+- [ ] Historische Lagerzuordnung, vollständige Sicht, gemeinsame Transaktionsgrenze, Zuordnung des freien Pools und Einkaufsdeckung vor operativer Aktivierung nachweisen.
+- [ ] Odoo.sh zum neuen SHA separat verifizieren. [Paketnachweis](MINIMUM_STOCK_PHYSICAL_DEFICIT_19.0.5.172.0.md).

@@ -409,3 +409,7 @@ Ausgangscommit `1017020c1abee2d5c682fa1b806494a289024540`: [Schnelltests](https:
 ## PostgreSQL-Parallelprüfung (CI-Paket, 10.12.2026)
 
 Ausgangscommit `323b32b67c364cdbc55027c61c5dcf6d419d46aa`, Modulversion 19.0.5.171.0: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48426679522) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48426679666) erfolgreich; kein Odoo.sh-Commitstatus. Fünf bestehende isolierte Tests lokal erneut erfolgreich, neuer Prüfer syntaktisch und hinsichtlich CI-Schutz geprüft, Workflow-YAML/Bash geprüft. Fünf neue PostgreSQL-Tests noch nicht ausgeführt; keine operative Änderung. [Nachweis](MINIMUM_STOCK_TRANSACTION_GATE_POSTGRES_CI_2026-12-10.md).
+
+## Entwicklungspaket 19.0.5.172.0 – 10.12.2026
+
+Ausgangscommit `0c83639b3827bd5c793591fc522133dc6c27c01e`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48436109554) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48436109491) erfolgreich. Joblog: 0 failed, 0 error(s) of 230 tests; zusätzliche echte PostgreSQL-Parallelprüfung 5/5 erfolgreich. Kein Odoo.sh-Commitstatus. Neue rein lesende Fehlmengendiagnose: acht isolierte Tests mit Adapter-Doubles und Python-Syntax erfolgreich, Blob-Identität beider Python-Dateien bestätigt. Neue CI und Odoo.sh separat prüfen. Keine operative Änderung. [Paketnachweis](MINIMUM_STOCK_PHYSICAL_DEFICIT_19.0.5.172.0.md).
