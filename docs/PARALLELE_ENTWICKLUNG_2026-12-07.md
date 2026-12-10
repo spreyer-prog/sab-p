@@ -118,3 +118,7 @@ Testpaket, nicht durch einzelne Dateien. Der getrennte Solltestlauf verwendet
 ausschließlich die frische isolierte CI-Datenbank. Die tatsächliche operative
 Korrektur bleibt einem gesondert abgegrenzten, laufzeitgeprüften Paket vorbehalten.
 Details [Prüfpaket](MINIMUM_STOCK_SHARED_OPERATIONAL_TESTS_2026-12-10.md).
+
+## Abgegrenzte Projektzuordnungsliste (10.12.2026)
+
+Patch 177.1 auf `516190512c1b4328bdfc77a0b5661c341632d3c6`: ausschließlich Zuordnungsliste, bestehende Testklasse, isolierte Regressionen und Dokumentation. Keine Änderung der gemeinsam bearbeiteten Mindestbestands-/Bestellmengenlogik, der Reservierung, des Historienadapters oder historischer Daten. Die zwei separaten Mindestbestands-Solltests sind in der Ausgangs-SHA reproduziert; der Korrekturweg bleibt einem eigenständigen Paket vorbehalten. [Nachweis](RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).

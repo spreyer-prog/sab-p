@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Projektzuordnung mehrerer Bewegungen 19.0.5.177.1 – 10.12.2026
+
+Ausgangs-SHA `516190512c1b4328bdfc77a0b5661c341632d3c6`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48483110459) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48483110493) abgeschlossen/success. Logs: 496 Python-Tests, 254 reguläre Odoo-Tests, 5 PostgreSQL-Tests bestanden. Separater Odoo-Probelauf: **2 Failures, 0 Errors**, beide Sollfälle 20 statt 15. Keine fachliche Mindestbestandsabnahme. Sechs neue isolierte Prüfungen des Projektzuordnungs-Methodenkörpers lokal erfolgreich; zwei echte Odoo-Regressionen vorbereitet. Kein neuer Laufzeitnachweis vor Veröffentlichung. Kein Odoo.sh-Browser, direkter DNS-Fehler. Keine Änderung der Bestell-/Lagerhistorie. [Paketnachweis](RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).
+
 ## Operative Mindestbestands-Prüfung (Testpaket, Modulversion 19.0.5.177.0) – 10.12.2026
 
 Ausgangs-SHA `2c49eac021d03e95888c192134f48e311d367a2b` erneut remote geprüft.

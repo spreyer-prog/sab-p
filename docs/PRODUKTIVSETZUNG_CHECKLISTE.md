@@ -315,3 +315,12 @@ Legende:
 - [ ] Aktuellen Odoo.sh-Build sowie Browser-/Rollenabnahme separat bestätigen.
 
 [Prüfpaket](MINIMUM_STOCK_SHARED_OPERATIONAL_TESTS_2026-12-10.md).
+
+## 10.12.2026 – Projektzuordnung mehrerer Bewegungen (19.0.5.177.1)
+
+- [x] Ausgangs-SHA `516190512c1b4328bdfc77a0b5661c341632d3c6`: 254 reguläre Odoo- und 5 PostgreSQL-Tests erfolgreich, beide separaten Mindestbestands-Solltests in echtem Odoo fehlgeschlagen (20 statt 15).
+- [x] Sechs isolierte Prüfungen des neuen Methodenfragments lokal erfolgreich.
+- [ ] Zwei neue echte Odoo-Regressionen der Zuordnungsliste, vollständige Community-CI und Odoo.sh zum Patch nachweisen.
+- [ ] Mindestbestandskorrektur, historische Abgrenzung und gemeinsame Transaktionsgrenze weiterhin offen.
+
+[Paketnachweis](RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).

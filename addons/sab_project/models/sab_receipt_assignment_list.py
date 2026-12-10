@@ -182,6 +182,23 @@ class StockPickingSabReceiptAssignment(models.Model):
             return self._sab_move_quantity_in_requirement_uom(move, requirement)
         return move.quantity
 
+    def _sab_allocate_receipt_project_quantity(self, requirement, received_quantity, AssignmentLine, remaining_by_requirement):
+        if requirement.id not in remaining_by_requirement:
+            previously_assigned = sum(
+                AssignmentLine.search([
+                    ("purchase_requirement_id", "=", requirement.id),
+                    ("assignment_list_id.picking_id", "!=", self.id),
+                ]).mapped("quantity_project")
+            )
+            remaining_by_requirement[requirement.id] = max(
+                (requirement.quantity or 0.0) - previously_assigned, 0.0,
+            )
+        project_quantity = min(received_quantity, remaining_by_requirement[requirement.id])
+        remaining_by_requirement[requirement.id] = max(
+            remaining_by_requirement[requirement.id] - project_quantity, 0.0,
+        )
+        return project_quantity
+
     def _sab_create_receipt_assignment_list(self):
         Assignment = self.env["sab.receipt.assignment.list"].sudo()
         AssignmentLine = self.env["sab.receipt.assignment.list.line"].sudo()
@@ -202,7 +219,10 @@ class StockPickingSabReceiptAssignment(models.Model):
 
             line_commands = []
             purchase_orders = self.env["purchase.order"]
-            for move in done_moves:
+            # Command.create rows are not persisted until the list is created.
+            # Consume the remaining requirement once across all moves in this receipt.
+            remaining_by_requirement = {}
+            for move in done_moves.sorted('id'):
                 requirement = move.sab_purchase_requirement_id
                 purchase_line = move.purchase_line_id
                 purchase_order = purchase_line.order_id if purchase_line else False
@@ -212,21 +232,8 @@ class StockPickingSabReceiptAssignment(models.Model):
 
                 project_quantity = 0.0
                 if requirement:
-                    previously_assigned = sum(
-                        AssignmentLine.search(
-                            [
-                                ("purchase_requirement_id", "=", requirement.id),
-                                ("assignment_list_id.picking_id", "!=", picking.id),
-                            ]
-                        ).mapped("quantity_project")
-                    )
-                    remaining_project_quantity = max(
-                        (requirement.quantity or 0.0) - previously_assigned,
-                        0.0,
-                    )
-                    project_quantity = min(
-                        received_quantity,
-                        remaining_project_quantity,
+                    project_quantity = picking._sab_allocate_receipt_project_quantity(
+                        requirement, received_quantity, AssignmentLine, remaining_by_requirement,
                     )
 
                 free_quantity = max(received_quantity - project_quantity, 0.0)
