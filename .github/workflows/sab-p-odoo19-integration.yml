@@ -8,6 +8,7 @@ on:
       - 'addons/sab_project/**'
       - '!addons/sab_project/tools/**'
       - 'addons/sab_project/tools/check_odoo_integration_log.py'
+      - 'addons/sab_project/tools/check_minimum_stock_gate_postgres.py'
       - '.github/workflows/sab-p-odoo19-integration.yml'
 
 permissions:
@@ -71,6 +72,12 @@ jobs:
             --workers=0 --max-cron-threads=0 --test-tags "$tags" --log-level=info \
             2>&1 | tee integration-evidence/odoo-install.log
           python3 addons/sab_project/tools/check_odoo_integration_log.py --check integration-evidence/odoo-install.log
+          # Only the fresh CI DB on the internal Docker network is accessible.
+          docker run --rm --network "$network" --entrypoint python3 \
+            -e SAB_GATE_DISPOSABLE_CI=yes \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" /mnt/extra-addons/sab_project/tools/check_minimum_stock_gate_postgres.py \
+            2>&1 | tee integration-evidence/postgres-gate.log
       - name: Testnachweis sichern
         if: always()
         uses: actions/upload-artifact@v4

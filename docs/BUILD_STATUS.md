@@ -405,3 +405,7 @@ Ausgangscommit `9631127c66936532e0d11a2f36e47d27d442fd21`: [Schnelltests](https:
 ## Entwicklungspaket 19.0.5.171.0 – 10.12.2026
 
 Ausgangscommit `1017020c1abee2d5c682fa1b806494a289024540`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48416725384) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48416725374) erfolgreich; kein Odoo.sh-Commitstatus. Vier neue Python-Dateien syntaktisch und fünf isolierte Sperrvertragstests lokal geprüft. Neuer Odoo-Test registriert, nicht lokal ausgeführt. Keine operative Bestell-/Reservierungsänderung. [Paketnachweis](MINIMUM_STOCK_TRANSACTION_GATE_19.0.5.171.0.md).
+
+## PostgreSQL-Parallelprüfung (CI-Paket, 10.12.2026)
+
+Ausgangscommit `323b32b67c364cdbc55027c61c5dcf6d419d46aa`, Modulversion 19.0.5.171.0: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48426679522) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48426679666) erfolgreich; kein Odoo.sh-Commitstatus. Fünf bestehende isolierte Tests lokal erneut erfolgreich, neuer Prüfer syntaktisch und hinsichtlich CI-Schutz geprüft, Workflow-YAML/Bash geprüft. Fünf neue PostgreSQL-Tests noch nicht ausgeführt; keine operative Änderung. [Nachweis](MINIMUM_STOCK_TRANSACTION_GATE_POSTGRES_CI_2026-12-10.md).
