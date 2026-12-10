@@ -254,3 +254,10 @@ Legende:
 - [ ] Echte Odoo-Regression der neuen Adapterkette mit vollständigen Bedarfen und unbeteiligten Reservierungen.
 - [ ] Historische Lagerzuordnung, vollständige Sicht, gemeinsame Transaktionsgrenze, Zuordnung des freien Pools und Einkaufsdeckung vor operativer Aktivierung nachweisen.
 - [ ] Odoo.sh zum neuen SHA separat verifizieren. [Paketnachweis](MINIMUM_STOCK_PHYSICAL_DEFICIT_19.0.5.172.0.md).
+
+## 10.12.2026 – Serverseitiger Bedarfsumfang (19.0.5.173.0)
+
+- [x] Sechs isolierte Tests mit ORM-Doubles; Syntaxprüfung.
+- [ ] Echte ORM-Tests zu verpflichtenden/offenen/bestellten Bedarfen, unterschiedlichen Lagern, fehlenden/veralteten Nachweisen, Record Rules, Mehrfirmen und unverändertem Ledger.
+- [ ] Vollständigkeit von Lager-, Bestell- und Historienevidenz, Behandlung gebundener Bedarfe und gemeinsame Transaktionsgrenze vor operativer Verwendung nachweisen.
+- [ ] Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_DEMAND_SET_19.0.5.173.0.md).
