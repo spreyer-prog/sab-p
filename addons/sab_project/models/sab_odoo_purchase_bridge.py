@@ -129,6 +129,25 @@ class SabPurchaseRequirementOdooBridge(models.Model):
             "Mitarbeiterprofil freigeschalteten Einkaufsmitarbeiter erzeugt werden."
         )
 
+    def _sab_check_native_purchase_company(self):
+        """Use the active purchasing company, never a foreign RFQ default."""
+        company = self.env.company
+        default_company = self.env.context.get("default_company_id")
+        if default_company and default_company != company.id:
+            raise ValidationError(
+                _("Die Bestellvorgabe gehört zu einem anderen Unternehmen. "
+                  "Bitte den Einkauf im aktuell ausgewählten Unternehmen öffnen.")
+            )
+        for bom in self.mapped("bom_id"):
+            order = bom._sab_purchase_workflow_order()
+            if not order or order.company_id.id != company.id:
+                raise ValidationError(
+                    _("Alle ausgewählten Materialpositionen müssen zum aktuell "
+                      "ausgewählten Unternehmen gehören. Bitte die Bedarfe "
+                      "unternehmensweise bestellen.")
+                )
+        return True
+
     def _sab_standard_purchase_requirements(self):
         requirements = self.exists().filtered(
             lambda requirement: requirement.state == "open"
@@ -144,6 +163,8 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 "In der Auswahl befindet sich keine offene Position mit einer "
                 "Bestellmenge größer 0, für die noch keine aktive Odoo-Bestellung existiert."
             )
+
+        requirements._sab_check_native_purchase_company()
 
         not_released = requirements.filtered(
             lambda requirement: requirement.bom_id.purchase_release_state
@@ -250,6 +271,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
 
             order = self.env["purchase.order"].create(
                 {
+                    "company_id": self.env.company.id,
                     "partner_id": partner.id,
                     "origin": ", ".join(project_refs),
                     "sab_is_suite_order": True,

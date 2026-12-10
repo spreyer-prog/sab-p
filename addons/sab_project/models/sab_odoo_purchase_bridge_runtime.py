@@ -331,6 +331,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
 
             order = self.env["purchase.order"].create(
                 {
+                    "company_id": self.env.company.id,
                     "partner_id": partner.id,
                     "origin": ", ".join(project_refs),
                     "user_id": self.env.user.id,

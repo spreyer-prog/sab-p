@@ -1,5 +1,9 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Native Bestellvorschläge – Firmenabgrenzung 19.0.5.177.2 – 10.12.2026
+
+Ausgangs-SHA `ad1ddf4458c8ca708ac877e446a22cb887849ed3`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48490311098) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48490311177) abgeschlossen/success. Gelesene Joblogs: 502 isolierte Python-Tests, 256 reguläre Odoo-Tests (alle 256 Zielmethoden gestartet, 0 Failures/Errors), fünf PostgreSQL-Paralleltests erfolgreich. Die getrennte Odoo-Probe bleibt bei 2 Failures, 0 Errors (zweimal 20 statt 15). Sechs neue isolierte Prüfungen des Firmenpreflight-Methodenkörpers lokal erfolgreich, Syntax des Methodenkörpers und neuer Tests geprüft. Zwei native Regressionen ergänzt, noch nicht in Odoo ausgeführt. Odoo.sh-Browser nicht verfügbar; DNS-Auflösung von www.odoo.sh fehlgeschlagen. Keine lokale Odoo-/PostgreSQL-Laufzeit. Keine Änderung der Bestell-/Lagerhistorie oder Mengenlogik. [Paketnachweis](NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
+
 ## Projektzuordnung mehrerer Bewegungen 19.0.5.177.1 – 10.12.2026
 
 Ausgangs-SHA `516190512c1b4328bdfc77a0b5661c341632d3c6`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48483110459) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48483110493) abgeschlossen/success. Logs: 496 Python-Tests, 254 reguläre Odoo-Tests, 5 PostgreSQL-Tests bestanden. Separater Odoo-Probelauf: **2 Failures, 0 Errors**, beide Sollfälle 20 statt 15. Keine fachliche Mindestbestandsabnahme. Sechs neue isolierte Prüfungen des Projektzuordnungs-Methodenkörpers lokal erfolgreich; zwei echte Odoo-Regressionen vorbereitet. Kein neuer Laufzeitnachweis vor Veröffentlichung. Kein Odoo.sh-Browser, direkter DNS-Fehler. Keine Änderung der Bestell-/Lagerhistorie. [Paketnachweis](RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).

@@ -30,6 +30,8 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
                 )
             )
 
+        requirements._sab_check_native_purchase_company()
+
         not_released = requirements.filtered(
             lambda requirement: requirement.bom_id.purchase_release_state != "released"
         )

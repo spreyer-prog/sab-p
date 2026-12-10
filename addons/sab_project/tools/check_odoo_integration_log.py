@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 TARGETS = {
+    'test_native_purchase_company_scope.py': 'TestSabNativePurchaseCompanyScope',
     'test_minimum_stock_shared_operational.py': 'TestSabSharedMinimumStock',
     'test_standard_purchase_selection_and_supplier_choice.py': 'TestSabStandardPurchaseSelectionAndSupplierChoice',
     'test_minimum_stock_bound_receipt_adapter.py': 'TestSabMinimumStockBoundReceiptAdapter',

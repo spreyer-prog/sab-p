@@ -18,7 +18,9 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.177.1`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.177.2`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+
+Version `19.0.5.177.2` prüft bei der tatsächlichen nativen Bestellvorschlagserzeugung die aktive Einkaufsfirma gegen sämtliche ausgewählten Kundenaufträge und weist fremde Firmenvorgaben ab. Mehrere Projekte derselben Firma bleiben gemeinsam bestellbar. Die native Bestellung erhält die Firmen-ID ausdrücklich. Keine Änderung der Mengenlogik oder historischen Buchungen. Siehe [Firmenabgrenzung](docs/NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
 
 Version `19.0.5.177.1` begrenzt die Projektzuordnung mehrerer Bewegungen desselben Wareneingangs auf den einmalig ermittelten Restbedarf; vorhandene Listen und Lager-/Bestellbuchungen bleiben unverändert. Zwei neue native Regressionen und sechs isolierte Prüfungen. Die beiden getrennten Mindestbestands-Solltests der Ausgangs-SHA reproduzieren in echtem Odoo 20 statt 15 Stück; diese Mengenlogik bleibt offen. Siehe [Projektzuordnung mehrerer Bewegungen](docs/RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).
 

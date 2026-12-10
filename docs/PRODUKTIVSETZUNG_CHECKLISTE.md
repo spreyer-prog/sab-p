@@ -324,3 +324,12 @@ Legende:
 - [ ] Mindestbestandskorrektur, historische Abgrenzung und gemeinsame Transaktionsgrenze weiterhin offen.
 
 [Paketnachweis](RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).
+
+## 10.12.2026 – Firmenabgrenzung nativer Bestellvorschläge (19.0.5.177.2)
+
+- [x] Ausgangs-SHA `ad1ddf4458c8ca708ac877e446a22cb887849ed3`: 256 reguläre Odoo-Tests und fünf PostgreSQL-Paralleltests erfolgreich; beide Mindestbestands-Solltests weiterhin fehlgeschlagen (20 statt 15).
+- [x] Sechs isolierte Prüfungen des Firmenpreflights erfolgreich, Syntax der neuen Testdateien geprüft.
+- [ ] Zwei neue native Regressionen (fremde aktive Firma, fremde Kontextvorgabe, gültige Bestellung) in der Community-CI und Odoo.sh nachweisen; praktische Prüfung mit reiner Einkaufsrolle.
+- [ ] Vollständige lagerbezogene gemeinsame Bestellmengenlogik, native Historie und parallele Schreibpfade separat abnehmen. Keine automatische Aufteilung in Firmenbestellungen oder nachträgliche Änderung historischer Bestellungen.
+
+[Paketnachweis](NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
