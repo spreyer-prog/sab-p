@@ -1,0 +1,90 @@
+# Benutzerabnahme – priorisierte Korrekturen vom 10.12.2026
+
+Verbindlicher Arbeitsbereich: ausschließlich `agent/leitfaden-gesamtstand`.
+Ausgangs-SHA: `183463f638ff32ea529a35430a85ee2f020dc865`, Modul 19.0.5.177.4.
+Neues Paket: 19.0.5.178.0, ausschließlich Layout, Regression und Dokumentation.
+Die fünf Punkte haben Vorrang vor weiterer allgemeiner Roadmap-Arbeit.
+
+## 1. Nachrichtenbereich und Formularbreite
+
+Umgesetzt: zentrales Backend-SCSS-Asset für alle Odoo-Formularansichten,
+auch die von SAB-P aufgerufenen Standardformulare (Projekt, Bestellung,
+Wareneingang). Die Odoo-19-Formcompiler-Klassen
+`o-mail-Form-chatter` und `o-mail-ChatterContainer` werden unabhängig
+von Bildschirmbreite und seitlicher/unterer Position ausgeblendet.
+Breitenbegrenzungen von Renderer, Sheet-Hintergrund und Sheet aufgehoben.
+Normale Innenabstände bleiben bestehen. Die bereits vorhandene
+angebotsbezogene SAB-P-Wiederverwendungsspalte behält ihre speziellen
+Layoutregeln (Asset-Reihenfolge). Keine Änderung am Mail-Modell,
+Nachrichtenbestand, Berechtigungen, Versandfunktionen oder Buchungen.
+Eigenständiges Discuss und Portal werden nicht vom Backend-Formularselektor
+erfasst. Chatter-exklusive manuelle Anhang-/Aktivitätsbedienung ist absichtlich
+nicht mehr im Formular zugänglich; explizite Liefer-/Rechnungsbelegfelder,
+Anhangsvorschau und Geschäftsbuttons bleiben unverändert.
+
+Quelle der geprüften Selektoren: Odoo 19.0
+`addons/mail/static/src/chatter/web/form_compiler.js`,
+`form_renderer.scss` und `addons/web/static/src/views/form/form_controller.scss`.
+
+Prüfung: lokaler Chromium-Test mit nachgebautem DOM und Original-Kandidaten-CSS
+bei 1600 und 720 px: beide Anordnungen vorher sichtbar, danach verborgen,
+volle Breite, normaler Innenabstand, E-Mail-Button, Datei-Input, eigenständige
+Nachrichtenfläche, Anhangsvorschau und SAB-P-Wiederverwendungsfläche sichtbar.
+Python-Syntaxprüfung der neuen Testdatei erfolgreich. Das ist kein echter
+Odoo-Browser-/Rollen- oder SCSS-Bundle-Installationsnachweis.
+Der neue CI-Test prüft die Backend-Asset-Registrierung; Chromium-Teil läuft
+nur bei vorhandenen Python-Playwright- und Chromium-Installationen.
+Ausgangs-SHA: GitHub Schnelltests 48518318187 und Community 48518318236
+abgeschlossen/success. Neuer SHA: GitHub-CI und Odoo.sh separat prüfen.
+Odoo.sh-Sitzung und Odoo-Laufzeit in diesem Lauf nicht verfügbar.
+
+## 2. Aggregierte Lieferantenbestellung (offen)
+
+Identische kompatible Artikel je Lieferant bereits beim Erzeugen in eine
+Position zusammenfassen, auch über Projekt-/Schrankgrenzen. Preise, UoM,
+Lieferkonditionen, Firma, Währung und Artikel-Ampel korrekt berücksichtigen.
+Interne Mehrfachallokation mit Mengen und unveränderlicher Herkunft für
+Wareneingang, Rückgabe, Projektkosten und Kommissionierung erhalten.
+Beispiel P00128: 1SL1922A00 zweimal 1 Stück, Lieferanten-Art.-Nr. 1 bzw.
+1SL1922A00; Quelle der Lieferantennummer prüfen. Keine internen Zuordnungen
+auf dem Lieferantenbeleg. Der aktuelle Schreibschutz einer einzelnen
+Bedarfsidentität darf nicht umgangen werden; explizite Mehrfachrelation
+und Mengenbilanz mit nativen Regressionen einführen.
+
+## 3. Wareneingang ohne Rechnungserstellung (offen)
+
+Rechnung nur über Bestellung/Rechnungsbereich, weder Schaltfläche noch
+automatische Rechnung durch Wareneingang. Native Rechnungszuordnung und
+Drei-Wege-Abgleich erhalten. Die übermittelte Aufnahme WH/IN/00035 und
+die gelesene Standard-Wareneingangsansicht zeigen keinen Rechnungsbutton;
+alle effektiven Odoo-Ansichten, Legacy-Pfade und tatsächliche Buchung
+separat prüfen, keinen bereits nicht vorhandenen Button erfinden.
+
+## 4. Wareneingang, Restlieferung und Fehlerkorrektur (offen)
+
+WH/IN/00035, Build 43729803: Status Bereit -> Abgebrochen, genaue Ursache
+ohne Laufzeit-/Aktionslog unbekannt. Bestellung insgesamt je Artikel
+anzeigen: bestellt, netto geliefert, offen, neue Menge, Status. Gelieferte
+Zeilen ausgrauen und sperren, Filter nur offene, Teil-/Restlieferung ohne
+Neubestellung, Überlieferung nur bewusst bestätigen, Fehlbuchungen nur
+über autorisierte protokollierte Gegenbuchung mit Wiederöffnung der
+Restmenge. Keine direkte Änderung abgeschlossener Bewegungen.
+Regressionen: Nullmengen, Teil-/Restlieferungen, Wiederholung, Korrektur,
+aggregierte Bestellposition, Lager/Projektwerte und Rollen.
+Die bereits vorhandenen UoM- und Zuordnungslistentests bleiben bestehen.
+
+## 5. Kundenlieferschein für fertige Schaltanlagen (offen)
+
+Aktion im Projektbereich mit Auswahlfenster für eindeutig identifizierte
+Schaltschränke/UVen, Sollmenge, fertig/freigegeben, bereits geliefert, offen,
+auswählbare Liefermenge. Nur fertiggestellte, freigegebene offene Mengen
+auswählbar, Entwürfe/Reservierungen berücksichtigen. Teil-/Sammellieferungen,
+echte native Auslieferung, PDF mit Projekt-/Auftragsnummer, Kundenreferenz,
+Lieferadresse, UV-Bezeichnung, Menge, Lieferscheinnummer und Datum.
+Keine Komponenten oder Preise. Druck/Erstellung getrennt von tatsächlicher
+Auslieferungsbuchung. Korrektur/Storno nachvollziehbar und Rollen-/Parallel-
+transaktionsschutz. Test: UV1 fertig, UV2 unfertig, UV3 bereits geliefert,
+zwei Teillieferungen und parallele Entwürfe.
+
+Erst nach diesen fünf Punkten übrige Roadmap fortsetzen. Kein Zugriff auf
+Produktivdaten, kein Merge nach main. Vollständige Abnahme noch offen.

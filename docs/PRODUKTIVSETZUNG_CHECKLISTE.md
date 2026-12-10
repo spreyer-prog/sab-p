@@ -351,3 +351,14 @@ Legende:
 - [ ] Gemeinsame Mindestbestandsintegration, Paralleltransaktionen und künftige mehrfache Bedarfszuordnung einer aggregierten Lieferantenposition separat prüfen. Keine historischen Daten umschreiben.
 
 [Paketnachweis](NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).
+
+## 10.12.2026 – Priorisierte Benutzerkorrekturen / Layout 19.0.5.178.0
+
+- [x] Kandidaten-CSS in isoliertem Chromium-DOM mit 1600 und 720 px geprüft; neue Testdatei syntaktisch gültig.
+- [ ] Aktuelle CI, Odoo.sh-Asset-Bundle und GUI in Projekt, Angebot, Bestellung, Wareneingang, Rechnung und weiteren Formularen einschließlich Mobilansicht prüfen; explizite Mail-/Dateifunktionen und Angebotspanel erhalten.
+- [ ] Lieferantenpositionen zusammenfassen, vollständige interne Mehrfachallokation und Beleg-/Ampelprüfung.
+- [ ] Rechnungserstellung aus Wareneingang ausschließen, Drei-Wege-Abgleich beibehalten.
+- [ ] Wareneingangsabbruch reproduzieren, Restmengen-/Korrekturlogik und Rollen/Bestände nachweisen.
+- [ ] Projekt-Lieferschein-Auswahl fertiger UVen, Teil-/Sammellieferungen und PDF, Doppelbuchungsschutz.
+
+[Verbindliche Details](BENUTZERABNAHME_2026-12-10.md).

@@ -10,6 +10,8 @@ Die Entwicklung erfolgt selbstständig in vollständigen, kontrollierbaren Funkt
 
 ### Priorität
 
+**Vorrang seit 10.12.2026:** zuerst die fünf konkret gemeldeten Benutzerkorrekturen gemäß [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md) vollständig umsetzen und prüfen, danach die übrige Roadmap.
+
 Verbindliche Priorität ist **zuerst die vollständige fachliche Umsetzung aller vom Nutzer übergebenen technischen Anforderungen und Prozessschritte**. Ein grüner Build ist wichtig, darf aber nicht dazu führen, dass fachlich noch offene Anforderungen zurückgestellt, vereinfacht oder entfernt werden.
 
 Reihenfolge:

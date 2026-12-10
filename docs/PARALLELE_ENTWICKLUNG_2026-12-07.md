@@ -138,3 +138,7 @@ der Bestellmengenlogik. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.1
 ## Abgegrenzter Schreibschutz bestehender nativer Bedarfsidentitäten (10.12.2026)
 
 Patch 177.4 auf 33e98801dc192d635851f1d14b84e501179b4704: ausschließlich bestehender Positionsguard, isolierte/native Regressionen und Dokumentation. Keine Änderung der Mengen-/Lagerdisposition oder der noch gesammelten UI-/Bestellgruppierungswünsche. Vorhandene Bedarfsrelation auf einer bereits angelegten nativen Bestellzeile kann nicht direkt ersetzt, entfernt oder nachträglich gesetzt werden; erlaubte Bestellkopfwechsel bleiben unverändert. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).
+
+## Benutzerkorrekturen – Layout 178.0 (10.12.2026)
+
+Ausgangs-SHA 183463f638ff32ea529a35430a85ee2f020dc865; ausschließlich neues Backend-SCSS, Asset-Registrierung, Regression und Dokumentation. Keine Änderung der Mengen-/Buchungs-/Bestell-/Berechtigungslogik. Vorhandenes Angebotspanel bleibt erhalten. Fünf Benutzerpunkte priorisiert, siehe [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md). Die weitere Entwicklungsautomation ist laut aktueller Aufgabenübersicht pausiert; vor jeder Änderung HEAD erneut prüfen.
