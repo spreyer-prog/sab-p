@@ -232,6 +232,49 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         self.assertEqual(order.order_line, lines)
         self.assertEqual(order.sab_purchase_membership_revision, revision)
 
+    def test_merge_keeps_different_commercial_terms_separate(self):
+        term = self.env['account.payment.term'].create({'name': 'SAB-P Testzahlungsziel'})
+        fiscal = self.env['account.fiscal.position'].create({
+            'name': 'SAB-P Teststeuerposition', 'company_id': self.env.company.id,
+        })
+        incoterm = self.env['account.incoterms'].create({
+            'name': 'SAB-P Testlieferkondition', 'code': 'ZZZ',
+        })
+        for field, value in (
+            ('payment_term_id', term.id), ('fiscal_position_id', fiscal.id),
+            ('incoterm_id', incoterm.id), ('partner_ref', 'SAB-TEST-REF'),
+            ('note', '<p>SAB-P Testkondition</p>'),
+        ):
+            with self.subTest(field=field):
+                first = self._create_sab_purchase_order()
+                second = self._create_sab_purchase_order()
+                first.write({field: False})
+                second.write({field: value})
+                self.assertNotEqual(first[field], second[field])
+                before = [(o.state, o.order_line.ids, o[field],
+                           o.sab_purchase_membership_revision) for o in (first, second)]
+                action = (first | second).with_user(self.purchasing_user).action_sab_merge_selected_orders()
+                self.assertEqual(set(action['domain'][0][2]), {first.id, second.id})
+                after = [(o.state, o.order_line.ids, o[field],
+                          o.sab_purchase_membership_revision) for o in (first, second)]
+                self.assertEqual(after, before)
+
+    def test_merge_same_commercial_terms_preserves_lines(self):
+        first = self._create_sab_purchase_order()
+        second = self._create_sab_purchase_order()
+        terms = {'partner_ref': 'SAB-TEST-SAME', 'note': '<p>Gleiche Kondition</p>'}
+        (first | second).write(terms)
+        line_ids = set((first.order_line | second.order_line).ids)
+        amount = first.amount_total + second.amount_total
+        action = (first | second).with_user(self.purchasing_user).action_sab_merge_selected_orders()
+        self.assertEqual(action['domain'], [('id', 'in', first.ids)])
+        self.assertEqual(first.state, 'draft')
+        self.assertEqual(second.state, 'cancel')
+        self.assertEqual(set(first.order_line.ids), line_ids)
+        self.assertAlmostEqual(first.amount_total, amount, places=2)
+        self.assertEqual(first.partner_ref, terms['partner_ref'])
+        self.assertIn('Gleiche Kondition', first.note)
+
     def test_open_dispatch_blocks_missing_group_approval(self):
         order = self._create_sab_purchase_order()
         self.product.product_tmpl_id.write({'sab_purchase_signal': 'red'})

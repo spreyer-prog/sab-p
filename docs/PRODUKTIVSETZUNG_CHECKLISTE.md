@@ -410,3 +410,8 @@ Legende:
 ## Rollenprüfung am finalen Buchungspunkt 19.0.5.178.11
 - [x] 178.10: reguläre Community-Integration 274 Tests ohne Fehler, 570 isolierte Python-Tests (1 übersprungen), 5 PostgreSQL-Paralleltests; beide Workflows success. Separate Mindestbestands-Solltests weiterhin 20 statt 15.
 - [ ] 178.11: Rollenprüfung am finalen Buchungspunkt, unveränderte Menge nach verweigerter Buchung, erlaubte Lagerbuchung ohne Rechnung, native CI und GUI nachweisen. Siehe Benutzerabnahme.
+
+## 11.12.2026 – Geschäftskonditionen beim Zusammenführen 19.0.5.178.12
+
+- [x] 178.11: beide GitHub-Workflows success, 275 reguläre native Tests ohne Fehler, 574 isolierte Python-Tests (1 übersprungen), 5 PostgreSQL-Paralleltests; beide gesonderten Mindestbestands-Solltests weiterhin 20 statt 15.
+- [ ] 178.12: Bestellentwürfe mit unterschiedlichen Geschäftskonditionen getrennt halten, identische Konditionen weiter zusammenführen, native Tests und GUI nachweisen; Liefertermine, Preise, Einheiten, Lieferantenartikelnummern, echte Artikelaggregation und Mehrfachallokation separat offen.

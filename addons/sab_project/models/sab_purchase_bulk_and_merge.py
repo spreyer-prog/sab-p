@@ -5,10 +5,23 @@ from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
 
+def _sab_merge_header_fields(order):
+    # Preserve commercial terms which belong to the order, not to its lines.
+    # Some delivery-condition fields depend on installed Odoo extensions.
+    return tuple(name for name in (
+        "partner_id", "company_id", "currency_id", "picking_type_id",
+        "dest_address_id", "sab_supplier_id", "payment_term_id",
+        "fiscal_position_id", "incoterm_id", "incoterm_location",
+        "partner_ref", "note",
+    ) if name in order._fields)
+
+
 def _sab_merge_group_key(order):
-    # Never move lines between companies, currencies or delivery routes.
-    return (order.partner_id.id, order.company_id.id, order.currency_id.id,
-            order.picking_type_id.id, order.dest_address_id.id)
+    key = []
+    for name in _sab_merge_header_fields(order):
+        value = getattr(order, name)
+        key.append((name, getattr(value, "id", value) or False))
+    return tuple(key)
 
 
 def _sab_assert_merge_group(orders):
@@ -29,8 +42,8 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
         orders.check_access("write")
         orders._sab_check_purchase_action_user()
         orders._sab_lock_membership_heads()
-        refresh = ["state", "sab_is_suite_order", "partner_id", "company_id",
-                   "currency_id", "picking_type_id", "dest_address_id", "order_line"]
+        refresh = ["state", "sab_is_suite_order", "order_line"]
+        refresh += list(_sab_merge_header_fields(orders))
         orders.invalidate_recordset(refresh)
         if any(not order.sab_is_suite_order for order in orders):
             raise ValidationError(_("Es dürfen nur SAB-P-Bestellvorschläge verarbeitet werden."))
@@ -69,7 +82,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
             for source in sources:
                 if _sab_merge_group_key(source) != _sab_merge_group_key(target):
                     raise ValidationError(
-                        _("Bestellvorschläge mit abweichender Liefer- oder Firmenzuordnung dürfen nicht zusammengeführt werden.")
+                        _("Bestellvorschläge mit abweichenden Liefer- oder Geschäftskonditionen dürfen nicht zusammengeführt werden.")
                     )
                 source.order_line.write({"order_id": target.id})
                 project_ids.update(source.sab_project_ids.ids)

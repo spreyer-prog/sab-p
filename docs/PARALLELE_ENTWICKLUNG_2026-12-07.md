@@ -181,3 +181,6 @@ Ausgangs-SHA `ebbd2e6122bab56304d84437fa9a59964b53322b`; SHA-basierter Kandidat 
 
 ## Rollenprüfung am finalen Buchungspunkt 19.0.5.178.11
 Ausgangs-SHA `27e1ff6bb5059124d777e93a7f860e70eab6659f`; SHA-basierter Kandidat nur für die bestehende Wareneingangsrollenprüfung an beiden Buchungsgrenzen, Tests, Manifest und Dokumentation. Keine Aggregation, Mengenänderung, historische Datenänderung oder zweite Entwicklungsautomation. Native CI und Odoo.sh-/GUI-Abnahme offen.
+
+## Geschäftskonditionen beim Zusammenführen 19.0.5.178.12
+Ausgangs-SHA `1388aa350af2e05f1a1b9a450b6d5928ac072d68`; SHA-basierter isolierter Kandidat nur für vorhandenen nativen Entwurfs-Merge, zusätzliche Geschäftskonditionen, Regressionen, Manifest und Dokumentation. Keine Aggregation, keine historische oder produktive Datenänderung. Direkter Checkout und Odoo.sh-Zugang nicht erreichbar. Native CI des Kandidaten offen. Vor weiterem Paket HEAD erneut prüfen.

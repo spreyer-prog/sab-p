@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.178.10`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 11.12.2026: `19.0.5.178.12`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -328,3 +328,5 @@ Version `19.0.5.178.9`: interne Projekt-/Verteilerzuordnung aus dem neu erzeugte
 Version `19.0.5.178.10`: fehlende einzelne Bestellbewegungen auch bei einem anderen noch offenen, unbenutzten direkten Eingang erkennen und explizit wiederherstellen. Zeilenbezogene Aktionen; Bestell-, Picking-, Bewegungs- und Detailzeilensperren, Mengen-/Historiennachprüfung. Native CI und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.11`: bestehende SAB-P-Wareneingangsrollenprüfung auch am finalen Buchungspunkt, isolierte und native Regressionen. Keine Historienänderung. Beide GitHub-Workflows von 178.10 erfolgreich, gesonderte Mindestbestandsdiagnose weiterhin rot. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.12`: native Zusammenführung von Bestellentwürfen nach identischen Geschäftskonditionen; abweichende Zahlungsbedingungen, Steuerposition, Incoterm, Lieferantenreferenz, SAB-P-Lieferant und Konditionstext bleiben getrennt. Bestehende Sperren und Bestellzeilen erhalten. Echte Artikelaggregation und Mehrfachallokation noch offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
