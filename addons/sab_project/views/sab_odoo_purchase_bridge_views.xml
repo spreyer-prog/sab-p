@@ -70,15 +70,16 @@
                   create="0"
                   delete="0"
                   decoration-info="state in ('draft','sent','to approve')"
-                  decoration-warning="state == 'purchase' and receipt_status != 'full'"
-                  decoration-success="state == 'purchase' and receipt_status == 'full'"
+                  decoration-warning="state == 'purchase' and (receipt_status != 'full' or sab_receipt_recovery_needed)"
+                  decoration-success="state == 'purchase' and receipt_status == 'full' and not sab_receipt_recovery_needed"
                   decoration-muted="state == 'cancel'">
                 <field name="name"/>
                 <field name="partner_id" string="Lieferant"/>
                 <field name="sab_project_ids" widget="many2many_tags" string="Projekte"/>
                 <field name="sab_source_cabinet_bom_ids" widget="many2many_tags" string="Verteiler" optional="show"/>
                 <field name="state" widget="badge"/>
-                <field name="receipt_status" string="Wareneingang" widget="badge"/>
+                <field name="receipt_status" string="Wareneingang" widget="badge" invisible="sab_receipt_recovery_needed"/>
+                <field name="sab_receipt_recovery_needed" string="Rest fehlt" readonly="1" optional="show"/>
                 <field name="invoice_status" string="Eingangsrechnung" widget="badge"/>
                 <field name="date_planned" string="Nächster Liefertermin" optional="show"/>
                 <field name="amount_untaxed" string="Netto" sum="Gesamt netto"/>
@@ -99,8 +100,9 @@
                 <field name="sab_source_cabinet_bom_ids"/>
                 <separator/>
                 <filter name="sab_drafts" string="Bestellvorschläge" domain="[('state','in',('draft','sent','to approve'))]"/>
-                <filter name="sab_open_receipts" string="Lieferung offen" domain="[('state','=','purchase'),('receipt_status','!=','full')]"/>
-                <filter name="sab_received" string="Wareneingang vollständig" domain="[('state','=','purchase'),('receipt_status','=','full')]"/>
+                <filter name="sab_open_receipts" string="Lieferung offen" domain="[('state','=','purchase'),'|',('receipt_status','!=','full'),('sab_receipt_recovery_needed','=',True)]"/>
+                <filter name="sab_received" string="Wareneingang vollständig" domain="[('state','=','purchase'),('receipt_status','=','full'),('sab_receipt_recovery_needed','=',False)]"/>
+                <filter name="sab_missing_receipt" string="Restwareneingang fehlt" domain="[('sab_receipt_recovery_needed','=',True)]"/>
                 <filter name="sab_to_invoice" string="Eingangsrechnung offen" domain="[('state','=','purchase'),('invoice_status','=','to invoice')]"/>
                 <group>
                     <filter name="group_supplier" string="Lieferant" context="{'group_by':'partner_id'}"/>
@@ -119,8 +121,18 @@
         <field name="arch" type="xml">
             <xpath expr="//sheet//field[@name='name'][1]" position="after">
                 <field name="sab_is_suite_order" invisible="1"/>
+                <field name="sab_receipt_recovery_needed" invisible="1"/>
+            </xpath>
+            <xpath expr="//header" position="inside">
+                <button name="action_sab_recover_receipt" type="object" string="Restwareneingang wiederherstellen"
+                        class="btn-primary" invisible="not sab_receipt_recovery_needed"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        confirm="Offene Liefermengen wurden geprüft? Nur den fehlenden Wareneingang neu anlegen, keine Ware buchen und keine zweite Bestellung erzeugen."/>
             </xpath>
             <xpath expr="//sheet" position="before">
+                <div class="alert alert-warning" role="alert" invisible="not sab_receipt_recovery_needed">
+                    Offene Bestellmengen ohne buchbaren Wareneingang. Der Einkauf kann den fehlenden Restwareneingang wiederherstellen. Abgeschlossene Buchungen bleiben unverändert.
+                </div>
                 <div class="alert alert-info" role="alert" invisible="not sab_is_suite_order">
                     Diese Bestellung wurde aus dem SAB-P-Materialbedarf erzeugt. Projekt-, Verteiler-, Wareneingangs- und Rechnungszuordnung werden im Hintergrund durchgängig erhalten.
                 </div>
@@ -264,7 +276,7 @@
         <field name="view_mode">list,form</field>
         <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
         <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
-        <field name="domain">[('sab_is_suite_order','=',True),('state','=','purchase'),('receipt_status','!=','full')]</field>
+        <field name="domain">[('sab_is_suite_order','=',True),('state','=','purchase'),'|',('receipt_status','!=','full'),('sab_receipt_recovery_needed','=',True)]</field>
         <field name="context">{'create': False}</field>
     </record>
 

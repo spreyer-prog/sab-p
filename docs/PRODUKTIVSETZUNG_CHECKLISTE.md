@@ -380,3 +380,9 @@ Legende:
 - [ ] Bearbeitbare Verteilermatrix mit Freigabe und Kostenvergleich; NTG-Zuschlagsregel und Preisbindung prüfen.
 
 [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
+
+## 10.12.2026 – Gezielte Restwareneingangswiederherstellung 19.0.5.178.4
+
+- [ ] Native CI: explizite Wiederherstellung bei fehlenden Pickings, Rollen, echte Teil-/Restbuchung, Wiederholung und unveränderte Historie nachweisen.
+- [ ] Tatsächliche parallele Wiederherstellungsversuche und native konkurrierende Lagerprozesse prüfen; GUI/Filter im aktuellen Odoo.sh-Build abnehmen.
+- [ ] Retouren, mehrstufige Lagerwege, fehlende Bewegungen bei noch offenen Pickings und sichere Gegenbuchung gesondert prüfen; keine automatische historische Massenreparatur.

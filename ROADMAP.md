@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.178.3`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.178.4`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -312,3 +312,5 @@ Version `19.0.5.178.0`: zentrales Backend-Formularlayout ohne Chatter, volle Bre
 Version 19.0.5.178.1: automatische native Restlieferung für SAB-P-Eingänge ohne Stornierung offener Mengen durch den Backorder-Dialog oder Vorgangsart Never; keine Änderung gemeinsamer Einstellungen. Bestehende native Tests erweitert, lokale isolierte Methodenkörperprüfungen erfolgreich, Live-Odoo-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.3`: Nullmengen-Sperre je SAB-P-Lieferanteneingang vor nativer Validierung und endgültiger Buchung, isolierte Methodenkörperprüfungen, native Regressionen und verbindliche Ergänzungen zu Matrix/NTG. Keine historische Reparatur; Community-/Odoo.sh-Abnahme des Kandidaten offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.4`: gezielte Wiederherstellung fehlender direkter Restwareneingänge mit Mengenlückenkennzeichnung, Rollenprüfung, Bestell-/Positionssperren und nativer Erzeugung ohne Buchung; kein automatischer Upgrade-Massenrepair. Elf isolierte Prüfungen bestanden; native CI/GUI offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

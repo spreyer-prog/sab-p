@@ -145,3 +145,74 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertNotIn(receipt.state, ("done", "cancel"))
         self.assertEqual(sum(order.order_line.mapped("qty_received")), 0.0)
         self.assertFalse(order.invoice_ids)
+
+    def test_explicit_missing_receipt_recovery_does_not_duplicate_or_book(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        product = order.order_line.product_id
+        location = receipt.location_dest_id
+        before_stock = product.with_context(location=location.id).qty_available
+        receipt.action_cancel()
+        order.invalidate_recordset()
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        with self.assertRaises(AccessError):
+            order.with_user(self.approver_user).action_sab_recover_receipt()
+        action = order.with_user(self.purchasing_user).action_sab_recover_receipt()
+        order.invalidate_recordset()
+        recovered = order.picking_ids - receipt
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(action.get("res_id"), recovered.id)
+        self.assertEqual(receipt.state, "cancel")
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        self.assertEqual(recovered.move_ids.product_uom_qty, 2.0)
+        self.assertEqual(recovered.move_ids.quantity, 0.0)
+        self.assertEqual(order.order_line.qty_received, 0.0)
+        self.assertEqual(product.with_context(location=location.id).qty_available, before_stock)
+        self.assertFalse(order.invoice_ids)
+        with self.assertRaises(ValidationError):
+            order.with_user(self.purchasing_user).action_sab_recover_receipt()
+        self.assertEqual(order.picking_ids, receipt | recovered)
+
+    def test_recover_missing_rest_after_real_partial_receipt(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-REST-01",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        receipt.move_ids.quantity = 1.0
+        receipt.with_user(self.warehouse_user).button_validate()
+        order.invalidate_recordset()
+        self.assertEqual(receipt.state, "done")
+        backorder = order.picking_ids - receipt
+        self.assertEqual(len(backorder), 1)
+        backorder.action_cancel()
+        order.invalidate_recordset()
+        self.assertEqual(order.receipt_status, "full")
+        self.assertEqual(order.order_line.qty_received, 1.0)
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        before = order.picking_ids
+        order.with_user(self.purchasing_user).action_sab_recover_receipt()
+        order.invalidate_recordset()
+        recovered = order.picking_ids - before
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(recovered.move_ids.product_uom_qty, 1.0)
+        self.assertEqual(recovered.move_ids.quantity, 0.0)
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(receipt.move_ids.quantity, 1.0)
+        self.assertEqual(backorder.state, "cancel")
+        self.assertEqual(order.order_line.qty_received, 1.0)
+        self.assertFalse(order.invoice_ids)
+        recovered.write({
+            "sab_supplier_delivery_note_number": "LS-REST-02",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        recovered.move_ids.quantity = 1.0
+        recovered.with_user(self.warehouse_user).button_validate()
+        order.invalidate_recordset()
+        self.assertEqual(order.order_line.qty_received, 2.0)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        self.assertFalse(order.invoice_ids)
+        with self.assertRaises(ValidationError):
+            order.with_user(self.purchasing_user).action_sab_recover_receipt()
+

@@ -153,3 +153,7 @@ Ausgangs-SHA 7b743586950a1cda7407a1307be72c358339c8f4. Nur Formularstruktur, bet
 
 ## Nullmengen-Sperre 19.0.5.178.3 (10.12.2026)
 Ausgangs-SHA e4aa0c77494ac582c9adf4f1ced29e521e8aead7; isolierter Arbeitsstand, ausschließlich Guard an den beiden nativen Wareneingangsgrenzen, Tests und Dokumentation; keine Mengenhistorie verändert, keine Aggregation oder Restmengenreparatur. Vor weiterem Paket HEAD erneut prüfen. Kein direkter Git-/Odoo.sh-Zugang in diesem Lauf; GitHub-API verfügbar. [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
+
+## Fehlender Restwareneingang 19.0.5.178.4
+
+Ausgangs-SHA 664e51878c8d9f6730bef5c4e0bc5fbbe9398e49; isolierter Arbeitsstand ausschließlich Mengenlückenanzeige, explizite native Wiederherstellung direkter Lieferanteneingänge, Regressionen und Dokumentation; globale automatische Upgrade-Reparatur entfernt. Keine Aggregation, keine historische Buchung, kein NTG-Eingriff. Native CI/GUI/Parallelabnahme des Kandidaten offen, kein authentifizierter Odoo.sh-Zugang. [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).

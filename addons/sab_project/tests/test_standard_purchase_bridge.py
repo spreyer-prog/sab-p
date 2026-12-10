@@ -493,7 +493,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(purchase_order.order_line.qty_received, 0.0)
         self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
 
-    def test_upgrade_repairs_a_previously_deleted_open_receipt_move(self):
+    def test_explicit_recovery_repairs_a_previously_deleted_open_receipt_move(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()
         )
@@ -502,7 +502,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         deleted_move.unlink()
         self.assertFalse(deleted_move.exists())
 
-        self.env["purchase.order"]._sab_repair_open_receipt_moves()
+        purchase_order.invalidate_recordset()
+        self.assertTrue(purchase_order.sab_receipt_recovery_needed)
+        purchase_order.action_sab_recover_receipt()
 
         purchase_order.invalidate_recordset()
         repaired_moves = purchase_order.picking_ids.filtered(
