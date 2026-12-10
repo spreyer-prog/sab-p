@@ -1,5 +1,56 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Nativer Bestellpositionsabgleich 19.0.5.177.0 – 10.12.2026
+
+Veröffentlichungsbasis ist `e568fba2b9a6189dfa2d5cd24c2b919acf111938`
+(`19.0.5.176.0`). Der parallel bearbeitete operative Einheitenfix wurde zuerst
+abgeschlossen, vollständig geprüft und in einen neuen isolierten Checkout
+übernommen. Kein fremder Arbeitsstand wurde überschrieben.
+
+**Nachweis der Basis 176:** GitHub
+[Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48476314170)
+und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48476314178)
+sind erfolgreich. Im authentifizierten Odoo.sh-Browser wurde über die aktuelle
+Projektübersicht Entwicklungsbuild **43715512** ausdrücklich dieser SHA
+zugeordnet. Die Oberfläche zeigt **Warning**; das direkt gelesene `install.log`
+meldet am 10.12.2026 um **06:03:41 Uhr MEZ**
+**0 failed, 0 error(s) of 524 tests**. Alle sechs neuen Einheitenregressionen
+wurden gestartet. Im gelesenen Installationslog keine ERROR-/CRITICAL-Zeile;
+Warnungen betreffen private Modelle ohne öffentliche ACL und Übersetzungskontext.
+Das gelesene Serverprotokoll bis **06:04:25 Uhr MEZ** enthält keine WARNING-/
+ERROR-/CRITICAL-Zeile. Zunächst unbrauchbare ältere Buildlinks waren kein
+genereller Zugangsblocker; die aktuelle Projektübersicht ermöglichte die Prüfung.
+
+**Lokaler Nachweis des Pakets 177 vor Veröffentlichung:**
+
+- 489 isolierte Python-Tests erfolgreich, darunter 25 neue Adapterprüfungen.
+- 338 Python-Dateien, 139 XML-Dateien und 130 Manifest-Datenverweise geprüft.
+- Eigene synthetische Odoo-19-Community-Datenbank erfolgreich mit `-u sab_project`
+  aktualisiert: **248 Tests in 24 Klassen, 0 Failures, 0 Errors**, Exitcode 0.
+- Der unabhängige Logprüfer bestätigt alle 248 erwarteten Methodenstarts und
+  endet mit Exitcode 0. Darunter sind alle neun neuen nativen Adapterregressionen.
+- Installierte Modulversion ausdrücklich lesend bestätigt: `19.0.5.177.0`,
+  Status `installed`. Alle 497 Addondateien während des Laufs unverändert.
+- Erfolgreicher Upgradeabschluss am 10.12.2026 um **06:06:12 Uhr MEZ**;
+  keine ERROR-/CRITICAL-Zeile in diesem Lauf. Eigene PostgreSQL-Instanz beendet,
+  Test-HTTP nur lokal, Cron deaktiviert und SMTP auf lokalen Testport begrenzt.
+
+Die erstmalige Anlage der separaten lokalen Testdatenbank meldete zuvor eine
+fehlende `pg_trgm`-Erweiterung; ein erster Full-Upgrade-Start endete bereits
+vor den Tests an einem falschen Runner-Parameter. Beide Vorgänge sind keine
+erfolgreichen Upgrade-Nachweise. Nach Korrektur ausschließlich des separaten
+Runners lieferte der hier berichtete vollständige Lauf das obige Ergebnis.
+
+Der neue Adapter ist noch nicht operativ aufgerufen. Gemeinsame Sperrung,
+Bedarfs-/Reservierungszuordnung und Mindestbestandsauffüllung bleiben offen.
+Die lokale Upgradeprüfung und der Odoo.sh-Nachweis der Basis 176 ersetzen keine
+GitHub-/Odoo.sh-Prüfung des neuen Paketcommits. Diese kann erst nach dessen
+Veröffentlichung erfolgen; die Ergebnisse sind SHA-bezogen zu berichten und
+mit dem nächsten gebündelten Paket zu dokumentieren. Keine zusätzliche
+Buildauslösung nur zur nachträglichen Statuspflege.
+
+Details: [Nativer Bestellpositionsabgleich](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
+
 ## Operative Lageranbindung 19.0.5.176.0 – 10.12.2026
 
 Ausgangs-SHA `6197ec69122927f734a97e4c37b59025e09b0073` ist erneut geprüft.

@@ -320,3 +320,15 @@ Sechserpack und mit teilgelieferten Meterrollen geprüft. Angebots- und
 Technikreferenzen werden nicht geändert. Historische Fehlbuchungen werden nicht
 automatisch repariert. Nachweise und Grenzen:
 [Operative Lageranbindung](STOCK_UOM_BRIDGE_19.0.5.176.0.md).
+
+### Nativer Historienabgleich als Planungsvoraussetzung – 10.12.2026
+
+`19.0.5.177.0` ergänzt einen privaten lesenden Abgleich echter nativer
+Bestellpositionshistorie. Teilzugänge, Retouren, stornierte Rückstände und offene
+Ersatzbewegungen werden getrennt und in der Produktreferenzeinheit ermittelt;
+fehlende Sichtbarkeit und widersprüchliche Mengen führen zur Ablehnung.
+Der Abgleich ist mit neun echten Odoo-Regressionen und einem vollständigen
+lokalen Modulupgrade geprüft. Er stellt noch keine gemeinsame operative
+Mindestbestandsplanung dar: aktuelle Bedarfs-/Reservierungszuordnung und
+gemeinsamer Transaktionsschutz müssen vor Aktivierung verbunden werden.
+Siehe [Nativer Bestellpositionsabgleich](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).

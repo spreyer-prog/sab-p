@@ -76,3 +76,32 @@ Die Entwicklungs- und Testagenten haben ihre abgegrenzte Arbeit beendet;
 Veröffentlichung ausschließlich durch den koordinierenden Lauf. Nächste
 operative Aufgabe ist die gemeinsame Mindestbestandsauffüllung; Details und
 offene Grenzen im [Paketnachweis](STOCK_UOM_BRIDGE_19.0.5.176.0.md).
+
+## Unabhängiger nativer Historienabgleich am 10.12.2026
+
+Der Nutzer hat ausdrücklich auf zwei gleichzeitig arbeitende Chats hingewiesen.
+Dieser Lauf hat deshalb ausschließlich den privaten lesenden Historienadapter
+und dessen isolierte/native Tests bearbeitet. Das parallel belegte operative
+Einheitenpaket 176 und dessen Checkout wurden nicht verändert.
+
+Die erste Analyse begann auf `6197ec69122927f734a97e4c37b59025e09b0073`.
+Nach Veröffentlichung von Paket 176 wurde dessen kompletter Diff geprüft und
+der finale eigene Checkout neu auf
+`e568fba2b9a6189dfa2d5cd24c2b919acf111938` angelegt. Sämtliche Modelländerungen,
+Testimporte, CI-Testziele und Dokumentationsänderungen aus 176 bleiben erhalten.
+Die Modulversion des zusammengeführten Arbeitsstands ist `19.0.5.177.0`.
+Es entsteht kein Mergecommit.
+
+Zuständigkeiten innerhalb dieses Laufs: Adapterimplementierung/-review,
+isolierte Regressionen und eigene synthetische Odoo-Laufzeit getrennt;
+ausschließlich der koordinierende Lauf veröffentlicht. Abschluss: 489 isolierte
+Tests und 248 echte Odoo-Upgrade-Tests erfolgreich, Quellen während des Laufs
+unverändert, eigene Testdatenbank beendet. Die zwei GitHub-Läufe und Odoo.sh-Build
+43715512 der Basis 176 waren vor Veröffentlichung abgeschlossen.
+
+Ein gebündelter Branch-Update darf nur mit erneut geprüftem erwartetem HEAD
+`e568fba2b9a6189dfa2d5cd24c2b919acf111938` erfolgen. Bei abweichendem Remote-HEAD
+zuerst neue Änderungen prüfen und integrieren; keine erzwungene Überschreibung.
+Die Historienfunktion bleibt privat und rein lesend. Operative gemeinsame
+Mindestbestandsauffüllung und Versandwarteschlange bleiben gesonderte Pakete.
+Siehe [Paketnachweis 177](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).

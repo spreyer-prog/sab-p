@@ -282,10 +282,25 @@ Legende:
 - [x] Korrigierter Stand: 28 gezielte Odoo-Tests einschließlich aller sechs neuen Fälle ohne Fehler; Teilzugang, Backorder, Retouren, Kommissionierung, Bewertung und unveränderliche Angebots-/Technikreferenzen.
 - [x] Syntax aller 335 Python-/139 XML-Dateien, 464 isolierte Python-Tests und 65 JavaScript-Prüfungen erfolgreich.
 - [x] Vollständige aktuelle Community-Auswahl lokal: 239 Tests in 23 Klassen, 0 Failures, 0 Errors; alle 239 erwarteten Methodenstarts durch separaten Logprüfer bestätigt, beide Exitcodes 0.
-- [ ] Neue GitHub-Läufe der veröffentlichten SHA nachweisen.
-- [ ] Neuen Odoo.sh-Build einschließlich Log und sichtbarer Lagerbedienung der Version 176 separat abnehmen.
+- [x] Beide GitHub-Läufe der veröffentlichten SHA `e568fba2b9a6189dfa2d5cd24c2b919acf111938` erfolgreich; Nachweise in `BUILD_STATUS.md`.
+- [x] Odoo.sh-Build 43715512 ausdrücklich SHA `e568fba2b9a6189dfa2d5cd24c2b919acf111938` zugeordnet: 524 Tests, 0 Failures, 0 Errors; Oberfläche Warning, Warnungen separat dokumentiert.
+- [ ] Sichtbare Lagerbedienung der Version 176 mit getrennten Benutzern praktisch abnehmen; der technische Buildnachweis ersetzt diese Prüfung nicht.
 - [ ] Vorhandene historische Pack-/Rollenbuchungen und native Bestände nachvollziehbar abstimmen; keine automatische Reparatur durch dieses Paket.
 - [ ] Gemeinsame Mindestbestandsauffüllung und Paralleltransaktionsschutz operativ integrieren.
 - [x] Odoo.sh-Zugriff im ersten zeitgesteuerten Lauf ausdrücklich geprüft: dort nicht verfügbar, im interaktiven Chat erfolgreich. Keine Gleichsetzung der beiden Ausführungsumgebungen.
 
 [Paketnachweis](STOCK_UOM_BRIDGE_19.0.5.176.0.md).
+
+## 10.12.2026 – Nativer Bestellpositionsabgleich (19.0.5.177.0)
+
+- [x] Privater lesender ORM-Adapter für direkte Einstufen-Wareneingänge, tatsächliche Mengen, Rückgaben mit und ohne Bestellpositionslink, stornierte Rückstände und offene Ersatzbewegungen.
+- [x] 25 isolierte Adapterprüfungen, 489 isolierte Python-Tests insgesamt; Syntax von 338 Python-/139 XML-Dateien und 130 Manifest-Datenverweise geprüft.
+- [x] Neun echte Odoo-Regressionen mit nativen Bestellungen, Teilzugang, Rückständen, Retouren, Verpackungseinheiten, Benutzerrechten und unveränderten Geschäftsdaten.
+- [x] Vollständiges lokales Odoo-Upgrade: 248 Tests in 24 Klassen ohne Fehler, alle Methodenstarts nachgewiesen; installierte Version `19.0.5.177.0` lesend bestätigt.
+- [x] Unvollständige Sichtbarkeit, kaufmännisch/physisch widersprüchliche Empfangsmengen, offene Retouren, Retourenketten, falsche Firma/Lager und datierter Buchhaltungskontext werden abgewiesen.
+- [ ] GitHub-Läufe und neuer Odoo.sh-Build auf der veröffentlichten SHA separat nachweisen; technische Ergebnisse der Basis 176 gelten nicht automatisch für 177.
+- [ ] Historienergebnis mit aktuellem Bestand, eindeutiger Bedarfs-/Reservierungszuordnung und unverändertem Ledger unter gemeinsamer Transaktionssperre verbinden.
+- [ ] Kaufmännische Rundungsabweichungen, Rückgaben ohne Erstattungsanpassung und mehrstufige Routen vor einer weitergehenden Unterstützung ausdrücklich abstimmen; derzeit sichere Ablehnung.
+- [ ] Operative gemeinsame Mindestbestandsauffüllung mit ausdrücklicher Benutzerentscheidung integrieren und an konkurrierenden Bestellungen nachweisen.
+
+[Paketnachweis](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
