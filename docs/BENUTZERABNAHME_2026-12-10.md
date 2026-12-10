@@ -92,3 +92,41 @@ Produktivdaten, kein Merge nach main. Vollständige Abnahme noch offen.
 ## Teilpaket 19.0.5.178.1 – automatische Restlieferung
 
 Odoo 19 stock.picking.button_validate kann bei „Keine Restlieferung“ bzw. einer Vorgangsart mit Einstellung Never cancel_backorder=True an die Lagerbuchung übergeben. Dann storniert stock.move._action_done offene Bewegungen bzw. erstellt keine Restbewegungen. Dies ist ein konkreter Quellcodepfad, **kein Nachweis** der Ursache von WH/IN/00035. SAB-P-Eingänge (incoming, keine Retoure, nicht abgeschlossen/storniert) werden aus dem Restlieferungsdialog herausgenommen und ihre tatsächliche Buchung erhält cancel_backorder=False. Normale Transfers, Retouren und globale Vorgangsarteinstellungen bleiben unverändert. Kein Eingriff in historische Buchungen oder Rechnungslogik. Drei vorhandene native Teilzugangsregressionen und der Bestell-/Rechnungstest wurden angepasst; der Sechserpack-Test erzwingt in isolierten Daten Never und prüft Erhalt der Restlieferung, ohne Konfigurationsänderung außerhalb der Testtransaktion. Teil-/Restzugänge müssen ohne Rechnung bleiben. Native CI und Odoo.sh/GUI noch offen. Isoliert fünf lokale Methodenkörperprüfungen erfolgreich (Scope, gemischte Recordsets, Kontextflag, geschützte und ungeschützte Vorgänge). Keine echte Odoo-Laufzeit in diesem Lauf. Punkt 4 bleibt insgesamt offen (Gesamtübersicht, Korrekturbuchung, Überlieferungen, Nullmenge und konkrete Fehlerursache); Punkt 3 bleibt bis effektiver Ansichts-/Rollenprüfung offen. Aggregation bleibt offen.
+
+
+## 6. Angebotskalkulation: Breite (19.0.5.178.2)
+
+Die Tabelle stand trotz nolabel in einem Odoo-Formular-Group mit Titel
+Kalkulationspositionen. Die Group wurde ausschließlich um diese Tabelle
+entfernt, durch einen direkt über der Tabelle stehenden Separator ersetzt
+und der auf die alte Group zielende Vererbungs-XPath des Schaltschrankwidgets
+angepasst. Der Feldinhalt einschließlich aller Spalten, Readonly- und
+Editierregeln bleibt erhalten. Der funktionale Projektpositionen-Reuse-Panel
+bleibt unverändert. Keine Änderung an Kalkulation, Lager, Bestellungen oder
+Historie. Zwei isolierte XML-Regressionen und ein nativer Test in
+TestSabSchematicSwitchboard für die effektive View, Widget und Panel ergänzt.
+Ausgangs-SHA 7b743586950a1cda7407a1307be72c358339c8f4: beide GitHub-Workflows success
+(48540145512 / 48540145119). Neue Laufzeit-/GUI-Abnahme offen.
+Chromium lokal startbar, aber Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTRATOR;
+kein authentifizierter Zugriff auf Build oder Logs. Git direkt nicht
+auflösbar, GitHub-API verfügbar. Gezielter atomarer Commit mit HEAD-Prüfung.
+
+## 7. Gesamtstücklistenmatrix und erneuter Aggregationsnachweis (offen)
+
+P00130, Entwicklungsbuild 43741266: 1SL1920A00 viermal einzeln (UV1=1,
+UV3=3), 1SL1921A00 einmal (UV1=1), 1SL1931A00 zweimal (UV1=1, UV3=1).
+Bei gleichen Konditionen drei echte native Bestellzeilen mit Mengen 4, 1, 2.
+Nicht nur die PDF-Anzeige ändern. Bestehende bestätigte Bestellungen
+unverändert lassen. Mehrfachallokation, Ampel, Einkauf, Wareneingang,
+Retouren, Storno, Mindestbestand, Kostenreferenzen, Rechnungsabgleich prüfen.
+
+Aus freigegebenem auftragsbezogenem Materialstand dynamische Matrix:
+eine Artikelzeile je identischer Artikel-/Einheitengruppe, links Pos.,
+eindeutiges BMK, Gesamtmenge, Einheit, Artikelnummer/Text, Lieferant,
+Bemerkung, Liefertermin, Fehlmenge, Bestellnummer; rechts dynamisch
+NSHV/UV1/UV2 usw. mit Mengen. Summen einschließlich separat ausgewiesenem
+unzugeordnetem Bedarf; mehrere Liefertermine und Bestellnummern transparent,
+keine willkürliche Auswahl. Bestehende Einzelstücklisten und Herkunft
+beibehalten; unveränderliche Angebotsbasis von aktuellen Technik- und
+Einkaufsständen unterscheiden. Fixierte Artikelspalten bzw. horizontal
+scrollbare Matrix; Excel-/Druckausgabe und Rollen prüfen.

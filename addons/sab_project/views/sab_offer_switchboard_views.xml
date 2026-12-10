@@ -5,7 +5,7 @@
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sab_project.sab_sale_order_form_lv_rules"/>
         <field name="arch" type="xml">
-            <xpath expr="//page[@name='sab_calculation']/group/field[@name='sab_calculation_line_ids']" position="attributes">
+            <xpath expr="//page[@name='sab_calculation']/field[@name='sab_calculation_line_ids']" position="attributes">
                 <attribute name="widget">sab_calculation_lines</attribute>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='sab_calculation_line_ids']/list" position="attributes">

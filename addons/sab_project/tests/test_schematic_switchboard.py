@@ -95,6 +95,27 @@ class TestSabSchematicSwitchboard(TransactionCase):
         order.write({"state": "sent"})
         return order
 
+
+    def test_calculation_list_has_full_width_heading_and_retains_widget(self):
+        """Check the effective native view, not only the inherited XML source."""
+        arch = self.env.ref("sale.view_order_form")._get_combined_arch()
+        pages = arch.xpath("//page[@name='sab_calculation']")
+        self.assertEqual(len(pages), 1)
+        page = pages[0]
+        fields = page.xpath("./field[@name='sab_calculation_line_ids']")
+        self.assertEqual(len(fields), 1)
+        field = fields[0]
+        self.assertEqual(field.get("nolabel"), "1")
+        self.assertEqual(field.get("widget"), "sab_calculation_lines")
+        self.assertIn("sab_offer_release_state", field.get("readonly", ""))
+        self.assertEqual(field.getprevious().tag, "separator")
+        self.assertEqual(field.getprevious().get("name"), "sab_calculation_heading")
+        self.assertTrue(field.xpath("./list/control/create"))
+        self.assertTrue(field.xpath("./list/field[@name='description']"))
+        self.assertTrue(field.xpath("./list/field[@name='recommended_net_price']"))
+        self.assertFalse(page.xpath("./group/field[@name='sab_calculation_line_ids']"))
+        self.assertTrue(arch.xpath("//widget[@name='sab_offer_reuse_panel']"))
+
     def test_schematic_without_prior_lv_is_allowed_and_has_no_lv_ntg(self):
         project = self.env["project.project"].create(
             {"name": "Projekt ohne LV", "partner_id": self.partner.id}

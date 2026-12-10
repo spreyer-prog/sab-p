@@ -146,3 +146,6 @@ Ausgangs-SHA 183463f638ff32ea529a35430a85ee2f020dc865; ausschließlich neues Bac
 ## Benutzerkorrekturen – Restlieferungsentscheidung 178.1
 
 Abgegrenztes Teilpaket auf e84c7938344aa765ead97c3ae8457635680bb468: native Wareneingangs-/Backorder-Entscheidung, Hinweistexte, bestehende Regressionen und Dokumentation; keine Bestellaggregation, kein Eingriff in historische Lagerbewegungen. Kein authentifizierter Odoo.sh-Zugang in diesem Lauf. Vor weiterer Änderung HEAD erneut prüfen.
+
+## Abgegrenztes Angebotslayout 19.0.5.178.2 (10.12.2026)
+Ausgangs-SHA 7b743586950a1cda7407a1307be72c358339c8f4. Nur Formularstruktur, betroffener View-XPath, Regressionen und Dokumentation. Keine parallele Veränderung von Bestell-, Wareneingangs- oder Materialmengenlogik. Vor weiterer Änderung HEAD erneut prüfen. Kein Odoo.sh-Login in diesem Lauf; native CI/GUI-Abnahme offen.
