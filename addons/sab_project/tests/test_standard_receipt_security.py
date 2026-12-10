@@ -311,3 +311,65 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(line.sab_receipt_open_qty, 0.0)
         self.assertEqual(line.sab_receipt_line_status, "full")
         self.assertFalse(order.invoice_ids)
+
+    def test_receipt_overview_opens_only_current_incoming_picking(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        line = order.order_line
+        with self.assertRaises(AccessError):
+            line.with_user(self.approver_user).action_sab_open_receipt_from_overview()
+        action = line.with_user(self.purchasing_user).with_context(
+            create=False, edit=False, delete=False,
+        ).action_sab_open_receipt_from_overview()
+        self.assertEqual(action["res_model"], "stock.picking")
+        self.assertEqual(action["res_id"], receipt.id)
+        self.assertTrue(action["context"]["edit"])
+        self.assertEqual(line.qty_received, 0.0)
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-OVERVIEW-ACTION-1",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        receipt.move_ids.quantity = 1.0
+        receipt.with_user(self.warehouse_user).button_validate()
+        pending = order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel"))
+        self.assertEqual(len(pending), 1)
+        action = line.with_user(self.purchasing_user).action_sab_open_receipt_from_overview()
+        self.assertEqual(action["res_id"], pending.id)
+        self.assertEqual(line.qty_received, 1.0)
+        pending.write({
+            "sab_supplier_delivery_note_number": "LS-OVERVIEW-ACTION-2",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        pending.move_ids.quantity = 1.0
+        pending.with_user(self.warehouse_user).button_validate()
+        self.assertEqual(line.qty_received, 2.0)
+        with self.assertRaises(ValidationError):
+            line.with_user(self.purchasing_user).action_sab_open_receipt_from_overview()
+        with self.assertRaises(ValidationError):
+            line.with_user(self.purchasing_user).action_sab_recover_receipt_from_overview()
+        self.assertFalse(order.invoice_ids)
+
+    def test_receipt_overview_explicit_recovery_is_not_booking(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        line = order.order_line
+        receipt.action_cancel()
+        order.invalidate_recordset()
+        self.assertTrue(line.sab_receipt_order_recovery_needed)
+        with self.assertRaises(ValidationError):
+            line.with_user(self.purchasing_user).action_sab_open_receipt_from_overview()
+        self.assertEqual(order.picking_ids, receipt)
+        with self.assertRaises(AccessError):
+            line.with_user(self.approver_user).action_sab_recover_receipt_from_overview()
+        action = line.with_user(self.purchasing_user).action_sab_recover_receipt_from_overview()
+        order.invalidate_recordset()
+        recovered = order.picking_ids - receipt
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(action["res_id"], recovered.id)
+        self.assertTrue(action["context"]["edit"])
+        self.assertEqual(line.qty_received, 0.0)
+        self.assertFalse(line.sab_receipt_order_recovery_needed)
+        with self.assertRaises(ValidationError):
+            line.with_user(self.purchasing_user).action_sab_recover_receipt_from_overview()
+        self.assertEqual(order.picking_ids, receipt | recovered)
+        self.assertFalse(order.invoice_ids)

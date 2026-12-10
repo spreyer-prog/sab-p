@@ -393,3 +393,6 @@ Legende:
 
 - [x] 178.6: reguläre Community-Integration 270 Tests fehlerfrei, beide GitHub-Workflows success; getrennte Mindestbestands-Solltests weiterhin 20 statt 15.
 - [ ] 178.7: bestellpositionsbezogene Übersicht, Filter, Berechtigungen und tatsächliche GUI prüfen; physische Retouren, Aggregation und neue Liefermengen bleiben offen. Siehe Benutzerabnahme.
+
+- [x] 178.7: reguläre Community-Integration 271 Tests fehlerfrei; beide GitHub-Workflows success; getrennte Mindestbestands-Solltests weiterhin 20 statt 15.
+- [ ] 178.8: aus der Übersicht bei offenem Artikel korrekten aktuellen Eingang öffnen, nach Teilzugang neuen Rest statt Historie öffnen, bei fehlendem Eingang explizit wiederherstellen ohne Buchung; Rechte und vollständige Lieferungen sperren. Native CI und GUI des Kandidaten nachweisen. Direkte Mengeneingabe in der Übersicht und Korrekturgegenbuchung bleiben offen.

@@ -466,6 +466,14 @@
                 <field name="qty_received" string="Netto erhalten (Bestellung)" readonly="1"/>
                 <field name="sab_receipt_open_qty" readonly="1"/>
                 <field name="sab_receipt_line_status" widget="badge" readonly="1"/>
+                <field name="sab_receipt_order_recovery_needed" column_invisible="True"/>
+                <button name="action_sab_open_receipt_from_overview" type="object" string="Wareneingang öffnen"
+                        invisible="sab_receipt_line_status not in ('open', 'partial') or sab_receipt_order_recovery_needed"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_sab_recover_receipt_from_overview" type="object" string="Restwareneingang wiederherstellen"
+                        invisible="sab_receipt_line_status not in ('open', 'partial') or not sab_receipt_order_recovery_needed"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        confirm="Offene Liefermengen wurden geprüft? Nur den fehlenden Wareneingang neu anlegen, keine Ware buchen und keine zweite Bestellung erzeugen."/>
             </list>
         </field>
     </record>

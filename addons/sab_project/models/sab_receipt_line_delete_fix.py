@@ -230,6 +230,9 @@ class PurchaseOrderReceiptOverview(models.Model):
 class PurchaseOrderLineReceiptOverview(models.Model):
     _inherit = "purchase.order.line"
 
+    sab_receipt_order_recovery_needed = fields.Boolean(
+        related="order_id.sab_receipt_recovery_needed", readonly=True,
+    )
     sab_receipt_open_qty = fields.Float(string="Offen", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
     sab_receipt_line_status = fields.Selection([
         ("na", "Nicht relevant"), ("open", "Offen"), ("partial", "Teilgeliefert"),
@@ -254,3 +257,58 @@ class PurchaseOrderLineReceiptOverview(models.Model):
             else:
                 line.sab_receipt_open_qty = line.product_qty - line.qty_received
                 line.sab_receipt_line_status = "partial" if uom.compare(line.qty_received, 0.0) > 0 else "open"
+
+    def _sab_check_receipt_overview_action(self):
+        self.ensure_one()
+        self.check_access("read")
+        order = self.order_id
+        order.check_access("read")
+        order._sab_check_purchase_action_user()
+        if (not order.sab_is_suite_order or order.state != "purchase"
+                or order.company_id != self.env.company or self.display_type
+                or self.product_id.type != "consu" or not self.product_uom_id
+                or self.product_uom_id.compare(self.product_qty, self.qty_received) <= 0):
+            raise ValidationError("Nur offene Materialpositionen bestätigter SAB-P-Bestellungen der aktiven Firma sind zulässig.")
+        return order
+
+    def _sab_receipt_overview_picking_action(self, pickings):
+        if not pickings:
+            raise ValidationError("Kein offener Lieferanteneingang für diese Position. Bitte Bestellung und Lagerwege prüfen; falls kein Eingang mehr offen ist, Restwareneingang wiederherstellen.")
+        pickings.check_access("read")
+        pickings.check_access("write")
+        action = {
+            "type": "ir.actions.act_window",
+            "name": "Wareneingang buchen",
+            "res_model": "stock.picking",
+            "view_mode": "list,form",
+            "views": [(self.env.ref("sab_project.view_sab_standard_receipt_list").id, "list"), (False, "form")],
+            "domain": [("id", "in", pickings.ids)],
+            "context": {"create": False, "delete": False, "edit": True},
+            "target": "current",
+        }
+        if len(pickings) == 1:
+            action.update(view_mode="form", views=[(False, "form")], res_id=pickings.id)
+        return action
+
+    def action_sab_open_receipt_from_overview(self):
+        order = self._sab_check_receipt_overview_action()
+        moves = self.move_ids.filtered(
+            lambda move: move.state not in ("done", "cancel")
+            and move.purchase_line_id == self and move.product_id == self.product_id
+            and move.company_id == order.company_id and not move.origin_returned_move_id
+            and move.picking_id and move.picking_id.company_id == order.company_id
+            and move.picking_id.state not in ("done", "cancel")
+            and move.picking_id.picking_type_id.code == "incoming"
+            and move.picking_id.sab_is_suite_receipt and not move.picking_id.return_id
+            and move.location_id.usage == "supplier"
+        )
+        return self._sab_receipt_overview_picking_action(moves.picking_id)
+
+    def action_sab_recover_receipt_from_overview(self):
+        order = self._sab_check_receipt_overview_action()
+        # Reuse the existing locked, explicit recovery; never book here.
+        with self.env.cr.savepoint():
+            action = order.action_sab_recover_receipt()
+            return self._sab_receipt_overview_picking_action(
+                self.env["stock.picking"].browse(action["res_id"])
+            )

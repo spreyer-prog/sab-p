@@ -168,3 +168,6 @@ Ausgangs-SHA `5019e65d6e1759cb2202d309b9cf8edc3e03ee85`; isolierter SHA-basierte
 
 ## Wareneingangsübersicht 19.0.5.178.7
 Ausgangs-SHA `1acbfddafe27f4e82b8187163c8ccf333332361b`; ausschließlich abgeleitete Bestellpositionsanzeige, vorhandene View, Regressionen und Nachweise. Keine Bestellmengen-, Lagerbuchungs-, NTG- oder historische Datenänderung. SHA-basierter isolierter Arbeitsstand; GUI und native CI des Kandidaten offen.
+
+## Wareneingangsübersicht: operative Aktionen 19.0.5.178.8
+Ausgangs-SHA `f784dc786c54212579fbc39f525a726a1afd3a12`; nur Verknüpfung der Übersicht mit bestehender nativer Buchungsmaske und expliziter Wiederherstellung, Tests und Dokumentation. Keine Änderung der Bestell-/Lagerbuchungslogik, keine Aggregation oder parallele Mengenentwicklung. Native CI und GUI offen.
