@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.177.3`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.177.4`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.177.3` sperrt doppelte Bedarfsidentitäten bei der nativen Bestellpositionsanlage, auch bei effektiven Kontextdefaults und einem fehlenden Rücklink auf eine bereits aktive Bestellposition. Keine Änderung von Mengen, historischen Links oder Bestandswerten; vollständige Paralleltransaktionen und projektübergreifende Mindestbestandsauffüllung bleiben offen. Siehe [Bedarfsidentität](docs/NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
 
@@ -302,3 +302,5 @@ Version `19.0.5.173.0` ergänzt die private serverseitige Ermittlung des aktiven
 Version `19.0.5.174.0` verbindet die gemeinsame physische Fehlmengendiagnose mit bestätigten nativen Zugängen und bedingten RFQs in einer privaten Lesekette. Projektgebundene Mehrmengen werden nicht als freier Bestand gewertet. Beide GitHub-Workflows von 173.0 erfolgreich. Keine operative Aktivierung; gebundene/historische Bedarfe, vollständige Evidenz und Sperrteilnahme bleiben offen. Siehe [Gemeinsame Deckungsdiagnose](docs/MINIMUM_STOCK_POOLED_COVERAGE_19.0.5.174.0.md).
 
 Version `19.0.5.175.0` ergänzt den isolierten historischen Abgleich bestätigter Bestellpositionen mit Teilzugängen, Rückgaben, Rückständen und tatsächlichen offenen Bewegungen; kein doppelter Ansatz abgeschlossener Zugänge. Beide GitHub-Workflows von 174.0 erfolgreich. Noch kein ORM-Adapter oder operativer Aufruf; siehe [Bestellhistorie](docs/MINIMUM_STOCK_BOUND_RECEIPT_HISTORY_19.0.5.175.0.md).
+
+Version `19.0.5.177.4` schützt die einmal angelegte Bedarfsidentität einer nativen Bestellposition vor direktem Entfernen, Ersetzen oder nachträglichem Anheften. Unveränderte Identität und bisher erlaubte Bestellkopfwechsel bleiben möglich. Keine Historienkorrektur, keine Mindestbestandsänderung. [Paketnachweis](docs/NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).

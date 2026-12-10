@@ -73,4 +73,8 @@ class PurchaseOrderLineSabAssignmentGuard(models.Model):
             target = vals.get('order_id', source)
             requirement = vals.get(_REQUIREMENT, line.sab_purchase_requirement_id.id)
             _assert_assignment(markers.get(source, False), markers.get(target, False), requirement)
+            # The bridge maintains the inverse link only on create/unlink.
+            # Reassigning an existing line would orphan or duplicate a need.
+            if _REQUIREMENT in vals and (requirement or False) != (line.sab_purchase_requirement_id.id or False):
+                raise AccessError('Die Materialzuordnung einer bestehenden Bestellposition darf nicht direkt geändert werden.')
         return super().write(vals)

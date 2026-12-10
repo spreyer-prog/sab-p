@@ -183,5 +183,26 @@ class TestAssignment(unittest.TestCase):
         unbound.sudo.assert_not_called()
 
 
+    def test_existing_requirement_cannot_be_removed_replaced_or_attached(self):
+        for original, new in ((9, False), (9, 10), (False, 9)):
+            with self.subTest(original=original, new=new):
+                model = Guard([line(1, original)])
+                with self.assertRaises(AccessError):
+                    model.write({'sab_purchase_requirement_id': new})
+                self.assertNotIn('write', [call[0] for call in model.calls])
+
+    def test_mixed_write_cannot_change_any_requirement(self):
+        model = Guard([line(1, 9), line(1, 10)])
+        with self.assertRaises(AccessError):
+            model.write({'sab_purchase_requirement_id': 9})
+        self.assertNotIn('write', [call[0] for call in model.calls])
+
+    def test_merge_cannot_change_requirement_but_same_identity_is_allowed(self):
+        model = Guard([line(1, 9)])
+        with self.assertRaises(AccessError):
+            model.write({'order_id': 3, 'sab_purchase_requirement_id': 10})
+        self.assertTrue(model.write({'order_id': 3, 'sab_purchase_requirement_id': 9}))
+        self.assertTrue(Guard([line(1)]).write({'sab_purchase_requirement_id': False}))
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

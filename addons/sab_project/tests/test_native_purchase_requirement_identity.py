@@ -1,6 +1,6 @@
 """Native RFQ creation must not duplicate a material requirement."""
 from odoo import fields
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .test_standard_purchase_selection_and_supplier_choice import (
     TestSabStandardPurchaseSelectionAndSupplierChoice,
@@ -77,3 +77,31 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(order.order_line, line)
         self.assertEqual(line.read(['product_qty', 'price_unit', 'sab_purchase_requirement_id']), before)
         self.assertFalse(second.odoo_purchase_line_id)
+
+
+    def test_existing_line_material_identity_is_immutable(self):
+        order, first, second = self._order_and_requirements()
+        line = order.order_line
+        for new_id in (False, first.id):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                line.write({'sab_purchase_requirement_id': new_id})
+        line.write({'sab_purchase_requirement_id': second.id})
+        line.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(line.sab_purchase_requirement_id, second)
+        self.assertEqual(second.odoo_purchase_line_id, line)
+        self.assertFalse(first.odoo_purchase_line_id)
+
+    def test_manual_line_cannot_be_retroactively_bound(self):
+        order, first, second = self._order_and_requirements()
+        values = self._line_values(order, first)
+        values.pop('sab_purchase_requirement_id')
+        manual = self.env['purchase.order.line'].create(values)
+        self.assertFalse(manual.sab_purchase_requirement_id)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            manual.write({'sab_purchase_requirement_id': first.id})
+        manual.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertFalse(manual.sab_purchase_requirement_id)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id.sab_purchase_requirement_id, second)

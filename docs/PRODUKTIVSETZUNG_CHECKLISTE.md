@@ -342,3 +342,12 @@ Legende:
 - [ ] Direkte nachträgliche Linkänderungen, konkurrierende Neuanlagen, vollständige Mindestbestands-/Historienintegration und GUI-Rollenabnahme separat nachweisen.
 
 [Paketnachweis](NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
+
+## 10.12.2026 – Schreibschutz nativer Bedarfsidentität (19.0.5.177.4)
+
+- [x] Ausgangs-SHA 33e98801dc192d635851f1d14b84e501179b4704: 513 isolierte Python-Tests, 260 reguläre Odoo-Tests, fünf PostgreSQL-Paralleltests erfolgreich. Beide separaten Mindestbestands-Solltests weiter 20 statt 15.
+- [x] Elf isolierte Prüfungen des tatsächlichen Schreibguards: fünf Fehler auf Ausgangsstand, elf erfolgreiche Prüfungen auf Kandidat; Syntax des Guards und neuer Testmethoden geprüft.
+- [ ] Zwei neue native Regressionen im Community-CI und Odoo.sh nachweisen. Praktische Rollenabnahme offen.
+- [ ] Gemeinsame Mindestbestandsintegration, Paralleltransaktionen und künftige mehrfache Bedarfszuordnung einer aggregierten Lieferantenposition separat prüfen. Keine historischen Daten umschreiben.
+
+[Paketnachweis](NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).

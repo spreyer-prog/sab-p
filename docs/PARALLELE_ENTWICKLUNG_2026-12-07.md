@@ -134,3 +134,7 @@ Batch-Duplikat- und aktive Vorwärtslinkprüfung, isolierte Tests und zwei
 native Regressionen. Keine Mengenänderung und keine Historienkorrektur.
 Kein aktueller Odoo.sh-Ausgangsbuild verfügbar; keine riskante Änderung
 der Bestellmengenlogik. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
+
+## Abgegrenzter Schreibschutz bestehender nativer Bedarfsidentitäten (10.12.2026)
+
+Patch 177.4 auf 33e98801dc192d635851f1d14b84e501179b4704: ausschließlich bestehender Positionsguard, isolierte/native Regressionen und Dokumentation. Keine Änderung der Mengen-/Lagerdisposition oder der noch gesammelten UI-/Bestellgruppierungswünsche. Vorhandene Bedarfsrelation auf einer bereits angelegten nativen Bestellzeile kann nicht direkt ersetzt, entfernt oder nachträglich gesetzt werden; erlaubte Bestellkopfwechsel bleiben unverändert. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).
