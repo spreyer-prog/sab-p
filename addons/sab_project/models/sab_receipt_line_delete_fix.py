@@ -163,7 +163,38 @@ class StockPickingSabReceiptLineDeleteFix(models.Model):
                 normalized.append(command)
         return normalized
 
+    def _sab_check_receipt_move_bulk_commands(self, values):
+        """Never detach a purchase demand through bulk receipt-row replacement."""
+        receipts = self.filtered(
+            lambda picking: picking.sab_is_suite_receipt
+            and picking.picking_type_id.code == "incoming"
+            and picking.state not in ("done", "cancel")
+        )
+        for receipt in receipts:
+            for field_name in ("move_ids", "move_ids_without_package"):
+                if field_name not in values:
+                    continue
+                protected = set(receipt[field_name].filtered(
+                    lambda move: move.purchase_line_id
+                    and move.purchase_line_id.order_id.sab_is_suite_order
+                ).ids)
+                if not protected:
+                    continue
+                for command in values[field_name]:
+                    operation = command[0]
+                    if (operation == Command.CLEAR
+                            or (operation == Command.SET and protected.difference(command[2]))
+                            or (len(self) != 1 and operation in (Command.DELETE, Command.UNLINK)
+                                and command[1] in protected)):
+                        raise ValidationError(
+                            "Bestellte Wareneingangspositionen dürfen nicht gesammelt entfernt "
+                            "werden. Bitte die tatsächlich gelieferte Menge je Artikel erfassen "
+                            "oder nicht gelieferte Artikel auf 0 setzen."
+                        )
+
     def write(self, values):
+        if "move_ids" in values or "move_ids_without_package" in values:
+            self._sab_check_receipt_move_bulk_commands(values)
         if len(self) != 1 or not self.sab_is_suite_receipt:
             return super().write(values)
 

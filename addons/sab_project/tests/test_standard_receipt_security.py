@@ -1,4 +1,4 @@
-from odoo import fields
+from odoo import Command, fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
@@ -61,7 +61,8 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             }
         )
 
-    def _create_receipt(self):
+    def _create_receipt(self, items=None):
+        items = items if items is not None else [(self.product, 2.0, 20.0)]
         order = self.env["purchase.order"].create(
             {
                 "partner_id": self.vendor.id,
@@ -71,14 +72,15 @@ class TestSabStandardReceiptSecurity(TransactionCase):
                         0,
                         0,
                         {
-                            "product_id": self.product.id,
-                            "name": self.product.display_name,
-                            "product_qty": 2.0,
-                            "product_uom_id": self.product.uom_id.id,
-                            "price_unit": 20.0,
+                            "product_id": product.id,
+                            "name": product.display_name,
+                            "product_qty": qty,
+                            "product_uom_id": product.uom_id.id,
+                            "price_unit": price,
                             "date_planned": fields.Datetime.now(),
                         },
                     )
+                    for product, qty, price in items
                 ],
             }
         )
@@ -216,3 +218,60 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         with self.assertRaises(ValidationError):
             order.with_user(self.purchasing_user).action_sab_recover_receipt()
 
+    def test_bulk_clear_and_set_cannot_erase_purchase_demand(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        moves = receipt.move_ids
+        for field_name in ("move_ids", "move_ids_without_package"):
+            for command in (Command.clear(), Command.set([])):
+                with self.subTest(field=field_name, command=command), self.assertRaises(ValidationError):
+                    receipt.write({field_name: [command]})
+                self.assertEqual(receipt.move_ids, moves)
+                self.assertEqual(moves.product_uom_qty, 2.0)
+                self.assertEqual(order.order_line.qty_received, 0.0)
+                self.assertFalse(order.invoice_ids)
+
+    def test_three_product_receipt_keeps_zero_row_and_exact_remainder(self):
+        first = self.product
+        second = first.copy({"name": "Synthetische Montageplatte 2"})
+        third = first.copy({"name": "Synthetisches Schloss 3"})
+        receipt = self._create_receipt([(first, 4.0, 34.70),
+                                        (second, 1.0, 68.50),
+                                        (third, 2.0, 24.30)])
+        order = receipt.move_ids.purchase_line_id.order_id
+        initial = {first.id: 2.0, second.id: 0.0, third.id: 1.0}
+        remainder = {first.id: 2.0, second.id: 1.0, third.id: 1.0}
+        self.assertEqual(len(receipt.move_ids), 3)
+        for move in receipt.move_ids:
+            move.quantity = initial[move.product_id.id]
+        zero = receipt.move_ids.filtered(lambda move: move.product_id == second)
+        receipt.write({"move_ids": [Command.delete(zero.id)]})
+        self.assertEqual(zero.picking_id, receipt)
+        self.assertEqual(zero.product_uom_qty, 1.0)
+        self.assertEqual(zero.quantity, 0.0)
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-MIX-01",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        receipt.with_user(self.warehouse_user).button_validate()
+        order.invalidate_recordset()
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line}, initial)
+        self.assertFalse(order.invoice_ids)
+        pending = order.picking_ids.filtered(lambda picking: picking.state not in ("done", "cancel"))
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(len(pending.move_ids), 3)
+        self.assertEqual({move.product_id.id: move.product_uom_qty for move in pending.move_ids}, remainder)
+        pending.write({
+            "sab_supplier_delivery_note_number": "LS-MIX-02",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        for move in pending.move_ids:
+            move.quantity = remainder[move.product_id.id]
+        pending.with_user(self.warehouse_user).button_validate()
+        order.invalidate_recordset()
+        self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line},
+                         {first.id: 4.0, second.id: 1.0, third.id: 2.0})
+        self.assertFalse(order.picking_ids.filtered(lambda picking: picking.state not in ("done", "cancel")))
+        self.assertFalse(order.invoice_ids)
+        self.assertFalse(order.sab_receipt_recovery_needed)

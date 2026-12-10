@@ -157,3 +157,7 @@ Ausgangs-SHA e4aa0c77494ac582c9adf4f1ced29e521e8aead7; isolierter Arbeitsstand, 
 ## Fehlender Restwareneingang 19.0.5.178.4
 
 Ausgangs-SHA 664e51878c8d9f6730bef5c4e0bc5fbbe9398e49; isolierter Arbeitsstand ausschließlich Mengenlückenanzeige, explizite native Wiederherstellung direkter Lieferanteneingänge, Regressionen und Dokumentation; globale automatische Upgrade-Reparatur entfernt. Keine Aggregation, keine historische Buchung, kein NTG-Eingriff. Native CI/GUI/Parallelabnahme des Kandidaten offen, kein authentifizierter Odoo.sh-Zugang. [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
+
+## Wareneingang Sammelbefehle 19.0.5.178.5
+
+Ausgangs-SHA 95f2a92a6023dd2bba3c66da13bbdabb51dab72e; isolierter per SHA gelesener Kandidat, nur Guard in bestehendem Wareneingangsmodell, zwei native und neun isolierte Regressionen, Manifest und Nachweisdokumentation. Keine Aggregation, NTG-, Mindestbestands- oder historische Datenänderung. Vor weiterem Paket HEAD erneut prüfen. Kein authentifizierter Odoo.sh-Zugang; native CI des Kandidaten offen.
