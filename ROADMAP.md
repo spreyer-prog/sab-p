@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.173.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.174.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.161.0` öffnet nach der Nachfrage im Einkauf sofort die tatsächliche Lieferantenliste für den ersten Artikel ohne Zuordnung. Der Artikelname steht im Dialogtitel; weitere offene Artikel sind über einen eigenen Button erreichbar. Abbrechen lässt die Zuordnungstabelle bedienbar. Die Auswahl wird zunächst nur in der betreffenden Dialogzeile vorgemerkt; Stammzuordnung und anschließender Kostenvergleich benötigen weiterhin die ausdrückliche Übernahme. Die unabhängig ergänzte Mindestbestandsplanung bis `19.0.5.160.0` bleibt erhalten. Siehe [Lieferantenzuordnung im Einkauf](docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
 
@@ -217,7 +217,7 @@ Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kauf
 
 ## 5. Noch technisch/fachlich abzuarbeiten
 
-- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.171.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.174.0`) nachweislich grün abschließen und Buildlogs prüfen,
 - expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
 - Browser-/Mobil-Smoke-Test,
 - reales Projekt Ende-zu-Ende,
@@ -288,3 +288,5 @@ Das CI-Abnahmepaket vom 10.12.2026 ergänzt fünf echte PostgreSQL-Paralleltrans
 Version `19.0.5.172.0` verbindet die aktuelle explizite Lagerzuordnung, native Quant-/Reservierungsevidenz und historische Reserve-/Release-Prüfung zu einer gemeinsamen physischen Fehlmengendiagnose ohne doppelte Anrechnung freien Bestands. Die beiden GitHub-Workflows des Ausgangs-SHA 0c83639b sind erfolgreich (230 Community- und 5 PostgreSQL-Tests). Keine operative Aktivierung; vollständige Bedarfserfassung, historische Zuordnung, Sperrteilnahme und Odoo.sh offen. Siehe [Physische Fehlmengendiagnose](docs/MINIMUM_STOCK_PHYSICAL_DEFICIT_19.0.5.172.0.md).
 
 Version `19.0.5.173.0` ergänzt die private serverseitige Ermittlung des aktiven Pflichtbedarfs je Firma/Produkt mit Vergleich der sichtbaren Zeilenzahl und einer erhöht gelesenen Gesamtzahl, sowie Prüfung aller aktuellen Lagerzuordnungen vor der gemeinsamen physischen Fehlmengendiagnose. Keine operative Aktivierung; bestellte oder historisch gebundene Bedarfe blockieren die Diagnose weiterhin. Beide GitHub-Workflows von 172.0 erfolgreich. Siehe [Bedarfsumfang](docs/MINIMUM_STOCK_DEMAND_SET_19.0.5.173.0.md).
+
+Version `19.0.5.174.0` verbindet die gemeinsame physische Fehlmengendiagnose mit bestätigten nativen Zugängen und bedingten RFQs in einer privaten Lesekette. Projektgebundene Mehrmengen werden nicht als freier Bestand gewertet. Beide GitHub-Workflows von 173.0 erfolgreich. Keine operative Aktivierung; gebundene/historische Bedarfe, vollständige Evidenz und Sperrteilnahme bleiben offen. Siehe [Gemeinsame Deckungsdiagnose](docs/MINIMUM_STOCK_POOLED_COVERAGE_19.0.5.174.0.md).

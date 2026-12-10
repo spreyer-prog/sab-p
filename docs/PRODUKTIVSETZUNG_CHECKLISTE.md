@@ -261,3 +261,10 @@ Legende:
 - [ ] Echte ORM-Tests zu verpflichtenden/offenen/bestellten Bedarfen, unterschiedlichen Lagern, fehlenden/veralteten Nachweisen, Record Rules, Mehrfirmen und unverändertem Ledger.
 - [ ] Vollständigkeit von Lager-, Bestell- und Historienevidenz, Behandlung gebundener Bedarfe und gemeinsame Transaktionsgrenze vor operativer Verwendung nachweisen.
 - [ ] Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_DEMAND_SET_19.0.5.173.0.md).
+
+## 10.12.2026 – Gemeinsame Deckungsdiagnose (19.0.5.174.0)
+
+- [x] Acht isolierte Rechen-/Adaptertests und Syntaxprüfung der neuen Python-Dateien.
+- [ ] Echte ORM-Kette mit offenen und bereits bestellten Bedarfen, Teilzugängen, Backorders, Retouren, RFQs, Record Rules und vollständiger Historie nachweisen.
+- [ ] Projektgebundene Überschüsse, Mindestbestand je Lager/Variante und gemeinsame Transaktionsgrenze vor operativer Verwendung klären; keine automatische Umlenkung oder Auffüllung.
+- [ ] Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_POOLED_COVERAGE_19.0.5.174.0.md).
