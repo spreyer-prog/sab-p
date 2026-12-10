@@ -309,3 +309,14 @@ Verbindlicher Sollablauf:
 8. die Rücksendung wird als eigener nachvollziehbarer Lagerabgang protokolliert.
 
 Referenztest: 6 Stück erhalten → 2 Stück an Lieferant zurück → 4 Stück effektiv erhalten → 2 Stück Fehlbestand.
+
+### Verpackungseinheiten im operativen Lagerablauf – 10.12.2026
+
+Ab `19.0.5.176.0` werden neue native Wareneingänge, Retouren und
+Kommissionierungen unabhängig von der Bestell-Verpackungseinheit in der
+Bedarfseinheit geführt. Auch Netto-EK und Projektzuordnungsliste verwenden
+dieselbe Einheit. Der oben beschriebene Retourenfall ist zusätzlich mit einem
+Sechserpack und mit teilgelieferten Meterrollen geprüft. Angebots- und
+Technikreferenzen werden nicht geändert. Historische Fehlbuchungen werden nicht
+automatisch repariert. Nachweise und Grenzen:
+[Operative Lageranbindung](STOCK_UOM_BRIDGE_19.0.5.176.0.md).

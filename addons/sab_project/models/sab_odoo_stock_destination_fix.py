@@ -116,12 +116,7 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
             moves = self.env["stock.move"]
             for requirement, quantity in warehouse_quantities.items():
                 product = requirement.odoo_product_id
-                purchase_line = requirement.odoo_purchase_line_id
-                source_uom = (
-                    purchase_line.product_uom_id
-                    if purchase_line
-                    else product.uom_id
-                )
+                source_uom = requirement._sab_check_stock_uoms(product.uom_id)
                 move_quantity = source_uom._compute_quantity(
                     quantity,
                     product.uom_id,

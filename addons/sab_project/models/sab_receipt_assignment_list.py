@@ -261,8 +261,8 @@ class StockPickingSabReceiptAssignment(models.Model):
                             "quantity_project": project_quantity,
                             "quantity_free_stock": free_quantity,
                             "uom_id": (
-                                purchase_line.product_uom_id.id
-                                if purchase_line
+                                requirement._sab_expected_odoo_uom().id
+                                if requirement
                                 else move.product_uom.id
                             ),
                             "destination_location_id": move.location_dest_id.id,

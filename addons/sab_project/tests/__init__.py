@@ -42,6 +42,7 @@ from . import test_standard_purchase_bridge
 from . import test_standard_purchase_selection_and_supplier_choice
 from . import test_standard_purchase_supplier_return
 from . import test_standard_commissioning_bridge
+from . import test_standard_stock_uom_bridge
 from . import test_standard_procurement_role_separation
 from . import test_standard_purchase_approval
 from . import test_standard_receipt_security

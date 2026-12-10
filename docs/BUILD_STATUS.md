@@ -1,5 +1,43 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Operative Lageranbindung 19.0.5.176.0 – 10.12.2026
+
+Ausgangs-SHA `6197ec69122927f734a97e4c37b59025e09b0073` ist erneut geprüft.
+GitHub [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48468721872)
+und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48468721870)
+sind erfolgreich: 464 isolierte Python-Tests, 65 JavaScript-Prüfungen,
+230 Community-Tests und 5 PostgreSQL-Paralleltests.
+
+Odoo.sh ist im interaktiven Chat tatsächlich zugänglich. Entwicklungsbuild
+**43713455** auf genau dieser SHA zeigt **Warning**; das direkt gelesene
+`install.log` meldet **0 failed, 0 error(s) of 518 tests**. Das gelesene
+Serverprotokoll bis 10.12.2026 05:55:34 Uhr MEZ enthält keine WARNING-/ERROR-/
+CRITICAL-Zeile. Installationswarnungen zu Übersetzung und privaten Modellen
+ohne öffentliche ACL bleiben getrennt dokumentiert und sind keine Erlaubnis,
+deren Berechtigungen zu erweitern.
+
+Die sechs neuen Regressionen scheitern gegen Version 175 tatsächlich mit sechs
+Failures ohne Setup-Errors. Der korrigierte Stand besteht zunächst **28 echte
+Odoo-Tests**, einschließlich aller sechs neuen Fälle. Python-/XML-Syntax,
+Manifest-Verweise, 464 isolierte Python-Tests und 65 JavaScript-Prüfungen sind
+erfolgreich. Die anschließende vollständige Community-Auswahl ist ebenfalls
+erfolgreich: **239 Tests in 23 Klassen, 0 Failures, 0 Errors**, Exit 0.
+Der unabhängige Vollständigkeitsprüfer bestätigt alle 239 erwarteten Starts.
+Die eigene synthetische Datenbank wurde auf Version `19.0.5.176.0` aktualisiert;
+Testquellen unverändert, PostgreSQL danach sauber beendet. Dieser lokale
+Nachweis ersetzt weder die neue GitHub-Ausführung noch den neuen Odoo.sh-Build.
+
+Die neue stündliche Automation hat einen echten Zeitlauf abgeschlossen. Dieser
+hatte GitHub-Zugriff, aber **keinen nutzbaren authentifizierten Odoo.sh-Browser**.
+Die Browsersitzung dieses Chats wird nicht als automatisch vererbbar behauptet.
+Der automatisierte Lauf hat keine Repositoryänderung vorgenommen; sein
+unabhängiger Mindestbestands-Reproduktionstest überschneidet sich nicht mit
+diesem Umrechnungspaket.
+
+Details, reproduzierbare Fälle und historische Abnahmegrenzen:
+[Operative Lageranbindung](STOCK_UOM_BRIDGE_19.0.5.176.0.md). Neue GitHub- und
+Odoo.sh-Ergebnisse sind erst nach Veröffentlichung anhand der neuen SHA möglich.
+
 ## Sofortige Lieferantenauswahl 19.0.5.161.0 – 09.12.2026
 
 Ausgangs-HEAD: `5647cbeb06055fb6e95395f8f8b220d816f74120`

@@ -275,3 +275,17 @@ Legende:
 - [ ] Vollständige ORM-Evidenz, tatsächliche Mengeneinheiten, Retourenverknüpfungen und Abweichungen zur kaufmännischen Empfangsmenge prüfen; echte Odoo-Regression.
 - [ ] Gelieferte, noch nicht kommissionierte Bedarfe, Ledger-Spiegel, Reservierungsabgleich und Transaktionsschutz vor operativer Aktivierung einbinden.
 - [ ] Odoo.sh separat nachweisen. [Paketnachweis](MINIMUM_STOCK_BOUND_RECEIPT_HISTORY_19.0.5.175.0.md).
+
+## 10.12.2026 – Operative Lageranbindung mit Verpackungseinheiten (19.0.5.176.0)
+
+- [x] Sechs echte Odoo-Regressionen gegen unveränderte Version 175 reproduzieren den Fehler: 6 Failures, 0 Errors.
+- [x] Korrigierter Stand: 28 gezielte Odoo-Tests einschließlich aller sechs neuen Fälle ohne Fehler; Teilzugang, Backorder, Retouren, Kommissionierung, Bewertung und unveränderliche Angebots-/Technikreferenzen.
+- [x] Syntax aller 335 Python-/139 XML-Dateien, 464 isolierte Python-Tests und 65 JavaScript-Prüfungen erfolgreich.
+- [x] Vollständige aktuelle Community-Auswahl lokal: 239 Tests in 23 Klassen, 0 Failures, 0 Errors; alle 239 erwarteten Methodenstarts durch separaten Logprüfer bestätigt, beide Exitcodes 0.
+- [ ] Neue GitHub-Läufe der veröffentlichten SHA nachweisen.
+- [ ] Neuen Odoo.sh-Build einschließlich Log und sichtbarer Lagerbedienung der Version 176 separat abnehmen.
+- [ ] Vorhandene historische Pack-/Rollenbuchungen und native Bestände nachvollziehbar abstimmen; keine automatische Reparatur durch dieses Paket.
+- [ ] Gemeinsame Mindestbestandsauffüllung und Paralleltransaktionsschutz operativ integrieren.
+- [x] Odoo.sh-Zugriff im ersten zeitgesteuerten Lauf ausdrücklich geprüft: dort nicht verfügbar, im interaktiven Chat erfolgreich. Keine Gleichsetzung der beiden Ausführungsumgebungen.
+
+[Paketnachweis](STOCK_UOM_BRIDGE_19.0.5.176.0.md).

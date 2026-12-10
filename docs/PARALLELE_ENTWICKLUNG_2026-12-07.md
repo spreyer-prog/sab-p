@@ -51,3 +51,28 @@ Frontendimplementierung, unabhängige Prüfung und isolierte Laufzeitprüfung si
 getrennt; nur der koordinierende Lauf aktualisiert den Branch mit erwartetem HEAD.
 Keine zweite Umsetzung der laufenden Mindestbestandsarbeiten, keine Änderung an
 Bestell-/Buchungshistorie und keine zusätzliche technische Freigabe.
+
+## Operative Lageranbindung am 10.12.2026
+
+Paket `19.0.5.176.0` beginnt auf geprüftem HEAD
+`6197ec69122927f734a97e4c37b59025e09b0073` (`19.0.5.175.0`). Die bisherige
+Entwicklungsautomation ist pausiert; der sofortige Lauf im neuen Chat besitzt
+dieses Paket. Isolierter Checkout, getrennte Testdatenbank und nur ein
+koordinierender Branch-Schreiber. Andere Arbeitsverzeichnisse bleiben erhalten.
+
+Umfang: tatsächlicher Wareneingang, Rücksendung, Kommissionierung und
+Projektzuordnungsliste bei abweichenden Bestell-Verpackungseinheiten. SAB-P führt
+Mengen und Einstandspreise weiterhin in der Einheit der Materialanforderung;
+unpassende Referenzeinheiten werden abgewiesen. Bestehende Lagerbuchungen und
+Bestellhistorie werden nicht nachträglich umgeschrieben. Die vorbereiteten
+Mindestbestands- und Transaktionsbausteine werden nicht parallel neu entwickelt.
+Vor Veröffentlichung sind Syntax, Regressionen und isolierte echte Odoo-Tests
+sowie der unveränderte erwartete Remote-HEAD zu prüfen.
+
+Prüfabschluss dieses Pakets: 464 isolierte Python-Tests, 65 JavaScript-Prüfungen,
+28 gezielte und anschließend 239 vollständige Community-Tests erfolgreich.
+Sechs neue Tests reproduzieren den Fehler auf Version 175 und bestehen auf 176.
+Die Entwicklungs- und Testagenten haben ihre abgegrenzte Arbeit beendet;
+Veröffentlichung ausschließlich durch den koordinierenden Lauf. Nächste
+operative Aufgabe ist die gemeinsame Mindestbestandsauffüllung; Details und
+offene Grenzen im [Paketnachweis](STOCK_UOM_BRIDGE_19.0.5.176.0.md).

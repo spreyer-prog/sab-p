@@ -161,11 +161,13 @@ class StockPickingSabCommissioningBridge(models.Model):
     )
 
     def _sab_move_quantity_in_requirement_uom(self, move, requirement):
-        purchase_line = requirement.odoo_purchase_line_id
-        target_uom = (
-            purchase_line.product_uom_id
-            if purchase_line
-            else move.product_id.uom_id
+        if move.product_id != requirement.odoo_product_id:
+            raise ValidationError(
+                "Das Produkt der Lagerbewegung stimmt nicht mit der "
+                "SAB-P-Materialposition %s überein." % requirement.name
+            )
+        target_uom = requirement._sab_check_stock_uoms(
+            move.product_uom, move.product_id.uom_id,
         )
         return move.product_uom._compute_quantity(
             move.quantity,
@@ -270,13 +272,20 @@ class StockPickingSabCommissioningBridge(models.Model):
             return
 
         if move.location_dest_id.usage in ("internal", "transit"):
-            purchase_line = requirement.odoo_purchase_line_id
+            purchase_line = move.purchase_line_id or requirement.odoo_purchase_line_id
             net_unit_cost = (
                 (purchase_line.price_unit or 0.0)
                 * (1.0 - (purchase_line.discount or 0.0) / 100.0)
                 if purchase_line
                 else 0.0
             )
+            if purchase_line:
+                target_uom = requirement._sab_check_stock_uoms(
+                    purchase_line.product_uom_id,
+                )
+                net_unit_cost = purchase_line.product_uom_id._compute_price(
+                    net_unit_cost, target_uom,
+                )
             self._sab_create_bridge_movement(
                 move=move,
                 requirement=requirement,
@@ -586,12 +595,7 @@ class SabProjectBomOdooCommissioning(models.Model):
             moves = self.env["stock.move"]
             for requirement, quantity in warehouse_quantities.items():
                 product = requirement.odoo_product_id
-                purchase_line = requirement.odoo_purchase_line_id
-                source_uom = (
-                    purchase_line.product_uom_id
-                    if purchase_line
-                    else product.uom_id
-                )
+                source_uom = requirement._sab_check_stock_uoms(product.uom_id)
                 move_quantity = source_uom._compute_quantity(
                     quantity,
                     product.uom_id,

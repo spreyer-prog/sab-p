@@ -1,3 +1,5 @@
+from math import isfinite
+
 from odoo import models
 from odoo.exceptions import ValidationError
 
@@ -16,6 +18,28 @@ class SabPurchaseRequirementOdooUomValidation(models.Model):
             "flat": "uom.product_uom_unit",
         }.get(self.unit or "pcs", "uom.product_uom_unit")
         return self.env.ref(xmlid)
+
+    def _sab_check_stock_uoms(self, *units):
+        """Return the ledger unit after checking every conversion's dimension.
+
+        Odoo 19 converts factors even across unrelated reference units. Stock
+        quantities in SAB-P are always expressed in the requirement's unit,
+        independently of the packaging selected on a purchase order.
+        """
+        self.ensure_one()
+        expected = self._sab_expected_odoo_uom()
+        root_id = expected._sab_signal_revision_chain()[-1][0]
+        for unit in (expected, *units):
+            if (not unit or not isfinite(unit.factor) or unit.factor <= 0
+                    or unit._sab_signal_revision_chain()[-1][0] != root_id):
+                raise ValidationError(
+                    "Die Lagerbuchung für %s kann nicht in %s umgerechnet "
+                    "werden. Die Mengeneinheit %s gehört nicht zur passenden "
+                    "Referenzeinheit oder hat einen ungültigen Faktor."
+                    % (self.name, expected.display_name,
+                       unit.display_name if unit else "(fehlt)")
+                )
+        return expected
 
     def _sab_standard_purchase_requirements(self):
         requirements = super()._sab_standard_purchase_requirements()
