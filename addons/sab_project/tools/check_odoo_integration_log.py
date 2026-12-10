@@ -18,6 +18,7 @@ TARGETS = {
     'test_bom_cabinet_first.py': 'TestCabinetFirstBom',
     'test_schematic_switchboard.py': 'TestSabSchematicSwitchboard',
     'test_standard_purchase_bridge.py': 'TestSabStandardPurchaseBridge',
+    'test_standard_receipt_security.py': 'TestSabStandardReceiptSecurity',
     'test_standard_commissioning_bridge.py': 'TestSabStandardCommissioningBridge',
     'test_standard_purchase_supplier_return.py': 'TestSabStandardPurchaseSupplierReturn',
     'test_standard_stock_uom_bridge.py': 'TestSabStandardStockUomBridge',

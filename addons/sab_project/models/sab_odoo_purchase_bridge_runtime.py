@@ -397,6 +397,7 @@ class StockPickingSabPurchaseRuntime(models.Model):
     _inherit = "stock.picking"
 
     def button_validate(self):
+        self._sab_check_positive_receipt_quantity()
         for picking in self.filtered(
             lambda record: record.sab_is_suite_receipt
             and record.picking_type_id.code == "incoming"
@@ -422,12 +423,40 @@ class StockPickingSabPurchaseRuntime(models.Model):
             and picking.state not in ("done", "cancel")
         )
 
+    def _sab_check_positive_receipt_quantity(self, *, picked_only=False):
+        """Never complete an incoming SAB-P receipt with no positive booked quantity."""
+        for picking in self._sab_purchase_receipts_keep_backorder():
+            moves = picking.move_ids.filtered(
+                lambda move: move.state not in ("done", "cancel")
+            )
+            # Native validation marks all moves picked if no move was picked.
+            # If barcode/manual picking already selected moves, only picked
+            # move lines count; positive but unpicked reservations do not.
+            selected = picked_only or any(move.picked for move in moves)
+            if selected:
+                positive = any(
+                    line.picked and line.product_uom_id.compare(line.quantity, 0.0) > 0
+                    for move in moves if move.picked
+                    for line in move.move_line_ids
+                )
+            else:
+                positive = any(
+                    move.product_uom.compare(move.quantity, 0.0) > 0
+                    for move in moves
+                )
+            if not positive:
+                raise ValidationError(
+                    "Bitte mindestens eine positive Liefermenge erfassen. "
+                    "Ein Wareneingang ohne gelieferte Artikel kann nicht gebucht werden."
+                )
+
     def _check_backorder(self):
         pending = super()._check_backorder()
         # No cancellation decision at receiving: the order remains open.
         return pending - pending._sab_purchase_receipts_keep_backorder()
 
     def _action_done(self):
+        self._sab_check_positive_receipt_quantity(picked_only=True)
         keep = self._sab_purchase_receipts_keep_backorder()
         if keep and self.env.context.get("cancel_backorder"):
             # Native Odoo also passes this flag for operation types configured

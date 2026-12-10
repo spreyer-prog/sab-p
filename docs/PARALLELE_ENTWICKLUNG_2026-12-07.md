@@ -149,3 +149,7 @@ Abgegrenztes Teilpaket auf e84c7938344aa765ead97c3ae8457635680bb468: native Ware
 
 ## Abgegrenztes Angebotslayout 19.0.5.178.2 (10.12.2026)
 Ausgangs-SHA 7b743586950a1cda7407a1307be72c358339c8f4. Nur Formularstruktur, betroffener View-XPath, Regressionen und Dokumentation. Keine parallele Veränderung von Bestell-, Wareneingangs- oder Materialmengenlogik. Vor weiterer Änderung HEAD erneut prüfen. Kein Odoo.sh-Login in diesem Lauf; native CI/GUI-Abnahme offen.
+
+
+## Nullmengen-Sperre 19.0.5.178.3 (10.12.2026)
+Ausgangs-SHA e4aa0c77494ac582c9adf4f1ced29e521e8aead7; isolierter Arbeitsstand, ausschließlich Guard an den beiden nativen Wareneingangsgrenzen, Tests und Dokumentation; keine Mengenhistorie verändert, keine Aggregation oder Restmengenreparatur. Vor weiterem Paket HEAD erneut prüfen. Kein direkter Git-/Odoo.sh-Zugang in diesem Lauf; GitHub-API verfügbar. [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).

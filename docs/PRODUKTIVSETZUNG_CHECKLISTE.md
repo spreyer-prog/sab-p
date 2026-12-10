@@ -369,3 +369,14 @@ Legende:
 - [x] Fünf isolierte Methodenkörperprüfungen: Scope, gemischte Recordsets und Kontextflag erfolgreich.
 - [ ] Native Teil-/Restlieferung ohne Stornierung, inklusive Never-Vorgangsart, UoM, unveränderte Bestell-/Projektwerte und keine automatische Rechnung im neuen CI-/Odoo.sh-Lauf nachweisen.
 - [ ] Gesamtübersicht, autorisierte Korrektur, Abbruchursache WH/IN/00035 und GUI-/Rollenabnahme separat nachweisen.
+
+
+## 10.12.2026 – Nullmengen-Sperre 19.0.5.178.3
+
+- [x] Ausgangs-SHA e4aa0c77494ac582c9adf4f1ced29e521e8aead7: beide GitHub-Workflows abgeschlossen/success.
+- [x] Elf isolierte Kandidaten-Methodenkörperprüfungen erfolgreich; kein nativer Lauf.
+- [ ] Neue native Nullmengen- und Rollenregressionen, neuer CI-Aufrufvertrag, Restlieferungsregression und Odoo.sh-/GUI-Abnahme nachweisen.
+- [ ] P00130: historische Ursache, Wiederherstellung fehlender Restpickings und autorisierte Korrektur separat prüfen. Gemischte Entwurfs-Pickings, Übersicht, Überlieferungen weiterhin offen.
+- [ ] Bearbeitbare Verteilermatrix mit Freigabe und Kostenvergleich; NTG-Zuschlagsregel und Preisbindung prüfen.
+
+[Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).

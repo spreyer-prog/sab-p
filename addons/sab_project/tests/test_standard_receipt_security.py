@@ -1,5 +1,5 @@
 from odoo import fields
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -108,3 +108,40 @@ class TestSabStandardReceiptSecurity(TransactionCase):
 
         receipt.with_user(self.warehouse_user).button_validate()
         self.assertEqual(receipt.state, "done")
+
+    def test_zero_receipt_rejected_even_when_native_sanity_check_is_skipped(self):
+        receipt = self._create_receipt()
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-NULL-0001",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        receipt.move_ids.quantity = 0.0
+        order = receipt.move_ids.purchase_line_id.order_id
+        initial_state = receipt.state
+        initial_pickings = order.picking_ids
+        with self.assertRaises(ValidationError):
+            receipt.with_user(self.warehouse_user).with_context(
+                skip_sanity_check=True, skip_backorder=True,
+                picking_ids_not_to_backorder=receipt.ids,
+            ).button_validate()
+        receipt.invalidate_recordset()
+        order.invalidate_recordset()
+        self.assertEqual(receipt.state, initial_state)
+        self.assertNotIn(receipt.state, ("done", "cancel"))
+        self.assertEqual(order.picking_ids, initial_pickings)
+        self.assertEqual(sum(order.order_line.mapped("qty_received")), 0.0)
+        self.assertFalse(order.invoice_ids)
+
+    def test_zero_receipt_rejected_at_final_booking_boundary(self):
+        receipt = self._create_receipt()
+        receipt.move_ids.quantity = 0.0
+        order = receipt.move_ids.purchase_line_id.order_id
+        initial_state = receipt.state
+        with self.assertRaises(ValidationError):
+            receipt.with_context(cancel_backorder=True)._action_done()
+        receipt.invalidate_recordset()
+        order.invalidate_recordset()
+        self.assertEqual(receipt.state, initial_state)
+        self.assertNotIn(receipt.state, ("done", "cancel"))
+        self.assertEqual(sum(order.order_line.mapped("qty_received")), 0.0)
+        self.assertFalse(order.invoice_ids)
