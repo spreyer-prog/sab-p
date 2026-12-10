@@ -413,8 +413,35 @@ class StockPickingSabPurchaseRuntime(models.Model):
                 )
         return super().button_validate()
 
+    def _sab_purchase_receipts_keep_backorder(self):
+        """Keep remaining quantities on native SAB-P supplier receipts only."""
+        return self.filtered(
+            lambda picking: picking.sab_is_suite_receipt
+            and picking.picking_type_id.code == "incoming"
+            and not picking.return_id
+            and picking.state not in ("done", "cancel")
+        )
+
+    def _check_backorder(self):
+        pending = super()._check_backorder()
+        # No cancellation decision at receiving: the order remains open.
+        return pending - pending._sab_purchase_receipts_keep_backorder()
+
     def _action_done(self):
-        result = super()._action_done()
+        keep = self._sab_purchase_receipts_keep_backorder()
+        if keep and self.env.context.get("cancel_backorder"):
+            # Native Odoo also passes this flag for operation types configured
+            # as Never. Scope the override to SAB-P incoming receipts; do not
+            # mutate shared picking-type settings or ordinary transfers.
+            ordinary = self - keep
+            if ordinary:
+                super(StockPickingSabPurchaseRuntime, ordinary)._action_done()
+            result = super(
+                StockPickingSabPurchaseRuntime,
+                keep.with_context(cancel_backorder=False),
+            )._action_done()
+        else:
+            result = super()._action_done()
         requirements = self.filtered("sab_is_suite_receipt").move_ids.mapped(
             "sab_purchase_requirement_id"
         )

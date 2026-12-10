@@ -142,3 +142,7 @@ Patch 177.4 auf 33e98801dc192d635851f1d14b84e501179b4704: ausschließlich besteh
 ## Benutzerkorrekturen – Layout 178.0 (10.12.2026)
 
 Ausgangs-SHA 183463f638ff32ea529a35430a85ee2f020dc865; ausschließlich neues Backend-SCSS, Asset-Registrierung, Regression und Dokumentation. Keine Änderung der Mengen-/Buchungs-/Bestell-/Berechtigungslogik. Vorhandenes Angebotspanel bleibt erhalten. Fünf Benutzerpunkte priorisiert, siehe [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md). Die weitere Entwicklungsautomation ist laut aktueller Aufgabenübersicht pausiert; vor jeder Änderung HEAD erneut prüfen.
+
+## Benutzerkorrekturen – Restlieferungsentscheidung 178.1
+
+Abgegrenztes Teilpaket auf e84c7938344aa765ead97c3ae8457635680bb468: native Wareneingangs-/Backorder-Entscheidung, Hinweistexte, bestehende Regressionen und Dokumentation; keine Bestellaggregation, kein Eingriff in historische Lagerbewegungen. Kein authentifizierter Odoo.sh-Zugang in diesem Lauf. Vor weiterer Änderung HEAD erneut prüfen.

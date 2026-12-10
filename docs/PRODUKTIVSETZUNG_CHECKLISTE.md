@@ -362,3 +362,10 @@ Legende:
 - [ ] Projekt-Lieferschein-Auswahl fertiger UVen, Teil-/Sammellieferungen und PDF, Doppelbuchungsschutz.
 
 [Verbindliche Details](BENUTZERABNAHME_2026-12-10.md).
+
+## 10.12.2026 – Automatische Restlieferung 19.0.5.178.1
+
+- [x] Ausgangs-SHA e84c7938344aa765ead97c3ae8457635680bb468: Schnelltests 48530294839 und Community 48530294837 abgeschlossen/success.
+- [x] Fünf isolierte Methodenkörperprüfungen: Scope, gemischte Recordsets und Kontextflag erfolgreich.
+- [ ] Native Teil-/Restlieferung ohne Stornierung, inklusive Never-Vorgangsart, UoM, unveränderte Bestell-/Projektwerte und keine automatische Rechnung im neuen CI-/Odoo.sh-Lauf nachweisen.
+- [ ] Gesamtübersicht, autorisierte Korrektur, Abbruchursache WH/IN/00035 und GUI-/Rollenabnahme separat nachweisen.

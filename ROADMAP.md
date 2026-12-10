@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.178.0`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.178.1`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.177.3` sperrt doppelte Bedarfsidentitäten bei der nativen Bestellpositionsanlage, auch bei effektiven Kontextdefaults und einem fehlenden Rücklink auf eine bereits aktive Bestellposition. Keine Änderung von Mengen, historischen Links oder Bestandswerten; vollständige Paralleltransaktionen und projektübergreifende Mindestbestandsauffüllung bleiben offen. Siehe [Bedarfsidentität](docs/NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
 
@@ -306,3 +306,5 @@ Version `19.0.5.175.0` ergänzt den isolierten historischen Abgleich bestätigte
 Version `19.0.5.177.4` schützt die einmal angelegte Bedarfsidentität einer nativen Bestellposition vor direktem Entfernen, Ersetzen oder nachträglichem Anheften. Unveränderte Identität und bisher erlaubte Bestellkopfwechsel bleiben möglich. Keine Historienkorrektur, keine Mindestbestandsänderung. [Paketnachweis](docs/NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).
 
 Version `19.0.5.178.0`: zentrales Backend-Formularlayout ohne Chatter, volle Breite; isolierter Chromium-Test auf Desktop und schmaler Ansicht erfolgreich. Live-Odoo-Abnahme offen. Die fünf Benutzerkorrekturen (Layout, Bestellaggregation, Rechnungstrennung, Wareneingang und Kundenlieferschein) sind verbindlich priorisiert: [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version 19.0.5.178.1: automatische native Restlieferung für SAB-P-Eingänge ohne Stornierung offener Mengen durch den Backorder-Dialog oder Vorgangsart Never; keine Änderung gemeinsamer Einstellungen. Bestehende native Tests erweitert, lokale isolierte Methodenkörperprüfungen erfolgreich, Live-Odoo-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

@@ -4,7 +4,6 @@ from odoo import fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
-from odoo.tests import Form
 
 
 class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
@@ -422,15 +421,11 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             }
         )
         first_receipt.move_ids.quantity = 2.0
+        self.assertFalse(purchase_order.invoice_ids)
         action = first_receipt.button_validate()
-        self.assertIsInstance(action, dict)
-        self.assertEqual(action.get("res_model"), "stock.backorder.confirmation")
-
-        Form(
-            self.env["stock.backorder.confirmation"].with_context(
-                action["context"]
-            )
-        ).save().process()
+        if isinstance(action, dict):
+            self.assertNotEqual(action.get("res_model"), "stock.backorder.confirmation")
+        self.assertFalse(purchase_order.invoice_ids)
 
         first_receipt.invalidate_recordset()
         purchase_order.order_line.invalidate_recordset()
@@ -463,6 +458,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         )
         backorder.move_ids.quantity = 4.0
         backorder.button_validate()
+        self.assertFalse(purchase_order.invoice_ids)
 
         purchase_order.order_line.invalidate_recordset()
         requirement.invalidate_recordset()
@@ -588,6 +584,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(requirement.shortage_quantity, 0.0)
 
         purchase_order.invalidate_recordset()
+        self.assertFalse(purchase_order.invoice_ids)
         self.assertEqual(purchase_order.invoice_status, "to invoice")
         purchase_order.action_create_invoice()
         bill = purchase_order.invoice_ids

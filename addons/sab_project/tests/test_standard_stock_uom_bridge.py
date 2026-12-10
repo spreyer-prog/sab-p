@@ -104,9 +104,9 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         move.picked = True
         action = picking.button_validate()
         if backorder:
-            self.assertIsInstance(action, dict)
-            self.assertEqual(action.get("res_model"), "stock.backorder.confirmation")
-            Form(self.env["stock.backorder.confirmation"].with_context(action["context"])).save().process()
+            if isinstance(action, dict):
+                self.assertNotEqual(action.get("res_model"), "stock.backorder.confirmation")
+            self.assertTrue(picking.backorder_ids.filtered(lambda row: row.state not in ("done", "cancel")))
         self.assertEqual(picking.state, "done")
         return move
 
@@ -144,7 +144,12 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
         self.assertAlmostEqual(order.order_line.price_unit, 187.5)
         first = self._incoming(order)
+        # Even a shared operation type set to Never must preserve SAB-P demand.
+        # This change is restricted to the synthetic transaction test database.
+        first.picking_type_id.create_backorder = "never"
         first_move = self._receive(first, 2, reference, backorder=True)
+        self.assertEqual(first.picking_type_id.create_backorder, "never")
+        self.assertFalse(order.invoice_ids)
         requirement.invalidate_recordset()
         receipt_rows = self._events(requirement, "receipt")
         self.assertEqual(len(receipt_rows), 1)
