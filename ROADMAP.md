@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.178.9`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.178.10`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -324,3 +324,5 @@ Version `19.0.5.178.7`: bestellpositionsbezogene, schreibgeschützte Wareneingan
 Version `19.0.5.178.8`: direkte Navigation aus der Wareneingangsübersicht zu noch offenen nativen Lieferanteneingängen je Bestellposition; explizite Wiederherstellung ohne Buchung auch aus der Übersicht. Keine direkte Mengeneingabe in der Übersicht, keine automatische Reparatur. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.9`: interne Projekt-/Verteilerzuordnung aus dem neu erzeugten nativen Bestellzeilentext entfernt, explizite Lieferantenartikelnummer und relationale Zuordnung bleiben erhalten. Keine Umgruppierung oder historische Änderung. Native CI und Lieferanten-PDF/GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.10`: fehlende einzelne Bestellbewegungen auch bei einem anderen noch offenen, unbenutzten direkten Eingang erkennen und explizit wiederherstellen. Zeilenbezogene Aktionen; Bestell-, Picking-, Bewegungs- und Detailzeilensperren, Mengen-/Historiennachprüfung. Native CI und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

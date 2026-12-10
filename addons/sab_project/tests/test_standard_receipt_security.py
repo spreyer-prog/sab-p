@@ -373,3 +373,40 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             line.with_user(self.purchasing_user).action_sab_recover_receipt_from_overview()
         self.assertEqual(order.picking_ids, receipt | recovered)
         self.assertFalse(order.invoice_ids)
+
+    def test_recover_missing_line_with_other_open_receipt_move(self):
+        other = self.env["product.product"].create({
+            "name": "SAB fehlende Position Regression", "type": "consu",
+            "is_storable": True, "purchase_ok": True, "purchase_method": "receive",
+        })
+        receipt = self._create_receipt([(self.product, 4.0, 20.0), (other, 2.0, 25.0)])
+        order = receipt.move_ids.purchase_line_id.order_id
+        existing = receipt.move_ids.filtered(lambda m: m.product_id == self.product)
+        missing = receipt.move_ids.filtered(lambda m: m.product_id == other)
+        missing_line = missing.purchase_line_id
+        existing_line = existing.purchase_line_id
+        missing._action_cancel()
+        order.invalidate_recordset()
+        self.assertNotIn(receipt.state, ("done", "cancel"))
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        self.assertTrue(missing_line.sab_receipt_line_recovery_needed)
+        self.assertFalse(existing_line.sab_receipt_line_recovery_needed)
+        self.assertEqual(existing_line.with_user(self.purchasing_user).action_sab_open_receipt_from_overview()["res_id"], receipt.id)
+        snapshot = (existing.state, existing.product_uom_qty, existing.quantity, existing.picked)
+        with self.assertRaises(AccessError):
+            missing_line.with_user(self.approver_user).action_sab_recover_receipt_from_overview()
+        action = missing_line.with_user(self.purchasing_user).action_sab_recover_receipt_from_overview()
+        order.invalidate_recordset()
+        repaired = missing_line.move_ids.filtered(lambda m: m.state not in ("done", "cancel"))
+        self.assertEqual(len(repaired), 1)
+        self.assertEqual(action["res_id"], receipt.id)
+        self.assertEqual(repaired.picking_id, receipt)
+        self.assertEqual(repaired.product_uom_qty, 2.0)
+        self.assertEqual(repaired.quantity, 0.0)
+        self.assertEqual((existing.state, existing.product_uom_qty, existing.quantity, existing.picked), snapshot)
+        self.assertEqual(missing.state, "cancel")
+        self.assertEqual(sum(order.order_line.mapped("qty_received")), 0.0)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        self.assertFalse(order.invoice_ids)
+        with self.assertRaises(ValidationError):
+            order.with_user(self.purchasing_user).action_sab_recover_receipt()

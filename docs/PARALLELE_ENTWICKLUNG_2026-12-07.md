@@ -175,3 +175,6 @@ Ausgangs-SHA `f784dc786c54212579fbc39f525a726a1afd3a12`; nur Verknüpfung der Ü
 ## Lieferanten-Bestellzeilentext 19.0.5.178.9
 
 Ausgangs-SHA `12eaed5ea53f9ee591197c7807797f249f02491d`; SHA-basierter isolierter Kandidat nur für den neuen Bestellzeilentext, Regressionen, Manifest und Nachweise. Keine Bestellaggregation, keine Änderung historischer Bestellungen, Mengen, Preise, Produktivdaten oder Bestellkopf-Herkunft. Native CI, Odoo.sh und tatsächlicher Lieferantenbeleg bleiben offen. Vor weiterer Änderung HEAD erneut prüfen.
+
+## Teilweise fehlender Wareneingang 19.0.5.178.10
+Ausgangs-SHA `ebbd2e6122bab56304d84437fa9a59964b53322b`; SHA-basierter Kandidat nur für Erkennung und explizite Wiederherstellung fehlender einzelner Lieferantenbewegungen bei genau einem kompatiblen offenen Eingang, Tests, View und Dokumentation. Keine Aggregation oder historische Datenänderung. Native CI/GUI offen, vor weiterem Paket HEAD erneut prüfen.

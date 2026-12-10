@@ -21,6 +21,9 @@ class Unit:
     def compare(self, a, b):
         return (round(a, 2) > round(b, 2)) - (round(a, 2) < round(b, 2))
 
+    def _compute_quantity(self, qty, uom, rounding_method=None):
+        return qty
+
 
 SOURCE = Path(__file__).resolve().parents[1] / "models" / "sab_receipt_line_delete_fix.py"
 TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
@@ -83,9 +86,53 @@ class TestReceiptRecoveryScope(unittest.TestCase):
         with self.assertRaises(ValidationError):
             rec._sab_receipt_recovery_quantities()
 
-    def test_open_move(self):
+    def add_open(self, rec, qty=2, picked=False):
+        line = N(id=2, display_type=False, product_id=N(type="consu", name="other"),
+                 product_qty=2, qty_received=0, product_uom_id=Unit(),
+                 qty_received_method="stock_moves", move_ids=Records(), move_dest_ids=Records(),
+                 _get_qty_procurement=lambda: qty)
+        picking = N(state="assigned", picking_type_id=rec.picking_type_id, company_id=rec.company_id,
+                    return_id=False, sab_supplier_delivery_note_number=False)
+        move = N(state="assigned", purchase_line_id=line, picking_id=picking, company_id=rec.company_id,
+                 product_id=line.product_id, location_id=rec.partner_id.property_stock_supplier,
+                 location_dest_id=rec.picking_type_id.default_location_dest_id,
+                 origin_returned_move_id=False, picked=picked, move_orig_ids=[], move_dest_ids=[],
+                 product_uom=Unit(), product_uom_qty=qty)
+        line.move_ids.append(move)
+        rec.order_line.append(line)
+        rec.picking_ids.append(picking)
+        return line, picking, move
+
+    def test_other_open_receipt_does_not_hide_missing_line(self):
         rec = order()
-        rec.order_line[0].move_ids.append(N(state="assigned", move_orig_ids=[], move_dest_ids=[]))
+        self.add_open(rec)
+        self.assertEqual(rec._sab_receipt_recovery_quantities(), {1: 3})
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertTrue(rec.sab_receipt_recovery_needed)
+
+    def test_open_move_with_incomplete_same_line_quantity(self):
+        rec = order()
+        self.add_open(rec, qty=1)
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_picked_open_move(self):
+        rec = order()
+        self.add_open(rec, picked=True)
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_open_receipt_with_delivery_note(self):
+        rec = order()
+        _, picking, _ = self.add_open(rec)
+        picking.sab_supplier_delivery_note_number = "LS"
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_multiple_open_pickings(self):
+        rec = order()
+        self.add_open(rec)
+        self.add_open(rec)
         with self.assertRaises(ValidationError):
             rec._sab_receipt_recovery_quantities()
 
@@ -101,6 +148,9 @@ class TestReceiptRecoveryScope(unittest.TestCase):
         namespace["_compute_sab_receipt_recovery_needed"]([rec])
         self.assertTrue(rec.sab_receipt_recovery_needed)
         rec.picking_ids.append(N(state="assigned"))
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertTrue(rec.sab_receipt_recovery_needed)
+        rec.order_line[0].move_ids.append(N(state="assigned"))
         namespace["_compute_sab_receipt_recovery_needed"]([rec])
         self.assertFalse(rec.sab_receipt_recovery_needed)
 

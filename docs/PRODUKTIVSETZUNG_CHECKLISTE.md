@@ -402,3 +402,7 @@ Legende:
 - [x] Ausgangs-SHA 12eaed5ea53f9ee591197c7807797f249f02491d: Schnelltests 48632666649, Community 48632666418 success; 273 reguläre native Tests, 5 PostgreSQL-Paralleltests erfolgreich. Zwei separate Mindestbestands-Solltests weiterhin rot (20 statt 15).
 - [x] Isolierter Beschreibungsausschnitt: 3/3 nach Korrektur, 3/3 vor Korrektur fehlgeschlagen.
 - [ ] Native CI des Kandidaten, Lieferanten-PDF und E-Mail ohne interne Zuordnungen einschließlich Bestellkopf prüfen; Lieferantenartikelnummern historischer Fehlerfälle und echte Bestellaggregation mit Mehrfachallokation separat offen.
+
+## 10.12.2026 – Teilweise fehlender Wareneingang 19.0.5.178.10
+- [x] 178.9: reguläre Community-Integration 273 Tests fehlerfrei; 566 isolierte Python-Tests (1 übersprungen); 5 PostgreSQL-Paralleltests; beide Workflows success. Zwei Mindestbestands-Solltests weiterhin rot (20 statt 15).
+- [ ] 178.10: zwei Positionen, eine fehlende Bewegung bei noch offenem anderen Artikel; Berechtigungen, zeilenbezogene Buttons, exakte Wiederherstellung ohne Buchung/Rechnung, unveränderte offene und historische Mengen und erneute Ausführung prüfen. Native CI und GUI des Kandidaten noch nachweisen; Sonderfälle und Gegenbuchung bleiben offen.

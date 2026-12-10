@@ -14,7 +14,8 @@ from .sab_purchase_signal_storage import encode_key, is_approved
 
 
 _TABLES = frozenset({'purchase_order', 'purchase_order_line', 'product_product',
-                     'product_template', 'uom_uom'})
+                     'product_template', 'uom_uom', 'stock_picking',
+                     'stock_move', 'stock_move_line'})
 
 
 def lock_rows(cr, table, ids):
