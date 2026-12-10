@@ -326,3 +326,5 @@ Version `19.0.5.178.8`: direkte Navigation aus der Wareneingangsübersicht zu no
 Version `19.0.5.178.9`: interne Projekt-/Verteilerzuordnung aus dem neu erzeugten nativen Bestellzeilentext entfernt, explizite Lieferantenartikelnummer und relationale Zuordnung bleiben erhalten. Keine Umgruppierung oder historische Änderung. Native CI und Lieferanten-PDF/GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.10`: fehlende einzelne Bestellbewegungen auch bei einem anderen noch offenen, unbenutzten direkten Eingang erkennen und explizit wiederherstellen. Zeilenbezogene Aktionen; Bestell-, Picking-, Bewegungs- und Detailzeilensperren, Mengen-/Historiennachprüfung. Native CI und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.11`: bestehende SAB-P-Wareneingangsrollenprüfung auch am finalen Buchungspunkt, isolierte und native Regressionen. Keine Historienänderung. Beide GitHub-Workflows von 178.10 erfolgreich, gesonderte Mindestbestandsdiagnose weiterhin rot. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

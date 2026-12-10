@@ -5,7 +5,7 @@ from odoo.exceptions import AccessError
 class StockPickingSabReceiptSecurityFix(models.Model):
     _inherit = "stock.picking"
 
-    def button_validate(self):
+    def _sab_check_receipt_booking_role(self):
         protected_pickings = self.filtered(
             lambda picking: picking.sab_is_suite_receipt
             and picking.state not in ("done", "cancel")
@@ -20,4 +20,12 @@ class StockPickingSabReceiptSecurityFix(models.Model):
                 "durch einen im Mitarbeiterprofil freigeschalteten Lager- oder "
                 "Einkaufsmitarbeiter gebucht werden."
             )
+
+    def button_validate(self):
+        self._sab_check_receipt_booking_role()
         return super().button_validate()
+
+    def _action_done(self):
+        # Native follow-up actions may enter the final booking directly.
+        self._sab_check_receipt_booking_role()
+        return super()._action_done()

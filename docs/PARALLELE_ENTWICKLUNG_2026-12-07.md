@@ -178,3 +178,6 @@ Ausgangs-SHA `12eaed5ea53f9ee591197c7807797f249f02491d`; SHA-basierter isolierte
 
 ## Teilweise fehlender Wareneingang 19.0.5.178.10
 Ausgangs-SHA `ebbd2e6122bab56304d84437fa9a59964b53322b`; SHA-basierter Kandidat nur für Erkennung und explizite Wiederherstellung fehlender einzelner Lieferantenbewegungen bei genau einem kompatiblen offenen Eingang, Tests, View und Dokumentation. Keine Aggregation oder historische Datenänderung. Native CI/GUI offen, vor weiterem Paket HEAD erneut prüfen.
+
+## Rollenprüfung am finalen Buchungspunkt 19.0.5.178.11
+Ausgangs-SHA `27e1ff6bb5059124d777e93a7f860e70eab6659f`; SHA-basierter Kandidat nur für die bestehende Wareneingangsrollenprüfung an beiden Buchungsgrenzen, Tests, Manifest und Dokumentation. Keine Aggregation, Mengenänderung, historische Datenänderung oder zweite Entwicklungsautomation. Native CI und Odoo.sh-/GUI-Abnahme offen.

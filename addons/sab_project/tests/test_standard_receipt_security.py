@@ -410,3 +410,26 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertFalse(order.invoice_ids)
         with self.assertRaises(ValidationError):
             order.with_user(self.purchasing_user).action_sab_recover_receipt()
+
+    def test_final_booking_boundary_requires_receipt_role(self):
+        receipt = self._create_receipt()
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-FINAL-ROLE-0001",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        receipt.move_ids.quantity = receipt.move_ids.product_uom_qty
+        order = receipt.move_ids.purchase_line_id.order_id
+        initial_state = receipt.state
+        initial_pickings = order.picking_ids
+        with self.assertRaises(AccessError):
+            receipt.with_user(self.approver_user)._action_done()
+        receipt.invalidate_recordset()
+        order.invalidate_recordset()
+        self.assertEqual(receipt.state, initial_state)
+        self.assertEqual(order.picking_ids, initial_pickings)
+        self.assertEqual(sum(order.order_line.mapped("qty_received")), 0.0)
+        self.assertFalse(order.invoice_ids)
+        receipt.with_user(self.warehouse_user).button_validate()
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(sum(order.order_line.mapped("qty_received")), 2.0)
+        self.assertFalse(order.invoice_ids)

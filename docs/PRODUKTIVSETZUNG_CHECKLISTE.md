@@ -406,3 +406,7 @@ Legende:
 ## 10.12.2026 – Teilweise fehlender Wareneingang 19.0.5.178.10
 - [x] 178.9: reguläre Community-Integration 273 Tests fehlerfrei; 566 isolierte Python-Tests (1 übersprungen); 5 PostgreSQL-Paralleltests; beide Workflows success. Zwei Mindestbestands-Solltests weiterhin rot (20 statt 15).
 - [ ] 178.10: zwei Positionen, eine fehlende Bewegung bei noch offenem anderen Artikel; Berechtigungen, zeilenbezogene Buttons, exakte Wiederherstellung ohne Buchung/Rechnung, unveränderte offene und historische Mengen und erneute Ausführung prüfen. Native CI und GUI des Kandidaten noch nachweisen; Sonderfälle und Gegenbuchung bleiben offen.
+
+## Rollenprüfung am finalen Buchungspunkt 19.0.5.178.11
+- [x] 178.10: reguläre Community-Integration 274 Tests ohne Fehler, 570 isolierte Python-Tests (1 übersprungen), 5 PostgreSQL-Paralleltests; beide Workflows success. Separate Mindestbestands-Solltests weiterhin 20 statt 15.
+- [ ] 178.11: Rollenprüfung am finalen Buchungspunkt, unveränderte Menge nach verweigerter Buchung, erlaubte Lagerbuchung ohne Rechnung, native CI und GUI nachweisen. Siehe Benutzerabnahme.
