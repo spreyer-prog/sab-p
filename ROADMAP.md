@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 10.12.2026: `19.0.5.178.6`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 10.12.2026: `19.0.5.178.7`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -318,3 +318,5 @@ Version `19.0.5.178.4`: gezielte Wiederherstellung fehlender direkter Restwarene
 Version `19.0.5.178.5`: Schutz vor destruktiver Sammelentfernung nativer Wareneingangspositionen sowie echte Regression für drei Bestellzeilen mit gemischter Null-/Teil-/Restlieferung. Neun isolierte Prüfungen bestanden; native CI/GUI noch offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.6`: Korrektur der drei im nativen CI von 178.5 beobachteten Fehler (nicht vorhandenes Legacy-Bewegungsfeld, synthetische Produktanlage/Bestellzeilentext). Zehn isolierte Guard-Prüfungen bestanden; native CI und Odoo.sh des neuen Kandidaten offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.7`: bestellpositionsbezogene, schreibgeschützte Wareneingangsübersicht mit offenen Mengen, Status und Filter. Aggregation, direkte Buchung in Übersicht und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

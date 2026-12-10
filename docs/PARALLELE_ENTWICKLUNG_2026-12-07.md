@@ -165,3 +165,6 @@ Ausgangs-SHA 95f2a92a6023dd2bba3c66da13bbdabb51dab72e; isolierter per SHA gelese
 ## Native Wareneingangs-CI-Korrektur 19.0.5.178.6
 
 Ausgangs-SHA `5019e65d6e1759cb2202d309b9cf8edc3e03ee85`; isolierter SHA-basierter Arbeitsstand ausschließlich Guard-Feldkompatibilität, synthetische Testfixture, Regression, Manifest und Nachweise. Keine parallele frühere Entwicklungsautomation aktiv; kein lokales Odoo oder authentifizierter Odoo.sh-Zugang. Vor weiterer Änderung HEAD erneut prüfen. Keine Aggregation oder historische Datenänderung.
+
+## Wareneingangsübersicht 19.0.5.178.7
+Ausgangs-SHA `1acbfddafe27f4e82b8187163c8ccf333332361b`; ausschließlich abgeleitete Bestellpositionsanzeige, vorhandene View, Regressionen und Nachweise. Keine Bestellmengen-, Lagerbuchungs-, NTG- oder historische Datenänderung. SHA-basierter isolierter Arbeitsstand; GUI und native CI des Kandidaten offen.

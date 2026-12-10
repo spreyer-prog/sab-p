@@ -124,6 +124,9 @@
                 <field name="sab_receipt_recovery_needed" invisible="1"/>
             </xpath>
             <xpath expr="//header" position="inside">
+                <button name="action_sab_receipt_overview" type="object" string="Wareneingangsübersicht"
+                        invisible="not sab_is_suite_order or state != 'purchase'"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <button name="action_sab_recover_receipt" type="object" string="Restwareneingang wiederherstellen"
                         class="btn-primary" invisible="not sab_receipt_recovery_needed"
                         groups="sab_project.group_sab_purchasing,base.group_system"
@@ -445,6 +448,35 @@
                     </list>
                 </field>
             </xpath>
+        </field>
+    </record>
+
+    <record id="view_sab_receipt_overview_list" model="ir.ui.view">
+        <field name="name">purchase.order.line.sab.receipt.overview.list</field>
+        <field name="model">purchase.order.line</field>
+        <field name="arch" type="xml">
+            <list string="Wareneingangsübersicht" create="0" edit="0" delete="0"
+                  decoration-muted="sab_receipt_line_status == 'full'"
+                  decoration-warning="sab_receipt_line_status == 'partial'"
+                  decoration-danger="sab_receipt_line_status == 'over'">
+                <field name="order_id" readonly="1"/>
+                <field name="product_id" readonly="1"/>
+                <field name="product_uom_id" readonly="1"/>
+                <field name="product_qty" string="Bestellt" readonly="1"/>
+                <field name="qty_received" string="Netto erhalten (Bestellung)" readonly="1"/>
+                <field name="sab_receipt_open_qty" readonly="1"/>
+                <field name="sab_receipt_line_status" widget="badge" readonly="1"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_receipt_overview_search" model="ir.ui.view">
+        <field name="name">purchase.order.line.sab.receipt.overview.search</field>
+        <field name="model">purchase.order.line</field>
+        <field name="arch" type="xml">
+            <search string="Wareneingangsübersicht">
+                <field name="product_id"/>
+                <filter name="only_open" string="Nur offene Mengen" domain="[('sab_receipt_line_status','in',('open','partial'))]"/>
+            </search>
         </field>
     </record>
 </odoo>

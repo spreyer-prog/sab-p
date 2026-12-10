@@ -281,3 +281,33 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertFalse(order.picking_ids.filtered(lambda picking: picking.state not in ("done", "cancel")))
         self.assertFalse(order.invoice_ids)
         self.assertFalse(order.sab_receipt_recovery_needed)
+
+    def test_purchase_receipt_overview_tracks_net_quantity(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        line = order.order_line
+        self.assertEqual(line.sab_receipt_open_qty, 2.0)
+        self.assertEqual(line.sab_receipt_line_status, "open")
+        action = order.with_user(self.purchasing_user).action_sab_receipt_overview()
+        self.assertEqual(action["res_model"], "purchase.order.line")
+        self.assertEqual(action["views"][0][0], self.env.ref("sab_project.view_sab_receipt_overview_list").id)
+        self.assertEqual(self.env["purchase.order.line"].with_user(self.purchasing_user).search(action["domain"]), line)
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-OVERVIEW-01",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        receipt.move_ids.quantity = 1.0
+        receipt.with_user(self.warehouse_user).button_validate()
+        self.assertEqual(line.sab_receipt_open_qty, 1.0)
+        self.assertEqual(line.sab_receipt_line_status, "partial")
+        pending = order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel"))
+        self.assertEqual(len(pending), 1)
+        pending.write({
+            "sab_supplier_delivery_note_number": "LS-OVERVIEW-02",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        pending.move_ids.quantity = 1.0
+        pending.with_user(self.warehouse_user).button_validate()
+        self.assertEqual(line.sab_receipt_open_qty, 0.0)
+        self.assertEqual(line.sab_receipt_line_status, "full")
+        self.assertFalse(order.invoice_ids)

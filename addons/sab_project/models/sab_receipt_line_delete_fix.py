@@ -205,3 +205,52 @@ class StockPickingSabReceiptLineDeleteFix(models.Model):
                     normalized[field_name]
                 )
         return super().write(normalized)
+
+
+class PurchaseOrderReceiptOverview(models.Model):
+    _inherit = "purchase.order"
+
+    def action_sab_receipt_overview(self):
+        self.ensure_one()
+        self.check_access("read")
+        if not self.sab_is_suite_order or self.state != "purchase":
+            raise ValidationError("Nur bestätigte SAB-P-Bestellungen sind zulässig.")
+        return {
+            "type": "ir.actions.act_window",
+            "name": "Wareneingangsübersicht",
+            "res_model": "purchase.order.line",
+            "view_mode": "list",
+            "views": [(self.env.ref("sab_project.view_sab_receipt_overview_list").id, "list")],
+            "search_view_id": [self.env.ref("sab_project.view_sab_receipt_overview_search").id, "Wareneingangsübersicht"],
+            "domain": [("order_id", "=", self.id), ("sab_receipt_line_status", "!=", "na")],
+            "context": {"create": False, "edit": False, "delete": False},
+        }
+
+
+class PurchaseOrderLineReceiptOverview(models.Model):
+    _inherit = "purchase.order.line"
+
+    sab_receipt_open_qty = fields.Float(string="Offen", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
+    sab_receipt_line_status = fields.Selection([
+        ("na", "Nicht relevant"), ("open", "Offen"), ("partial", "Teilgeliefert"),
+        ("full", "Vollständig"), ("over", "Überliefert"),
+    ], string="Lieferstatus", compute="_compute_sab_receipt_overview", store=True)
+
+    @api.depends("order_id.sab_is_suite_order", "order_id.state", "display_type", "product_id.type",
+                 "product_uom_id", "product_uom_id.rounding", "product_qty", "qty_received")
+    def _compute_sab_receipt_overview(self):
+        for line in self:
+            line.sab_receipt_open_qty = 0.0
+            line.sab_receipt_line_status = "na"
+            uom = line.product_uom_id
+            if (not line.order_id.sab_is_suite_order or line.order_id.state != "purchase"
+                    or line.display_type or line.product_id.type != "consu" or not uom):
+                continue
+            comparison = uom.compare(line.qty_received, line.product_qty)
+            if comparison > 0:
+                line.sab_receipt_line_status = "over"
+            elif comparison == 0:
+                line.sab_receipt_line_status = "full"
+            else:
+                line.sab_receipt_open_qty = line.product_qty - line.qty_received
+                line.sab_receipt_line_status = "partial" if uom.compare(line.qty_received, 0.0) > 0 else "open"
