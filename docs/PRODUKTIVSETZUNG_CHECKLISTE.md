@@ -396,3 +396,9 @@ Legende:
 
 - [x] 178.7: reguläre Community-Integration 271 Tests fehlerfrei; beide GitHub-Workflows success; getrennte Mindestbestands-Solltests weiterhin 20 statt 15.
 - [ ] 178.8: aus der Übersicht bei offenem Artikel korrekten aktuellen Eingang öffnen, nach Teilzugang neuen Rest statt Historie öffnen, bei fehlendem Eingang explizit wiederherstellen ohne Buchung; Rechte und vollständige Lieferungen sperren. Native CI und GUI des Kandidaten nachweisen. Direkte Mengeneingabe in der Übersicht und Korrekturgegenbuchung bleiben offen.
+
+## 10.12.2026 – Lieferanten-Bestellzeilentext 19.0.5.178.9
+
+- [x] Ausgangs-SHA 12eaed5ea53f9ee591197c7807797f249f02491d: Schnelltests 48632666649, Community 48632666418 success; 273 reguläre native Tests, 5 PostgreSQL-Paralleltests erfolgreich. Zwei separate Mindestbestands-Solltests weiterhin rot (20 statt 15).
+- [x] Isolierter Beschreibungsausschnitt: 3/3 nach Korrektur, 3/3 vor Korrektur fehlgeschlagen.
+- [ ] Native CI des Kandidaten, Lieferanten-PDF und E-Mail ohne interne Zuordnungen einschließlich Bestellkopf prüfen; Lieferantenartikelnummern historischer Fehlerfälle und echte Bestellaggregation mit Mehrfachallokation separat offen.

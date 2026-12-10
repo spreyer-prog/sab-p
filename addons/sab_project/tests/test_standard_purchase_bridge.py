@@ -320,6 +320,14 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(requirement.odoo_purchase_order_id, purchase_order)
         self.assertEqual(purchase_order.order_line.product_qty, 6.0)
         self.assertEqual(purchase_order.order_line.price_unit, 25.0)
+        line = purchase_order.order_line
+        self.assertNotIn("Zuordnung:", line.name)
+        self.assertNotIn(requirement.source_cabinet_bom_id.name, line.name)
+        self.assertIn("Lieferanten-Art.-Nr.: SUP-STD-100", line.name)
+        self.assertEqual(line.sab_supplier_article_number, "SUP-STD-100")
+        self.assertEqual(line.sab_supplier_product_id, self.supplier_product)
+        self.assertEqual(self.supplier_product.odoo_supplierinfo_id.product_code,
+                         "SUP-STD-100")
 
         with self.assertRaises(ValidationError):
             requirement.action_create_standard_purchase_orders()

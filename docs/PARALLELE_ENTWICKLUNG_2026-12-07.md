@@ -171,3 +171,7 @@ Ausgangs-SHA `1acbfddafe27f4e82b8187163c8ccf333332361b`; ausschließlich abgelei
 
 ## Wareneingangsübersicht: operative Aktionen 19.0.5.178.8
 Ausgangs-SHA `f784dc786c54212579fbc39f525a726a1afd3a12`; nur Verknüpfung der Übersicht mit bestehender nativer Buchungsmaske und expliziter Wiederherstellung, Tests und Dokumentation. Keine Änderung der Bestell-/Lagerbuchungslogik, keine Aggregation oder parallele Mengenentwicklung. Native CI und GUI offen.
+
+## Lieferanten-Bestellzeilentext 19.0.5.178.9
+
+Ausgangs-SHA `12eaed5ea53f9ee591197c7807797f249f02491d`; SHA-basierter isolierter Kandidat nur für den neuen Bestellzeilentext, Regressionen, Manifest und Nachweise. Keine Bestellaggregation, keine Änderung historischer Bestellungen, Mengen, Preise, Produktivdaten oder Bestellkopf-Herkunft. Native CI, Odoo.sh und tatsächlicher Lieferantenbeleg bleiben offen. Vor weiterer Änderung HEAD erneut prüfen.

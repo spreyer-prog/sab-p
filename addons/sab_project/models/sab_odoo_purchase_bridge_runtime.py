@@ -288,13 +288,8 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
                 description = product.with_context(
                     lang=partner.lang or self.env.user.lang
                 ).display_name
-                references = []
-                if requirement.project_id.sab_project_reference:
-                    references.append(requirement.project_id.sab_project_reference)
-                if requirement.source_cabinet_bom_id:
-                    references.append(requirement.source_cabinet_bom_id.name)
-                if references:
-                    description += "\nZuordnung: " + " / ".join(references)
+                # Keep cabinet/project assignment in relational fields, not in
+                # the vendor-facing native purchase line description.
                 if supplier_product.supplier_article_number:
                     description += (
                         "\nLieferanten-Art.-Nr.: "
