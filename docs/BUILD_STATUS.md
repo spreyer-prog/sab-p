@@ -1,5 +1,32 @@
 # Odoo.sh-Buildstatus und GitHub-CI – SAB-P Suite
 
+## Operative Mindestbestands-Prüfung (Testpaket, Modulversion 19.0.5.177.0) – 10.12.2026
+
+Ausgangs-SHA `2c49eac021d03e95888c192134f48e311d367a2b` erneut remote geprüft.
+GitHub [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/48477840237)
+und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/48477840283)
+abgeschlossen/success. Gelesene Joblogs bestätigen 489 isolierte Python-Tests,
+248 echte Community-Tests (alle 248 Zielmethoden gestartet; 0 Failures/Errors),
+darunter neun neue Historienadaptertests, und fünf PostgreSQL-Paralleltests.
+JavaScript-Job erfolgreich. Kein GitHub-Odoo.sh-Commitstatus zur Ausgangs-SHA.
+Der automatisierte Lauf besitzt keinen authentifizierten Odoo.sh-Browser; der
+direkte Netzwerkversuch endet mit DNS-Fehler. Kein lokaler Odoo-/PostgreSQL-Runtime
+vorhanden. Odoo.sh-Build 43715512 / 524 Tests betrifft die ältere SHA der Version
+176, nicht diese Ausgangsbasis. Keine Änderung operativer Bestellmengen.
+
+Neue echte Odoo-Testfälle auf synthetischen Projekten: reguläre Bestellungen
+ohne Auffüllung, einmal explizit gewählte Auffüllung, manuelle Menge/Nullauswahl
+und wiederholte Bestellung; jeweils native RFQ und geschützte Angebots-/Technikbasis.
+Zusätzlich zwei separat getaggte strikte Solltests für doppelt angewählte
+Mindestbestandsauffüllung im Batch und in aufeinanderfolgenden nativen RFQs.
+Beide erwarten exakt 15 statt 20 Stück. Diese beiden Fälle sind NICHT Teil der
+normalen grünen Integrationszählung und liefern einen ausdrücklich getrennten
+Befund. Lokale Python-Syntaxprüfung der drei neuen Dateien und sieben isolierte
+Logklassifikator-Tests erfolgreich, Git-Blob-Identität bestätigt. Echte neue
+Odoo-Ergebnisse sind erst nach Veröffentlichung verfügbar. Kein Geschäftsmodell,
+keine Datenmigration, keine Modulversion geändert. Siehe
+[Prüfpaket](MINIMUM_STOCK_SHARED_OPERATIONAL_TESTS_2026-12-10.md).
+
 ## Nativer Bestellpositionsabgleich 19.0.5.177.0 – 10.12.2026
 
 Veröffentlichungsbasis ist `e568fba2b9a6189dfa2d5cd24c2b919acf111938`

@@ -78,6 +78,19 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" /mnt/extra-addons/sab_project/tools/check_minimum_stock_gate_postgres.py \
             2>&1 | tee integration-evidence/postgres-gate.log
+          # Separate, explicitly tagged diagnostic on the same disposable CI DB.
+          # The main integration summary above never includes known failures.
+          probe_status=0
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 \
+            --test-tags 'sab_minimum_stock_pending/sab_project:TestSabSharedMinimumStockPending' --log-level=info \
+            2>&1 | tee integration-evidence/minimum-stock-probe.log || probe_status=$?
+          python3 addons/sab_project/tools/check_minimum_stock_pending.py \
+            integration-evidence/minimum-stock-probe.log "$probe_status" \
+            | tee integration-evidence/minimum-stock-probe-result.txt
       - name: Testnachweis sichern
         if: always()
         uses: actions/upload-artifact@v4

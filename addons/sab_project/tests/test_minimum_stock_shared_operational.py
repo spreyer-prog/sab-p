@@ -1,0 +1,183 @@
+"""Exercise native purchasing across two projects sharing one article.
+
+The standard cases protect supported paths. The separately tagged pending
+cases express the still-open shared-top-up invariant, without claiming that
+it already passes or changing any application/stock data outside test rollback.
+"""
+from copy import deepcopy
+
+from odoo.exceptions import ValidationError
+from odoo.fields import Command
+from odoo.tests import tagged
+
+from .test_standard_purchase_selection_and_supplier_choice import (
+    TestSabStandardPurchaseSelectionAndSupplierChoice,
+)
+
+
+class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoice):
+    # The existing selection tests retain their original class and test IDs.
+    test_only_explicitly_selected_requirement_is_ordered = None
+    test_multiple_suppliers_require_explicit_choice = None
+    test_draft_purchase_proposal_accepts_manual_product_and_text_lines = None
+
+    def _shared_requirements(self):
+        self.product_b.write({
+            "minimum_stock_quantity": 5.0,
+            "price_mode": "fixed",
+            "fixed_purchase_price": 20.0,
+        })
+        item = self.env["sab.calculation.item"].create({
+            "name": "Gemeinsamer Artikel Mindestbestand",
+            "quotation_text": "Gemeinsamer Artikel",
+            "product_line_ids": [Command.create({
+                "product_id": self.product_b.id, "quantity": 1.0, "unit": "pcs",
+            })],
+        })
+        second_project = self.env["project.project"].create({
+            "name": "Mindestbestand gemeinsamer Artikel B",
+            "partner_id": self.customer.id,
+        })
+        records = []
+        self._shared_cost_basis = {}
+        for project, quantity in ((self.project, 6.0), (second_project, 4.0)):
+            order = self.env["sale.order"].create({
+                "partner_id": self.customer.id,
+                "sab_project_id": project.id,
+                "sab_calculation_source": "schematic",
+                "sab_calculation_line_ids": [
+                    Command.create({"line_type": "cabinet", "description": "UV-MIN", "sequence": 10}),
+                    Command.create({"calculation_item_id": item.id, "quantity": quantity, "sequence": 20}),
+                    Command.create({"line_type": "cabinet_end", "sequence": 30}),
+                ],
+            })
+            order.action_sab_release_offer()
+            order.state = "sale"
+            order.action_generate_sab_cabinet_boms()
+            cabinet = order.sab_bom_ids.filtered(lambda bom: bom.bom_scope == "cabinet")
+            self.assertEqual(len(cabinet), 1)
+            self.assertEqual(len(cabinet.line_ids), 1)
+            cabinet.line_ids.write({
+                "supplier_product_id": self.supplier_a_product_b.id,
+                "unit_purchase_price": 20.0,
+            })
+            review = self.env["sab.bom.material.review"].browse(
+                cabinet.action_review_material_costs()["res_id"])
+            review.acknowledge_unknown = True
+            review.action_confirm()
+            wizard = self.env["sab.procurement.package.wizard"].create({
+                "order_id": order.id, "sab_cabinet_first": True,
+                "cabinet_bom_ids": [Command.set(cabinet.ids)],
+            })
+            package = self.env["sab.project.bom"].browse(
+                wizard.action_create_procurement_package()["res_id"])
+            purchase_review = self.env["sab.bom.material.review"].browse(
+                package.action_review_purchase_costs()["res_id"])
+            purchase_review.acknowledge_unknown = True
+            purchase_review.action_confirm()
+            requirement = package.purchase_requirement_ids
+            self.assertEqual(len(requirement), 1)
+            self.assertEqual(requirement.source_cabinet_bom_id, cabinet)
+            self.assertEqual(requirement.quantity, quantity)
+            self.assertTrue(cabinet.sab_material_baseline_known)
+            self.assertTrue(cabinet.sab_material_release_rows_known)
+            self._shared_cost_basis[cabinet.id] = deepcopy((
+                cabinet.sab_material_baseline, cabinet.sab_material_release_rows,
+                cabinet.sab_material_calculated_ek, cabinet.sab_material_release_ek,
+            ))
+            records.append(requirement)
+        first, second = records
+        requirements = first | second
+        requirements.invalidate_recordset()
+        requirements._sab_prepare_order_quantities(force=True)
+        self.assertNotEqual(first.project_id, second.project_id)
+        self.assertEqual(first.odoo_product_id, second.odoo_product_id)
+        self.assertEqual(first.shortage_quantity, 6.0)
+        self.assertEqual(second.shortage_quantity, 4.0)
+        self.assertEqual(first.minimum_stock_quantity, 5.0)
+        self.assertEqual(second.minimum_stock_quantity, 5.0)
+        self.assertFalse(any(requirements.mapped("include_minimum_stock_replenishment")))
+        return first, second
+
+    def _native_order(self, selection, expected):
+        action = selection.action_create_standard_purchase_orders_from_selection()
+        self.assertEqual(action["res_model"], "purchase.order")
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        self.assertEqual(len(order), 1)
+        self.assertEqual(order.state, "draft")
+        lines = order.order_line.filtered(lambda line: not line.display_type)
+        self.assertEqual(len(lines), len(expected))
+        self.assertEqual(set(lines.mapped("sab_purchase_requirement_id").ids), set(expected.ids))
+        self.assertEqual(set(order.sab_project_ids.ids), set(expected.project_id.ids))
+        for line in lines:
+            self.assertEqual(line.sab_purchase_requirement_id.odoo_purchase_line_id, line)
+            self.assertEqual(line.product_id, self.product_b.odoo_product_id)
+        for identity, baseline in self._shared_cost_basis.items():
+            cabinet = self.env["sab.project.bom"].browse(identity)
+            cabinet.invalidate_recordset()
+            self.assertEqual((cabinet.sab_material_baseline, cabinet.sab_material_release_rows,
+                              cabinet.sab_material_calculated_ek, cabinet.sab_material_release_ek), baseline)
+        return order
+
+    def _ordered_by_requirement(self, order):
+        return {line.sab_purchase_requirement_id.id: line.product_qty
+                for line in order.order_line if not line.display_type}
+
+    def test_shared_product_default_only_project_shortages(self):
+        first, second = self._shared_requirements()
+        order = self._native_order(first | second, first | second)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0, second.id: 4.0})
+
+    def test_shared_product_single_explicit_topup_keeps_project_links(self):
+        first, second = self._shared_requirements()
+        first.write({"include_minimum_stock_replenishment": True})
+        (first | second)._sab_prepare_order_quantities(force=True)
+        order = self._native_order(first | second, first | second)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 11.0, second.id: 4.0})
+        self.assertEqual(first.quantity, 6.0)
+        self.assertEqual(second.quantity, 4.0)
+
+    def test_shared_product_manual_and_zero_selection_no_duplicate(self):
+        first, second = self._shared_requirements()
+        first.write({"quantity_to_order": 3.0})
+        second.write({"quantity_to_order": 0.0})
+        selection = first | second
+        order = self._native_order(selection, first)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 3.0})
+        self.assertFalse(second.odoo_purchase_line_id)
+        self.assertEqual(second.quantity_to_order, 0.0)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            selection.action_create_standard_purchase_orders_from_selection()
+        self.assertEqual(self.env["purchase.order.line"].search_count([
+            ("sab_purchase_requirement_id", "=", first.id),
+        ]), 1)
+
+
+@tagged("-standard", "sab_minimum_stock_pending")
+class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
+    """Strict desired invariants; run separately as an explicit defect probe."""
+    test_shared_product_default_only_project_shortages = None
+    test_shared_product_single_explicit_topup_keeps_project_links = None
+    test_shared_product_manual_and_zero_selection_no_duplicate = None
+
+    def test_pending_shared_topup_batch(self):
+        first, second = self._shared_requirements()
+        selection = first | second
+        selection.write({"include_minimum_stock_replenishment": True})
+        selection._sab_prepare_order_quantities(force=True)
+        order = self._native_order(selection, selection)
+        total = sum(self._ordered_by_requirement(order).values())
+        self.assertEqual(total, 15.0, "SAB_SHARED_TOPUP_BATCH: expected 15, observed %s" % total)
+
+    def test_pending_shared_topup_sequential_rfq(self):
+        first, second = self._shared_requirements()
+        first.write({"include_minimum_stock_replenishment": True})
+        order_a = self._native_order(first, first)
+        self.assertEqual(self._ordered_by_requirement(order_a), {first.id: 11.0})
+        second.invalidate_recordset()
+        second.write({"include_minimum_stock_replenishment": True})
+        second._sab_prepare_order_quantities(force=True)
+        order_b = self._native_order(second, second)
+        self.assertNotEqual(order_a, order_b)
+        total = sum(self._ordered_by_requirement(order_a).values()) + sum(self._ordered_by_requirement(order_b).values())
+        self.assertEqual(total, 15.0, "SAB_SHARED_TOPUP_SEQUENTIAL: expected 15, observed %s" % total)

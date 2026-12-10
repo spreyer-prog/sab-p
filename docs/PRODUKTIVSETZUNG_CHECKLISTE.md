@@ -304,3 +304,14 @@ Legende:
 - [ ] Operative gemeinsame Mindestbestandsauffüllung mit ausdrücklicher Benutzerentscheidung integrieren und an konkurrierenden Bestellungen nachweisen.
 
 [Paketnachweis](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
+
+## 10.12.2026 – Operative gemeinsame Mindestbestandsprüfung (Testpaket, Version 177)
+
+- [x] Ausgangs-SHA `2c49eac021d03e95888c192134f48e311d367a2b`: tatsächliche GitHub-Logs, 248 Community-Tests, fünf PostgreSQL-Tests und 489 isolierte Python-Tests erfolgreich.
+- [x] Syntax der neuen Test-/Logprüferdateien und sieben isolierte Klassifikationstests erfolgreich; Git-Blobs entsprechen lokal geprüften Dateien.
+- [ ] Drei neue positive native RFQ-Tests sowie drei bereits vorhandene Auswahl-/Lieferantentests in verbindlicher Community-Auswahl nachweisen (neu 254 reguläre Zielmethoden).
+- [ ] Zwei getrennte Solltests für doppelte Auffüllung in Sammel-RFQ und nacheinander erstellten RFQs ausführen. Bekannte Fehlermeldung `KNOWN_FAIL_20_INSTEAD_OF_15` ist keine erfolgreiche fachliche Abnahme.
+- [ ] Operative Korrektur mit vollständigem Lager-/Firmenbezug, aktuellen nativen Zugängen/RFQs, expliziter Auffüllzuordnung und gemeinsamer Sperre. Nach Korrektur die zwei Solltests in reguläre verbindliche CI-Auswahl übernehmen.
+- [ ] Aktuellen Odoo.sh-Build sowie Browser-/Rollenabnahme separat bestätigen.
+
+[Prüfpaket](MINIMUM_STOCK_SHARED_OPERATIONAL_TESTS_2026-12-10.md).

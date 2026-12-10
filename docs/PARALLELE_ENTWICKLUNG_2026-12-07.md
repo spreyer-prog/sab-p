@@ -105,3 +105,16 @@ zuerst neue Änderungen prüfen und integrieren; keine erzwungene Überschreibun
 Die Historienfunktion bleibt privat und rein lesend. Operative gemeinsame
 Mindestbestandsauffüllung und Versandwarteschlange bleiben gesonderte Pakete.
 Siehe [Paketnachweis 177](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
+
+## Unabhängige operative RFQ-Regressionen (10.12.2026)
+
+Basis `2c49eac021d03e95888c192134f48e311d367a2b` (177.0), geprüft über
+GitHub einschließlich tatsächlicher Workflowlogs. Dieses unabhängige Paket
+ändert ausschließlich Tests, Testauswahl, CI-Diagnose und Dokumentation; keine
+Mengenlogik, kein Lager-/Versandmodell und keine Bestandsdaten. Der vorherige
+Historienadapter und operative Einheitenfix werden unverändert übernommen.
+Ein zusätzlicher Odoo.sh-Build entsteht nur zusammen mit dem gebündelten
+Testpaket, nicht durch einzelne Dateien. Der getrennte Solltestlauf verwendet
+ausschließlich die frische isolierte CI-Datenbank. Die tatsächliche operative
+Korrektur bleibt einem gesondert abgegrenzten, laufzeitgeprüften Paket vorbehalten.
+Details [Prüfpaket](MINIMUM_STOCK_SHARED_OPERATIONAL_TESTS_2026-12-10.md).
