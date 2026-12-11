@@ -1326,6 +1326,26 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
         self.assertFalse(package.purchase_requirement_ids)
 
+    def test_order_matrix_selects_multiple_purchase_packages_without_guessing(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        package_a = self.package(order, cabinets[0])
+        package_b = self.package(order, cabinets[1])
+        groups = (package_a | package_b).mapped('sab_material_group_ids').filtered('active')
+        self.assertEqual(len(groups), 2)
+        key = groups[0].material_key
+        self.assertEqual(groups.mapped('material_key'), [key, key])
+        self.assertIn('#sab-matrix/purchase/0/' + key, str(order.sab_material_matrix_html))
+        action = order.action_sab_matrix_cell('purchase', 0, key)
+        self.assertEqual(action['res_model'], 'sab.bom.material.group')
+        self.assertEqual(action['domain'], [('id', 'in', sorted(groups.ids))])
+        assignment = order.action_sab_matrix_cell('supplier', 0, key)
+        wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
+        self.assertEqual(wizard.state, 'assign')
+        self.assertEqual(set(wizard.group_ids.ids), set(groups.ids))
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+
     def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 
@@ -1406,12 +1426,20 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(group), 1)
         self.assertIn('#sab-matrix/purchase/0/' + key, str(package.sab_material_summary))
         self.assertIn('#sab-matrix/supplier/0/' + key, str(package.sab_material_summary))
-        assignment = package.action_sab_matrix_cell('supplier', 0, key)
+        self.assertIn('#sab-matrix/purchase/0/' + key, str(order.sab_material_matrix_html))
+        self.assertIn('#sab-matrix/supplier/0/' + key, str(order.sab_material_matrix_html))
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('purchase', 0, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('supplier', 0, 'odoo:999999999:pcs:0')
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('purchase', cabinets[2].id, key)
+        assignment = order.action_sab_matrix_cell('supplier', 0, key)
         self.assertEqual(assignment['res_model'], 'sab.supplier.assignment.wizard')
         assignment_wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
         self.assertEqual(assignment_wizard.state, 'assign')
         self.assertEqual(assignment_wizard.group_ids, group)
-        edit = package.action_sab_matrix_cell('purchase', 0, key)
+        edit = order.action_sab_matrix_cell('purchase', 0, key)
         wizard = self.env['sab.bom.material.edit'].browse(edit['res_id'])
         self.assertEqual(wizard.group_id, group)
         wizard.reason = 'Matrix: UV3 korrigiert'

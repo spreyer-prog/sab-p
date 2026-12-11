@@ -56,7 +56,7 @@ def matrix_data(columns, current, offer=None, technical=None):
 
 
 def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None,
-                  edit_cabinets=(), purchase_edit=False):
+                  edit_cabinets=(), purchase_edit=False, purchase_keys=()):
     rows = matrix_data(columns, current, offer, technical)
     labels = Counter(name for _, name in columns)
     headers = ["Pos.", "Artikel", "LV / NTG", "Optional", "Einheit",
@@ -101,7 +101,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                  "; ".join(sorted(row["notes"]))]
         if procurement is not None:
             cells += procurement_cells(row["current_ids"], procurement, row["optional"])
-        if purchase_edit and row["current_ids"]:
+        if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:
                 cells[13] = link("supplier", 0, row["key"], cells[13])

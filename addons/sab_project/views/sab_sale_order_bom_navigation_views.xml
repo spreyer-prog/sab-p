@@ -47,7 +47,7 @@
                     </group>
                     <separator string="Materialmatrix – aktueller Stand aller Einzelstücklisten"/>
                     <field name="sab_material_matrix_html" widget="sab_material_matrix" nolabel="1" readonly="1"/>
-                    <div class="text-muted">Optionales Material ist getrennt. Unbekannte EK werden nicht als Null dargestellt. Mengen in technischen Entwürfen anklicken, um die zugehörigen Originalpositionen zu bearbeiten oder zu entfernen. Neue Artikel über „Material ergänzen (Technik)“. Freigegebene Verteiler werden im Einkauf bearbeitet.</div>
+                    <div class="text-muted">Optionales Material ist getrennt. Unbekannte EK werden nicht als Null dargestellt. Mengen in technischen Entwürfen anklicken, um die zugehörigen Originalpositionen zu bearbeiten oder zu entfernen. Neue Artikel über „Material ergänzen (Technik)“. Freigegebene Verteiler werden im Einkauf bearbeitet. Artikel bzw. Lieferant in der Matrix anklicken. Bei mehreren Einkaufspaketen wird die Materialzuordnung ausdrücklich ausgewählt.</div>
                     <separator string="Einzelstücklisten – Technik"/>
                     <field name="sab_matrix_cabinet_ids" nolabel="1" readonly="1">
                         <list create="0" edit="0" delete="0">

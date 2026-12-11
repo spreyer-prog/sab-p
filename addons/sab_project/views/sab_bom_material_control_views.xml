@@ -9,7 +9,7 @@
                     <button name="action_prepare_purchase" type="object" string="Bestellvorschlag für markierte Artikel" groups="sab_project.group_sab_purchasing,base.group_system"/>
                     <button name="action_assign_suppliers" type="object" string="Lieferanten zuordnen" groups="sab_project.group_sab_purchasing,base.group_system"/>
                 </header>
-                <field name="bom_id" optional="hide"/>
+                <field name="bom_id" optional="show"/>
                 <field name="name"/>
                 <field name="sab_purchase_signal" widget="badge" readonly="1"
                        decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>

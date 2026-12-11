@@ -87,6 +87,10 @@ class SaleOrderSabBomNavigation(models.Model):
                  "sab_bom_ids.line_ids.supplier_product_id.supplier_id.name",
                  "sab_bom_ids.line_ids.source_cabinet_line_id",
                  "sab_bom_ids.purchase_release_state",
+                 "sab_bom_ids.sab_material_group_ids",
+                 "sab_bom_ids.sab_material_group_ids.active",
+                 "sab_bom_ids.sab_material_group_ids.material_key",
+                 "sab_bom_ids.sab_material_group_ids.line_ids",
                  "sab_bom_ids.purchase_requirement_ids",
                  "sab_bom_ids.purchase_requirement_ids.state",
                  "sab_bom_ids.purchase_requirement_ids.quantity",
@@ -121,9 +125,13 @@ class SaleOrderSabBomNavigation(models.Model):
                         cabinets.line_ids, order.sab_matrix_package_ids.line_ids, cabinet_view=True)
                 except AccessError:
                     procurement = {}
+                try:
+                    purchase_keys = set(order._sab_matrix_purchase_groups().mapped("material_key"))
+                except AccessError:
+                    purchase_keys = set()
                 order.sab_material_matrix_html = render_matrix(
                     columns, rows, offer, tech, order.company_id.currency_id.name,
-                    procurement=procurement,
+                    procurement=procurement, purchase_keys=purchase_keys,
                     edit_cabinets=cabinets.filtered(lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
                     if (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                         or self.env.user.has_group('project.group_project_manager')) else ())

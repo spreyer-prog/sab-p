@@ -90,6 +90,19 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual([x.text_content() for x in purchase.xpath('//td')],
                          [x.text_content() for x in plain.xpath('//td')])
 
+    def test_order_purchase_links_only_for_current_eligible_groups(self):
+        rows = [row(1, id=1), row(2, id=2, product=12)]
+        tree = html.fromstring(str(render_matrix(
+            self.columns, rows, [row(product=99)], procurement={},
+            purchase_keys={'odoo:11:pcs:0', 'odoo:99:pcs:0'})))
+        self.assertEqual(tree.xpath('//a/@href'), [
+            '#sab-matrix/purchase/0/odoo:11:pcs:0',
+            '#sab-matrix/supplier/0/odoo:11:pcs:0'])
+        plain = html.fromstring(str(render_matrix(
+            self.columns, rows, [row(product=99)], procurement={})))
+        self.assertEqual([x.text_content() for x in tree.xpath('//td')],
+                         [x.text_content() for x in plain.xpath('//td')])
+
     def test_duplicate_column_ids_rejected(self):
         with self.assertRaises(ValueError):
             matrix_data([(1, 'UV1'), (1, 'UV2')], [row()])

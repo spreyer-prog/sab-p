@@ -55,7 +55,49 @@ class MatrixTechnicalEdit(models.Model):
         # No default cabinet: the operator must explicitly select one.
         return self._sab_matrix_technical_action(cabinets)
 
+    def _sab_matrix_purchase_groups(self):
+        """Read only the existing released packages of this order, without sudo."""
+        self.ensure_one()
+        _purchaser(self.env)
+        self.check_access("read")
+        packages = self.sab_matrix_package_ids.filtered(
+            lambda b: b.order_id == self and b.state == "released")
+        packages.check_access("read")
+        groups = packages.mapped("sab_material_group_ids").filtered("active")
+        groups.check_access("read")
+        return groups
+
+    def _sab_matrix_purchase_action(self, kind, cabinet_id, key):
+        self.ensure_one()
+        if type(cabinet_id) is not int or cabinet_id != 0 or not isinstance(key, str):
+            raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
+        groups = self._sab_matrix_purchase_groups().filtered(lambda g: g.material_key == key)
+        if not groups:
+            raise ValidationError(_("Keine aktuelle Einkaufszuordnung für diesen Artikel. Bitte Matrix neu laden."))
+        # Reuse the package's live identity check for EVERY group before
+        # opening a dialog; a historical-only or foreign group cannot be used.
+        for group in groups:
+            if group.bom_id._sab_matrix_group_for_key(key) != group:
+                raise ValidationError(_("Artikelzuordnung wurde geändert. Bitte Matrix neu laden."))
+        if kind == "supplier":
+            return groups.action_assign_suppliers()
+        if len(groups) == 1:
+            return groups.action_edit_allocations()
+        # Multiple packages must never be silently reduced to the first one.
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Einkaufspaket für Artikel auswählen"),
+            "res_model": "sab.bom.material.group",
+            "view_mode": "list",
+            "views": [(self.env.ref("sab_project.sab_material_group_list").id, "list")],
+            "domain": [("id", "in", sorted(groups.ids))],
+            "context": {"create": False},
+            "target": "current",
+        }
+
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
+        if kind in ("purchase", "supplier"):
+            return self._sab_matrix_purchase_action(kind, cabinet_id, key)
         cabinets = self._sab_matrix_editable_cabinets()
         if kind not in ("technical", "technical-add") or type(cabinet_id) is not int or not isinstance(key, str):
             raise ValidationError(_("Ungültige Materialmatrix-Aktion."))
@@ -113,12 +155,11 @@ class MatrixTechnicalLine(models.Model):
 class MatrixPurchasingEdit(models.Model):
     _inherit = "sab.project.bom"
 
-    def action_sab_matrix_cell(self, kind, cabinet_id, key):
+    def _sab_matrix_group_for_key(self, key):
         self.ensure_one()
         _purchaser(self.env)
         self.check_access("read")
-        if (kind not in ("purchase", "supplier") or type(cabinet_id) is not int
-                or cabinet_id != 0 or not isinstance(key, str)
+        if (not isinstance(key, str)
                 or self.bom_scope != "procurement" or not self.sab_cabinet_first
                 or self.state != "released"):
             raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
@@ -129,6 +170,13 @@ class MatrixPurchasingEdit(models.Model):
         group.check_access("read")
         if not lines or len(group) != 1 or group.line_ids != lines:
             raise ValidationError(_("Artikelzuordnung wurde geändert. Bitte Matrix neu laden."))
+        return group
+
+    def action_sab_matrix_cell(self, kind, cabinet_id, key):
+        if (kind not in ("purchase", "supplier") or type(cabinet_id) is not int
+                or cabinet_id != 0):
+            raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
+        group = self._sab_matrix_group_for_key(key)
         # These existing actions validate rights, scope and revision history;
         # supplier assignment is the existing immediate selection dialog.
         if kind == "supplier":
