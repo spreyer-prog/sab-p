@@ -43,6 +43,19 @@ class Recordset:
     def __sub__(self, other):
         return self.subset(row for row in self if row not in other.rows)
 
+    def __or__(self, other):
+        unique = {row.id: row for row in (*self.rows, *other.rows)}
+        return self.subset(unique.values())
+
+    def flush_recordset(self, fields):
+        self.events.append(('flush', tuple(fields)))
+
+    def _sab_lock_membership_heads(self):
+        self.events.append(('lock', tuple(row.id for row in self)))
+
+    def invalidate_recordset(self, fields, flush=True):
+        self.events.append(('refresh', tuple(fields), flush))
+
     def check_access(self, mode):
         self.events.append(('access', mode))
 
@@ -61,7 +74,9 @@ class Recordset:
         return True
 
     def button_approve(self, force=False):
-        self.events.append(('native_approve', force))
+        self.events.append(('native_approve', force, tuple(row.id for row in self)))
+        for row in self:
+            row.state = 'purchase'
         return True
 
 
@@ -80,6 +95,7 @@ tree = ast.parse(source.read_text(encoding='utf-8'), filename=str(source))
 tree.body = [node for node in tree.body if isinstance(node, ast.ClassDef)]
 namespace = {'models': SimpleNamespace(Model=Recordset), 'AccessError': AccessError,
              'ValidationError': ValidationError,
+             'fields': SimpleNamespace(Datetime=SimpleNamespace(now=lambda: 1, to_string=str)),
              '_sab_native_state_scope': lambda orders, target: nullcontext()}
 exec(compile(tree, str(source), 'exec'), namespace)
 Order = namespace['PurchaseOrderSabMandatoryApproval']
@@ -107,23 +123,49 @@ class TestSignalPurchaseTransition(unittest.TestCase):
         orders = self.orders([(1, True, 'to approve')], blocked=True)
         with self.assertRaises(ValidationError):
             orders.button_approve(force=True)
-        self.assertEqual(orders.events, [('access', 'write'), ('guard', (1,))])
+        self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
+            ('lock', (1,)), ('refresh', ('state',), False), ('guard', (1,))])
 
     def test_approval_rechecks_pending_and_calls_native(self):
         orders = self.orders([(1, True, 'to approve'), (2, False, 'draft')])
         self.assertTrue(orders.button_approve())
-        self.assertEqual(orders.events, [('access', 'write'), ('guard', (1,)), ('native_approve', False)])
+        self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
+            ('lock', (1,)), ('refresh', ('state',), False), ('guard', (1,)),
+            ('analytic',), ('native_approve', False, (2, 1)), ('message',)])
 
     def test_regular_and_cancelled_not_regated(self):
         orders = self.orders([(1, False, 'draft'), (2, True, 'cancel')], blocked=True)
         self.assertTrue(orders.button_approve())
-        self.assertEqual(orders.events, [('native_approve', False)])
+        self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
+            ('lock', (2,)), ('refresh', ('state',), False), ('native_approve', False, (1,))])
+        self.assertEqual(orders.rows[1].state, 'cancel')
 
     def test_unauthorized_approver_never_runs_guard(self):
         orders = self.orders([(1, True, 'to approve')], allowed=False)
         with self.assertRaises(AccessError):
             orders.button_approve()
         self.assertEqual(orders.events, [])
+
+    def test_direct_approval_preflight_and_repeat(self):
+        orders = self.orders([(1, True, 'draft'), (2, True, 'sent'), (3, True, 'to approve')])
+        self.assertTrue(orders.button_approve())
+        self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
+            ('lock', (1, 2, 3)), ('refresh', ('state',), False), ('guard', (1, 2, 3)),
+            ('analytic',), ('analytic',), ('analytic',), ('supplier',), ('supplier',),
+            ('native_approve', False, (1, 2, 3)), ('message',), ('message',), ('message',)])
+        orders.events.clear()
+        self.assertTrue(orders.button_approve())
+        self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
+            ('lock', (1, 2, 3)), ('refresh', ('state',), False)])
+
+    def test_direct_approval_invalid_batch_before_supplier_changes(self):
+        orders = self.orders([(1, True, 'draft'), (2, True, 'sent')])
+        orders.rows[1]._confirmation_error_message = lambda: 'invalid'
+        with self.assertRaises(ValidationError):
+            orders.button_approve()
+        self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
+            ('lock', (1, 2)), ('refresh', ('state',), False), ('guard', (1, 2)), ('analytic',)])
+        self.assertEqual([row.state for row in orders], ['draft', 'sent'])
 
 
 if __name__ == '__main__':
