@@ -39,6 +39,17 @@ def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
     return result
 
 
+def _entry_quantities_and_kind(rows, entries, *, confirmed_overdelivery_ids=()):
+    """Validate exactly the open rows; retain closed rows only for postchecks."""
+    open_rows = [row for row in rows if row[1] > 0]
+    quantities = _checked_entry_quantities(
+        open_rows, entries, confirmed_overdelivery_ids=confirmed_overdelivery_ids,
+    )
+    kind = 'full' if all(Decimal(str(quantities[key])) >= Decimal(str(qty))
+                         for key, qty, rounding in open_rows) else 'partial'
+    return {key: quantities.get(key, 0.0) for key, qty, rounding in rows}, kind
+
+
 class PurchaseOrderReceiptEntry(models.Model):
     _inherit = 'purchase.order'
 
@@ -112,10 +123,10 @@ class PurchaseOrderReceiptEntry(models.Model):
                 'purchase_line_id': line.id, 'product_id': line.product_id.id,
                 'uom_id': line.product_uom_id.id, 'ordered_qty': line.product_qty,
                 'received_qty': line.qty_received, 'open_qty': open_qty,
-                'is_open': bool(move), 'delivery_qty': 0.0,
-            }) for line, move, open_qty in rows],
+                'is_open': True, 'delivery_qty': open_qty,
+            }) for line, move, open_qty in rows if move],
         })
-        return {'type': 'ir.actions.act_window', 'name': 'Liefermengen erfassen',
+        return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
                 'res_model': wizard._name, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.view_sab_receipt_entry_form').id, 'form')],
                 'res_id': wizard.id, 'target': 'new'}
@@ -140,7 +151,57 @@ class SabReceiptEntry(models.TransientModel):
     delivery_date = fields.Date(string='Lieferscheindatum', required=True, default=fields.Date.context_today)
     line_ids = fields.One2many('sab.receipt.entry.line', 'wizard_id', string='Liefermengen')
 
+    booking_kind = fields.Selection(
+        [('invalid', 'Liefermengen prüfen'), ('partial', 'Teilwareneingang'),
+         ('full', 'Kompletter Wareneingang')], compute='_compute_booking_kind',
+    )
+
+    @api.depends('line_ids', 'line_ids.purchase_line_id', 'line_ids.open_qty',
+                 'line_ids.delivery_qty', 'line_ids.uom_id.rounding',
+                 'line_ids.confirm_overdelivery')
+    def _compute_booking_kind(self):
+        for wizard in self:
+            try:
+                _, kind = _entry_quantities_and_kind(
+                    [(row.purchase_line_id.id, row.open_qty, row.uom_id.rounding or 0.0)
+                     for row in wizard.line_ids],
+                    [(row.purchase_line_id.id, row.delivery_qty) for row in wizard.line_ids],
+                    confirmed_overdelivery_ids=[row.purchase_line_id.id for row in wizard.line_ids
+                                                if row.confirm_overdelivery],
+                )
+            except (ValueError, InvalidOperation, TypeError):
+                kind = 'invalid'
+            wizard.booking_kind = kind
+
+    def action_restore_all(self):
+        """Reset only the transient entry quantities, never native stock moves."""
+        self.ensure_one()
+        self.check_access('write')
+        picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
+        if picking.id != self.picking_id.id or snapshot != self.snapshot:
+            raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
+        opened = {line.id: open_qty for line, move, open_qty in rows if move}
+        if (len(self.line_ids) != len(opened)
+                or set(self.line_ids.mapped('purchase_line_id').ids) != set(opened)):
+            raise ValidationError('Bestellpositionen wurden verändert. Bitte neu öffnen.')
+        for row in self.line_ids:
+            row.write({'delivery_qty': opened[row.purchase_line_id.id],
+                       'confirm_overdelivery': False})
+        return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
+                'res_model': self._name, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.view_sab_receipt_entry_form').id, 'form')],
+                'res_id': self.id, 'target': 'new'}
+
     def action_book(self):
+        return self._sab_book()
+
+    def action_book_full(self):
+        return self._sab_book(expected_kind='full')
+
+    def action_book_partial(self):
+        return self._sab_book(expected_kind='partial')
+
+    def _sab_book(self, expected_kind=None):
         self.ensure_one()
         self.check_access('write')
         if not (self.delivery_note or '').strip() or not self.delivery_date:
@@ -163,12 +224,14 @@ class SabReceiptEntry(models.TransientModel):
                 current, rows, current_snapshot = order._sab_receipt_entry_data()
                 if current != picking or current.id != self.picking_id.id or current_snapshot != snapshot or current_snapshot != self.snapshot:
                     raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
-                quantities = _checked_entry_quantities(
+                quantities, kind = _entry_quantities_and_kind(
                     [(line.id, open_qty, line.product_uom_id.rounding) for line, move, open_qty in rows],
                     [(row.purchase_line_id.id, row.delivery_qty) for row in self.line_ids],
                     confirmed_overdelivery_ids=[row.purchase_line_id.id for row in self.line_ids
                                                 if row.confirm_overdelivery],
                 )
+                if expected_kind and kind != expected_kind:
+                    raise ValidationError('Die Liefermengen passen nicht zur gewählten Voll-/Teilbuchung.')
                 old_received = {line.id: line.qty_received for line, move, open_qty in rows}
                 old_invoices = order.invoice_ids.ids
                 old_ordered = {line.id: line.product_qty for line in order.order_line}
@@ -222,11 +285,11 @@ class SabReceiptEntryLine(models.TransientModel):
     product_id = fields.Many2one('product.product', readonly=True)
     uom_id = fields.Many2one('uom.uom', readonly=True)
     ordered_qty = fields.Float(string='Bestellt', digits='Product Unit', readonly=True)
-    received_qty = fields.Float(string='Netto erhalten', digits='Product Unit', readonly=True)
-    open_qty = fields.Float(string='Offen', digits='Product Unit', readonly=True)
+    received_qty = fields.Float(string='Bereits erhalten (netto)', digits='Product Unit', readonly=True)
+    open_qty = fields.Float(string='Offene Menge', digits='Product Unit', readonly=True)
     status = fields.Selection(related='purchase_line_id.sab_receipt_line_status', readonly=True)
     is_open = fields.Boolean(readonly=True)
-    delivery_qty = fields.Float(string='Neue Liefermenge', digits='Product Unit')
+    delivery_qty = fields.Float(string='Jetzt geliefert', digits='Product Unit')
     overdelivery_qty = fields.Float(string='Übermenge', digits='Product Unit', compute='_compute_overdelivery_qty')
     confirm_overdelivery = fields.Boolean(string='Überlieferung bestätigen', default=False)
 

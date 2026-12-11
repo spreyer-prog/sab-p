@@ -4,7 +4,7 @@
         <field name="name">sab.receipt.entry.form</field>
         <field name="model">sab.receipt.entry</field>
         <field name="arch" type="xml">
-            <form string="Liefermengen erfassen">
+            <form string="Wareneingang buchen">
                 <group>
                     <group>
                         <field name="order_id" readonly="1"/>
@@ -16,7 +16,7 @@
                     </group>
                 </group>
                 <div class="alert alert-info" role="alert">
-                    Nur tatsächlich gelieferte Mengen eintragen. 0 bleibt offen. Vollständig gelieferte Positionen sind gesperrt.
+                    Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel auf 0 setzen; sie bleiben für die nächste Lieferung offen.
                     Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Abweichende Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
                 <field name="line_ids" nolabel="1">
@@ -34,9 +34,19 @@
                         <field name="status" widget="badge" readonly="1"/>
                     </list>
                 </field>
+                <field name="booking_kind" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="booking_kind != 'invalid'">
+                    Bitte mindestens eine positive, gültige Liefermenge erfassen und gegebenenfalls Überlieferungen bestätigen.
+                </div>
                 <footer>
-                    <button name="action_book" type="object" string="Wareneingang buchen" class="btn-primary"
+                    <button name="action_book_full" type="object" string="Kompletten Wareneingang buchen" class="btn-primary"
+                            invisible="booking_kind != 'full'"
+                            confirm="Alle offenen Mengen laut Lieferschein tatsächlich geliefert? Jetzt buchen. Es wird keine Eingangsrechnung erstellt."/>
+                    <button name="action_book_partial" type="object" string="Teilwareneingang buchen" class="btn-primary"
+                            invisible="booking_kind != 'partial'"
                             confirm="Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen. Es wird keine Eingangsrechnung erstellt."/>
+                    <button name="action_restore_all" type="object" string="Alle offenen Mengen wiederherstellen" class="btn-secondary"
+                            confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

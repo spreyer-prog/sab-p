@@ -122,10 +122,11 @@
             <xpath expr="//sheet//field[@name='name'][1]" position="after">
                 <field name="sab_is_suite_order" invisible="1"/>
                 <field name="sab_receipt_recovery_needed" invisible="1"/>
+                <field name="receipt_status" invisible="1"/>
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="action_sab_receipt_entry" type="object" string="Liefermengen erfassen"
-                        invisible="not sab_is_suite_order or state != 'purchase' or sab_receipt_recovery_needed"
+                <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
+                        invisible="not sab_is_suite_order or state != 'purchase' or sab_receipt_recovery_needed or receipt_status == 'full'"
                         groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_receipt_overview" type="object" string="Wareneingangsübersicht"
                         invisible="not sab_is_suite_order or state != 'purchase'"
@@ -258,7 +259,7 @@
         <field name="priority">900</field>
         <field name="arch" type="xml">
             <xpath expr="//button[@name='action_view_picking']" position="attributes">
-                <attribute name="string">Wareneingang buchen</attribute>
+                <attribute name="string">Wareneingänge öffnen</attribute>
             </xpath>
             <xpath expr="//button[@name='action_view_picking']/field[@name='incoming_picking_count']" position="attributes">
                 <attribute name="string">Wareneingang</attribute>
@@ -470,7 +471,7 @@
                 <field name="sab_receipt_open_qty" readonly="1"/>
                 <field name="sab_receipt_line_status" widget="badge" readonly="1"/>
                 <field name="sab_receipt_line_recovery_needed" column_invisible="True"/>
-                <button name="action_sab_receipt_entry" type="object" string="Liefermengen erfassen"
+                <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
                         invisible="sab_receipt_line_status not in ('open', 'partial') or sab_receipt_line_recovery_needed"
                         groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_open_receipt_from_overview" type="object" string="Wareneingang öffnen"

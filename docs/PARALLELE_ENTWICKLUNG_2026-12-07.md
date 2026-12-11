@@ -214,3 +214,7 @@ Ausgangs-SHA `1e9e63c8ab6be490956ee9815464835a040593b6`; isolierter SHA-basierte
 
 ## Listenlayout 19.0.5.178.21
 SHA-basierter Kandidat auf `099d4949d0d47b7dd12d2794b67bfb569ddcaaad`, nur Übersicht-Views/CSS, Regressionen und Nachweise. Keine Änderung der Preis-, Bestell- oder Lagerlogik; keine weitere Automation. Native CI/GUI offen; vor weiteren Arbeiten HEAD prüfen.
+
+
+## Offener Wareneingangsdialog 19.0.5.178.22
+Isolierter Kandidat auf `db7d65a212208c60d965c23b424e9f198af44ad7`, nur bestehender Liefermengendialog, Einstieg, Regressionen und Nachweise. Keine Änderung der Mengenaggregation, Mindestbestandslogik oder historischer Buchungen. Kein Merge; vor weiterer Arbeit HEAD prüfen. [Paketnachweis](RECEIPT_OPEN_ENTRY_19.0.5.178.22.md).

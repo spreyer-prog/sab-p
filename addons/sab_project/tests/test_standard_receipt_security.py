@@ -110,14 +110,23 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         first = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
         stale = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
         self.assertEqual(len(first.line_ids), 3)
-        self.assertEqual(first.line_ids.mapped('delivery_qty'), [0.0] * 3)
+        self.assertEqual(first.line_ids.mapped('delivery_qty'), first.line_ids.mapped('open_qty'))
+        self.assertEqual(first.booking_kind, 'full')
+        first.line_ids.write({'delivery_qty': 0.0})
+        self.assertEqual(first.booking_kind, 'invalid')
+        self.assertEqual(first.action_restore_all()['res_id'], first.id)
+        self.assertEqual(first.booking_kind, 'full')
+        self.assertEqual(first.line_ids.mapped('delivery_qty'), first.line_ids.mapped('open_qty'))
         first.delivery_note = 'SYN-WE-1'
         stale.delivery_note = 'SYN-WE-STALE'
         for row in first.line_ids:
             row.delivery_qty = 0 if row.product_id == other else 2
         for row in stale.line_ids:
             row.delivery_qty = 1 if row.product_id == self.product else 0
-        first.action_book()
+        self.assertEqual(first.booking_kind, 'partial')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_book_full()
+        first.action_book_partial()
         self.assertEqual(receipt.state, 'done')
         received = {line.product_id.id: line.qty_received for line in order.order_line}
         self.assertEqual(received, {self.product.id: 2, other.id: 0, last.id: 2})
@@ -129,24 +138,37 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             stale.action_book()
         self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line}, received)
         second = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
-        closed = second.line_ids.filtered(lambda row: row.product_id == last)
-        self.assertFalse(closed.is_open)
-        self.assertEqual(closed.open_qty, 0)
+        self.assertEqual(len(second.line_ids), 2)
+        self.assertNotIn(last, second.line_ids.product_id)
+        self.assertEqual(second.line_ids.mapped('delivery_qty'), second.line_ids.mapped('open_qty'))
+        self.assertEqual(second.booking_kind, 'full')
         second.delivery_note = 'SYN-WE-2'
-        for row in second.line_ids:
-            row.delivery_qty = row.open_qty
-        closed.delivery_qty = 1  # RPC cannot evade the readonly column.
+        closed = second.line_ids.create({
+            'wizard_id': second.id,
+            'purchase_line_id': order.order_line.filtered(lambda line: line.product_id == last).id,
+            'delivery_qty': 1,
+        })
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             second.action_book()
-        closed.delivery_qty = 0
-        second.action_book()
+        closed.unlink()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_book_partial()
+        second.line_ids.filtered(lambda row: row.product_id == other).delivery_qty = 0
+        self.assertEqual(second.booking_kind, 'partial')
+        second.action_book_partial()
         self.assertEqual(backorder.state, 'done')
+        third = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(third.line_ids.product_id, other)
+        self.assertEqual(third.line_ids.delivery_qty, 1)
+        self.assertEqual(third.booking_kind, 'full')
+        third.delivery_note = 'SYN-WE-3'
+        third.action_book_full()
         self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line},
                          {self.product.id: 4, other.id: 1, last.id: 2})
         self.assertFalse(order.invoice_ids)
-        self.assertEqual(len(order.picking_ids), 2)
+        self.assertEqual(len(order.picking_ids), 3)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            second.action_book()
+            third.action_book()
 
     def test_receipt_entry_rejects_zero_overdelivery_and_unauthorized_role(self):
         receipt = self._create_receipt()
@@ -178,6 +200,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         wizard = wizard_model.browse(buyer_order.action_sab_receipt_entry()['res_id'])
         wizard.delivery_note = 'SYN-WE-EXCESS'
         row = wizard.line_ids.filtered(lambda line: line.product_id == self.product)
+        wizard.line_ids.filtered(lambda line: line.product_id == other).delivery_qty = 0
         row.delivery_qty = 3
         self.assertEqual(row.overdelivery_qty, 1)
         self.assertFalse(row.confirm_overdelivery)
@@ -215,16 +238,19 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(rest.move_ids.product_id, other)
         self.assertEqual(rest.move_ids.product_uom_qty, 2)
         second = wizard_model.browse(buyer_order.action_sab_receipt_entry()['res_id'])
-        closed = second.line_ids.filtered(lambda line: line.product_id == self.product)
-        self.assertFalse(closed.is_open)
+        self.assertEqual(second.line_ids.product_id, other)
+        self.assertEqual(second.line_ids.delivery_qty, 2)
         second.delivery_note = 'SYN-WE-EXCESS-REST'
-        second.line_ids.filtered(lambda line: line.product_id == other).delivery_qty = 2
-        closed.delivery_qty = 1
-        closed.confirm_overdelivery = True
+        closed = second.line_ids.create({
+            'wizard_id': second.id,
+            'purchase_line_id': order.order_line.filtered(lambda line: line.product_id == self.product).id,
+            'delivery_qty': 1, 'confirm_overdelivery': True,
+        })
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             second.action_book()
-        closed.write({'delivery_qty': 0, 'confirm_overdelivery': False})
-        second.action_book()
+        closed.unlink()
+        self.assertEqual(second.booking_kind, 'full')
+        second.action_book_full()
         self.assertEqual(rest.state, 'done')
         self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line},
                          {self.product.id: 3, other.id: 2})
