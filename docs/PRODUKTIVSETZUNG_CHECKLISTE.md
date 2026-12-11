@@ -435,3 +435,9 @@ Legende:
 ### Liefermengenerfassung 19.0.5.178.16
 - [x] 178.15: Schnelltests success; Community 0 Fehlerassertionen, 1 Laufzeitfehler von 282 Tests wegen ungültigem synthetischem Produktkopie-Testaufbau.
 - [ ] 178.16: neue explizite Artikelanlage und unveränderte vollständige native Teil-/Restlieferungsprüfung, einschließlich Duplikat-/Rollenprüfung; CI, Odoo.sh und GUI belegen. Aggregation, Korrekturgegenbuchung und Mindestbestand weiterhin offen.
+
+
+### Bestätigte Überlieferung 19.0.5.178.17
+- [x] 178.16: beide GitHub-Workflows success; 282 native Tests fehlerfrei, 5 PostgreSQL-Paralleltests, 593 isolierte Python-Tests (1 übersprungen). Gesonderte Aggregations- und Mindestbestandsdiagnosen weiterhin rot.
+- [x] Zeilenbezogene Überlieferungsbestätigung, unveränderte Bestellmengen als Nachbedingung, interne Notiz und 13 isolierte Mengentests.
+- [ ] Native Überlieferung mit Restartikel und Projektallokation/Netto-EK, neue CI, Odoo.sh und GUI/Rollenabnahme; Korrekturgegenbuchung und Mehrfachallokation weiterhin offen. Native Standardmaske nicht geändert.

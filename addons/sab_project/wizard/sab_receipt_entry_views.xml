@@ -17,10 +17,10 @@
                 </group>
                 <div class="alert alert-info" role="alert">
                     Nur tatsächlich gelieferte Mengen eintragen. 0 bleibt offen. Vollständig gelieferte Positionen sind gesperrt.
-                    Überlieferungen, abweichende Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
+                    Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Abweichende Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
                 <field name="line_ids" nolabel="1">
-                    <list editable="bottom" create="0" delete="0" decoration-muted="not is_open">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="not is_open" decoration-danger="overdelivery_qty &gt; 0">
                         <field name="purchase_line_id" column_invisible="True"/>
                         <field name="is_open" column_invisible="True"/>
                         <field name="product_id" readonly="1"/>
@@ -29,6 +29,8 @@
                         <field name="received_qty" readonly="1"/>
                         <field name="open_qty" readonly="1"/>
                         <field name="delivery_qty" readonly="not is_open"/>
+                        <field name="overdelivery_qty" readonly="1"/>
+                        <field name="confirm_overdelivery" readonly="not is_open or overdelivery_qty &lt;= 0"/>
                         <field name="status" widget="badge" readonly="1"/>
                     </list>
                 </field>

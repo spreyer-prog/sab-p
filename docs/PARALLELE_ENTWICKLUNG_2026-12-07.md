@@ -197,3 +197,6 @@ Ausgangs-SHA `652c54c2585d52408c3c6daa7242137f06a51c1d`; isolierter SHA-basierte
 
 ## Native CI-Fixture 19.0.5.178.16
 Ausgangs-SHA `2bb9c9d343a683be0dabb1d41b6f115f3db02f43`; isolierter SHA-basierter Kandidat nur für den tatsächlich fehlgeschlagenen synthetischen Dreiartikel-Test, Manifest und Nachweise. Keine Änderung produktiver Modelle oder historischer Daten, keine zusätzliche Automation, kein Merge. Vor weiterer Änderung HEAD erneut prüfen. Native CI/GUI offen.
+
+## Überlieferungsbestätigung 19.0.5.178.17
+Ausgangs-SHA `f4c1f55e452c28869f666cb45b2ca388b9a05e8e`; SHA-basierter isolierter Kandidat nur für vorhandenen direkten Liefermengendialog, Regressionen und Nachweise. Keine Änderung der Aggregations-/Mindestbestandsmodelle, kein Merge, keine historischen oder Produktivdaten. Vor weiterer Änderung HEAD erneut prüfen; neue native CI/GUI offen.

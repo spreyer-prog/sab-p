@@ -2,18 +2,21 @@
 from decimal import Decimal, InvalidOperation
 
 from psycopg2.errors import LockNotAvailable
-from odoo import Command, fields, models
+from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools.float_utils import float_round
 from ..models.sab_purchase_signal_locking import lock_rows
 
 
-def _checked_entry_quantities(rows, entries):
+def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
     """Rows: (line id, open quantity, unit rounding); entries: (line id, qty)."""
     limits = {key: (Decimal(str(open_qty)), Decimal(str(rounding)))
               for key, open_qty, rounding in rows}
     if len(limits) != len(rows) or len(entries) != len(limits):
         raise ValueError('Die Bestellpositionen sind nicht vollständig oder doppelt vorhanden.')
+    confirmed = set(confirmed_overdelivery_ids)
+    if not confirmed <= limits.keys():
+        raise ValueError('Ungültige Überlieferungsbestätigung.')
     result = {}
     for key, raw in entries:
         if key not in limits or key in result:
@@ -22,9 +25,12 @@ def _checked_entry_quantities(rows, entries):
         try:
             qty = Decimal(str(raw))
             if (not qty.is_finite() or not limit.is_finite() or not rounding.is_finite()
-                    or rounding <= 0 or qty < 0 or qty > limit
-                    or qty % rounding != 0):
-                raise ValueError('Liefermenge ist negativ, überliefert oder passt nicht zur Mengeneinheit.')
+                    or rounding <= 0 or limit < 0 or qty < 0 or qty % rounding != 0):
+                raise ValueError('Liefermenge ist negativ oder passt nicht zur Mengeneinheit.')
+            if limit == 0 and qty > 0:
+                raise ValueError('Vollständig gelieferte Positionen sind gesperrt.')
+            if qty > limit and key not in confirmed:
+                raise ValueError('Überlieferung muss je betroffener Position ausdrücklich bestätigt werden.')
         except (InvalidOperation, TypeError) as exc:
             raise ValueError('Ungültige Liefermenge.') from exc
         result[key] = float(qty)
@@ -160,9 +166,14 @@ class SabReceiptEntry(models.TransientModel):
                 quantities = _checked_entry_quantities(
                     [(line.id, open_qty, line.product_uom_id.rounding) for line, move, open_qty in rows],
                     [(row.purchase_line_id.id, row.delivery_qty) for row in self.line_ids],
+                    confirmed_overdelivery_ids=[row.purchase_line_id.id for row in self.line_ids
+                                                if row.confirm_overdelivery],
                 )
                 old_received = {line.id: line.qty_received for line, move, open_qty in rows}
                 old_invoices = order.invoice_ids.ids
+                old_ordered = {line.id: line.product_qty for line in order.order_line}
+                excess = [(line, quantities[line.id], open_qty) for line, move, open_qty in rows
+                          if line.product_uom_id.compare(quantities[line.id], open_qty) > 0]
                 for line, move, open_qty in rows:
                     if move:
                         move.quantity = quantities[line.id]
@@ -173,6 +184,8 @@ class SabReceiptEntry(models.TransientModel):
                 env.invalidate_all(flush=False)
                 if current.state != 'done' or order.invoice_ids.ids != old_invoices:
                     raise ValidationError('Native Buchung benötigt weitere Eingaben oder erzeugte eine Rechnung. Keine Änderung gespeichert; bitte nativen Eingang verwenden.')
+                if {line.id: line.product_qty for line in order.order_line} != old_ordered:
+                    raise ValidationError('Die Wareneingangsbuchung darf die bestellten Mengen nicht ändern.')
                 for line, move, open_qty in rows:
                     uom = line.product_uom_id
                     if uom.compare(line.qty_received, old_received[line.id] + quantities[line.id]) != 0:
@@ -183,6 +196,16 @@ class SabReceiptEntry(models.TransientModel):
                     remaining = sum(active.mapped('product_uom_qty'))
                     if uom.compare(remaining, max(line.product_qty - line.qty_received, 0.0)) != 0:
                         raise ValidationError('Offene Restmenge wurde nicht vollständig erhalten.')
+                if excess:
+                    details = '; '.join(
+                        f'{line.product_id.display_name}: offen {open_qty:g}, geliefert {qty:g}, '
+                        f'Übermenge {qty - open_qty:g} {line.product_uom_id.name}'
+                        for line, qty, open_qty in excess
+                    )
+                    current.with_context(mail_notify_force_send=False).message_post(
+                        body='Überlieferung bestätigt: ' + details,
+                        subtype_xmlid='mail.mt_note', message_type='comment',
+                    )
                 return {'type': 'ir.actions.act_window_close'}
         except LockNotAvailable as exc:
             raise ValidationError('Bestellung oder Wareneingang wird gleichzeitig bearbeitet. Bitte erneut öffnen.') from exc
@@ -204,3 +227,14 @@ class SabReceiptEntryLine(models.TransientModel):
     status = fields.Selection(related='purchase_line_id.sab_receipt_line_status', readonly=True)
     is_open = fields.Boolean(readonly=True)
     delivery_qty = fields.Float(string='Neue Liefermenge', digits='Product Unit')
+    overdelivery_qty = fields.Float(string='Übermenge', digits='Product Unit', compute='_compute_overdelivery_qty')
+    confirm_overdelivery = fields.Boolean(string='Überlieferung bestätigen', default=False)
+
+    @api.depends('delivery_qty', 'open_qty')
+    def _compute_overdelivery_qty(self):
+        for row in self:
+            row.overdelivery_qty = max(row.delivery_qty - row.open_qty, 0.0)
+
+    @api.onchange('delivery_qty')
+    def _onchange_delivery_qty_overdelivery(self):
+        self.confirm_overdelivery = False

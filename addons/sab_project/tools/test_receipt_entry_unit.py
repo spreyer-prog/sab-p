@@ -47,3 +47,32 @@ class TestReceiptEntryQuantities(unittest.TestCase):
         self.assertEqual(check([(1, 1.25, 0.01)], [(1, 0.25)]), {1: 0.25})
         with self.assertRaises(ValueError):
             check([(1, 1.25, 0.01)], [(1, 0.251)])
+
+    def test_explicit_overdelivery_with_open_other_line(self):
+        self.assertEqual(check(self.rows, [(10, 5), (20, 0), (30, 0)],
+                               confirmed_overdelivery_ids=[10]), {10: 5, 20: 0, 30: 0})
+
+    def test_each_overdelivered_line_requires_confirmation(self):
+        entries = [(10, 5), (20, 2), (30, 0)]
+        for confirmed in ([], [10], [20]):
+            with self.subTest(confirmed=confirmed), self.assertRaises(ValueError):
+                check(self.rows, entries, confirmed_overdelivery_ids=confirmed)
+        self.assertEqual(check(self.rows, entries, confirmed_overdelivery_ids=[10, 20]),
+                         {10: 5, 20: 2, 30: 0})
+
+    def test_confirmation_does_not_unlock_complete_line(self):
+        with self.assertRaises(ValueError):
+            check(self.rows, [(10, 1), (20, 0), (30, 1)], confirmed_overdelivery_ids=[30])
+
+    def test_confirmation_does_not_bypass_unit_and_finite_checks(self):
+        for qty in (5.5, -1, float('nan'), float('inf')):
+            with self.subTest(qty=qty), self.assertRaises(ValueError):
+                check(self.rows, [(10, qty), (20, 0), (30, 0)], confirmed_overdelivery_ids=[10])
+
+    def test_unknown_confirmation_is_rejected(self):
+        with self.assertRaises(ValueError):
+            check(self.rows, [(10, 5), (20, 0), (30, 0)], confirmed_overdelivery_ids=[10, 99])
+
+    def test_fractional_confirmed_overdelivery(self):
+        self.assertEqual(check([(1, 1.25, 0.01)], [(1, 1.26)],
+                               confirmed_overdelivery_ids=[1]), {1: 1.26})

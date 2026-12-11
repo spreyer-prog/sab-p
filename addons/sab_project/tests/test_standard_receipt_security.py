@@ -165,6 +165,58 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             self.assertEqual(order.order_line.qty_received, 0)
             self.assertFalse(order.invoice_ids)
 
+    def test_receipt_entry_confirmed_overdelivery_keeps_other_rest(self):
+        other = self.env['product.product'].create({
+            'name': 'Synthetischer Restartikel Überlieferung', 'type': 'consu',
+            'is_storable': True, 'purchase_ok': True, 'sale_ok': False,
+            'purchase_method': 'receive',
+        })
+        receipt = self._create_receipt([(self.product, 2, 20), (other, 2, 21)])
+        order = receipt.move_ids.purchase_line_id.order_id
+        buyer_order = order.with_user(self.purchasing_user)
+        wizard_model = self.env['sab.receipt.entry'].with_user(self.purchasing_user)
+        wizard = wizard_model.browse(buyer_order.action_sab_receipt_entry()['res_id'])
+        wizard.delivery_note = 'SYN-WE-EXCESS'
+        row = wizard.line_ids.filtered(lambda line: line.product_id == self.product)
+        row.delivery_qty = 3
+        self.assertEqual(row.overdelivery_qty, 1)
+        self.assertFalse(row.confirm_overdelivery)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_book()
+        self.assertFalse(receipt.sab_supplier_delivery_note_number)
+        self.assertNotIn(receipt.state, ('done', 'cancel'))
+        row.confirm_overdelivery = True
+        wizard.action_book()
+        self.assertEqual(receipt.state, 'done')
+        self.assertEqual({line.product_id.id: line.product_qty for line in order.order_line},
+                         {self.product.id: 2, other.id: 2})
+        self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line},
+                         {self.product.id: 3, other.id: 0})
+        self.assertFalse(order.invoice_ids)
+        notes = receipt.message_ids.filtered(lambda msg: 'Überlieferung bestätigt:' in (msg.body or ''))
+        self.assertEqual(len(notes), 1)
+        self.assertIn('Übermenge 1', notes.body)
+        self.assertEqual(notes.author_id, self.purchasing_user.partner_id)
+        rest = order.picking_ids.filtered(lambda picking: picking.state not in ('done', 'cancel'))
+        self.assertEqual(len(rest), 1)
+        self.assertEqual(rest.move_ids.product_id, other)
+        self.assertEqual(rest.move_ids.product_uom_qty, 2)
+        second = wizard_model.browse(buyer_order.action_sab_receipt_entry()['res_id'])
+        closed = second.line_ids.filtered(lambda line: line.product_id == self.product)
+        self.assertFalse(closed.is_open)
+        second.delivery_note = 'SYN-WE-EXCESS-REST'
+        second.line_ids.filtered(lambda line: line.product_id == other).delivery_qty = 2
+        closed.delivery_qty = 1
+        closed.confirm_overdelivery = True
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_book()
+        closed.write({'delivery_qty': 0, 'confirm_overdelivery': False})
+        second.action_book()
+        self.assertEqual(rest.state, 'done')
+        self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line},
+                         {self.product.id: 3, other.id: 2})
+        self.assertFalse(order.invoice_ids)
+
     def test_only_warehouse_or_purchasing_can_validate_sab_receipt(self):
         receipt = self._create_receipt()
         receipt.write(

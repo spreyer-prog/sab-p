@@ -21,7 +21,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
     test_received_material_is_commissioned_through_odoo_stock = None
     test_receipt_creates_project_assignment_list_from_done_quantity = None
 
-    def _pack_order(self, *, unit="pcs", quantity=6, unit_price=25, pack_size=6, discount=0, ordered_quantity=None):
+    def _pack_order(self, *, unit="pcs", quantity=6, unit_price=25, pack_size=6, discount=0, ordered_quantity=None, use_reference_unit=False):
         reference = self.env.ref({
             "pcs": "uom.product_uom_unit", "m": "uom.product_uom_meter",
         }[unit])
@@ -71,7 +71,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         action = requirement.action_create_standard_purchase_orders()
         order = self.env["purchase.order"].browse(action["domain"][0][2])
         self.assertEqual(len(order.order_line), 1)
-        purchase_uom = self.env["uom.uom"].create({
+        purchase_uom = reference if use_reference_unit else self.env["uom.uom"].create({
             "name": "UoM regression pack/roll", "relative_uom_id": reference.id,
             "relative_factor": pack_size,
         })
@@ -139,6 +139,34 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         returned.button_validate()
         self.assertEqual(returned.state, "done")
         return returned
+
+    def test_confirmed_receipt_entry_overdelivery_reserves_only_project_need(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        picking = self._incoming(order)
+        buyer_order = order.with_user(self.procurement_user)
+        wizard = self.env['sab.receipt.entry'].with_user(self.procurement_user).browse(
+            buyer_order.action_sab_receipt_entry()['res_id'])
+        wizard.delivery_note = 'SYN-PROJECT-EXCESS'
+        self.assertEqual(len(wizard.line_ids), 1)
+        wizard.line_ids.write({'delivery_qty': 8, 'confirm_overdelivery': True})
+        wizard.action_book()
+        self.assertEqual(picking.state, 'done')
+        self.assertEqual(order.order_line.product_qty, 6)
+        self.assertEqual(order.order_line.qty_received, 8)
+        self.assertFalse(order.invoice_ids)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        events = self._events(requirement, 'receipt')
+        self.assertAlmostEqual(sum(events.mapped('quantity')), 8)
+        self.assertAlmostEqual(sum(events.mapped('total_value')), 200)
+        assignment = picking.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(sum(assignment.mapped('quantity_received')), 8)
+        self.assertAlmostEqual(sum(assignment.mapped('quantity_project')), 6)
+        self.assertAlmostEqual(sum(assignment.mapped('quantity_free_stock')), 2)
+        self.assertEqual(order.order_line.product_uom_id, reference)
+        self._assert_basis(cabinet, basis)
 
     def test_pack_partial_receipts_preserve_requirement_units_and_value(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
