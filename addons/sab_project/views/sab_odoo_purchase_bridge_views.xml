@@ -124,6 +124,9 @@
                 <field name="sab_receipt_recovery_needed" invisible="1"/>
             </xpath>
             <xpath expr="//header" position="inside">
+                <button name="action_sab_receipt_entry" type="object" string="Liefermengen erfassen"
+                        invisible="not sab_is_suite_order or state != 'purchase' or sab_receipt_recovery_needed"
+                        groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_receipt_overview" type="object" string="Wareneingangsübersicht"
                         invisible="not sab_is_suite_order or state != 'purchase'"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
@@ -467,6 +470,9 @@
                 <field name="sab_receipt_open_qty" readonly="1"/>
                 <field name="sab_receipt_line_status" widget="badge" readonly="1"/>
                 <field name="sab_receipt_line_recovery_needed" column_invisible="True"/>
+                <button name="action_sab_receipt_entry" type="object" string="Liefermengen erfassen"
+                        invisible="sab_receipt_line_status not in ('open', 'partial') or sab_receipt_line_recovery_needed"
+                        groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_open_receipt_from_overview" type="object" string="Wareneingang öffnen"
                         invisible="sab_receipt_line_status not in ('open', 'partial') or sab_receipt_line_recovery_needed"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>

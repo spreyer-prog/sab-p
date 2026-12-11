@@ -10,3 +10,4 @@ from . import sab_production_print_wizard
 from . import sab_production_print_wizard_repair
 from . import sab_supplier_choice_wizard
 from . import sab_supplier_assignment_wizard
+from . import sab_receipt_entry

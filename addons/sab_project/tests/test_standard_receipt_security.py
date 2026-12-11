@@ -95,6 +95,71 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertTrue(receipt.sab_is_suite_receipt)
         return receipt
 
+    def test_receipt_entry_mixed_partial_rest_and_duplicate(self):
+        other = self.product.copy({'name': 'Synthetischer zweiter Eingang'})
+        last = self.product.copy({'name': 'Synthetischer dritter Eingang'})
+        receipt = self._create_receipt([(self.product, 4, 20), (other, 1, 21), (last, 2, 22)])
+        order = receipt.move_ids.purchase_line_id.order_id
+        order_user = order.with_user(self.purchasing_user)
+        wizard_model = self.env['sab.receipt.entry'].with_user(self.purchasing_user)
+        first = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
+        stale = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(first.line_ids), 3)
+        self.assertEqual(first.line_ids.mapped('delivery_qty'), [0.0] * 3)
+        first.delivery_note = 'SYN-WE-1'
+        stale.delivery_note = 'SYN-WE-STALE'
+        for row in first.line_ids:
+            row.delivery_qty = 0 if row.product_id == other else 2
+        for row in stale.line_ids:
+            row.delivery_qty = 1 if row.product_id == self.product else 0
+        first.action_book()
+        self.assertEqual(receipt.state, 'done')
+        received = {line.product_id.id: line.qty_received for line in order.order_line}
+        self.assertEqual(received, {self.product.id: 2, other.id: 0, last.id: 2})
+        self.assertFalse(order.invoice_ids)
+        backorder = order.picking_ids.filtered(lambda p: p.state not in ('done', 'cancel'))
+        self.assertEqual(len(backorder), 1)
+        self.assertEqual(sorted(backorder.move_ids.mapped('product_uom_qty')), [1, 2])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_book()
+        self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line}, received)
+        second = wizard_model.browse(order_user.action_sab_receipt_entry()['res_id'])
+        closed = second.line_ids.filtered(lambda row: row.product_id == last)
+        self.assertFalse(closed.is_open)
+        self.assertEqual(closed.open_qty, 0)
+        second.delivery_note = 'SYN-WE-2'
+        for row in second.line_ids:
+            row.delivery_qty = row.open_qty
+        closed.delivery_qty = 1  # RPC cannot evade the readonly column.
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_book()
+        closed.delivery_qty = 0
+        second.action_book()
+        self.assertEqual(backorder.state, 'done')
+        self.assertEqual({line.product_id.id: line.qty_received for line in order.order_line},
+                         {self.product.id: 4, other.id: 1, last.id: 2})
+        self.assertFalse(order.invoice_ids)
+        self.assertEqual(len(order.picking_ids), 2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_book()
+
+    def test_receipt_entry_rejects_zero_overdelivery_and_unauthorized_role(self):
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            order.with_user(self.approver_user).action_sab_receipt_entry()
+        wizard = self.env['sab.receipt.entry'].with_user(self.purchasing_user).browse(
+            order.with_user(self.purchasing_user).action_sab_receipt_entry()['res_id'])
+        wizard.delivery_note = 'SYN-WE-INVALID'
+        for invalid in (0, -1, 3):
+            wizard.line_ids.delivery_qty = invalid
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_book()
+            self.assertNotIn(receipt.state, ('done', 'cancel'))
+            self.assertFalse(receipt.sab_supplier_delivery_note_number)
+            self.assertEqual(order.order_line.qty_received, 0)
+            self.assertFalse(order.invoice_ids)
+
     def test_only_warehouse_or_purchasing_can_validate_sab_receipt(self):
         receipt = self._create_receipt()
         receipt.write(

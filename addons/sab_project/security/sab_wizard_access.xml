@@ -36,4 +36,22 @@
         <field name="perm_create" eval="True"/>
         <field name="perm_unlink" eval="True"/>
     </record>
+    <record id="access_sab_receipt_entry_purchasing" model="ir.model.access">
+        <field name="name">sab_receipt_entry purchasing</field>
+        <field name="model_id" ref="model_sab_receipt_entry"/>
+        <field name="group_id" ref="sab_project.group_sab_purchasing"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_receipt_entry_line_purchasing" model="ir.model.access">
+        <field name="name">sab_receipt_entry_line purchasing</field>
+        <field name="model_id" ref="model_sab_receipt_entry_line"/>
+        <field name="group_id" ref="sab_project.group_sab_purchasing"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
 </odoo>

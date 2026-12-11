@@ -458,6 +458,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(sum(r.remaining for r in
                              read_confirmed_native_receipts(warehouse, product)), 6)
 
+    def test_receipt_entry_preserves_project_requirement_on_partial_and_rest(self):
+        _cabinet, _total, _package, requirement, purchase_order = self._confirm_standard_purchase_order()
+        for quantity, note in ((2, 'SYN-WE-PROJECT-1'), (4, 'SYN-WE-PROJECT-2')):
+            wizard = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
+            wizard.delivery_note = note
+            wizard.line_ids.delivery_qty = quantity
+            wizard.action_book()
+            self.assertFalse(purchase_order.invoice_ids)
+            self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
+        self.assertEqual(purchase_order.order_line.qty_received, 6)
+        self.assertEqual(requirement.odoo_quantity_received, 6)
+        self.assertEqual(requirement.shortage_quantity, 0)
+        self.assertEqual(requirement.state, 'received')
+
     def test_standard_purchase_partial_receipt_creates_backorder(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()

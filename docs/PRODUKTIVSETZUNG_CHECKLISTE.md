@@ -424,3 +424,10 @@ Legende:
 ## QWeb-Einheitenanzeige 19.0.5.178.14
 - [x] 178.13: Schnelltests success (583 Tests, 1 übersprungen); Community-Fehler im Lieferantenreport eindeutig reproduziert (0 Failures, 1 Error von 279 Tests). Nachgelagerte Diagnosen nicht erreicht.
 - [ ] 178.14: nativen QWeb-Selection-Konverter, tatsächlichen Einheitentext und unveränderte Belegspalten/Zuordnungen in Community und Odoo.sh prüfen. Drei lokale Strukturtests ersetzen den Rendernachweis nicht. 7→3-Diagnose und Mindestbestand separat offen.
+
+
+### Liefermengenerfassung 19.0.5.178.15
+
+- [x] Dialog, native Buchungsanbindung und isolierte Mengenregressionen implementiert.
+- [ ] Native CI: Teil-/Restlieferung einschließlich Projektzuordnung, Rechte, Null/Überlieferung und veralteter Dialog; GUI und Odoo.sh für exakt diesen Commit abnehmen.
+- [ ] Korrekturgegenbuchung, bestätigte Überlieferung, echte parallele Buchung und Aggregation gesondert nachweisen.

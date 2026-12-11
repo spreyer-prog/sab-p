@@ -191,3 +191,6 @@ Ausgangs-SHA `8f7dc9bc9d55cf4fed5f2e6aeb159113235d96b5`; SHA-basierter Kandidat 
 
 ## QWeb-Einheitenanzeige 19.0.5.178.14
 Ausgangs-SHA `652c54c2585d52408c3c6daa7242137f06a51c1d`; isolierter SHA-basierter Kandidat nur für reproduzierten roten QWeb-Renderpfad, Regressionen, Manifest und Nachweise. Kein Merge des bestehenden PR #1, keine Aggregation oder historische Datenänderung. Native CI/GUI offen. Vor weiterer Änderung HEAD erneut prüfen.
+
+
+11.12.2026, 19.0.5.178.15: Ausgangs-SHA `504b1d3817353d827f7e3745e72671d6caad111b`; isolierter SHA-basierter Arbeitsbaum, ausschließlich operative Liefermengenerfassung, keine Änderung der Aggregations-/Mindestbestandsmodelle oder historischer Buchungen. Kein Merge, keine zusätzliche Automation. Native CI und Odoo.sh-Abnahme noch offen.
