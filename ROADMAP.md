@@ -364,3 +364,6 @@ Punkte 4/11/13: Neue Projektzuordnungslisten berücksichtigen gebuchte, eindeuti
 
 
 Version `19.0.5.178.26`: dynamische Materialmatrix mit direktem Einstieg aus Auftrag/Projekt und bestehenden technischen/einkaufsseitigen Bearbeitungs- und Freigabeaktionen. [Nachweis und Grenzen](docs/MATERIAL_MATRIX_19.0.5.178.26.md). Native Bestellaggregation, direkte Matrixzellenbearbeitung und Abnahme offen.
+
+## 19.0.5.178.27 – Material-EK je Verteiler und gesamt
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_COSTS_19.0.5.178.27.md). Operative Kostenübersicht in Auftrags-/Paketmatrix, verbindliche und optionale Kosten getrennt, individuelle bekannte Technikreferenzen und unbekannte Preise korrekt ausgewiesen. Native CI und GUI des Kandidaten, direkte Matrixbearbeitung, Bestellaggregation, NTG und Mindestbestand offen. Keine historische oder produktive Datenänderung.

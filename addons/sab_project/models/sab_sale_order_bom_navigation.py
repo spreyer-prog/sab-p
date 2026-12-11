@@ -2,6 +2,7 @@ from markupsafe import Markup
 from odoo import api, fields, models, _
 
 from .sab_material_matrix import render_matrix
+from .sab_material_matrix_costs import render_cabinet_costs
 from odoo.exceptions import ValidationError
 
 
@@ -77,6 +78,12 @@ class SaleOrderSabBomNavigation(models.Model):
             try:
                 order.sab_material_matrix_html = render_matrix(
                     columns, rows, offer, tech, order.company_id.currency_id.name)
+                references = {
+                    b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
+                           (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
+                    for b in cabinets}
+                order.sab_material_matrix_html += render_cabinet_costs(
+                    columns, rows, offer, tech, references, order.company_id.currency_id.name)
             except ValueError as exc:
                 order.sab_material_matrix_html = Markup('<p class="text-warning">%s</p>') % str(exc)
 

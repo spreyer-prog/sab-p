@@ -1185,3 +1185,41 @@ class TestMaterialControl(TransactionCase):
         self.assertIn('170.00', order.sab_material_matrix_html)
         self.assertIn('170.00', package.sab_material_summary)
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+
+    def test_matrix_cost_comparison_keeps_known_technical_reference(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.quantity = 9
+        cabinets[0].action_release()
+        currency = order.company_id.currency_id.name
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        def cost_row(name):
+            cells = tree.xpath("//tr[td[1]=$name and td[2]='Verbindlich']/td", name=name)
+            self.assertEqual(len(cells), 7)
+            return [''.join(cell.itertext()) for cell in cells]
+        self.assertEqual(cost_row('UV1')[2:], [
+            '60.00 ' + currency, '90.00 ' + currency, '+30.00 ' + currency,
+            '90.00 ' + currency, '+0.00 ' + currency])
+        self.assertEqual(cost_row('UV2')[5:], ['Nicht erfasst', 'Nicht erfasst'])
+        self.assertEqual(cost_row('Gesamt')[2:], [
+            '120.00 ' + currency, '150.00 ' + currency, '+30.00 ' + currency,
+            'Nicht erfasst', 'Nicht erfasst'])
+
+    def test_matrix_scope_costs_after_purchase_changes(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.quantity = 9
+        cabinets[2].line_ids.odoo_product_id = self.replacement.odoo_product_id
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids.filtered(
+            lambda g: g.odoo_product_id == self.product.odoo_product_id))
+        wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[1]).quantity = 8
+        self.apply(wizard)
+        currency = order.company_id.currency_id.name
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            tree = etree.HTML(str(markup))
+            cells = tree.xpath("//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
+            self.assertEqual([''.join(cell.itertext()) for cell in cells[2:]], [
+                '180.00 ' + currency, '272.00 ' + currency, '+92.00 ' + currency,
+                '252.00 ' + currency, '+20.00 ' + currency])
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)

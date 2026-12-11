@@ -198,6 +198,7 @@ class BomCabinetFirst(models.Model):
                  'source_cabinet_bom_ids.sab_material_release_rows', 'source_cabinet_bom_ids.sab_material_release_rows_known')
     def _compute_material_summary(self):
         from .sab_material_matrix import render_matrix
+        from .sab_material_matrix_costs import render_cabinet_costs
         for bom in self:
             if not (bom.bom_scope == 'procurement' and bom.sab_cabinet_first):
                 buckets = {}
@@ -221,9 +222,17 @@ class BomCabinetFirst(models.Model):
             offer_known, offer = bom._sab_material_baseline_rows()
             tech_known, tech = bom._sab_material_technical_rows()
             try:
+                rows = bom._sab_material_rows()
+                offer = offer if offer_known else None
+                tech = tech if tech_known else None
                 bom.sab_material_summary = render_matrix(
-                    columns, bom._sab_material_rows(), offer if offer_known else None,
-                    tech if tech_known else None, bom.sab_material_currency_id.name)
+                    columns, rows, offer, tech, bom.sab_material_currency_id.name)
+                references = {
+                    b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
+                           (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
+                    for b in cabinets}
+                bom.sab_material_summary += render_cabinet_costs(
+                    columns, rows, offer, tech, references, bom.sab_material_currency_id.name)
             except ValueError as exc:
                 bom.sab_material_summary = Markup('<p class="text-warning">%s</p>') % str(exc)
 
