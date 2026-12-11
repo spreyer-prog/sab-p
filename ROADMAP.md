@@ -330,3 +330,6 @@ Version `19.0.5.178.10`: fehlende einzelne Bestellbewegungen auch bei einem ande
 Version `19.0.5.178.11`: bestehende SAB-P-Wareneingangsrollenprüfung auch am finalen Buchungspunkt, isolierte und native Regressionen. Keine Historienänderung. Beide GitHub-Workflows von 178.10 erfolgreich, gesonderte Mindestbestandsdiagnose weiterhin rot. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.12`: native Zusammenführung von Bestellentwürfen nach identischen Geschäftskonditionen; abweichende Zahlungsbedingungen, Steuerposition, Incoterm, Lieferantenreferenz, SAB-P-Lieferant und Konditionstext bleiben getrennt. Bestehende Sperren und Bestellzeilen erhalten. Echte Artikelaggregation und Mehrfachallokation noch offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+
+Version `19.0.5.178.13`: Lieferantenreport ohne interne Projekt-/Verteiler-/Materialanforderungsfelder, native HTML-Renderregressionen und gesonderte strikte 7→3-Diagnose der tatsächlichen Bestellerzeugung. Keine operative Aggregation. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

@@ -33,9 +33,6 @@
                                 <p>
                                     <strong>Datum:</strong>
                                     <span t-out="o.sent_at or o.approved_at or o.create_date" t-options="{'widget': 'date'}"/>
-                                    <br/>
-                                    <strong>Projekte:</strong>
-                                    <span t-out="', '.join(o.project_ids.mapped('sab_project_reference'))"/>
                                 </p>
                             </div>
                         </div>
@@ -43,29 +40,25 @@
                         <table class="table table-sm o_main_table">
                             <thead>
                                 <tr>
-                                    <th class="text-start">Projekt</th>
                                     <th class="text-start">Hersteller</th>
                                     <th class="text-start">Artikel</th>
                                     <th class="text-start">Bezeichnung</th>
                                     <th class="text-end">Menge</th>
-                                    <th class="text-start">Einheit</th>
+                                    <th name="sab_order_uom" class="text-start">Einheit</th>
                                     <th class="text-end">EK</th>
                                     <th class="text-end">Gesamt</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <t t-foreach="o.line_ids.sorted(key=lambda l: (l.project_id.sab_project_reference or '', l.sequence, l.id))" t-as="line">
+                                <t t-foreach="o.line_ids.sorted(key=lambda l: (l.sequence, l.id))" t-as="line">
                                     <tr>
-                                        <td>
-                                            <span t-out="line.project_id.sab_project_reference or line.project_id.display_name"/>
-                                        </td>
                                         <td><span t-out="line.manufacturer_name or ''"/></td>
                                         <td><span t-out="line.supplier_article_number or ''"/></td>
                                         <td>
                                             <span t-out="line.odoo_product_id.display_name if line.odoo_product_id else line.product_id.display_name"/>
                                         </td>
                                         <td class="text-end"><span t-out="line.quantity_ordered" t-options="{'widget':'float','precision':3}"/></td>
-                                        <td><span t-out="dict(line._fields['unit'].selection).get(line.unit, line.unit or '')"/></td>
+                                        <td name="sab_order_uom"><span t-out="dict(line._fields['unit'].selection).get(line.unit, line.unit or '')"/></td>
                                         <td class="text-end"><span t-out="line.unit_purchase_price" t-options="{'widget':'float','precision':4}"/></td>
                                         <td class="text-end"><span t-out="line.purchase_total" t-options="{'widget':'float','precision':2}"/></td>
                                     </tr>
@@ -73,7 +66,7 @@
                             </tbody>
                             <tfoot>
                                 <tr class="border-top fw-bold">
-                                    <td colspan="7" class="text-end">Bestellwert netto</td>
+                                    <td colspan="6" class="text-end">Bestellwert netto</td>
                                     <td class="text-end"><span t-out="o.amount_total" t-options="{'widget':'float','precision':2}"/></td>
                                 </tr>
                             </tfoot>

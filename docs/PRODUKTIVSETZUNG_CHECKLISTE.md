@@ -415,3 +415,8 @@ Legende:
 
 - [x] 178.11: beide GitHub-Workflows success, 275 reguläre native Tests ohne Fehler, 574 isolierte Python-Tests (1 übersprungen), 5 PostgreSQL-Paralleltests; beide gesonderten Mindestbestands-Solltests weiterhin 20 statt 15.
 - [ ] 178.12: Bestellentwürfe mit unterschiedlichen Geschäftskonditionen getrennt halten, identische Konditionen weiter zusammenführen, native Tests und GUI nachweisen; Liefertermine, Preise, Einheiten, Lieferantenartikelnummern, echte Artikelaggregation und Mehrfachallokation separat offen.
+
+
+## Lieferantenbeleg und Aggregationsdiagnose 19.0.5.178.13
+- [x] 178.12: beide Workflows success, 277 native Tests ohne Fehler, 577 isolierte Python-Tests (1 übersprungen), 5 PostgreSQL-Paralleltests; Mindestbestandsdiagnose weiter rot.
+- [ ] 178.13: Lieferantenbeleg ohne interne Zuordnungen, HTML-/PDF- und GUI-Nachweis; separate native 7→3-Diagnose explizit von regulärer CI unterscheiden. Kein Abnahmenachweis für Aggregation oder Mehrfachallokationen.

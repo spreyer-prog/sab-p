@@ -332,6 +332,52 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         with self.assertRaises(ValidationError):
             requirement.action_create_standard_purchase_orders()
 
+    def test_supplier_document_render_has_no_internal_allocations(self):
+        cabinet, _total, package, requirement = self._create_released_package()
+        order = self.env['sab.purchase.order'].create({
+            'supplier_id': self.supplier.id,
+            'line_ids': [Command.create({
+                'requirement_id': requirement.id,
+                'quantity_ordered': 6.0,
+                'unit_purchase_price': 25.0,
+            })],
+        })
+        before = (order.line_ids.ids, requirement.purchase_order_line_id.id,
+                  order.amount_total, order.state)
+        self.assertEqual(order.line_ids.requirement_id, requirement)
+        self.assertEqual(order.line_ids.source_cabinet_bom_id, cabinet)
+        self.assertEqual(order.line_ids.procurement_bom_id, package)
+        report_html, _ = self.env['ir.actions.report']._render_qweb_html(
+            'sab_project.action_report_sab_purchase_order', order.ids)
+        from lxml import html
+        document = html.fromstring(report_html)
+        table = document.xpath('//table[contains(concat(" ",normalize-space(@class)," ")," o_main_table ")]')[0]
+        visible = ' '.join(document.text_content().split())
+        self.assertIn('SUP-STD-100', visible)
+        self.assertIn('Voraussichtlicher Liefertermin', visible)
+        for internal in ('Projekte:', 'Materialanforderung:', 'Verteiler:',
+                         cabinet.name, package.name, self.project.name):
+            self.assertNotIn(internal, visible)
+        self.assertEqual(len(table.xpath('./thead/tr/th')), 8)
+        self.assertEqual(len(table.xpath('./tbody/tr/td')), 8)
+        self.assertEqual(table.xpath('./tfoot/tr/td[1]/@colspan'), ['7'])
+        self.assertEqual((order.line_ids.ids, requirement.purchase_order_line_id.id,
+                          order.amount_total, order.state), before)
+
+    def test_native_supplier_documents_render_without_cabinet_assignment(self):
+        from lxml import html
+        cabinet, _total, package, requirement, order = self._create_standard_purchase_order()
+        self.assertEqual(order.order_line.sab_purchase_requirement_id, requirement)
+        for report in ('purchase.report_purchaseorder', 'purchase.report_purchasequotation'):
+            with self.subTest(report=report):
+                rendered, _ = self.env['ir.actions.report']._render_qweb_html(report, order.ids)
+                visible = ' '.join(html.fromstring(rendered).text_content().split())
+                self.assertIn('SUP-STD-100', visible)
+                for internal in ('Zuordnung:', cabinet.name, package.name):
+                    self.assertNotIn(internal, visible)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.invoice_ids)
+
     def test_supplier_confirmation_deviation_requires_approval(self):
         _cabinet, _total, _package, _requirement, purchase_order = (
             self._confirm_standard_purchase_order()
@@ -793,3 +839,87 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         check(4, 2, (), 4)
         unrelated._action_cancel()
         check(0, 6, (), 0)
+
+
+from odoo.tests import tagged
+
+
+@tagged('-standard', 'sab_purchase_aggregation_pending')
+class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
+    def test_pending_native_seven_to_three(self):
+        # Synthetic products and source lines only; never use P00130 itself.
+        products = {}
+        for code, price in (('1SL1920A00', 34.70), ('1SL1921A00', 68.50), ('1SL1931A00', 24.30)):
+            product = self.env['sab.product'].create({
+                'name': 'Synthetischer Aggregationsartikel ' + code,
+                'manufacturer_article_number': 'SYN-' + code,
+            })
+            supplier_product = self.env['sab.supplier.product'].create({
+                'supplier_id': self.supplier.id, 'product_id': product.id,
+                'supplier_article_number': 'SYN-' + code, 'purchase_price': price,
+                'packaging_quantity': 1.0, 'minimum_order_quantity': 1.0,
+                'delivery_time_days': 7, 'preferred': True,
+            })
+            products[code] = (product, supplier_product, price)
+        cabinets = self.env['sab.project.bom']
+        total_commands = []
+        for index, (label, codes) in enumerate((
+                ('UV1', ('1SL1920A00', '1SL1921A00', '1SL1931A00')),
+                ('UV3', ('1SL1920A00', '1SL1920A00', '1SL1920A00', '1SL1931A00')))):
+            heading = self.env['sab.offer.calculation.line'].create({
+                'order_id': self.sale_order.id, 'line_type': 'cabinet',
+                'description': label, 'sequence': (index + 1) * 10,
+            })
+            commands = []
+            for sequence, code in enumerate(codes, 1):
+                product, supplier_product, price = products[code]
+                vals = {'sequence': sequence * 10, 'product_id': product.id,
+                        'odoo_product_id': product.odoo_product_id.id, 'quantity': 1.0,
+                        'unit': 'pcs', 'supplier_product_id': supplier_product.id,
+                        'unit_purchase_price': price}
+                commands.append(Command.create(dict(vals)))
+                total_commands.append(Command.create(dict(vals)))
+            cabinets |= self.env['sab.project.bom'].create({
+                'name': 'SYN Aggregation / ' + label, 'order_id': self.sale_order.id,
+                'project_id': self.project.id, 'bom_scope': 'cabinet',
+                'cabinet_line_id': heading.id, 'line_ids': commands,
+            })
+        total = self.env['sab.project.bom'].create({
+            'name': 'SYN Aggregation / GESAMT', 'order_id': self.sale_order.id,
+            'project_id': self.project.id, 'bom_scope': 'total', 'line_ids': total_commands,
+        })
+        total.action_release()
+        self.sale_order.write({'state': 'sale'})
+        wizard = self.env['sab.procurement.package.wizard'].create({
+            'order_id': self.sale_order.id, 'cabinet_bom_ids': [Command.set(cabinets.ids)],
+            'require_individual_cabinet_release': False,
+        })
+        package = self.env['sab.project.bom'].browse(wizard.action_create_procurement_package()['res_id'])
+        package.action_release_for_purchase()
+        requirements = package.purchase_requirement_ids
+        self.assertEqual(len(requirements), 7)
+        requirements._sab_prepare_order_quantities(force=True)
+        self.assertEqual(requirements.mapped('quantity_to_order'), [1.0] * 7)
+        original = {r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
+                           r.unit_purchase_price, r.quantity) for r in requirements}
+        action = requirements.action_create_standard_purchase_orders()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(order), 1)
+        self.assertEqual(order.state, 'draft')
+        lines = order.order_line.filtered(lambda line: not line.display_type)
+        self.assertEqual(set(requirements.mapped('odoo_purchase_line_id').ids), set(lines.ids))
+        for line in lines:
+            linked = requirements.filtered(lambda r: r.odoo_purchase_line_id == line)
+            self.assertEqual(line.product_qty, sum(linked.mapped('quantity_to_order')))
+            self.assertTrue(all(r.odoo_product_id == line.product_id for r in linked))
+        for code, quantity in (('1SL1920A00', 4.0), ('1SL1921A00', 1.0), ('1SL1931A00', 2.0)):
+            product, supplier_product, price = products[code]
+            matching = lines.filtered(lambda l: l.product_id == product.odoo_product_id)
+            self.assertEqual(sum(matching.mapped('product_qty')), quantity)
+            self.assertTrue(all(l.price_unit == price for l in matching))
+            self.assertTrue(all(supplier_product.supplier_article_number in l.name for l in matching))
+        self.assertAlmostEqual(sum(lines.mapped('price_subtotal')), 255.90, places=2)
+        self.assertEqual({r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
+                               r.unit_purchase_price, r.quantity) for r in requirements}, original)
+        self.assertFalse(order.invoice_ids)
+        self.assertEqual(len(lines), 3, 'SAB_NATIVE_AGGREGATION: expected 3, observed %s' % len(lines))
