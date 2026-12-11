@@ -184,12 +184,28 @@ class StockPickingSabReceiptAssignment(models.Model):
 
     def _sab_allocate_receipt_project_quantity(self, requirement, received_quantity, AssignmentLine, remaining_by_requirement):
         if requirement.id not in remaining_by_requirement:
-            previously_assigned = sum(
-                AssignmentLine.search([
+            previous = AssignmentLine.search([
+                ("purchase_requirement_id", "=", requirement.id),
+                ("assignment_list_id.picking_id", "!=", self.id),
+            ])
+            previously_assigned = sum(previous.mapped("quantity_project"))
+            if previously_assigned > 0.0:
+                # Assignment lists are immutable receipt snapshots. A posted
+                # supplier return releases project reservation in requirement
+                # units; count that release once, without rewriting the list.
+                releases = self.env["sab.stock.movement"].sudo().search([
                     ("purchase_requirement_id", "=", requirement.id),
-                    ("assignment_list_id.picking_id", "!=", self.id),
-                ]).mapped("quantity_project")
-            )
+                    ("odoo_product_id", "=", requirement.odoo_product_id.id),
+                    ("unit", "=", requirement.unit),
+                    ("odoo_bridge_event", "=", "return_release"),
+                    ("movement_type", "=", "release"),
+                    ("odoo_stock_move_id.state", "=", "done"),
+                    ("odoo_stock_move_id.location_dest_id.usage", "=", "supplier"),
+                    ("odoo_stock_move_id.origin_returned_move_id", "in", previous.mapped("stock_move_id").ids),
+                ])
+                previously_assigned = max(
+                    previously_assigned - sum(releases.mapped("quantity")), 0.0,
+                )
             remaining_by_requirement[requirement.id] = max(
                 (requirement.quantity or 0.0) - previously_assigned, 0.0,
             )

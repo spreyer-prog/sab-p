@@ -273,6 +273,43 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(self._events(requirement, "return_release"), release)
         self._assert_basis(cabinet, basis)
 
+    def test_replacement_receipts_restore_project_assignment_after_supplier_return(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        original = self._incoming(order)
+        self._receive(original, 6, reference)
+        original_rows = original.sab_receipt_assignment_list_ids.line_ids
+        snapshot_fields = ["quantity_received", "quantity_project", "quantity_free_stock"]
+        self.assertEqual(original_rows.quantity_project, 6)
+        snapshot = original_rows.read(snapshot_fields)
+        self._return(original, 2, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 4)
+        self.assertAlmostEqual(requirement.shortage_quantity, 2)
+        order.invalidate_recordset()
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        order.with_user(self.procurement_user).action_sab_recover_receipt()
+        first = self._incoming(order)
+        self.assertAlmostEqual(first.move_ids.product_uom_qty, 2)
+        self._receive(first, 1, reference, backorder=True)
+        first_rows = first.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(first_rows.quantity_project, 1)
+        self.assertAlmostEqual(first_rows.quantity_free_stock, 0)
+        second = self._incoming(order)
+        self._receive(second, 1, reference)
+        second_rows = second.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(second_rows.quantity_project, 1)
+        self.assertAlmostEqual(second_rows.quantity_free_stock, 0)
+        second._sab_create_receipt_assignment_list()
+        self.assertEqual(second.sab_receipt_assignment_list_ids.line_ids, second_rows)
+        self.assertEqual(original_rows.read(snapshot_fields), snapshot)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        self.assertAlmostEqual(order.order_line.qty_received, 6)
+        self.assertFalse(order.invoice_ids)
+        self._assert_basis(cabinet, basis)
+
     def test_meter_roll_preserves_fractional_receipt_return_and_commission(self):
         cabinet, package, requirement, order, reference, basis = self._pack_order(
             unit="m", quantity=20, unit_price=3.5, pack_size=10)
