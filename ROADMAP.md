@@ -374,3 +374,7 @@ Version `19.0.5.178.26`: dynamische Materialmatrix mit direktem Einstieg aus Auf
 
 ## 19.0.5.178.29 – Matrix-Scroll und Lieferantenauswahl-Regression
 [Nachweis und offene Abnahme](docs/MATRIX_SCROLL_AND_SUPPLIER_REGRESSION_19.0.5.178.29.md). Ausgangs-Community-CI 48820143730: 1 Fehler von 294 Tests (0 native Bestellungen statt 2 nach nicht abgeschlossenem Lieferantenauswahldialog). Test führt den vorhandenen Dialog vollständig aus, behält sämtliche Beschaffungsassertionen. Matrix markiert scrollbaren Bereich und hält Pos./Artikel auf Desktop sichtbar. Keine Bestellmengen-/Lageränderung. Native CI und GUI des Kandidaten offen.
+
+
+## 19.0.5.178.30 – Excel-Export der Materialmatrix
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_EXPORT_19.0.5.178.30.md). Downloadaktion in Auftrags-/Projektmatrix und aktiver Einkaufs-Gesamtstückliste; echte XLSX mit dynamischen Spalten, Kosten-/Beschaffungsreferenzen, numerischen Mengen/gerundeten EK und Textschutz. Keine neue Mengenberechnung oder Buchung, keine Rechteerweiterung. Vier isolierte XLSX-Prüfungen bestanden; native CI, HTTP-/Rollen-/GUI-Abnahme und praktische Druckausgabe offen. Aggregation, direkte Zellenbearbeitung und NTG bleiben offen.

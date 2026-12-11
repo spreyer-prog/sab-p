@@ -1,0 +1,117 @@
+"""Excel export of the server-rendered, access-filtered material matrix."""
+from io import BytesIO
+from decimal import Decimal, InvalidOperation
+
+from lxml import html
+import xlsxwriter
+
+
+ARTICLE_HEADER = ('Pos.', 'Artikel', 'LV / NTG', 'Optional', 'Einheit',
+                  'Gesamtmenge', 'Angebots-EK', 'Aktueller EK', 'Δ Angebot',
+                  'Technik-EK', 'Δ Technik', 'Bemerkung', 'Artikelnummer',
+                  'Lieferant', 'Voraussichtlicher Liefertermin', 'Fehlmenge', 'Bestellung')
+COST_HEADER = ('Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK',
+               'Δ Angebot', 'Technik-EK', 'Δ Technik')
+
+
+def _matrix_tables(markup):
+    """Reject warnings, legacy summaries and unexpected table shapes."""
+    if not markup:
+        raise ValueError('Keine Materialmatrix vorhanden.')
+    root = html.fragment_fromstring(str(markup), create_parent='div')
+    tables = root.xpath('.//table[not(ancestor::table)]')
+    if len(tables) != 2:
+        raise ValueError('Keine vollständige Materialmatrix vorhanden.')
+    result = []
+    for table in tables:
+        headers = tuple(cell.text_content() for cell in table.xpath('./thead/tr/th'))
+        rows = [tuple(cell.text_content() for cell in tr.xpath('./td'))
+                for tr in table.xpath('./tbody/tr')]
+        if any(len(row) != len(headers) for row in rows):
+            raise ValueError('Materialmatrix enthält unvollständige Zeilen.')
+        result.append((headers, rows))
+    if (result[0][0][:len(ARTICLE_HEADER)] != ARTICLE_HEADER
+            or result[1][0] != COST_HEADER):
+        raise ValueError('Materialmatrix enthält unbekannte Spalten.')
+    return result
+
+
+def _number(value):
+    try:
+        parsed = Decimal(value)
+    except InvalidOperation:
+        return None
+    if not parsed.is_finite() or abs(parsed) > Decimal('1e100'):
+        return None
+    return float(parsed)
+
+
+def matrix_workbook(markup, currency):
+    """Preserve displayed rows, unknown values and references; no formulas.
+
+    Amounts are the displayed, rounded values, not a new cost calculation.
+    Only structurally known numeric columns are converted to Excel numbers.
+    All other text, including article numbers, is stored verbatim as text.
+    """
+    tables = _matrix_tables(markup)
+    if not currency or not currency.isascii() or not currency.isalpha() or len(currency) != 3:
+        raise ValueError('Ungültige Währung der Materialmatrix.')
+    # Header + at most 1,048,575 rows; no silent truncation.
+    if any(len(h) > 16384 or len(r) > 1048575 for h, r in tables):
+        raise ValueError('Materialmatrix überschreitet die Excel-Grenzen.')
+    if any(len(value) > 32767 for headers, _ in tables for value in headers):
+        raise ValueError('Materialmatrix enthält einen zu langen Excel-Spaltenkopf.')
+    stream = BytesIO()
+    with xlsxwriter.Workbook(stream, {'in_memory': True, 'strings_to_formulas': False,
+                                      'strings_to_urls': False}) as book:
+        header = book.add_format({'bold': True, 'bg_color': '#E4E7EB', 'text_wrap': True})
+        text = book.add_format({'text_wrap': True, 'valign': 'top'})
+        qty = book.add_format({'num_format': '0.###############', 'valign': 'top'})
+        money = book.add_format({'num_format': '0.00 "' + currency + '"', 'valign': 'top'})
+        positive = book.add_format({'font_color': '#B91C1C'})
+        negative = book.add_format({'font_color': '#15803D'})
+        for index, (headers, rows) in enumerate(tables):
+            sheet = book.add_worksheet(('Material', 'Verteiler-EK')[index])
+            sheet.freeze_panes(1, 2)
+            sheet.set_landscape()
+            sheet.set_paper(9)
+            sheet.fit_to_pages(1, 0)
+            sheet.repeat_rows(0)
+            sheet.repeat_columns(0, 1)
+            sheet.set_footer('&LMaterialmatrix – interner Arbeitsstand&RSeite &P / &N')
+            sheet.set_column(0, len(headers) - 1, 18)
+            sheet.set_column(1, 1, 35)
+            if index == 0:
+                sheet.set_column(0, 0, 8)
+                sheet.set_column(11, 11, 35)
+                sheet.set_column(13, 14, 35)
+                sheet.set_column(16, 16, 25)
+            else:
+                sheet.set_column(0, 0, 35)
+            sheet.set_row(0, 34)
+            sheet.write_row(0, 0, headers, header)
+            money_cols = set(range(6, 11)) if index == 0 else set(range(2, 7))
+            qty_cols = ({0, 5, 15} | set(range(len(ARTICLE_HEADER), len(headers)))) if index == 0 else set()
+            delta_cols = (8, 10) if index == 0 else (4, 6)
+            for row_idx, values in enumerate(rows, 1):
+                for col, value in enumerate(values):
+                    if len(value) > 32767:
+                        raise ValueError('Materialmatrix enthält einen zu langen Excel-Zelltext.')
+                    amount = None
+                    if col in money_cols and value.endswith(' ' + currency):
+                        amount = _number(value[:-(len(currency) + 1)])
+                    elif col in qty_cols:
+                        amount = _number(value)
+                    if amount is not None:
+                        sheet.write_number(row_idx, col, amount, money if col in money_cols else qty)
+                    else:
+                        sheet.write_string(row_idx, col, value, text)
+            sheet.autofilter(0, 0, len(rows), len(headers) - 1)
+            sheet.print_area(0, 0, len(rows), len(headers) - 1)
+            if rows:
+                for col in delta_cols:
+                    sheet.conditional_format(1, col, len(rows), col,
+                                             {'type': 'cell', 'criteria': '>', 'value': 0, 'format': positive})
+                    sheet.conditional_format(1, col, len(rows), col,
+                                             {'type': 'cell', 'criteria': '<', 'value': 0, 'format': negative})
+    return stream.getvalue()

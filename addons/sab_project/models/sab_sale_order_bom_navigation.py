@@ -6,6 +6,22 @@ from .sab_material_matrix_costs import render_cabinet_costs
 from .sab_material_matrix_procurement import collect_procurement_details
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_material_matrix_export import matrix_workbook
+
+
+def _check_matrix_export_access(record):
+    record.ensure_one()
+    if not record.env.user.has_group("base.group_user"):
+        raise AccessError(_("Der Materialexport ist nur für interne Benutzer verfügbar."))
+    record.check_access("read")
+
+
+def _matrix_export_bytes(markup, currency):
+    try:
+        return matrix_workbook(markup, currency)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
 
 class SaleOrderSabBomNavigation(models.Model):
     _inherit = "sale.order"
@@ -117,6 +133,22 @@ class SaleOrderSabBomNavigation(models.Model):
             except ValueError as exc:
                 order.sab_material_matrix_html = Markup('<p class="text-warning">%s</p>') % str(exc)
 
+    def _sab_check_matrix_export(self):
+        _check_matrix_export_access(self)
+        if not self.sab_matrix_cabinet_ids:
+            raise ValidationError(_("Bitte zuerst die Einzelstücklisten des bestätigten Auftrags erzeugen."))
+
+    def _sab_matrix_export_content(self):
+        self._sab_check_matrix_export()
+        markup = self.read(["sab_material_matrix_html"])[0]["sab_material_matrix_html"]
+        return _matrix_export_bytes(markup, self.company_id.currency_id.name)
+
+    def action_sab_export_material_matrix(self):
+        self._sab_check_matrix_export()
+        return {"type": "ir.actions.act_url",
+                "url": "/sab/material-matrix/order/%s/xlsx" % self.id,
+                "target": "download"}
+
     def action_open_sab_material_matrix(self):
         self.ensure_one()
         self.check_access("read")
@@ -132,6 +164,23 @@ class SaleOrderSabBomNavigation(models.Model):
 
 class SabMaterialMatrixBomNavigation(models.Model):
     _inherit = "sab.project.bom"
+
+    def _sab_check_matrix_export(self):
+        _check_matrix_export_access(self)
+        if not (self.bom_scope == "procurement" and self.sab_cabinet_first
+                and self.state != "cancel" and self.source_cabinet_bom_ids):
+            raise ValidationError(_("Der Export ist nur für aktive Gesamtstücklisten verfügbar."))
+
+    def _sab_matrix_export_content(self):
+        self._sab_check_matrix_export()
+        markup = self.read(["sab_material_summary"])[0]["sab_material_summary"]
+        return _matrix_export_bytes(markup, self.sab_material_currency_id.name)
+
+    def action_sab_export_material_matrix(self):
+        self._sab_check_matrix_export()
+        return {"type": "ir.actions.act_url",
+                "url": "/sab/material-matrix/package/%s/xlsx" % self.id,
+                "target": "download"}
 
     def action_sab_matrix_open_bom(self):
         self.ensure_one()

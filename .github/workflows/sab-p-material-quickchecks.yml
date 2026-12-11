@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Test-Abhaengigkeiten installieren
-        run: python -m pip install 'lxml>=5,<7' 'MarkupSafe>=2,<4'
+        run: python -m pip install 'lxml>=5,<7' 'MarkupSafe>=2,<4' 'XlsxWriter>=3,<4' 'openpyxl>=3,<4'
       - name: Python-Syntaxpruefung aller SAB-P-Dateien
         run: python -m compileall -q addons/sab_project
       - name: Isolierte Regressionstests

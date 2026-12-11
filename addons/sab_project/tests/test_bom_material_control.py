@@ -1289,3 +1289,39 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(row['Fehlmenge'], '12')
             self.assertEqual((row['UV1'], row['UV2']), ('6', '6'))
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 120)
+
+
+
+    def test_matrix_excel_export_uses_both_live_views_and_internal_access(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        order = self.order(names=('UV1', 'UV3'))
+        cabinets = self.cabinets(order)
+        self.product.odoo_product_id.default_code = '000123'
+        cabinets[0].line_ids.quantity = 9
+        package = self.package(order, cabinets)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        for record, scope in ((order, 'order'), (package, 'package')):
+            action = record.action_sab_export_material_matrix()
+            self.assertEqual(action['url'], '/sab/material-matrix/%s/%s/xlsx' % (scope, record.id))
+            self.assertEqual(action['target'], 'download')
+            book = load_workbook(BytesIO(record._sab_matrix_export_content()))
+            self.assertEqual(book.sheetnames, ['Material', 'Verteiler-EK'])
+            sheet = book['Material']
+            headers = [cell.value for cell in sheet[1]]
+            row = dict(zip(headers, (cell.value for cell in sheet[2])))
+            self.assertEqual(row['Artikelnummer'], '000123')
+            self.assertEqual(row['Gesamtmenge'], 15)
+            self.assertEqual(row['UV1'], 9)
+            self.assertEqual(row['UV3'], 6)
+            self.assertEqual(row['Angebots-EK'], 120)
+            self.assertEqual(row['Aktueller EK'], 150)
+            self.assertEqual(row['Δ Angebot'], 30)
+            self.assertEqual(row['Technik-EK'], 150)
+            self.assertEqual(row['Δ Technik'], 0)
+            self.assertEqual(row['Fehlmenge'], 'Nicht erfasst')
+            with self.assertRaises(AccessError):
+                record.with_user(self.env.ref('base.public_user'))._sab_matrix_export_content()
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertFalse(package.purchase_requirement_ids)
