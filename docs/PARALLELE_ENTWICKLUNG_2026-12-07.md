@@ -194,3 +194,6 @@ Ausgangs-SHA `652c54c2585d52408c3c6daa7242137f06a51c1d`; isolierter SHA-basierte
 
 
 11.12.2026, 19.0.5.178.15: Ausgangs-SHA `504b1d3817353d827f7e3745e72671d6caad111b`; isolierter SHA-basierter Arbeitsbaum, ausschließlich operative Liefermengenerfassung, keine Änderung der Aggregations-/Mindestbestandsmodelle oder historischer Buchungen. Kein Merge, keine zusätzliche Automation. Native CI und Odoo.sh-Abnahme noch offen.
+
+## Native CI-Fixture 19.0.5.178.16
+Ausgangs-SHA `2bb9c9d343a683be0dabb1d41b6f115f3db02f43`; isolierter SHA-basierter Kandidat nur für den tatsächlich fehlgeschlagenen synthetischen Dreiartikel-Test, Manifest und Nachweise. Keine Änderung produktiver Modelle oder historischer Daten, keine zusätzliche Automation, kein Merge. Vor weiterer Änderung HEAD erneut prüfen. Native CI/GUI offen.

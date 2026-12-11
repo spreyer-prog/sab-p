@@ -431,3 +431,7 @@ Legende:
 - [x] Dialog, native Buchungsanbindung und isolierte Mengenregressionen implementiert.
 - [ ] Native CI: Teil-/Restlieferung einschließlich Projektzuordnung, Rechte, Null/Überlieferung und veralteter Dialog; GUI und Odoo.sh für exakt diesen Commit abnehmen.
 - [ ] Korrekturgegenbuchung, bestätigte Überlieferung, echte parallele Buchung und Aggregation gesondert nachweisen.
+
+### Liefermengenerfassung 19.0.5.178.16
+- [x] 178.15: Schnelltests success; Community 0 Fehlerassertionen, 1 Laufzeitfehler von 282 Tests wegen ungültigem synthetischem Produktkopie-Testaufbau.
+- [ ] 178.16: neue explizite Artikelanlage und unveränderte vollständige native Teil-/Restlieferungsprüfung, einschließlich Duplikat-/Rollenprüfung; CI, Odoo.sh und GUI belegen. Aggregation, Korrekturgegenbuchung und Mindestbestand weiterhin offen.

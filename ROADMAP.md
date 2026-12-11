@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 11.12.2026: `19.0.5.178.15`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 11.12.2026: `19.0.5.178.16`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -337,3 +337,5 @@ Version `19.0.5.178.13`: Lieferantenreport ohne interne Projekt-/Verteiler-/Mate
 Version `19.0.5.178.14`: QWeb-Laufzeitfehler der Lieferantenreport-Einheitenanzeige aus 178.13-Community-CI korrigiert, native Renderregression erweitert; tatsächliche Aggregation und neue CI/GUI-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.15`: direkte Liefermengenerfassung im Bestellungsdialog; native Validierung und Restmengen-/Rechnungsprüfung, lokale Mengenregressionen; native CI und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.16`: synthetischen Dreiartikel-Testaufbau der operativen Liefermengenerfassung nach tatsächlichem Community-Fehler korrigiert; keine fachlichen Assertions entfernt. Native Abnahme erneut erforderlich. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

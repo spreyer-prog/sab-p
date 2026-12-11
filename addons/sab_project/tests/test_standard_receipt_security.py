@@ -96,8 +96,13 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         return receipt
 
     def test_receipt_entry_mixed_partial_rest_and_duplicate(self):
-        other = self.product.copy({'name': 'Synthetischer zweiter Eingang'})
-        last = self.product.copy({'name': 'Synthetischer dritter Eingang'})
+        other, last = [self.env["product.product"].create(
+            {"name": name, "type": "consu", "is_storable": True,
+             "purchase_ok": True, "sale_ok": False, "purchase_method": "receive"})
+            for name in ("Synthetischer zweiter Eingang", "Synthetischer dritter Eingang")
+        ]
+        self.assertTrue(all(product.name and product.uom_id for product in (self.product, other, last)))
+        self.assertEqual(len({self.product.id, other.id, last.id}), 3)
         receipt = self._create_receipt([(self.product, 4, 20), (other, 1, 21), (last, 2, 22)])
         order = receipt.move_ids.purchase_line_id.order_id
         order_user = order.with_user(self.purchasing_user)
