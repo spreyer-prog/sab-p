@@ -1259,8 +1259,24 @@ class TestMaterialControl(TransactionCase):
         for markup in (order.sab_material_matrix_html, package.sab_material_summary):
             self.assertEqual(matrix_row(markup)['Fehlmenge'], '12')
 
-        reqs.action_create_purchase_orders()
+        # Two eligible supplier articles intentionally open the existing choice
+        # wizard. Complete that real workflow before checking live order links.
+        action = reqs.action_create_purchase_orders()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        self.assertFalse(reqs.mapped('odoo_purchase_line_id'))
+        choice = self.env['sab.supplier.choice.wizard'].browse(action['res_id'])
+        self.assertEqual(choice.line_ids.mapped('requirement_id'), reqs)
+        expected = {cabinets[0].id: first, cabinets[1].id: second}
+        for line in choice.line_ids:
+            line.supplier_product_id = expected[line.requirement_id.source_cabinet_bom_id.id]
+        order_action = choice.action_continue()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
         self.assertEqual(len(reqs.mapped('odoo_purchase_order_id')), 2)
+        self.assertEqual(set(reqs.mapped('odoo_purchase_order_id.state')), {'draft'})
+        self.assertFalse(reqs.mapped('purchase_order_line_id'))
+        for req in reqs:
+            self.assertEqual(req.supplier_product_id, expected[req.source_cabinet_bom_id.id])
+            self.assertEqual(req.odoo_purchase_line_id.product_qty, 6)
         names = sorted(reqs.mapped('odoo_purchase_order_id.name'))
         dates = sorted({
             '%s: %s' % (req.odoo_purchase_order_id.name, req.odoo_purchase_line_id.date_planned.date())

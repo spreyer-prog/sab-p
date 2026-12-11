@@ -53,6 +53,18 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(len(tree.xpath('//span[@class="text-success"]')), 2)
         self.assertTrue(all(len(r.xpath('td')) == len(tree.xpath('//th')) for r in tree.xpath('//tbody/tr')))
 
+    def test_matrix_has_scoped_scroll_and_sticky_column_hooks(self):
+        tree = html.fromstring(str(render_matrix(self.columns, [row()])))
+        self.assertIn('sab_material_matrix_scroll', tree.get('class').split())
+        table = tree.xpath('./table')[0]
+        self.assertIn('sab_material_matrix_table', table.get('class').split())
+        self.assertEqual(table.xpath('./thead/tr/th/text()')[:2], ['Pos.', 'Artikel'])
+        self.assertEqual(len(table.xpath('./tbody/tr/td')), len(table.xpath('./thead/tr/th')))
+        css = (Path(__file__).resolve().parents[1] / 'static/src/scss/sab_overview_lists.scss').read_text()
+        self.assertIn('.sab_material_matrix_table :is(th, td):nth-child(2)', css)
+        self.assertIn('left: 56px;', css)
+        self.assertIn('overflow-x: auto;', css)
+
     def test_duplicate_column_ids_rejected(self):
         with self.assertRaises(ValueError):
             matrix_data([(1, 'UV1'), (1, 'UV2')], [row()])

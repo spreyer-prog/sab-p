@@ -99,6 +99,6 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             cells.append(qty(row["unassigned"]))
         body.append(Markup("<tr>%s</tr>") % Markup("").join(
             Markup("<td>%s</td>") % cell for cell in cells))
-    return Markup('<div class="table-responsive"><table class="table table-sm table-striped">'
+    return Markup('<div class="table-responsive sab_material_matrix_scroll"><table class="table table-sm table-striped sab_material_matrix_table">'
                   '<thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>') % (
                       head, Markup("").join(body))

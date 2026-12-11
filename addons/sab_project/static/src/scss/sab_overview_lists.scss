@@ -45,3 +45,55 @@
 .o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]) th[data-name="sab_project_reference"] {
     z-index: 3;
 }
+
+
+/* The material matrix is deliberately wider than the form. Keep the two
+ * identifying columns visible while scrolling to the actual cabinet quantities. */
+.sab_material_matrix_scroll {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+}
+.sab_material_matrix_table {
+    width: max-content;
+    min-width: 100%;
+    table-layout: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.sab_material_matrix_table :is(th, td) {
+    min-width: 90px;
+    max-width: 260px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.sab_material_matrix_table :is(th, td):nth-child(1) {
+    box-sizing: border-box;
+    width: 56px;
+    min-width: 56px;
+    max-width: 56px;
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background-color: var(--bs-body-bg, white);
+}
+.sab_material_matrix_table :is(th, td):nth-child(2) {
+    box-sizing: border-box;
+    width: 240px;
+    min-width: 240px;
+    max-width: 240px;
+    position: sticky;
+    left: 56px;
+    z-index: 2;
+    background-color: var(--bs-body-bg, white);
+    box-shadow: 2px 0 3px rgba(0, 0, 0, 0.12);
+}
+.sab_material_matrix_table th:nth-child(-n+2) {
+    z-index: 3;
+}
+@media (max-width: 600px) {
+    .sab_material_matrix_table :is(th, td):nth-child(-n+2) {
+        position: static;
+        box-shadow: none;
+    }
+}
