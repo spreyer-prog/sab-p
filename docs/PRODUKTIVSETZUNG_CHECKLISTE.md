@@ -483,3 +483,7 @@ Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere D
 
 ## 19.0.5.178.31 – direkte Bearbeitungseinstiege aus der Materialmatrix
 [Nachweis und offene Abnahme](MATERIAL_MATRIX_DIRECT_EDIT_19.0.5.178.31.md). Technische Mengen verlinken auf die jeweiligen Originalpositionen, Ergänzung mit expliziter Verteilerauswahl, Einkauf-Artikel/Lieferant auf vorhandene Dialoge. Keine neue Mengen-/Buchungslogik, Inline-Editierung und GUI/CI offen. Ausgangs-CI erfolgreich, separate Aggregations- und Mindestbestandsproben weiter rot.
+
+## Paket 19.0.5.178.32 – direkter Ergänzungsdialog in der Matrix
+
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_ZERO_CELL_19.0.5.178.32.md). Roter nativer Ausgangstest 48853499736: Reihenfolge der identischen Verteiler-IDs; stabile Auswahlreihenfolge hergestellt. Nullzelle eines aktuellen Artikels öffnet einen ausdrücklich zu speichernden technischen Ergänzungsdialog mit exakter Verteiler- und Produktidentität; keine fremden Preis-/LV-/Ursprungswerte übernommen. Lokale isolierte Aktions-/Renderer-/Node-Prüfungen erfolgreich. Native neue CI und GUI offen; keine Aussage über Bestellaggregation, Mindestbestand, NTG oder Revisionsabrechnung als gelöst.

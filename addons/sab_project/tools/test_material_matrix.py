@@ -71,8 +71,14 @@ class MatrixTests(unittest.TestCase):
         tree = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=(1, 3))))
         self.assertEqual(tree.xpath('//a/@href'), [
             '#sab-matrix/technical/1/odoo:11:pcs:0',
+            '#sab-matrix/technical-add/3/odoo:11:pcs:0',
+            '#sab-matrix/technical-add/1/odoo:12:pcs:0',
             '#sab-matrix/technical/3/odoo:12:pcs:0'])
-        self.assertEqual(tree.xpath('//a/text()'), ['4', '1'])
+        self.assertEqual(tree.xpath('//a/text()'), ['4', '0', '0', '1'])
+        historical = html.fromstring(str(render_matrix(
+            self.columns, rows, [row(1, product=99)], edit_cabinets=(1, 3))))
+        self.assertFalse(historical.xpath('//a[contains(@href, "odoo:99:")]'))
+        self.assertFalse(historical.xpath('//a[contains(@href, "/2/")]'))
         self.assertEqual(tree.xpath('//tbody/tr[1]/td[last()-2]')[0].text_content(), '4')
         purchase = html.fromstring(str(render_matrix(self.columns, rows, procurement={}, purchase_edit=True)))
         self.assertEqual(purchase.xpath('//a/@href'), [

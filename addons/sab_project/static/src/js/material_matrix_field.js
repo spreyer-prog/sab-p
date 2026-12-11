@@ -7,12 +7,12 @@ import { standardFieldProps } from "@web/views/fields/standard_field_props";
 import { _t } from "@web/core/l10n/translation";
 
 export function parseMatrixLink(href) {
-    const match = /^#sab-matrix\/(technical|purchase|supplier)\/(0|[1-9]\d*)\/((?:odoo|sab):[1-9]\d*:(?:pcs|m|kg|min|h|flat):[01])$/.exec(href || "");
+    const match = /^#sab-matrix\/(technical|technical-add|purchase|supplier)\/(0|[1-9]\d*)\/((?:odoo|sab):[1-9]\d*:(?:pcs|m|kg|min|h|flat):[01])$/.exec(href || "");
     if (!match) {
         return null;
     }
     const cabinet = Number(match[2]);
-    if (!Number.isSafeInteger(cabinet) || (match[1] === "technical" ? cabinet === 0 : cabinet !== 0)) {
+    if (!Number.isSafeInteger(cabinet) || ((match[1] === "technical" || match[1] === "technical-add") ? cabinet === 0 : cabinet !== 0)) {
         return null;
     }
     return [match[1], cabinet, match[3]];

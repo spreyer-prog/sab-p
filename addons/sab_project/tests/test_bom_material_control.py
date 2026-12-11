@@ -1347,8 +1347,38 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(action['res_id'], cabinets[2].line_ids.id)
         cabinets[2].line_ids.quantity = 9
         add = order.action_sab_matrix_add_material()
-        self.assertEqual(add['context']['sab_matrix_cabinet_ids'], cabinets.ids)
+        self.assertEqual(add['context']['sab_matrix_cabinet_ids'], sorted(cabinets.ids))
         self.assertFalse(add['context']['default_bom_id'])
+        # A zero cell offers an explicit creation dialog, never a silent write.
+        replacement_key = material_key(line._sab_material_row())
+        add_href = '#sab-matrix/technical-add/%s/%s' % (cabinets[1].id, replacement_key)
+        self.assertEqual(etree.HTML(str(order.sab_material_matrix_html)).xpath(
+            '//a[@href=$href]/text()', href=add_href), ['0'])
+        before = cabinets[1].line_ids
+        add_cell = order.action_sab_matrix_cell('technical-add', cabinets[1].id, replacement_key)
+        context = add_cell['context']
+        self.assertEqual(context['sab_matrix_cabinet_ids'], [cabinets[1].id])
+        self.assertEqual(context['default_bom_id'], cabinets[1].id)
+        self.assertEqual(context['default_odoo_product_id'], self.replacement.odoo_product_id.id)
+        self.assertFalse(context['default_product_id'])
+        self.assertNotIn('default_unit_purchase_price', context)
+        self.assertNotIn('default_sab_lv_position', context)
+        self.assertEqual(cabinets[1].line_ids, before)
+        new_line = self.env['sab.project.bom.line'].create({
+            'bom_id': context['default_bom_id'],
+            'odoo_product_id': context['default_odoo_product_id'],
+            'unit': context['default_unit'], 'optional': context['default_optional'],
+            'quantity': 2,
+        })
+        self.assertEqual(material_key(new_line._sab_material_row()), replacement_key)
+        self.assertEqual(new_line.bom_id, cabinets[1])
+        self.assertEqual(new_line.quantity, 2)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-add', cabinets[1].id, replacement_key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-add', cabinets[1].id, 'odoo:999999999:pcs:0')
+        new_line.action_sab_matrix_remove_technical_line()
+        self.assertEqual(cabinets[1].line_ids, before)
         added = self.env['sab.project.bom.line'].create({
             'bom_id': cabinets[0].id, 'odoo_product_id': self.product.odoo_product_id.id,
             'quantity': 1, 'unit': 'pcs',
@@ -1371,6 +1401,7 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_cell('technical', cabinets[2].id, key)
         self.assertNotIn('#sab-matrix/technical/', str(order.sab_material_matrix_html))
+        self.assertNotIn('#sab-matrix/technical-add/', str(order.sab_material_matrix_html))
         group = package.sab_material_group_ids.filtered(lambda g: g.material_key == key)
         self.assertEqual(len(group), 1)
         self.assertIn('#sab-matrix/purchase/0/' + key, str(package.sab_material_summary))

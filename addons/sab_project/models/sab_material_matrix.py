@@ -108,6 +108,8 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
         cells += [
             link("technical", cid, row["key"], qty(row["quantities"][cid]))
             if cid in edit_cabinets and row["quantities"][cid] > 0
+            else link("technical-add", cid, row["key"], qty(row["quantities"][cid]))
+            if cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0
             else qty(row["quantities"][cid])
             for cid, _ in columns
         ]

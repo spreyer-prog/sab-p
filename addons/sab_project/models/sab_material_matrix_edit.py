@@ -30,7 +30,7 @@ class MatrixTechnicalEdit(models.Model):
             "view_mode": "form",
             "views": [(form.id, "form")],
             "target": "new",
-            "context": {"sab_matrix_cabinet_ids": cabinets.ids, "default_bom_id": False},
+            "context": {"sab_matrix_cabinet_ids": sorted(cabinets.ids), "default_bom_id": False},
         }
         if lines is not None:
             lines.check_access("write")
@@ -57,7 +57,7 @@ class MatrixTechnicalEdit(models.Model):
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
         cabinets = self._sab_matrix_editable_cabinets()
-        if kind != "technical" or type(cabinet_id) is not int or not isinstance(key, str):
+        if kind not in ("technical", "technical-add") or type(cabinet_id) is not int or not isinstance(key, str):
             raise ValidationError(_("Ungültige Materialmatrix-Aktion."))
         cabinet = cabinets.filtered(lambda b: b.id == cabinet_id)
         if not cabinet:
@@ -66,6 +66,30 @@ class MatrixTechnicalEdit(models.Model):
         lines.check_access("read")
         lines = lines.filtered(lambda row: not row.sab_material_removed
                                and material_key(row._sab_material_row()) == key)
+        if kind == "technical-add":
+            if lines:
+                raise ValidationError(_("Der Artikel ist bereits in diesem Verteiler enthalten. Bitte Matrix neu laden."))
+            # Resolve the current article identity within this exact order.
+            # Do not resurrect historical-only rows or copy prices, suppliers,
+            # LV references, quantities or source IDs from another cabinet.
+            sources = self.sab_matrix_cabinet_ids.line_ids
+            sources.check_access("read")
+            sources = sources.filtered(lambda row: not row.sab_material_removed
+                                       and material_key(row._sab_material_row()) == key)
+            if not sources:
+                raise ValidationError(_("Der Artikel ist nicht mehr im Auftrag enthalten. Bitte Matrix neu laden."))
+            row = sources[0]._sab_material_row()
+            action = self._sab_matrix_technical_action(cabinet)
+            action["name"] = _("Artikel zu diesem Verteiler hinzufügen")
+            action["context"].update(
+                default_bom_id=cabinet.id,
+                default_odoo_product_id=row["odoo_product_id"] or False,
+                default_product_id=row["product_id"] if not row["odoo_product_id"] else False,
+                default_unit=row["unit"],
+                default_optional=row["optional"],
+                default_quantity=1.0,
+            )
+            return action
         if not lines:
             raise ValidationError(_("Der Artikel ist nicht mehr in diesem Verteiler enthalten. Bitte Matrix neu laden."))
         return self._sab_matrix_technical_action(cabinet, lines)
