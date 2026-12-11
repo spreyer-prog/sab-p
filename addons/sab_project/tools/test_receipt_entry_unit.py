@@ -130,3 +130,78 @@ class TestReceiptEntryServerConfirmation(unittest.TestCase):
         self.line.write({'confirm_overdelivery': True})
         self.assertTrue(self.line.values['confirm_overdelivery'])
 
+
+
+class _SkipParent:
+    def ensure_one(self):
+        pass
+
+    def check_access(self, mode):
+        if not self.allowed:
+            raise PermissionError()
+
+    def write(self, vals):
+        self.__dict__.update(vals)
+        return True
+
+
+def _skip_classes():
+    tree = ast.parse(SOURCE.read_text())
+    result = {}
+    for class_name, names in (
+        ('SabReceiptEntryLine', {'action_skip_delivery', 'action_restore_delivery'}),
+        ('SabReceiptEntry', {'_sab_delivery_entries'}),
+    ):
+        node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+        node.body = [n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        node.bases = [ast.Name(id='_SkipParent', ctx=ast.Load())]
+        ns = {'_SkipParent': _SkipParent, 'ValidationError': ValueError}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(SOURCE), 'exec'), ns)
+        result[class_name] = ns[class_name]
+    return result
+
+
+class TestReceiptSkip(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        classes = _skip_classes()
+        self.line = classes['SabReceiptEntryLine']()
+        self.line.__dict__.update(allowed=True, is_open=True, is_skipped=False,
+                                  delivery_qty=2.5, previous_delivery_qty=0,
+                                  confirm_overdelivery=True,
+                                  purchase_line_id=SimpleNamespace(id=1),
+                                  wizard_id=SimpleNamespace(check_access=lambda mode: None,
+                                                            _sab_reopen=lambda: {'res_id': 9}))
+        self.wizard = classes['SabReceiptEntry']()
+        self.wizard.line_ids = [self.line]
+
+    def test_skip(self):
+        self.assertEqual(self.line.action_skip_delivery(), {'res_id': 9})
+        self.assertTrue(self.line.is_skipped)
+        self.assertEqual(self.wizard._sab_delivery_entries(), [(1, 0)])
+        self.assertFalse(self.line.confirm_overdelivery)
+
+    def test_idempotent_restore(self):
+        self.line.action_skip_delivery()
+        self.line.action_skip_delivery()
+        self.line.action_restore_delivery()
+        self.line.action_restore_delivery()
+        self.assertEqual(self.line.delivery_qty, 2.5)
+        self.assertFalse(self.line.is_skipped)
+        self.assertFalse(self.line.confirm_overdelivery)
+
+    def test_closed(self):
+        self.line.is_open = False
+        for fn in (self.line.action_skip_delivery, self.line.action_restore_delivery):
+            with self.assertRaises(ValueError):
+                fn()
+
+    def test_permission(self):
+        self.line.allowed = False
+        with self.assertRaises(PermissionError):
+            self.line.action_skip_delivery()
+
+    def test_manipulation(self):
+        self.line.is_skipped = True
+        with self.assertRaises(ValueError):
+            self.wizard._sab_delivery_entries()

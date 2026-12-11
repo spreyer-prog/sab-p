@@ -80,10 +80,19 @@ class Recordset:
         return True
 
 
+class LineSet(list):
+    def __init__(self, rows, events):
+        super().__init__(rows)
+        self.events = events
+
+    def _validate_analytic_distribution(self):
+        self.events.append(('analytic',))
+
+
 def row(identifier, suite, state, events):
     return SimpleNamespace(id=identifier, sab_is_suite_order=suite, state=state,
         _confirmation_error_message=lambda: False,
-        order_line=SimpleNamespace(_validate_analytic_distribution=lambda: events.append(('analytic',))),
+        order_line=LineSet([SimpleNamespace(display_type=False, product_id=1, product_qty=1)], events),
         _add_supplier_to_product=lambda: events.append(('supplier',)),
         write=lambda vals: events.append(('write', vals)),
         message_post=lambda **kw: events.append(('message',)))
@@ -166,6 +175,35 @@ class TestSignalPurchaseTransition(unittest.TestCase):
         self.assertEqual(orders.events, [('access', 'write'), ('flush', ('state',)),
             ('lock', (1, 2)), ('refresh', ('state',), False), ('guard', (1, 2)), ('analytic',)])
         self.assertEqual([row.state for row in orders], ['draft', 'sent'])
+
+
+    def test_no_positive_product_line_rejected_before_side_effects(self):
+        for state in ('draft', 'sent', 'to approve'):
+            for lines in ([], [SimpleNamespace(display_type='line_note', product_id=False, product_qty=1)],
+                          [SimpleNamespace(display_type=False, product_id=1, product_qty=0)]):
+                with self.subTest(state=state, lines=lines):
+                    orders = self.orders([(1, True, 'draft'), (2, True, state)])
+                    orders.rows[1].order_line[:] = lines
+                    with self.assertRaises(ValidationError):
+                        orders.button_approve(force=True)
+                    self.assertNotIn(('supplier',), orders.events)
+                    self.assertNotIn(('message',), orders.events)
+                    self.assertEqual([row.state for row in orders], ['draft', state])
+
+    def test_legacy_confirmation_validates_all_before_supplier_updates(self):
+        orders = self.orders([(1, True, 'draft'), (2, True, 'sent')])
+        orders.rows[1]._confirmation_error_message = lambda: 'invalid'
+        with self.assertRaises(ValidationError):
+            orders.button_confirm()
+        self.assertNotIn(('supplier',), orders.events)
+        self.assertNotIn(('message',), orders.events)
+
+    def test_legacy_confirmation_rejects_empty(self):
+        orders = self.orders([(1, True, 'draft')])
+        orders.rows[0].order_line.clear()
+        with self.assertRaises(ValidationError):
+            orders.button_confirm()
+        self.assertNotIn(('supplier',), orders.events)
 
 
 if __name__ == '__main__':

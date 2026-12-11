@@ -362,6 +362,10 @@
             <xpath expr="//field[@name='origin'][1]" position="after">
                 <field name="sab_is_suite_receipt" invisible="1"/>
             </xpath>
+            <!-- Retain native availability checks outside incoming SAB-P receipts. -->
+            <xpath expr="//header/button[@name='action_assign']" position="attributes">
+                <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
+            </xpath>
             <xpath expr="//sheet/notebook" position="before">
                 <group string="SAB-P Wareneingang" invisible="not sab_is_suite_receipt" col="4">
                     <field name="sab_project_ids" widget="many2many_tags" readonly="1"/>

@@ -370,6 +370,21 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         self.assertEqual(order.state, "draft")
         self.assertFalse(order.picking_ids)
 
+    def test_empty_or_note_only_order_cannot_be_approved_in_batch(self):
+        valid = self._create_sab_purchase_order()
+        empty = self.env["purchase.order"].create({
+            "partner_id": self.vendor.id, "sab_is_suite_order": True,
+            "order_line": [(0, 0, {"display_type": "line_note", "name": "Nur Hinweis"})],
+        })
+        batch = valid | empty
+        for action in (batch.with_user(self.purchasing_user).button_confirm,
+                       batch.with_user(self.approver_user).button_approve):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                action()
+            self.assertEqual(valid.state, "draft")
+            self.assertEqual(empty.state, "draft")
+            self.assertFalse(batch.picking_ids)
+
     def test_direct_approval_preserves_cancelled_orders(self):
         order = self._create_sab_purchase_order()
         order.with_user(self.purchasing_user).button_cancel()

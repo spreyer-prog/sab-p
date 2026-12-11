@@ -156,7 +156,16 @@ class SabReceiptEntry(models.TransientModel):
          ('full', 'Kompletter Wareneingang')], compute='_compute_booking_kind',
     )
 
+    def _sab_delivery_entries(self):
+        entries = []
+        for row in self.line_ids:
+            if row.is_skipped and row.delivery_qty != 0:
+                raise ValueError('Zurückgestellte Position muss Liefermenge 0 haben.')
+            entries.append((row.purchase_line_id.id, row.delivery_qty))
+        return entries
+
     @api.depends('line_ids', 'line_ids.purchase_line_id', 'line_ids.open_qty',
+                 'line_ids.is_skipped',
                  'line_ids.delivery_qty', 'line_ids.uom_id.rounding',
                  'line_ids.confirm_overdelivery')
     def _compute_booking_kind(self):
@@ -165,7 +174,7 @@ class SabReceiptEntry(models.TransientModel):
                 _, kind = _entry_quantities_and_kind(
                     [(row.purchase_line_id.id, row.open_qty, row.uom_id.rounding or 0.0)
                      for row in wizard.line_ids],
-                    [(row.purchase_line_id.id, row.delivery_qty) for row in wizard.line_ids],
+                    wizard._sab_delivery_entries(),
                     confirmed_overdelivery_ids=[row.purchase_line_id.id for row in wizard.line_ids
                                                 if row.confirm_overdelivery],
                 )
@@ -186,7 +195,12 @@ class SabReceiptEntry(models.TransientModel):
             raise ValidationError('Bestellpositionen wurden verändert. Bitte neu öffnen.')
         for row in self.line_ids:
             row.write({'delivery_qty': opened[row.purchase_line_id.id],
-                       'confirm_overdelivery': False})
+                       'confirm_overdelivery': False,
+                       'is_skipped': False, 'previous_delivery_qty': 0.0})
+        return self._sab_reopen()
+
+    def _sab_reopen(self):
+        self.ensure_one()
         return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
                 'res_model': self._name, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.view_sab_receipt_entry_form').id, 'form')],
@@ -226,7 +240,7 @@ class SabReceiptEntry(models.TransientModel):
                     raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
                 quantities, kind = _entry_quantities_and_kind(
                     [(line.id, open_qty, line.product_uom_id.rounding) for line, move, open_qty in rows],
-                    [(row.purchase_line_id.id, row.delivery_qty) for row in self.line_ids],
+                    self._sab_delivery_entries(),
                     confirmed_overdelivery_ids=[row.purchase_line_id.id for row in self.line_ids
                                                 if row.confirm_overdelivery],
                 )
@@ -292,6 +306,31 @@ class SabReceiptEntryLine(models.TransientModel):
     delivery_qty = fields.Float(string='Jetzt geliefert', digits='Product Unit')
     overdelivery_qty = fields.Float(string='Übermenge', digits='Product Unit', compute='_compute_overdelivery_qty')
     confirm_overdelivery = fields.Boolean(string='Überlieferung bestätigen', default=False)
+
+    is_skipped = fields.Boolean(string='Nicht geliefert', readonly=True, default=False)
+    previous_delivery_qty = fields.Float(string='Vorherige Liefermenge', digits='Product Unit', readonly=True)
+
+    def action_skip_delivery(self):
+        self.ensure_one()
+        self.check_access('write')
+        self.wizard_id.check_access('write')
+        if not self.is_open:
+            raise ValidationError('Nur offene Bestellpositionen können zurückgestellt werden.')
+        if not self.is_skipped:
+            self.write({'is_skipped': True, 'previous_delivery_qty': self.delivery_qty,
+                        'delivery_qty': 0.0, 'confirm_overdelivery': False})
+        return self.wizard_id._sab_reopen()
+
+    def action_restore_delivery(self):
+        self.ensure_one()
+        self.check_access('write')
+        self.wizard_id.check_access('write')
+        if not self.is_open:
+            raise ValidationError('Nur offene Bestellpositionen können wiederhergestellt werden.')
+        if self.is_skipped:
+            self.write({'is_skipped': False, 'delivery_qty': self.previous_delivery_qty,
+                        'previous_delivery_qty': 0.0, 'confirm_overdelivery': False})
+        return self.wizard_id._sab_reopen()
 
     def write(self, vals):
         # An onchange is not executed by ORM/RPC callers. Do not carry an

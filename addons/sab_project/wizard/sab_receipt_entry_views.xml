@@ -11,27 +11,32 @@
                         <field name="picking_id" readonly="1"/>
                     </group>
                     <group>
-                        <field name="delivery_note" required="1"/>
+                        <field name="delivery_note" placeholder="Bei Buchung erforderlich"/>
                         <field name="delivery_date" required="1"/>
                     </group>
                 </group>
                 <div class="alert alert-info" role="alert">
-                    Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel auf 0 setzen; sie bleiben für die nächste Lieferung offen.
+                    Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
                     Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Abweichende Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
                 <field name="line_ids" nolabel="1">
-                    <list editable="bottom" create="0" delete="0" decoration-muted="not is_open" decoration-danger="overdelivery_qty &gt; 0">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="not is_open or is_skipped" decoration-danger="overdelivery_qty &gt; 0">
                         <field name="purchase_line_id" column_invisible="True"/>
                         <field name="is_open" column_invisible="True"/>
+                        <field name="is_skipped" column_invisible="True"/>
                         <field name="product_id" readonly="1"/>
                         <field name="uom_id" readonly="1"/>
                         <field name="ordered_qty" readonly="1"/>
                         <field name="received_qty" readonly="1"/>
                         <field name="open_qty" readonly="1"/>
-                        <field name="delivery_qty" readonly="not is_open"/>
+                        <field name="delivery_qty" readonly="not is_open or is_skipped"/>
                         <field name="overdelivery_qty" readonly="1"/>
-                        <field name="confirm_overdelivery" readonly="not is_open or overdelivery_qty &lt;= 0"/>
+                        <field name="confirm_overdelivery" readonly="not is_open or is_skipped or overdelivery_qty &lt;= 0"/>
                         <field name="status" widget="badge" readonly="1"/>
+                        <button name="action_skip_delivery" type="object" string="Nicht geliefert" icon="fa-minus-circle"
+                                invisible="not is_open or is_skipped"/>
+                        <button name="action_restore_delivery" type="object" string="Wiederherstellen" icon="fa-undo"
+                                invisible="not is_open or not is_skipped"/>
                     </list>
                 </field>
                 <field name="booking_kind" invisible="1"/>

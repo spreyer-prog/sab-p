@@ -459,3 +459,6 @@ Legende:
 - [ ] Punkte 10/11/13: direkte Freigabe, vollständige Wareneingangsbedienung, Pflicht-Materialverwendung, NTG-Revisionskette und verbindliche Abrechnung inkl. Teilrechnungen. Verbindliche Details [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
 
 - [ ] Punkt 10 / 19.0.5.178.23: direkte Freigabe von draft/sent/to approve, reine Freigeberrolle, Bestätigungs-/Analytik-/Artikelampelprüfungen, keine doppelte Freigabe oder Lagerbewegung, Rollen/GUI und unveränderte RFQ-/Rechnung-/Versandpfade. [Nachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md). Die frühere separate Vorlage ist nicht mehr Bedienvoraussetzung.
+
+## 19.0.5.178.24 – Freigabe-Leerprüfung und reversible Nullsetzung im Wareneingang
+Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere Direktfreigabe nicht gesperrt). Operative positive Artikelprüfung an beiden Übergängen, gesamte Vorprüfung vor Nebenwirkungen. Einzelnes Zurückstellen/Wiederherstellen im Liefermengendialog ohne Lageränderung; zurückgestellte Zeilen ausgegraut, serverseitig gegen positive Menge gesichert. Native Verfügbarkeitsaktion nur bei SAB-P-Eingängen ausblenden; native Retourenregel bereits auf done begrenzt. Sieben plus fünf isolierte lokale Prüfungen erfolgreich. Neue CI/Odoo.sh/GUI noch offen. [Nachweis](PURCHASE_APPROVAL_AND_RECEIPT_SKIP_19.0.5.178.24.md).

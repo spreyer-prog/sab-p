@@ -1,0 +1,30 @@
+# Bestellfreigabe und reversible Nichtlieferung – 11.12.2026 (19.0.5.178.24)
+
+## Ausgang und tatsächlicher Fehlernachweis
+
+Remote-Ausgangscommit `aa807eb478975c9db0fc8b426e3906837276ee31`, Modulversion 19.0.5.178.23. Schnelltests 48767890717 erfolgreich; gelesenes Python-Joblog: 626 Tests, davon 2 übersprungen; JavaScript-Jobs success. Der zugehörige Funktionscommit 761eb1dc7fdc86a48b5c645ee1ea2b165a509f5e hatte **roten** nativen Community-Lauf 48767583834, Job 149923144368. Gelesener Fehler: TestSabStandardPurchaseApproval.test_direct_approval_does_not_skip_empty_order_preflight, AssertionError: ValidationError not raised; 1 failed, 0 errors of 287 tests. Der nachfolgende reine Testharness-Commit löste keinen neuen Community-Lauf aus. Die separaten Aggregations- und Mindestbestandsproben wurden im roten Lauf nicht erreicht. Frühere bekannte Soll-/Ist-Abweichungen bleiben offen.
+
+## Operative Korrektur – Punkt 10
+
+Die tatsächlichen SAB-P-Übergänge button_confirm und button_approve prüfen nun ausdrücklich mindestens eine echte Produktposition mit positiver Bestellmenge, statt anzunehmen, dass _confirmation_error_message dies garantiert. Nur Text-/Abschnittszeilen, leere Belege und Belege ohne positive Produktmenge werden abgewiesen. Die gesamte SAB-P-Gruppe wird vor Lieferantenaktualisierung und Statuswechsel geprüft; der alte kompatible Vorlagetransfer validiert die native Bestätigung/Analytik der gesamten Gruppe vor Schreibvorgängen. Rollen, Ampel, Sperren, native Genehmigung, Versandtrennung und Schutz gegen erneute Freigabe bleiben erhalten; normale Nicht-SAB-P-Bestellungen unverändert. Kein Eingriff in bestätigte Bestellhistorien.
+
+Die vorhandene fehlgeschlagene native Regression bleibt unverändert erhalten; zusätzliche native Regression: gemischte Gruppe gültiger und nur aus Text bestehender Bestellentwürfe, beide Pfade abgewiesen ohne Statuswechsel/Picking. Bestehende isolierte Testdoubles werden um tatsächlich iterierbare Positionen erweitert; Regressionen für leere/nichtpositive/Notizzeilen und vollständige Batch-Vorprüfung.
+
+## Operative Ergänzung – Punkte 4/11
+
+Im Liefermengendialog erhält jede offene Position die Aktion „Nicht geliefert“. Sie setzt ausschließlich die transiente Eingabemenge auf 0, merkt sich die zuvor eingegebene Menge und kennzeichnet die Zeile ausgegraut und nicht editierbar. „Wiederherstellen“ stellt diese vorherige Menge wieder her; wiederholtes Zurückstellen/Rückholen ist idempotent. Beide Aktionen widerrufen eine bisherige Überlieferungsbestätigung, die ggf. neu erforderlich ist. „Alle offenen Mengen wiederherstellen“ löscht die Zurückstellungszustände und setzt die offenen Sollmengen zurück. Eine manipulierte positive Menge in einer zurückgestellten Zeile wird sowohl für die Buttonberechnung als auch beim verbindlichen Buchungspunkt abgewiesen. Keine Lagerbewegung wird durch diese Bedienaktionen erzeugt, entfernt oder geändert. Die Lieferscheinnummer bleibt beim serverseitigen Buchen zwingend, aber nicht beim vorherigen Zurückstellen/Rückholen.
+
+Zurückgestellte Zeilen bleiben als klar erkennbare Nullzeilen mit direkter Rückholaktion im Dialog (keine physische Löschung, kein zusätzlicher Filter, kein tatsächlich vollständiges Ausblenden). Bereits vollständig empfangene Bestellpositionen bleiben wie in 178.22 ausgeschlossen. Die vorhandene native Dreifach-Teilwareneingangsregression prüft jetzt zusätzlich Einzelrückholung, Wiederholung, globales Wiederherstellen, ungültige RPC-Eingabe und unveränderte native Bewegungsmengen vor der Buchung. Die tatsächliche Odoo-Browserbedienung der Zeilenaktionen bleibt gesondert nachzuweisen.
+
+Für die native Eingangsformularansicht ergänzt die Verfügbarkeits-Schaltfläche eine Unsichtbarkeitsbedingung ausschließlich für SAB-P-Lieferanteneingänge; die bisherige native Bedingung, interne Bewegungen und Auslieferungen bleiben unverändert. Gelesener Odoo-19-Upstream: addons/stock/views/stock_picking_views.xml, Formularheader action_assign; native Retoure hat bereits invisible="state != 'done'". Keine Änderung dieser Retourenregel. Neuer nativer Strukturtest der geerbten Formularansicht; tatsächliche GUI und Enterprise-Abweichungen offen.
+
+## Tatsächliche lokale Prüfungen und Grenzen
+
+- Vollständige Python-Syntax des lokal rekonstruierten Kandidaten für die Freigabe erfolgreich; Git-Blob 8c8e344a7528de6f32e41d40a99520fd1d14b48a entspricht exakt dem lokal geprüften Modell.
+- 7 isolierte Methodenkörper-/Übergangsprüfungen der Freigabe erfolgreich: leere Entwürfe/gesendete/ausstehende Bestellungen, Text/Null/negative Mengen, gültige Bestellung, gemischte Gruppen, alter Vorlagepfad, normale Bestellung, spätere native Vorprüfung vor Nebenwirkungen.
+- 5 isolierte Methodenkörperprüfungen der neuen Rückstellungs-/Rückholaktionen und Eingabeprüfung erfolgreich; lokale Ausschnitt-Syntax geprüft. Vollständige Suite, native Integration und tatsächliche Ansichtsvererbung des neuen Commits erst in CI nachweisen.
+- Direkter Git-Zugang und Odoo.sh-DNS fehlen (git ls-remote und curl: Could not resolve host). Chromium headless gestartet, Navigation nach 15 Sekunden abgebrochen, keine authentifizierte Sitzung/Build-ID/Protokolle. Lokaler Odoo-Import nicht verfügbar, Docker nicht vorhanden. GitHub-API verfügbar. SHA-basierter isolierter Kandidat, kein vollständiger Checkout. Keine zweite Entwicklungsautomation aktiv; kein Merge/Force-Push/Produktivzugriff. Keine historischen Bewegungen geändert.
+
+## Offene Abnahme und Übergabe
+
+Neue Schnelltests/Community-Integration des veröffentlichten Commits auswerten. Bei Fehlern tatsächliche Logs lesen. Native/GUI-/Rollenabnahme der direkten Freigabe, Rückstellungsaktionen und Retourenschaltfläche offen. Aggregation 7→3 samt Mehrfachallokation, operative gemeinsame Mindestbestandsauffüllung, Matrix, NTG-Preisregel und Revisionskette, Kundenlieferscheine, Korrekturgegenbuchung bleiben offen. Keine vollständige Abnahme behaupten. Nächster konkreter Schritt: native Bestellaggregation und Abgleich sämtlicher singulären Bedarfsrelationen mit Mehrfachallokationen, sofern neue CI nicht zunächst eine Korrektur verlangt.

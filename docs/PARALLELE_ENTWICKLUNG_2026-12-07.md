@@ -221,3 +221,6 @@ Isolierter Kandidat auf `db7d65a212208c60d965c23b424e9f198af44ad7`, nur bestehen
 
 ## Direkte Bestellfreigabe 19.0.5.178.23
 Ausgangs-SHA 542529a2748864a3c0ee1e08f6972ca03b65952d. Abgegrenztes Paket bestehende native Freigabe, beide geerbten UI-Views, Regressionen und Dokumentation; keine Mengenaggregation, Materialverwendungs- oder historische Datenänderung. Keine parallele aktive Entwicklungsautomation festgestellt. Direkter Git-/Odoo.sh-Zugang blockiert; GitHub-API verfügbar. [Nachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md).
+
+## 19.0.5.178.24 – Freigabe-Leerprüfung und reversible Nullsetzung im Wareneingang
+Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere Direktfreigabe nicht gesperrt). Operative positive Artikelprüfung an beiden Übergängen, gesamte Vorprüfung vor Nebenwirkungen. Einzelnes Zurückstellen/Wiederherstellen im Liefermengendialog ohne Lageränderung; zurückgestellte Zeilen ausgegraut, serverseitig gegen positive Menge gesichert. Native Verfügbarkeitsaktion nur bei SAB-P-Eingängen ausblenden; native Retourenregel bereits auf done begrenzt. Sieben plus fünf isolierte lokale Prüfungen erfolgreich. Neue CI/Odoo.sh/GUI noch offen. [Nachweis](PURCHASE_APPROVAL_AND_RECEIPT_SKIP_19.0.5.178.24.md).

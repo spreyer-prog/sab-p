@@ -7,6 +7,14 @@ from .sab_purchase_state_guard import _sab_native_state_scope
 class PurchaseOrderSabMandatoryApproval(models.Model):
     _inherit = "purchase.order"
 
+    def _sab_check_nonempty_purchase(self):
+        for order in self:
+            if not any(not line.display_type and line.product_id and line.product_qty > 0
+                       for line in order.order_line):
+                raise ValidationError(
+                    "Eine SAB-P-Bestellung benötigt mindestens einen Artikel mit positiver Bestellmenge."
+                )
+
     def button_confirm(self):
         sab_orders = self.filtered(
             lambda order: order.sab_is_suite_order
@@ -19,12 +27,14 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
             sab_orders.check_access("write")
             sab_orders._sab_check_purchase_action_user()
             sab_orders._sab_assert_signal_group_approvals()
+            sab_orders._sab_check_nonempty_purchase()
 
         for order in sab_orders:
             error_message = order._confirmation_error_message()
             if error_message:
                 raise ValidationError(error_message)
             order.order_line._validate_analytic_distribution()
+        for order in sab_orders:
             order._add_supplier_to_product()
             with _sab_native_state_scope(order, "to approve"):
                 order.write({"state": "to approve"})
@@ -67,6 +77,7 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
         )
         if pending_orders:
             pending_orders._sab_assert_signal_group_approvals()
+            pending_orders._sab_check_nonempty_purchase()
             # Direct approval must run the same preflight as confirmation.
             # Validate the entire batch before supplier updates or approval.
             for order in pending_orders:

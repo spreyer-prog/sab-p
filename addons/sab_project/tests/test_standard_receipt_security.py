@@ -119,8 +119,33 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(first.line_ids.mapped('delivery_qty'), first.line_ids.mapped('open_qty'))
         first.delivery_note = 'SYN-WE-1'
         stale.delivery_note = 'SYN-WE-STALE'
-        for row in first.line_ids:
-            row.delivery_qty = 0 if row.product_id == other else 2
+        skipped = first.line_ids.filtered(lambda row: row.product_id == other)
+        before_moves = [(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids]
+        self.assertEqual(skipped.action_skip_delivery()['res_id'], first.id)
+        self.assertTrue(skipped.is_skipped)
+        self.assertEqual(skipped.delivery_qty, 0)
+        self.assertEqual(first.booking_kind, 'partial')
+        skipped.action_skip_delivery()
+        self.assertEqual(skipped.previous_delivery_qty, 1)
+        self.assertEqual(skipped.action_restore_delivery()['res_id'], first.id)
+        self.assertEqual(skipped.delivery_qty, 1)
+        self.assertFalse(skipped.is_skipped)
+        self.assertEqual(first.booking_kind, 'full')
+        skipped.action_skip_delivery()
+        first.action_restore_all()
+        self.assertFalse(skipped.is_skipped)
+        self.assertEqual(skipped.delivery_qty, 1)
+        self.assertEqual(skipped.previous_delivery_qty, 0)
+        skipped.action_skip_delivery()
+        skipped.write({'delivery_qty': 1})
+        self.assertEqual(first.booking_kind, 'invalid')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_book()
+        skipped.write({'delivery_qty': 0})
+        self.assertEqual([(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids],
+                         before_moves)
+        for row in first.line_ids - skipped:
+            row.delivery_qty = 2
         for row in stale.line_ids:
             row.delivery_qty = 1 if row.product_id == self.product else 0
         self.assertEqual(first.booking_kind, 'partial')
@@ -169,6 +194,27 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(len(order.picking_ids), 3)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             third.action_book()
+
+    def test_receipt_form_hides_availability_only_for_suite_incoming(self):
+        from lxml import etree
+
+        view = self.env['stock.picking'].get_view(
+            view_id=self.env.ref('stock.view_picking_form').id, view_type='form')
+        arch = etree.fromstring(view['arch'].encode())
+        availability = arch.xpath("//header/button[@name='action_assign']")
+        self.assertTrue(availability)
+        for button in availability:
+            condition = button.get('invisible', '')
+            self.assertIn('sab_is_suite_receipt', condition)
+            self.assertIn("picking_type_code == 'incoming'", condition)
+            self.assertIn('show_check_availability', condition)
+        return_id = str(self.env.ref('stock.act_stock_return_picking').id)
+        returns = arch.xpath("//header/button[@name=$name]", name=return_id)
+        self.assertTrue(returns)
+        for button in returns:
+            condition = button.get('invisible', '')
+            self.assertIn('state', condition)
+            self.assertIn('done', condition)
 
     def test_receipt_entry_rejects_zero_overdelivery_and_unauthorized_role(self):
         receipt = self._create_receipt()
