@@ -1,0 +1,85 @@
+"""Isolated matrix-procurement cells, including incomplete allocations."""
+import sys
+import types
+from pathlib import Path
+import unittest
+from lxml import html
+
+package = types.ModuleType('matrix_procurement_test_package')
+package.__path__ = [str(Path(__file__).resolve().parents[1] / 'models')]
+sys.modules[package.__name__] = package
+from matrix_procurement_test_package.sab_material_matrix_procurement import procurement_cells
+from matrix_procurement_test_package.sab_material_matrix import render_matrix
+
+
+class MatrixProcurementTests(unittest.TestCase):
+    def test_rendered_matrix_keeps_dynamic_column_alignment_and_escaping(self):
+        rows = [dict(id=1, cabinet_id=1, odoo_product_id=11, product='Material',
+                     quantity=2, unit_purchase_price=10),
+                dict(id=2, cabinet_id=2, odoo_product_id=11, product='Material',
+                     quantity=3, unit_purchase_price=10),
+                dict(id=3, cabinet_id=99, odoo_product_id=12, product='Rest',
+                     quantity=1, unit_purchase_price=10)]
+        details = {1: {'article_numbers': ['A'], 'suppliers': ['<script>x</script>'],
+                       'orders': [('P001', '2026-12-11')], 'shortage': 1},
+                   2: {'article_numbers': ['A'], 'suppliers': ['L'],
+                       'orders': [('P002', '2026-12-12')], 'shortage': 2}}
+        tree = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], rows,
+                                                  rows, rows, procurement=details)))
+        headers = tree.xpath('//th/text()')
+        self.assertEqual(headers[-8:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
+                                       'Fehlmenge', 'Bestellung', 'UV1', 'UV2', 'Nicht zugeordnet'])
+        cells = [td.text_content() for td in tree.xpath('//tbody/tr[1]/td')]
+        self.assertEqual(cells[-8:], ['A', '<script>x</script>; L',
+                                      'P001: 2026-12-11; P002: 2026-12-12',
+                                      '3', 'P001; P002', '2', '3', '0'])
+        self.assertFalse(tree.xpath('//script'))
+        self.assertTrue(all(len(r.xpath('td')) == len(headers) for r in tree.xpath('//tbody/tr')))
+
+    def test_multiple_allocations_keep_all_order_date_pairs(self):
+        details = {
+            1: {'article_numbers': ['A'], 'suppliers': ['Lieferant A'],
+                'orders': [('P001', '2026-12-11')], 'shortage': 1.25},
+            2: {'article_numbers': ['A'], 'suppliers': ['Lieferant B'],
+                'orders': [('P002', '2026-12-14'), ('P001', '2026-12-12')], 'shortage': 2.5},
+        }
+        self.assertEqual(procurement_cells([1, 2], details), [
+            'A', 'Lieferant A; Lieferant B',
+            'P001: 2026-12-11; P001: 2026-12-12; P002: 2026-12-14',
+            '3.75', 'P001; P002'])
+
+    def test_partial_visibility_not_zero_shortage(self):
+        details = {1: {'article_numbers': ['A'], 'suppliers': ['L'],
+                       'orders': [('P001', '')], 'shortage': 0}}
+        result = procurement_cells([1, 2], details)
+        self.assertEqual(result[0], 'A; Nicht erfasst')
+        self.assertEqual(result[2], 'P001: Nicht erfasst; Nicht erfasst')
+        self.assertEqual(result[3], 'Nicht erfasst')
+        self.assertIn('P001', result[4])
+
+    def test_incomplete_order_links_keep_known_references(self):
+        result = procurement_cells([1], {1: {'orders': [('P001', '2026-12-11')],
+                                             'orders_incomplete': True}})
+        self.assertEqual(result[2:], ['P001: 2026-12-11; Nicht erfasst',
+                                      'Nicht erfasst', 'P001; Nicht erfasst'])
+
+    def test_optional_not_dispatched(self):
+        self.assertEqual(procurement_cells([1], {1: {'orders': []}}, optional=True)[3],
+                         'Nicht disponiert')
+
+    def test_reference_only_article(self):
+        self.assertEqual(procurement_cells([], {}), ['–'] * 5)
+
+    def test_verified_zero(self):
+        result = procurement_cells([1, 2], {1: {'orders': [], 'shortage': 0},
+                                           2: {'orders': [], 'shortage': 0}})
+        self.assertEqual(result[2:], ['–', '0', '–'])
+
+    def test_order_deduplicated_but_date_not_lost(self):
+        result = procurement_cells([1, 2], {1: {'orders': [('P001', '2026-12-11')], 'shortage': .1},
+                                           2: {'orders': [('P001', '2026-12-11')], 'shortage': .2}})
+        self.assertEqual(result[2:], ['P001: 2026-12-11', '0.3', 'P001'])
+
+
+if __name__ == '__main__':
+    unittest.main()

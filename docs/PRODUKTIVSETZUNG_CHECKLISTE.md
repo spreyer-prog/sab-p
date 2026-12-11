@@ -469,3 +469,6 @@ Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere D
 
 ## 19.0.5.178.27 – Material-EK je Verteiler und gesamt
 [Nachweis und offene Abnahme](MATERIAL_MATRIX_COSTS_19.0.5.178.27.md). Operative Kostenübersicht in Auftrags-/Paketmatrix, verbindliche und optionale Kosten getrennt, individuelle bekannte Technikreferenzen und unbekannte Preise korrekt ausgewiesen. Native CI und GUI des Kandidaten, direkte Matrixbearbeitung, Bestellaggregation, NTG und Mindestbestand offen. Keine historische oder produktive Datenänderung.
+
+## 19.0.5.178.28 – Beschaffungsspalten in der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_PROCUREMENT_19.0.5.178.28.md). Artikelnummer, Lieferant, Liefertermine mit Bestellreferenz, Fehlmenge und Bestellnummern in der vorhandenen Auftrags-/Paketmatrix aus echten Zuordnungen; keine Buchungs-/Mengenänderung oder Rechteerweiterung. 14 isolierte Prüfungen bestanden; native CI/GUI, direkte Zellenbearbeitung, Aggregation und NTG offen.

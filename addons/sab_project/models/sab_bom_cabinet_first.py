@@ -172,7 +172,8 @@ class BomCabinetFirst(models.Model):
         ('combined', 'In Gesamtstückliste enthalten'), ('handed_over', 'An Einkauf übergeben'),
         ('legacy', 'Altbestand / bisheriger Ablauf')], compute='_compute_engineering_status',
         string='Bearbeitungsstand')
-    sab_material_summary = fields.Html(string='Material gesamt', compute='_compute_material_summary', sanitize=True)
+    sab_material_summary = fields.Html(string='Material gesamt', compute='_compute_material_summary',
+                                       compute_sudo=False, sanitize=True)
 
     @api.depends('bom_scope', 'state', 'order_id.sab_bom_cabinet_first', 'sab_cabinet_first',
                  'purchase_release_state', 'sab_handover_package_id',
@@ -195,10 +196,33 @@ class BomCabinetFirst(models.Model):
                  'line_ids.source_cabinet_bom_id', 'source_cabinet_bom_ids',
                  'source_cabinet_bom_ids.name', 'source_cabinet_bom_ids.cabinet_line_id.description',
                  'source_cabinet_bom_ids.sab_material_baseline', 'source_cabinet_bom_ids.sab_material_baseline_known',
-                 'source_cabinet_bom_ids.sab_material_release_rows', 'source_cabinet_bom_ids.sab_material_release_rows_known')
+                 'source_cabinet_bom_ids.sab_material_release_rows', 'source_cabinet_bom_ids.sab_material_release_rows_known',
+                 'line_ids.odoo_product_id.default_code',
+                 'line_ids.odoo_product_id.sab_manufacturer_article_number',
+                 'line_ids.product_id.manufacturer_article_number',
+                 'line_ids.product_id.odoo_product_id.default_code',
+                 'line_ids.product_id.odoo_product_id.sab_manufacturer_article_number',
+                 'line_ids.supplier_product_id.supplier_id.name',
+                 'line_ids.source_cabinet_line_id',
+                 'purchase_release_state',
+                 'purchase_requirement_ids',
+                 'purchase_requirement_ids.state',
+                 'purchase_requirement_ids.quantity',
+                 'purchase_requirement_ids.shortage_quantity',
+                 'purchase_requirement_ids.supplier_id.name',
+                 'purchase_requirement_ids.odoo_purchase_line_id',
+                 'purchase_requirement_ids.odoo_purchase_line_id.date_planned',
+                 'purchase_requirement_ids.odoo_purchase_line_id.order_id.name',
+                 'purchase_requirement_ids.odoo_purchase_line_id.order_id.state',
+                 'purchase_requirement_ids.purchase_order_line_id',
+                 'purchase_requirement_ids.purchase_order_line_id.expected_delivery_date',
+                 'purchase_requirement_ids.purchase_order_line_id.order_id.name',
+                 'purchase_requirement_ids.purchase_order_line_id.order_id.state')
+    @api.depends_context('uid', 'company')
     def _compute_material_summary(self):
         from .sab_material_matrix import render_matrix
         from .sab_material_matrix_costs import render_cabinet_costs
+        from .sab_material_matrix_procurement import collect_procurement_details
         for bom in self:
             if not (bom.bom_scope == 'procurement' and bom.sab_cabinet_first):
                 buckets = {}
@@ -225,8 +249,10 @@ class BomCabinetFirst(models.Model):
                 rows = bom._sab_material_rows()
                 offer = offer if offer_known else None
                 tech = tech if tech_known else None
+                procurement = collect_procurement_details(bom.line_ids, bom.line_ids)
                 bom.sab_material_summary = render_matrix(
-                    columns, rows, offer, tech, bom.sab_material_currency_id.name)
+                    columns, rows, offer, tech, bom.sab_material_currency_id.name,
+                    procurement=procurement)
                 references = {
                     b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)

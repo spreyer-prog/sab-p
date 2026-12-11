@@ -4,6 +4,7 @@ from decimal import Decimal
 from markupsafe import Markup
 
 from .sab_material_logic import material_key, number, row_cost
+from .sab_material_matrix_procurement import procurement_cells
 
 
 def matrix_data(columns, current, offer=None, technical=None):
@@ -31,12 +32,13 @@ def matrix_data(columns, current, offer=None, technical=None):
                 "unit": row.get("unit", "pcs"), "optional": bool(row.get("optional")),
                 "quantities": dict.fromkeys(ids, Decimal(0)), "unassigned": Decimal(0),
                 "costs": [Decimal(0), Decimal(0), Decimal(0)],
-                "missing": [False, False, False], "lv": set(), "notes": set(),
+                "missing": [False, False, False], "lv": set(), "notes": set(), "current_ids": [],
             })
             bucket["costs"][stage] += cost
             if qty > 0 and not number(row.get("unit_purchase_price")):
                 bucket["missing"][stage] = True
             if stage == 0:
+                bucket["current_ids"].append(row.get("id"))
                 cid = row.get("cabinet_id")
                 if cid in bucket["quantities"]:
                     bucket["quantities"][cid] += qty
@@ -53,15 +55,18 @@ def matrix_data(columns, current, offer=None, technical=None):
     return list(buckets.values())
 
 
-def render_matrix(columns, current, offer=None, technical=None, currency="EUR"):
+def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None):
     rows = matrix_data(columns, current, offer, technical)
     labels = Counter(name for _, name in columns)
     headers = ["Pos.", "Artikel", "LV / NTG", "Optional", "Einheit",
                "Gesamtmenge", "Angebots-EK", "Aktueller EK", "Δ Angebot",
                "Technik-EK", "Δ Technik", "Bemerkung"]
+    if procurement is not None:
+        headers += ["Artikelnummer", "Lieferant", "Voraussichtlicher Liefertermin", "Fehlmenge", "Bestellung"]
     headers += [name if labels[name] == 1 else "%s (#%s)" % (name, cid)
                 for cid, name in columns]
-    if any(row["unassigned"] for row in rows):
+    has_unassigned = any(row["unassigned"] for row in rows)
+    if has_unassigned:
         headers.append("Nicht zugeordnet")
 
     def qty(value):
@@ -87,8 +92,10 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR"):
                  "Ja" if row["optional"] else "", row["unit"], qty(row["quantity"]),
                  money(base), money(now), delta(now, base), money(tech), delta(now, tech),
                  "; ".join(sorted(row["notes"]))]
+        if procurement is not None:
+            cells += procurement_cells(row["current_ids"], procurement, row["optional"])
         cells += [qty(row["quantities"][cid]) for cid, _ in columns]
-        if len(headers) > 12 + len(columns):
+        if has_unassigned:
             cells.append(qty(row["unassigned"]))
         body.append(Markup("<tr>%s</tr>") % Markup("").join(
             Markup("<td>%s</td>") % cell for cell in cells))

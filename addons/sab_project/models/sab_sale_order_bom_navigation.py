@@ -3,7 +3,8 @@ from odoo import api, fields, models, _
 
 from .sab_material_matrix import render_matrix
 from .sab_material_matrix_costs import render_cabinet_costs
-from odoo.exceptions import ValidationError
+from .sab_material_matrix_procurement import collect_procurement_details
+from odoo.exceptions import AccessError, ValidationError
 
 
 class SaleOrderSabBomNavigation(models.Model):
@@ -60,7 +61,30 @@ class SaleOrderSabBomNavigation(models.Model):
                  "sab_bom_ids.sab_material_baseline",
                  "sab_bom_ids.sab_material_baseline_known",
                  "sab_bom_ids.sab_material_release_rows",
-                 "sab_bom_ids.sab_material_release_rows_known")
+                 "sab_bom_ids.sab_material_release_rows_known",
+                 "sab_bom_ids.sab_handover_package_id",
+                 "sab_bom_ids.line_ids.odoo_product_id.default_code",
+                 "sab_bom_ids.line_ids.odoo_product_id.sab_manufacturer_article_number",
+                 "sab_bom_ids.line_ids.product_id.manufacturer_article_number",
+                 "sab_bom_ids.line_ids.product_id.odoo_product_id.default_code",
+                 "sab_bom_ids.line_ids.product_id.odoo_product_id.sab_manufacturer_article_number",
+                 "sab_bom_ids.line_ids.supplier_product_id.supplier_id.name",
+                 "sab_bom_ids.line_ids.source_cabinet_line_id",
+                 "sab_bom_ids.purchase_release_state",
+                 "sab_bom_ids.purchase_requirement_ids",
+                 "sab_bom_ids.purchase_requirement_ids.state",
+                 "sab_bom_ids.purchase_requirement_ids.quantity",
+                 "sab_bom_ids.purchase_requirement_ids.shortage_quantity",
+                 "sab_bom_ids.purchase_requirement_ids.supplier_id.name",
+                 "sab_bom_ids.purchase_requirement_ids.odoo_purchase_line_id",
+                 "sab_bom_ids.purchase_requirement_ids.odoo_purchase_line_id.date_planned",
+                 "sab_bom_ids.purchase_requirement_ids.odoo_purchase_line_id.order_id.name",
+                 "sab_bom_ids.purchase_requirement_ids.odoo_purchase_line_id.order_id.state",
+                 "sab_bom_ids.purchase_requirement_ids.purchase_order_line_id",
+                 "sab_bom_ids.purchase_requirement_ids.purchase_order_line_id.expected_delivery_date",
+                 "sab_bom_ids.purchase_requirement_ids.purchase_order_line_id.order_id.name",
+                 "sab_bom_ids.purchase_requirement_ids.purchase_order_line_id.order_id.state")
+    @api.depends_context('uid', 'company')
     def _compute_sab_material_matrix(self):
         for order in self:
             cabinets = order.sab_matrix_cabinet_ids.sorted("id")
@@ -76,8 +100,14 @@ class SaleOrderSabBomNavigation(models.Model):
             tech = ([r for b in cabinets for r in (b.sab_material_release_rows or [])]
                     if all(cabinets.mapped("sab_material_release_rows_known")) else None)
             try:
+                try:
+                    procurement = collect_procurement_details(
+                        cabinets.line_ids, order.sab_matrix_package_ids.line_ids, cabinet_view=True)
+                except AccessError:
+                    procurement = {}
                 order.sab_material_matrix_html = render_matrix(
-                    columns, rows, offer, tech, order.company_id.currency_id.name)
+                    columns, rows, offer, tech, order.company_id.currency_id.name,
+                    procurement=procurement)
                 references = {
                     b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)

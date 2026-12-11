@@ -1223,3 +1223,53 @@ class TestMaterialControl(TransactionCase):
                 '180.00 ' + currency, '272.00 ' + currency, '+92.00 ' + currency,
                 '252.00 ' + currency, '+20.00 ' + currency])
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+
+    def test_matrix_procurement_columns_keep_live_allocation_links(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        self.product.odoo_product_id.default_code = 'MATRIX-A'
+        first = self.supplier_product(self.product)
+        other_supplier = self.env['sab.supplier'].create({'name': 'Matrix supplier B'})
+        second = self.env['sab.supplier.product'].create({
+            'supplier_id': other_supplier.id, 'product_id': self.product.id,
+            'supplier_article_number': 'MATRIX-B',
+            'purchase_price': self.product.fixed_purchase_price,
+        })
+        cabinets[0].line_ids.supplier_product_id = first
+        cabinets[1].line_ids.supplier_product_id = second
+
+        def matrix_row(markup):
+            tree = etree.HTML(str(markup))
+            table = tree.xpath("//table[thead/tr/th='Fehlmenge']")[0]
+            headers = table.xpath('./thead/tr/th/text()')
+            values = [''.join(cell.itertext()) for cell in table.xpath('./tbody/tr[1]/td')]
+            self.assertEqual(len(values), len(headers))
+            return dict(zip(headers, values))
+
+        before = matrix_row(order.sab_material_matrix_html)
+        self.assertEqual(before['Artikelnummer'], 'MATRIX-A')
+        self.assertEqual(before['Fehlmenge'], 'Nicht erfasst')
+        self.assertEqual(before['Bestellung'], '–')
+        self.assertEqual(before['Lieferant'], '; '.join(sorted([first.supplier_id.name, other_supplier.name])))
+
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        reqs = package.purchase_requirement_ids
+        self.assertEqual(len(reqs), 2)
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            self.assertEqual(matrix_row(markup)['Fehlmenge'], '12')
+
+        reqs.action_create_purchase_orders()
+        self.assertEqual(len(reqs.mapped('odoo_purchase_order_id')), 2)
+        names = sorted(reqs.mapped('odoo_purchase_order_id.name'))
+        dates = sorted({
+            '%s: %s' % (req.odoo_purchase_order_id.name, req.odoo_purchase_line_id.date_planned.date())
+            for req in reqs
+        })
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            row = matrix_row(markup)
+            self.assertEqual(row['Bestellung'], '; '.join(names))
+            self.assertEqual(row['Voraussichtlicher Liefertermin'], '; '.join(dates))
+            self.assertEqual(row['Fehlmenge'], '12')
+            self.assertEqual((row['UV1'], row['UV2']), ('6', '6'))
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 120)
