@@ -346,3 +346,5 @@ Version `19.0.5.178.17`: ausdrückliche Bestätigung pro überlieferter offener 
 Version `19.0.5.178.18`: direkte Liefermengenerfassung verwirft alte Überlieferungsbestätigung auch bei ORM/RPC-Mengen-/Zuordnungsschreibvorgängen, native Regression erweitert; neue CI/GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.19`: explizite Restwareneingangswiederherstellung nach einer abgeschlossenen direkten, bestellmengenwirksamen Lieferantenretoure. Vorhandener nativer Historienabgleich wird operativ wiederverwendet; keine automatische Gegenbuchung, keine historische Mengenänderung. Native Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.20`: isolierte bestehende Recovery-Scope-Tests nach tatsächlichem roten CI-Lauf an den neuen geprüften Retourenpfad anbinden; keine Änderung produktiver Methoden. 24 lokale isolierte Tests bestanden. Neue CI offen.

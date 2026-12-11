@@ -10,11 +10,40 @@ class ValidationError(Exception):
 
 
 class Records(list):
+    @property
+    def ids(self):
+        return [x.id for x in self]
+
     def filtered(self, f):
+        if isinstance(f, str):
+            return Records(x for x in self if getattr(x, f))
         return Records(x for x in self if f(x))
+
+    def __sub__(self, other):
+        return Records(x for x in self if x not in other)
+
+    def __and__(self, other):
+        return Records(x for x in self if x in other)
 
     def __getattr__(self, attr):
         return Records(v for x in self for v in getattr(x, attr))
+
+
+class StockMoveCount:
+    def __init__(self, order):
+        self.order = order
+
+    def with_context(self, **kwargs):
+        return self
+
+    def sudo(self):
+        return self
+
+    def search_count(self, domain):
+        field, operator, ids = domain[0]
+        assert (field, operator) == ("origin_returned_move_id", "in")
+        return sum(getattr(getattr(move, field, None), "id", None) in ids
+                   for move in self.order.order_line.move_ids)
 
 
 class Unit:
@@ -31,7 +60,7 @@ CLS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
            and n.name == "PurchaseOrderSabReceiptRecovery")
 METHODS = {n.name: n for n in CLS.body if isinstance(n, ast.FunctionDef)}
 namespace = {"ValidationError": ValidationError}
-for name in ("_sab_receipt_stock_lines", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed"):
+for name in ("_sab_receipt_stock_lines", "_sab_validate_recovery_moves", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed"):
     node = METHODS[name]
     node.decorator_list = []
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
@@ -39,6 +68,7 @@ for name in ("_sab_receipt_stock_lines", "_sab_receipt_recovery_quantities", "_c
 
 class Order(N):
     _sab_receipt_stock_lines = namespace["_sab_receipt_stock_lines"]
+    _sab_validate_recovery_moves = namespace["_sab_validate_recovery_moves"]
     _sab_receipt_recovery_quantities = namespace["_sab_receipt_recovery_quantities"]
 
     def ensure_one(self):
@@ -52,10 +82,12 @@ def order(qty=4, received=1):
              product_qty=qty, qty_received=received, product_uom_id=Unit(),
              qty_received_method="stock_moves", move_ids=Records(), move_dest_ids=Records(),
              _get_qty_procurement=lambda: received)
-    return Order(sab_is_suite_order=True, state="purchase", picking_ids=Records([N(state="done")]),
-                 company_id=1, dest_address_id=False, partner_id=N(property_stock_supplier=source),
-                 picking_type_id=N(code="incoming", warehouse_id=N(reception_steps="one_step", lot_stock_id=dest),
-                                   default_location_dest_id=dest), order_line=Records([line]))
+    rec = Order(sab_is_suite_order=True, state="purchase", picking_ids=Records([N(state="done")]),
+                company_id=1, dest_address_id=False, partner_id=N(property_stock_supplier=source),
+                picking_type_id=N(code="incoming", warehouse_id=N(reception_steps="one_step", lot_stock_id=dest),
+                                  default_location_dest_id=dest), order_line=Records([line]))
+    rec.env = {"stock.move": StockMoveCount(rec)}
+    return rec
 
 
 class TestReceiptRecoveryScope(unittest.TestCase):
@@ -93,7 +125,7 @@ class TestReceiptRecoveryScope(unittest.TestCase):
                  _get_qty_procurement=lambda: qty)
         picking = N(state="assigned", picking_type_id=rec.picking_type_id, company_id=rec.company_id,
                     return_id=False, sab_supplier_delivery_note_number=False)
-        move = N(state="assigned", purchase_line_id=line, picking_id=picking, company_id=rec.company_id,
+        move = N(id=20+len(rec.order_line), state="assigned", purchase_line_id=line, picking_id=picking, company_id=rec.company_id,
                  product_id=line.product_id, location_id=rec.partner_id.property_stock_supplier,
                  location_dest_id=rec.picking_type_id.default_location_dest_id,
                  origin_returned_move_id=False, picked=picked, move_orig_ids=[], move_dest_ids=[],
@@ -138,7 +170,7 @@ class TestReceiptRecoveryScope(unittest.TestCase):
 
     def test_return_move(self):
         rec = order()
-        rec.order_line[0].move_ids.append(N(state="done", origin_returned_move_id=1,
+        rec.order_line[0].move_ids.append(N(id=30, state="done", origin_returned_move_id=N(id=99),
                                             move_orig_ids=[], move_dest_ids=[]))
         with self.assertRaises(ValidationError):
             rec._sab_receipt_recovery_quantities()

@@ -451,3 +451,5 @@ Legende:
 ### Restwareneingang nach Retoure 19.0.5.178.19
 - [x] 178.18: beide GitHub-Workflows success; 284 native Tests ohne Fehler, 605 isolierte Tests (1 übersprungen). Gesonderte Diagnosen: Aggregation und Mindestbestand weiterhin rot.
 - [ ] 178.19: native direkte Retoure mit 6→4→6 netto und Projektreservierung, keine Änderung alter Buchungen, kein zweiter Auftrag/keine Rechnung, Wiederholung abweisen; Odoo.sh und GUI/Rollenabnahme. Automatische Gegenbuchung und automatisches Wiederöffnen weiterhin offen.
+
+- [ ] 178.20: 178.19 Schnelltests mit neun Laufzeitfehlern in alten isolierten Scope-Doubles; Testharness korrigiert, 24 lokale kombinierte Prüfungen bestanden; vollständige neue Schnelltests und native CI prüfen. Kein Produktionsmodell geändert.
