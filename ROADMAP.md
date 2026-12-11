@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 11.12.2026: `19.0.5.178.12`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 11.12.2026: `19.0.5.178.14`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -333,3 +333,5 @@ Version `19.0.5.178.12`: native Zusammenführung von Bestellentwürfen nach iden
 
 
 Version `19.0.5.178.13`: Lieferantenreport ohne interne Projekt-/Verteiler-/Materialanforderungsfelder, native HTML-Renderregressionen und gesonderte strikte 7→3-Diagnose der tatsächlichen Bestellerzeugung. Keine operative Aggregation. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.14`: QWeb-Laufzeitfehler der Lieferantenreport-Einheitenanzeige aus 178.13-Community-CI korrigiert, native Renderregression erweitert; tatsächliche Aggregation und neue CI/GUI-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

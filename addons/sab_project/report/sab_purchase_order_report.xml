@@ -58,7 +58,7 @@
                                             <span t-out="line.odoo_product_id.display_name if line.odoo_product_id else line.product_id.display_name"/>
                                         </td>
                                         <td class="text-end"><span t-out="line.quantity_ordered" t-options="{'widget':'float','precision':3}"/></td>
-                                        <td name="sab_order_uom"><span t-out="dict(line._fields['unit'].selection).get(line.unit, line.unit or '')"/></td>
+                                        <td name="sab_order_uom"><span t-field="line.unit"/></td>
                                         <td class="text-end"><span t-out="line.unit_purchase_price" t-options="{'widget':'float','precision':4}"/></td>
                                         <td class="text-end"><span t-out="line.purchase_total" t-options="{'widget':'float','precision':2}"/></td>
                                     </tr>

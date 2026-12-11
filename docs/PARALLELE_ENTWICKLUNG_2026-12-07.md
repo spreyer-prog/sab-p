@@ -188,3 +188,6 @@ Ausgangs-SHA `1388aa350af2e05f1a1b9a450b6d5928ac072d68`; SHA-basierter isolierte
 
 ## Lieferantenbeleg und Aggregationsdiagnose 19.0.5.178.13
 Ausgangs-SHA `8f7dc9bc9d55cf4fed5f2e6aeb159113235d96b5`; SHA-basierter Kandidat nur für Lieferantenreport, native Render- und 7→3-Diagnose, CI-Prüfer, Manifest und Nachweise. Keine Bestellmengen-, Lager- oder historischen Datenänderungen. Vor weiterem Paket HEAD erneut prüfen. Native CI und Odoo.sh/GUI noch offen.
+
+## QWeb-Einheitenanzeige 19.0.5.178.14
+Ausgangs-SHA `652c54c2585d52408c3c6daa7242137f06a51c1d`; isolierter SHA-basierter Kandidat nur für reproduzierten roten QWeb-Renderpfad, Regressionen, Manifest und Nachweise. Kein Merge des bestehenden PR #1, keine Aggregation oder historische Datenänderung. Native CI/GUI offen. Vor weiterer Änderung HEAD erneut prüfen.

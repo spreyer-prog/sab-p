@@ -360,6 +360,11 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             self.assertNotIn(internal, visible)
         self.assertEqual(len(table.xpath('./thead/tr/th')), 8)
         self.assertEqual(len(table.xpath('./tbody/tr/td')), 8)
+        unit_cell = table.xpath('./tbody/tr/td[@name="sab_order_uom"]')[0]
+        self.assertEqual(order.line_ids.unit, 'pcs')
+        unit_labels = dict(order.line_ids.fields_get(['unit'])['unit']['selection'])
+        self.assertTrue(unit_labels['pcs'])
+        self.assertEqual(' '.join(unit_cell.text_content().split()), unit_labels['pcs'])
         self.assertEqual(table.xpath('./tfoot/tr/td[1]/@colspan'), ['7'])
         self.assertEqual((order.line_ids.ids, requirement.purchase_order_line_id.id,
                           order.amount_total, order.state), before)

@@ -420,3 +420,7 @@ Legende:
 ## Lieferantenbeleg und Aggregationsdiagnose 19.0.5.178.13
 - [x] 178.12: beide Workflows success, 277 native Tests ohne Fehler, 577 isolierte Python-Tests (1 übersprungen), 5 PostgreSQL-Paralleltests; Mindestbestandsdiagnose weiter rot.
 - [ ] 178.13: Lieferantenbeleg ohne interne Zuordnungen, HTML-/PDF- und GUI-Nachweis; separate native 7→3-Diagnose explizit von regulärer CI unterscheiden. Kein Abnahmenachweis für Aggregation oder Mehrfachallokationen.
+
+## QWeb-Einheitenanzeige 19.0.5.178.14
+- [x] 178.13: Schnelltests success (583 Tests, 1 übersprungen); Community-Fehler im Lieferantenreport eindeutig reproduziert (0 Failures, 1 Error von 279 Tests). Nachgelagerte Diagnosen nicht erreicht.
+- [ ] 178.14: nativen QWeb-Selection-Konverter, tatsächlichen Einheitentext und unveränderte Belegspalten/Zuordnungen in Community und Odoo.sh prüfen. Drei lokale Strukturtests ersetzen den Rendernachweis nicht. 7→3-Diagnose und Mindestbestand separat offen.
