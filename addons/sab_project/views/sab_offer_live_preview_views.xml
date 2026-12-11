@@ -9,6 +9,7 @@
             <!-- Keep scalar inputs across browser onchange round-trips.
                  Readonly, without force_save: create/write still own snapshots. -->
             <xpath expr="//field[@name='sab_calculation_line_ids']/list/field[@name='order_id']" position="after">
+                <field name="sab_ntg_factor_v1" column_invisible="1" readonly="1"/>
                 <field name="source_write_date" column_invisible="1" readonly="1"/>
                 <field name="unit_material_purchase" column_invisible="1" readonly="1"/>
                 <field name="unit_auxiliary_purchase" column_invisible="1" readonly="1"/>
@@ -19,6 +20,7 @@
                 <field name="unit_space_units" column_invisible="1" readonly="1"/>
             </xpath>
             <xpath expr="//field[@name='sab_material_calculation_line_ids']/list/field[@name='order_id']" position="after">
+                <field name="sab_ntg_factor_v1" column_invisible="1" readonly="1"/>
                 <field name="source_write_date" column_invisible="1" readonly="1"/>
                 <field name="unit_material_purchase" column_invisible="1" readonly="1"/>
                 <field name="unit_auxiliary_purchase" column_invisible="1" readonly="1"/>

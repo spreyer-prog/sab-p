@@ -93,22 +93,30 @@ class SaleOrderUnitRounding(models.Model):
             "sab_material_factor", "sab_aux_material_factor", "sab_hourly_rate",
             "sab_time_factor", "sab_difficulty_factor", "sab_packaging_factor",
             "sab_skonto_factor", "sab_margin_factor", "sab_rebate_factor",
+            "sab_additional_order_factor",
         }
         if price_fields.intersection(vals):
-            orders = self.filtered(lambda order: order.sab_price_rounding_version == "unit_v1"
-                                   and order.state == "draft"
+            orders = self.filtered(lambda order: (order.sab_price_rounding_version == "unit_v1"
+                                    or "sab_additional_order_factor" in vals)
+                                   and order.state in ("draft", "sent")
                                    and order.sab_offer_release_state != "released")
             orders.mapped("sab_calculation_line_ids")._sync_customer_order_lines()
         return result
 
     @api.depends("sab_price_rounding_version",
                  "sab_calculation_line_ids.recommended_net_price",
-                 "sab_calculation_line_ids.line_type")
+                 "sab_calculation_line_ids.line_type",
+                 "sab_calculation_line_ids.is_ntg",
+                 "sab_calculation_line_ids.sab_ntg_factor_v1")
     def _compute_sab_calculation_totals(self):
         super()._compute_sab_calculation_totals()
         for order in self:
-            if order.sab_price_rounding_version == "unit_v1":
-                # Do not recalculate a competing quote total from unrounded costs.
+            if (order.sab_price_rounding_version == "unit_v1"
+                    or order.sab_calculation_line_ids.filtered(
+                        lambda line: line.line_type == "item" and line.is_ntg
+                        and line.sab_ntg_factor_v1)):
+                # For current NTG rows the quote total must include the same
+                # surcharge as its lines. Untouched legacy offers keep their total.
                 order.sab_recommended_net_price = sum(
                     order.sab_calculation_line_ids.filtered(
                         lambda line: line.line_type == "item"
@@ -121,7 +129,8 @@ class SabOfferLineUnitRounding(models.Model):
 
     @api.depends("order_id.sab_price_rounding_version", "unit_material_purchase",
                  "unit_auxiliary_purchase", "unit_total_minutes", "currency_id",
-                 "currency_id.rounding")
+                 "currency_id.rounding", "is_ntg", "sab_ntg_factor_v1",
+                 "order_id.sab_additional_order_factor")
     def _compute_price(self):
         legacy = self.filtered(lambda line: line.order_id.sab_price_rounding_version != "unit_v1")
         if legacy:
@@ -141,6 +150,8 @@ class SabOfferLineUnitRounding(models.Model):
                      * order.sab_time_factor * order.sab_difficulty_factor)
             factor = (order.sab_packaging_factor * order.sab_skonto_factor
                       * order.sab_margin_factor * order.sab_rebate_factor)
+            # Excel reference AC is rounded before the supplement multiplier.
             unit_price = currency.round((material + labor) * factor)
+            unit_price = currency.round(unit_price * line._sab_ntg_multiplier())
             line.unit_recommended_net_price = unit_price
             line.recommended_net_price = currency.round(unit_price * line.quantity)

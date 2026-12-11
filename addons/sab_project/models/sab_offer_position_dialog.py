@@ -133,6 +133,25 @@ class SabOfferPositionDialog(models.Model):
             return
         return super()._onchange_sab_saved_project_position()
 
+    @api.onchange('is_ntg')
+    def _onchange_sab_ntg_checkbox(self):
+        for line in self:
+            if (line.line_type != 'item' or line.parent_section_id
+                    or line.sab_project_price_bound or not line._sab_preview_is_editable()):
+                continue
+            code = (line.lv_position or '').strip()
+            if line.is_ntg and not code.upper().startswith('NTG'):
+                # Preview must use the surcharge before a number is allocated.
+                line.lv_position = False
+                line.sab_position_choice = 'new_ntg'
+            elif not line.is_ntg and (code.upper().startswith('NTG')
+                                      or line.sab_position_choice == 'new_ntg'):
+                choices = line._sab_position_choices(
+                    line.order_id, line.calculation_item_id.id, line.odoo_product_id.id)
+                lv_codes = {code for code, is_ntg in choices if not is_ntg}
+                line.lv_position = next(iter(lv_codes)) if len(lv_codes) == 1 else False
+                line.sab_position_choice = 'existing' if line.lv_position else 'pending'
+
     def _sab_apply_project_position(self, vals, order):
         existing = self if len(self) == 1 and self._origin.id else self.browse()
         mode = vals.get('sab_position_choice', existing.sab_position_choice if existing else 'auto')
@@ -144,6 +163,13 @@ class SabOfferPositionDialog(models.Model):
         code = (vals.get('lv_position', existing.lv_position if existing else False) or '').strip()
         has_article = vals.get('calculation_item_id', existing.calculation_item_id.id if existing else False) or vals.get(
             'odoo_product_id', existing.odoo_product_id.id if existing else False)
+        if (vals.get('is_ntg') is True and not code.upper().startswith('NTG')
+                and mode != 'new_lv' and has_article
+                and not (existing and existing.sab_project_price_bound)):
+            # Manual checkbox is the same explicit decision as the picker.
+            # Keep the existing LV-basis and locked numbering rules below.
+            mode, code = 'new_ntg', ''
+            vals.update(lv_position=False, sab_position_choice=mode)
         if mode == 'pending':
             if code:
                 # A manual LV entry after closing the dialog is an explicit choice.

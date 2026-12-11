@@ -48,7 +48,7 @@ check(() => assert.deepEqual(choiceValues('existing', ' 1.1.4 ', false),
 check(() => assert.deepEqual(choiceValues('existing', 'NTG 7', true),
     { sab_position_choice: 'existing', lv_position: 'NTG 7', is_ntg: true }));
 check(() => assert.deepEqual(choiceValues('new_ntg'),
-    { sab_position_choice: 'new_ntg', lv_position: false, is_ntg: false }));
+    { sab_position_choice: 'new_ntg', lv_position: false, is_ntg: true }));
 check(() => assert.throws(() => choiceValues('new_lv', 'NTG 8')));
 check(() => assert.throws(() => choiceValues('new_lv', '  ')));
 

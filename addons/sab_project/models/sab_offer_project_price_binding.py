@@ -29,6 +29,7 @@ PRICE_FACTOR_FIELDS = frozenset({
     "sab_material_factor", "sab_aux_material_factor", "sab_hourly_rate",
     "sab_time_factor", "sab_difficulty_factor", "sab_packaging_factor",
     "sab_skonto_factor", "sab_margin_factor", "sab_rebate_factor",
+    "sab_additional_order_factor",
 })
 
 
@@ -321,6 +322,9 @@ class SabOfferProjectPriceBinding(models.Model):
         # Even copy_data and a caller-supplied context cannot inject a snapshot.
         prepared = [{k: v for k, v in vals.items() if k not in BINDING_FIELDS | {"unit_recommended_net_price", "recommended_net_price"}}
                     for vals in vals_list]
+        for vals in prepared:
+            if vals.get("sab_position_choice") == "new_ntg":
+                vals["sab_ntg_factor_v1"] = True
         token = _IN_PRICE_CREATE.set(True)
         try:
             records = super().create(prepared)
@@ -342,6 +346,13 @@ class SabOfferProjectPriceBinding(models.Model):
         if not technical:
             self._sab_bind_project_prices()
         for line in self.filtered("sab_project_price_bound"):
+            # Never register an existing LV price under a different NTG identity.
+            # A new draft NTG is a new commercial row, not an edit of a fixed price.
+            if (("is_ntg" in vals and bool(vals["is_ntg"]) != bool(line.is_ntg))
+                    or (vals.get("sab_position_choice") == "new_ntg" and not line.is_ntg)):
+                raise ValidationError(
+                    "Eine preisgebundene LV-/NTG-Position darf nicht umklassifiziert werden. "
+                    "Bitte eine neue Kalkulationsposition anlegen und den Nachtrag dort wählen.")
             if {"unit_recommended_net_price", "recommended_net_price"}.intersection(vals):
                 raise ValidationError("Der gespeicherte Projekt-Einzelpreis darf nicht überschrieben werden.")
             # Renumbering a draft is a different project position, not a price edit.

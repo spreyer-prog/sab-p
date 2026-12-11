@@ -315,3 +315,6 @@ Punkte 4/11/13: Neue Projektzuordnungslisten berücksichtigen gebuchte, eindeuti
 ## Paket 19.0.5.178.32 – direkter Ergänzungsdialog in der Matrix
 
 [Nachweis und offene Abnahme](MATERIAL_MATRIX_ZERO_CELL_19.0.5.178.32.md). Roter nativer Ausgangstest 48853499736: Reihenfolge der identischen Verteiler-IDs; stabile Auswahlreihenfolge hergestellt. Nullzelle eines aktuellen Artikels öffnet einen ausdrücklich zu speichernden technischen Ergänzungsdialog mit exakter Verteiler- und Produktidentität; keine fremden Preis-/LV-/Ursprungswerte übernommen. Lokale isolierte Aktions-/Renderer-/Node-Prüfungen erfolgreich. Native neue CI und GUI offen; keine Aussage über Bestellaggregation, Mindestbestand, NTG oder Revisionsabrechnung als gelöst.
+
+### NTG 19.0.5.178.34
+Vorhandener Angebotsfaktor jetzt für neue Zeilen in beiden Rundungswegen und Vorschau berücksichtigt; alte Preise bleiben geschützt. Gebundene Entwurfszeilen können noch nicht per Haken umklassifiziert werden. Keine vollständige Abnahme. [Nachweis](NTG_PRICE_FACTOR_19.0.5.178.34.md).

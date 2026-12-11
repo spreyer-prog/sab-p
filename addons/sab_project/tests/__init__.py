@@ -76,3 +76,5 @@ from . import test_minimum_stock_bound_receipt_adapter
 from . import test_minimum_stock_shared_operational
 from . import test_native_purchase_company_scope
 from . import test_native_purchase_requirement_identity
+
+from . import test_ntg_pricing

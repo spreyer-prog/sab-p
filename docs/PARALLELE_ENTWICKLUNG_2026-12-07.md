@@ -249,3 +249,5 @@ Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere D
 ## Paket 19.0.5.178.32 – direkter Ergänzungsdialog in der Matrix
 
 [Nachweis und offene Abnahme](MATERIAL_MATRIX_ZERO_CELL_19.0.5.178.32.md). Roter nativer Ausgangstest 48853499736: Reihenfolge der identischen Verteiler-IDs; stabile Auswahlreihenfolge hergestellt. Nullzelle eines aktuellen Artikels öffnet einen ausdrücklich zu speichernden technischen Ergänzungsdialog mit exakter Verteiler- und Produktidentität; keine fremden Preis-/LV-/Ursprungswerte übernommen. Lokale isolierte Aktions-/Renderer-/Node-Prüfungen erfolgreich. Native neue CI und GUI offen; keine Aussage über Bestellaggregation, Mindestbestand, NTG oder Revisionsabrechnung als gelöst.
+
+Paket 178.34 auf bedf090dfbf5d688341a4743ee99add65615b2cb: NTG-Preisberechnung, Vorschau, Schutz historischer Preisbindung und Regressionen; keine Bestell-/Lageränderung. [Nachweis](NTG_PRICE_FACTOR_19.0.5.178.34.md).

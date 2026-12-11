@@ -40,7 +40,7 @@ export function articleKey(row) {
 }
 export function choiceValues(mode, code = "", isNtg = false) {
     if (mode === "new_ntg") {
-        return { sab_position_choice: mode, lv_position: false, is_ntg: false };
+        return { sab_position_choice: mode, lv_position: false, is_ntg: true };
     }
     code = String(code || "").trim();
     if (!code) throw new Error("Bitte eine LV-Position auswählen oder eingeben.");

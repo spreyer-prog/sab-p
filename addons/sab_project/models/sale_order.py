@@ -311,6 +311,7 @@ class SaleOrder(models.Model):
             "sab_skonto_factor",
             "sab_margin_factor",
             "sab_rebate_factor",
+            "sab_additional_order_factor",
             "sab_object_discount_percent",
             "sab_vat_rate",
             "sab_transport_cost",
@@ -324,6 +325,11 @@ class SaleOrder(models.Model):
         }
 
     def write(self, vals):
+        if "sab_additional_order_factor" in vals:
+            for order in self:
+                if ((order.state not in ("draft", "sent") or order.sab_offer_release_state == "released")
+                        and vals["sab_additional_order_factor"] != order.sab_additional_order_factor):
+                    raise ValidationError(_("Der Nachtragsaufschlag eines festgeschriebenen Angebots ist gesperrt."))
         if not self.env.context.get("sab_offer_release_write"):
             protected = self._sab_released_offer_protected_fields()
             if protected.intersection(vals) and any(

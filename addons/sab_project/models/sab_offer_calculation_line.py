@@ -1,6 +1,8 @@
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from .ntg_price_policy import ntg_multiplier
+
 
 class SabOfferCalculationLine(models.Model):
     _name = "sab.offer.calculation.line"
@@ -25,6 +27,9 @@ class SabOfferCalculationLine(models.Model):
     lv_position = fields.Char(string="LV-Pos.", index=True)
     schematic_reference = fields.Char(string="Schaltplan", index=True)
     is_ntg = fields.Boolean(string="NTG")
+    # False on existing database rows: installing this fix must not reprice
+    # historical, unbound legacy offers. New rows opt in at creation.
+    sab_ntg_factor_v1 = fields.Boolean(default=False, readonly=True, copy=True)
     source_write_date = fields.Datetime(readonly=True, copy=True)
     component_snapshot_ids = fields.One2many("sab.offer.calculation.component", "offer_calculation_line_id", copy=True, readonly=True)
     unit_material_purchase = fields.Monetary(currency_field="currency_id", readonly=True, copy=True)
@@ -46,6 +51,36 @@ class SabOfferCalculationLine(models.Model):
     unit_recommended_net_price = fields.Monetary(string="VK je Einheit", currency_field="currency_id", compute="_compute_price", store=True)
     currency_id = fields.Many2one(related="order_id.currency_id", readonly=True, store=True)
     note = fields.Char(string="Bemerkung")
+
+    @api.model
+    def default_get(self, fields_list):
+        values = super().default_get(fields_list)
+        if "sab_ntg_factor_v1" in fields_list:
+            values["sab_ntg_factor_v1"] = True
+        return values
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        prepared = []
+        for incoming in vals_list:
+            vals = dict(incoming)
+            # copy_data carries the original algorithm for historical copies.
+            vals.setdefault("sab_ntg_factor_v1", True)
+            prepared.append(vals)
+        return super().create(prepared)
+
+    def write(self, vals):
+        if "sab_ntg_factor_v1" in vals:
+            raise ValidationError("Die NTG-Rechenversion einer gespeicherten Position ist festgeschrieben.")
+        return super().write(vals)
+
+    def _sab_ntg_multiplier(self):
+        self.ensure_one()
+        try:
+            return ntg_multiplier(self.sab_ntg_factor_v1, self.is_ntg,
+                                  self.order_id.sab_additional_order_factor)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
 
     @api.depends("parent_section_id", "parent_cabinet_id", "line_type")
     def _compute_hierarchy_marker(self):
@@ -118,11 +153,11 @@ class SabOfferCalculationLine(models.Model):
                     else 0.0
                 )
 
-    @api.depends("line_type","material_purchase_total","auxiliary_purchase_total","total_hours","quantity","order_id.sab_material_factor","order_id.sab_aux_material_factor","order_id.sab_hourly_rate","order_id.sab_time_factor","order_id.sab_difficulty_factor","order_id.sab_packaging_factor","order_id.sab_skonto_factor","order_id.sab_margin_factor","order_id.sab_rebate_factor")
+    @api.depends("line_type","material_purchase_total","auxiliary_purchase_total","total_hours","quantity","is_ntg","sab_ntg_factor_v1","order_id.sab_additional_order_factor","order_id.sab_material_factor","order_id.sab_aux_material_factor","order_id.sab_hourly_rate","order_id.sab_time_factor","order_id.sab_difficulty_factor","order_id.sab_packaging_factor","order_id.sab_skonto_factor","order_id.sab_margin_factor","order_id.sab_rebate_factor")
     def _compute_price(self):
         for r in self:
             if r.line_type != "item": r.recommended_net_price=r.unit_recommended_net_price=0.0; continue
-            o=r.order_id; material=r.material_purchase_total*(o.sab_material_factor or 0.0)+r.auxiliary_purchase_total*(o.sab_material_factor or 0.0)*(o.sab_aux_material_factor or 0.0); labor=r.total_hours*(o.sab_hourly_rate or 0.0)*(o.sab_time_factor or 0.0)*(o.sab_difficulty_factor or 0.0); factor=(o.sab_packaging_factor or 0.0)*(o.sab_skonto_factor or 0.0)*(o.sab_margin_factor or 0.0)*(o.sab_rebate_factor or 0.0); r.recommended_net_price=(material+labor)*factor; r.unit_recommended_net_price=r.recommended_net_price/r.quantity if r.quantity else 0.0
+            o=r.order_id; material=r.material_purchase_total*(o.sab_material_factor or 0.0)+r.auxiliary_purchase_total*(o.sab_material_factor or 0.0)*(o.sab_aux_material_factor or 0.0); labor=r.total_hours*(o.sab_hourly_rate or 0.0)*(o.sab_time_factor or 0.0)*(o.sab_difficulty_factor or 0.0); factor=(o.sab_packaging_factor or 0.0)*(o.sab_skonto_factor or 0.0)*(o.sab_margin_factor or 0.0)*(o.sab_rebate_factor or 0.0); r.recommended_net_price=(material+labor)*factor*r._sab_ntg_multiplier(); r.unit_recommended_net_price=r.recommended_net_price/r.quantity if r.quantity else 0.0
 
     @api.constrains("line_type","calculation_item_id","odoo_product_id","description","quantity")
     def _check_content(self):
