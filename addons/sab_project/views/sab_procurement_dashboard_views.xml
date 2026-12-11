@@ -80,11 +80,13 @@
                 <field name="sab_expected_delivery_date" string="Spätester Liefertermin" optional="show"/>
                 <button name="action_open_procurement_workspace"
                         type="object"
-                        string="Bearbeiten"
+                        string="Einkaufsbearbeitung öffnen"
+                        icon="fa-pencil"
                         class="btn-primary"/>
                 <button name="action_release_for_purchase"
                         type="object"
                         string="Zur Beschaffung freigeben"
+                        icon="fa-check"
                         invisible="purchase_release_state == 'released'"
                         groups="sab_project.group_sab_purchase_approver"/>
             </list>
@@ -121,19 +123,19 @@
     <record id="action_sab_procurement_dashboard" model="ir.actions.act_window">
         <field name="name">Beschaffungs-Dashboard</field>
         <field name="res_model">sab.project.bom</field>
-        <field name="view_mode">kanban,list,form</field>
+        <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
         <field name="domain">[('state','=','released'),('bom_scope','=','total')]</field>
-        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'kanban', 'view_id': ref('view_sab_procurement_dashboard_kanban')}), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
+        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
     </record>
 
     <record id="action_sab_procurement_new_boms" model="ir.actions.act_window">
         <field name="name">Neue freigegebene Stücklisten</field>
         <field name="res_model">sab.project.bom</field>
-        <field name="view_mode">kanban,list,form</field>
+        <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
         <field name="domain">[('state','=','released'),('bom_scope','=','total'),('purchase_release_state','=','not_released')]</field>
-        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'kanban', 'view_id': ref('view_sab_procurement_dashboard_kanban')}), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
+        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
     </record>
 
     <record id="sab_stock_root_menu" model="ir.ui.menu">

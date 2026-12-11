@@ -348,3 +348,6 @@ Version `19.0.5.178.18`: direkte Liefermengenerfassung verwirft alte Überliefer
 Version `19.0.5.178.19`: explizite Restwareneingangswiederherstellung nach einer abgeschlossenen direkten, bestellmengenwirksamen Lieferantenretoure. Vorhandener nativer Historienabgleich wird operativ wiederverwendet; keine automatische Gegenbuchung, keine historische Mengenänderung. Native Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.20`: isolierte bestehende Recovery-Scope-Tests nach tatsächlichem roten CI-Lauf an den neuen geprüften Retourenpfad anbinden; keine Änderung produktiver Methoden. 24 lokale isolierte Tests bestanden. Neue CI offen.
+
+
+Version `19.0.5.178.21`: Listenlayout für Beschaffungs-Dashboard und Projektübersicht, bestehende Aktionen und Rollen erhalten, isolierte Chromium-Prüfung bestanden; native CI/GUI offen. [Paketnachweis](docs/OVERVIEW_LIST_LAYOUT_19.0.5.178.21.md). Benutzerpunkte 9–13 in [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).

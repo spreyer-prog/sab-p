@@ -453,3 +453,7 @@ Legende:
 - [ ] 178.19: native direkte Retoure mit 6→4→6 netto und Projektreservierung, keine Änderung alter Buchungen, kein zweiter Auftrag/keine Rechnung, Wiederholung abweisen; Odoo.sh und GUI/Rollenabnahme. Automatische Gegenbuchung und automatisches Wiederöffnen weiterhin offen.
 
 - [ ] 178.20: 178.19 Schnelltests mit neun Laufzeitfehlern in alten isolierten Scope-Doubles; Testharness korrigiert, 24 lokale kombinierte Prüfungen bestanden; vollständige neue Schnelltests und native CI prüfen. Kein Produktionsmodell geändert.
+
+
+- [ ] Punkte 9/12: tatsächliche Odoo-Listenansichten, Rollen, Suchfilter, lange Namen, Aktionen und horizontales Scrollen bei 19.0.5.178.21 prüfen.
+- [ ] Punkte 10/11/13: direkte Freigabe, vollständige Wareneingangsbedienung, Pflicht-Materialverwendung, NTG-Revisionskette und verbindliche Abrechnung inkl. Teilrechnungen. Verbindliche Details [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).

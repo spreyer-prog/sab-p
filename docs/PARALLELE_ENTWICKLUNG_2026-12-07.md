@@ -210,3 +210,7 @@ Ausgangs-SHA `41331e040eb3f3542c4a48054c39b391b7c91f50`; SHA-basierter Kandidat 
 Ausgangs-SHA `1e9e63c8ab6be490956ee9815464835a040593b6`; isolierter SHA-basierter Kandidat nur für vorhandene explizite Recovery-Aktion nach eindeutig abgeglichener abgeschlossener direkter Retoure, Regressionen und Nachweise. Keine Aggregation, automatische Gegenbuchung oder historische Datenänderung; kein Merge/Force-Push/Produktivzugriff. Native CI und Odoo.sh offen. Vor weiterer Änderung HEAD erneut prüfen.
 
 19.0.5.178.20: isolierter Folgekandidat auf `7004b10e7c8bd01d7164db01a8cc4d3a310fa110` ausschließlich für den tatsächlich fehlgeschlagenen bestehenden Scope-Testharness, Manifest und Nachweise. Keine Änderung der operativen Methoden; native CI/GUI offen, vor weiterer Arbeit HEAD prüfen.
+
+
+## Listenlayout 19.0.5.178.21
+SHA-basierter Kandidat auf `099d4949d0d47b7dd12d2794b67bfb569ddcaaad`, nur Übersicht-Views/CSS, Regressionen und Nachweise. Keine Änderung der Preis-, Bestell- oder Lagerlogik; keine weitere Automation. Native CI/GUI offen; vor weiteren Arbeiten HEAD prüfen.

@@ -20,12 +20,14 @@
                 <field name="sab_material_requirement_count"
                        string="Materialpositionen"
                        optional="hide"/>
+            </field>
+            <button name="action_view_sab_switchboards" position="before">
                 <button name="action_view_sab_material_requirements"
                         type="object"
                         string="Gesamtmaterial öffnen"
                         icon="fa-cubes"
                         invisible="sab_material_requirement_count == 0"/>
-            </field>
+            </button>
         </field>
     </record>
 </odoo>
