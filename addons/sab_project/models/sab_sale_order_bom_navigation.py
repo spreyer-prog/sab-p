@@ -123,7 +123,10 @@ class SaleOrderSabBomNavigation(models.Model):
                     procurement = {}
                 order.sab_material_matrix_html = render_matrix(
                     columns, rows, offer, tech, order.company_id.currency_id.name,
-                    procurement=procurement)
+                    procurement=procurement,
+                    edit_cabinets=cabinets.filtered(lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
+                    if (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                        or self.env.user.has_group('project.group_project_manager')) else ())
                 references = {
                     b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)

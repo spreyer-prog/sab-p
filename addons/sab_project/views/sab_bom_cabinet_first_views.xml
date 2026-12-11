@@ -82,9 +82,9 @@
                     <button name="action_sab_export_material_matrix" type="object"
                             string="Materialmatrix als Excel" class="btn-secondary"
                             groups="base.group_user" invisible="not sab_cabinet_first or state == 'cancel'"/>
-                    <field name="sab_material_summary" widget="html" readonly="1" nolabel="1"/>
+                    <field name="sab_material_summary" widget="sab_material_matrix" readonly="1" nolabel="1"/>
                     <div class="text-muted">Die Mengen sind nach Produkt, Einheit und Optional-Kennzeichnung zusammengefasst.
-                        Die Einzelzeilen und ihre Schrankzuordnung bleiben für Einkauf und Kommissionierung erhalten.</div>
+                        Artikel anklicken, um die Schrankzuordnungen im Einkaufsdialog zu bearbeiten; Lieferant anklicken, um den vorhandenen Lieferantenauswahldialog zu öffnen. Die Einzelzeilen bleiben erhalten.</div>
                 </group>
             </xpath>
         </field>

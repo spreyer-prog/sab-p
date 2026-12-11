@@ -55,7 +55,8 @@ def matrix_data(columns, current, offer=None, technical=None):
     return list(buckets.values())
 
 
-def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None):
+def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None,
+                  edit_cabinets=(), purchase_edit=False):
     rows = matrix_data(columns, current, offer, technical)
     labels = Counter(name for _, name in columns)
     headers = ["Pos.", "Artikel", "LV / NTG", "Optional", "Einheit",
@@ -84,6 +85,12 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
         color = "text-danger" if value > 0 else "text-success" if value < 0 else ""
         return Markup('<span class="%s">%s</span>') % (color, money(value, True))
 
+    def link(kind, cabinet_id, key, value):
+        # The link is only an action selector; the server resolves live records
+        # and repeats role, scope and state checks before opening an editor.
+        return Markup('<a href="#sab-matrix/%s/%s/%s">%s</a>') % (
+            kind, cabinet_id, key, value)
+
     head = Markup("").join(Markup("<th>%s</th>") % h for h in headers)
     body = []
     for index, row in enumerate(rows, 1):
@@ -94,7 +101,16 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                  "; ".join(sorted(row["notes"]))]
         if procurement is not None:
             cells += procurement_cells(row["current_ids"], procurement, row["optional"])
-        cells += [qty(row["quantities"][cid]) for cid, _ in columns]
+        if purchase_edit and row["current_ids"]:
+            cells[1] = link("purchase", 0, row["key"], cells[1])
+            if procurement is not None:
+                cells[13] = link("supplier", 0, row["key"], cells[13])
+        cells += [
+            link("technical", cid, row["key"], qty(row["quantities"][cid]))
+            if cid in edit_cabinets and row["quantities"][cid] > 0
+            else qty(row["quantities"][cid])
+            for cid, _ in columns
+        ]
         if has_unassigned:
             cells.append(qty(row["unassigned"]))
         body.append(Markup("<tr>%s</tr>") % Markup("").join(

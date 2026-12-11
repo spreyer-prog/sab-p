@@ -65,6 +65,25 @@ class MatrixTests(unittest.TestCase):
         self.assertIn('left: 56px;', css)
         self.assertIn('overflow-x: auto;', css)
 
+
+    def test_direct_matrix_links_are_scoped_and_preserve_cell_text(self):
+        rows = [row(1, id=1, qty=4), row(2, id=2, qty=2), row(3, id=3, product=12)]
+        tree = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=(1, 3))))
+        self.assertEqual(tree.xpath('//a/@href'), [
+            '#sab-matrix/technical/1/odoo:11:pcs:0',
+            '#sab-matrix/technical/3/odoo:12:pcs:0'])
+        self.assertEqual(tree.xpath('//a/text()'), ['4', '1'])
+        self.assertEqual(tree.xpath('//tbody/tr[1]/td[last()-2]')[0].text_content(), '4')
+        purchase = html.fromstring(str(render_matrix(self.columns, rows, procurement={}, purchase_edit=True)))
+        self.assertEqual(purchase.xpath('//a/@href'), [
+            '#sab-matrix/purchase/0/odoo:11:pcs:0', '#sab-matrix/supplier/0/odoo:11:pcs:0',
+            '#sab-matrix/purchase/0/odoo:12:pcs:0', '#sab-matrix/supplier/0/odoo:12:pcs:0'])
+        self.assertEqual(purchase.xpath('//tbody/tr[1]/td[2]')[0].text_content(), 'Material 11')
+        self.assertEqual(purchase.xpath('//tbody/tr[1]/td[14]')[0].text_content(), 'Nicht erfasst')
+        plain = html.fromstring(str(render_matrix(self.columns, rows, procurement={})))
+        self.assertEqual([x.text_content() for x in purchase.xpath('//td')],
+                         [x.text_content() for x in plain.xpath('//td')])
+
     def test_duplicate_column_ids_rejected(self):
         with self.assertRaises(ValueError):
             matrix_data([(1, 'UV1'), (1, 'UV2')], [row()])

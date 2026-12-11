@@ -1325,3 +1325,72 @@ class TestMaterialControl(TransactionCase):
                 record.with_user(self.env.ref('base.public_user'))._sab_matrix_export_content()
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
         self.assertFalse(package.purchase_requirement_ids)
+
+    def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        original = deepcopy(cabinets.mapped('sab_material_baseline'))
+        line = cabinets[0].line_ids
+        key = material_key(line._sab_material_row())
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        href = '#sab-matrix/technical/%s/%s' % (cabinets[0].id, key)
+        self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=href), ['6'])
+        action = order.action_sab_matrix_cell('technical', cabinets[0].id, key)
+        self.assertEqual(action['res_id'], line.id)
+        self.assertEqual(action['target'], 'new')
+        line.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical', cabinets[0].id, key)
+        action = order.action_sab_matrix_cell('technical', cabinets[2].id, key)
+        self.assertEqual(action['res_id'], cabinets[2].line_ids.id)
+        cabinets[2].line_ids.quantity = 9
+        add = order.action_sab_matrix_add_material()
+        self.assertEqual(add['context']['sab_matrix_cabinet_ids'], cabinets.ids)
+        self.assertFalse(add['context']['default_bom_id'])
+        added = self.env['sab.project.bom.line'].create({
+            'bom_id': cabinets[0].id, 'odoo_product_id': self.product.odoo_product_id.id,
+            'quantity': 1, 'unit': 'pcs',
+        })
+        added.action_sab_matrix_remove_technical_line()
+        self.assertFalse(added.exists())
+        self.assertEqual(cabinets[1].line_ids.quantity, 6)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        self.assertTrue(cabinets[0].sab_material_change_ids)
+        foreign = self.cabinets(self.order(names=('UV4',)))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical', foreign.id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix without roles', 'login': 'sab-matrix-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical', cabinets[2].id, key)
+        package = self.package(order, cabinets)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical', cabinets[2].id, key)
+        self.assertNotIn('#sab-matrix/technical/', str(order.sab_material_matrix_html))
+        group = package.sab_material_group_ids.filtered(lambda g: g.material_key == key)
+        self.assertEqual(len(group), 1)
+        self.assertIn('#sab-matrix/purchase/0/' + key, str(package.sab_material_summary))
+        self.assertIn('#sab-matrix/supplier/0/' + key, str(package.sab_material_summary))
+        assignment = package.action_sab_matrix_cell('supplier', 0, key)
+        self.assertEqual(assignment['res_model'], 'sab.supplier.assignment.wizard')
+        assignment_wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
+        self.assertEqual(assignment_wizard.state, 'assign')
+        self.assertEqual(assignment_wizard.group_ids, group)
+        edit = package.action_sab_matrix_cell('purchase', 0, key)
+        wizard = self.env['sab.bom.material.edit'].browse(edit['res_id'])
+        self.assertEqual(wizard.group_id, group)
+        wizard.reason = 'Matrix: UV3 korrigiert'
+        wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[2]).quantity = 8
+        self.apply(wizard)
+        self.assertEqual(cabinets[2].line_ids.quantity, 8)
+        self.assertEqual(cabinets[1].line_ids.quantity, 6)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        with self.assertRaises(AccessError):
+            package.with_user(user).action_sab_matrix_cell('purchase', 0, key)
+        with self.assertRaises(ValidationError):
+            package.action_sab_matrix_cell('purchase', cabinets[2].id, key)
+

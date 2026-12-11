@@ -252,7 +252,10 @@ class BomCabinetFirst(models.Model):
                 procurement = collect_procurement_details(bom.line_ids, bom.line_ids)
                 bom.sab_material_summary = render_matrix(
                     columns, rows, offer, tech, bom.sab_material_currency_id.name,
-                    procurement=procurement)
+                    procurement=procurement,
+                    purchase_edit=bom.state == 'released' and (
+                        self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                        or self.env.user.has_group('sab_project.group_sab_purchasing')))
                 references = {
                     b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)

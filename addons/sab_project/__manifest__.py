@@ -1,7 +1,7 @@
 {
     "name": "SAB-P Suite",
     "summary": "SAB-P Suite für Projekt, Kalkulation, Fertigung, Einkauf, Lager, Dokumente, Zeiterfassung, Nachkalkulation, Mitarbeiter-Mobile und Kundenportal",
-    "version": "19.0.5.178.30",
+    "version": "19.0.5.178.31",
     "category": "Services/Project",
     "author": "SAB-P GmbH",
     "license": "LGPL-3",
@@ -33,7 +33,7 @@
         "views/sab_offer_position_dialog_views.xml",
         "views/sab_bom_cabinet_first_views.xml",
         "security/sab_material_control_access.xml", "security/sab_material_control_rules.xml",
-        "views/sab_bom_material_control_views.xml",
+        "views/sab_bom_material_control_views.xml", "views/sab_material_matrix_edit_views.xml",
         "wizard/sab_supplier_assignment_wizard_views.xml",
         "views/sab_purchase_signal_ui_views.xml",
         "views/sab_purchase_signal_group_ui_views.xml"
@@ -54,12 +54,14 @@
             "sab_project/static/src/js/supplier_assignment_form.js",
             "sab_project/static/src/js/production_multi_print.js",
             "sab_project/static/src/js/suite_action_router.js",
+            "sab_project/static/src/js/material_matrix_field.js",
             "sab_project/static/src/xml/datanorm_progress.xml",
             "sab_project/static/src/xml/offer_reuse_panel.xml",
             "sab_project/static/src/xml/offer_draft_positions.xml",
             "sab_project/static/src/xml/offer_position_dialog.xml",
             "sab_project/static/src/xml/production_multi_print.xml",
             "sab_project/static/src/xml/suite_action_router.xml",
+            "sab_project/static/src/xml/material_matrix_field.xml",
         ]
     },
     "installable": True,
