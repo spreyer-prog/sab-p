@@ -36,13 +36,6 @@
                             icon="fa-envelope-o"
                             display="always"
                             groups="sab_project.group_sab_purchasing,base.group_system"/>
-                    <button name="action_sab_direct_order"
-                            type="object"
-                            string="Bestellungen erzeugen"
-                            icon="fa-shopping-cart"
-                            class="btn-primary"
-                            display="always"
-                            groups="sab_project.group_sab_purchasing,base.group_system"/>
                 </header>
             </xpath>
         </field>
@@ -62,27 +55,17 @@
                         icon="fa-envelope"
                         invisible="not sab_is_suite_order or state not in ('draft','sent')"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
-                <button name="action_sab_direct_order"
-                        type="object"
-                        string="Bestellung auslösen"
-                        icon="fa-check"
-                        class="oe_highlight"
-                        invisible="not sab_is_suite_order or state not in ('draft','sent')"
-                        groups="sab_project.group_sab_purchasing,base.group_system"/>
             </xpath>
         </field>
     </record>
 
-    <!-- Auch die separate Freigabestufe bleibt für Systemadministratoren erreichbar. -->
+    <!-- Die direkte Freigabe bleibt auch für Systemadministratoren erreichbar. -->
     <record id="view_sab_standard_purchase_order_form_admin_approval_visibility" model="ir.ui.view">
         <field name="name">purchase.order.sab.p.form.admin.approval.visibility</field>
         <field name="model">purchase.order</field>
         <field name="inherit_id" ref="sab_project.view_sab_standard_purchase_order_form_mandatory_approval"/>
         <field name="priority">960</field>
         <field name="arch" type="xml">
-            <xpath expr="//form/header/button[@name='button_confirm' and @groups='sab_project.group_sab_purchasing']" position="attributes">
-                <attribute name="groups">sab_project.group_sab_purchasing,base.group_system</attribute>
-            </xpath>
             <xpath expr="//form/header/button[@name='button_approve' and @groups='sab_project.group_sab_purchase_approver']" position="attributes">
                 <attribute name="groups">sab_project.group_sab_purchase_approver,base.group_system</attribute>
             </xpath>

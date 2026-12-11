@@ -218,3 +218,6 @@ SHA-basierter Kandidat auf `099d4949d0d47b7dd12d2794b67bfb569ddcaaad`, nur Über
 
 ## Offener Wareneingangsdialog 19.0.5.178.22
 Isolierter Kandidat auf `db7d65a212208c60d965c23b424e9f198af44ad7`, nur bestehender Liefermengendialog, Einstieg, Regressionen und Nachweise. Keine Änderung der Mengenaggregation, Mindestbestandslogik oder historischer Buchungen. Kein Merge; vor weiterer Arbeit HEAD prüfen. [Paketnachweis](RECEIPT_OPEN_ENTRY_19.0.5.178.22.md).
+
+## Direkte Bestellfreigabe 19.0.5.178.23
+Ausgangs-SHA 542529a2748864a3c0ee1e08f6972ca03b65952d. Abgegrenztes Paket bestehende native Freigabe, beide geerbten UI-Views, Regressionen und Dokumentation; keine Mengenaggregation, Materialverwendungs- oder historische Datenänderung. Keine parallele aktive Entwicklungsautomation festgestellt. Direkter Git-/Odoo.sh-Zugang blockiert; GitHub-API verfügbar. [Nachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md).

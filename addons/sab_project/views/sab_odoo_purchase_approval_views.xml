@@ -31,17 +31,11 @@
                 <attribute name="invisible">state != 'purchase' or sab_is_suite_order</attribute>
             </xpath>
             <xpath expr="//form/header" position="inside">
-                <button name="button_confirm"
-                        type="object"
-                        string="Zur Bestellfreigabe vorlegen"
-                        class="oe_highlight"
-                        invisible="not sab_is_suite_order or state not in ('draft','sent')"
-                        groups="sab_project.group_sab_purchasing"/>
                 <button name="button_approve"
                         type="object"
                         string="Bestellung freigeben"
                         class="oe_highlight"
-                        invisible="not sab_is_suite_order or state != 'to approve'"
+                        invisible="not sab_is_suite_order or state not in ('draft','sent','to approve')"
                         groups="sab_project.group_sab_purchase_approver"/>
                 <button name="action_rfq_send"
                         type="object"

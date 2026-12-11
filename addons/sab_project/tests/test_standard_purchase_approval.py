@@ -325,3 +325,54 @@ class TestSabStandardPurchaseApproval(TransactionCase):
             reports._sab_check_native_purchase_report(report_ref, (regular | historical).ids)
         self.assertEqual(regular.state, 'draft')
         self.assertEqual(historical.state, 'purchase')
+
+    def test_direct_approval_from_draft_and_sent_creates_one_receipt(self):
+        product = self.env["product.product"].create({
+            "name": "SAB-P synthetischer Lagerartikel Direktfreigabe",
+            "type": "consu", "is_storable": True, "purchase_ok": True,
+        })
+        for initial in ("draft", "sent"):
+            with self.subTest(initial=initial):
+                order = self._create_sab_purchase_order()
+                order.order_line.write({"product_id": product.id})
+                if initial == "sent":
+                    order.with_user(self.purchasing_user).write({"state": "sent"})
+                self.assertEqual(order.state, initial)
+                self.assertFalse(order.picking_ids)
+                approver = order.with_user(self.approver_user)
+                with self.assertRaises(AccessError):
+                    order.with_user(self.purchasing_user).button_approve(force=True)
+                self.assertEqual(order.state, initial)
+                approver.button_approve()
+                self.assertEqual(order.state, "purchase")
+                self.assertEqual(len(order.picking_ids), 1)
+                self.assertEqual(len(order.picking_ids.move_ids), 1)
+                self.assertEqual(order.picking_ids.move_ids.product_uom_qty, 1)
+                picking_ids = order.picking_ids.ids
+                approval_date = order.date_approve
+                audit = order.message_ids.filtered(
+                    lambda msg: "Bestellung freigegeben durch" in msg.body
+                ).ids
+                self.assertEqual(len(audit), 1)
+                approver.button_approve()
+                self.assertEqual(order.picking_ids.ids, picking_ids)
+                self.assertEqual(order.date_approve, approval_date)
+                self.assertEqual(order.message_ids.filtered(
+                    lambda msg: "Bestellung freigegeben durch" in msg.body
+                ).ids, audit)
+
+    def test_direct_approval_does_not_skip_empty_order_preflight(self):
+        order = self.env["purchase.order"].create({
+            "partner_id": self.vendor.id, "sab_is_suite_order": True,
+        })
+        with self.assertRaises(ValidationError):
+            order.with_user(self.approver_user).button_approve()
+        self.assertEqual(order.state, "draft")
+        self.assertFalse(order.picking_ids)
+
+    def test_direct_approval_preserves_cancelled_orders(self):
+        order = self._create_sab_purchase_order()
+        order.with_user(self.purchasing_user).button_cancel()
+        order.with_user(self.approver_user).button_approve(force=True)
+        self.assertEqual(order.state, "cancel")
+        self.assertFalse(order.picking_ids)

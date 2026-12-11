@@ -284,3 +284,6 @@ Die Reihenfolge der offenen Punkte ist freigestellt; alle müssen vollständig a
 
 ## 19.0.5.178.22 – Buchungsmaske nur offene Mengen
 Punkte 4/11: offener Liefermengendialog, Restmengen vorbelegt, Voll-/Teilaktionen mit erneuter serverseitiger Prüfung, Nullsetzung und Wiederherstellung ohne Buchung. Abgeschlossene Zeilen nur in vollständiger Übersicht/Snapshot, nicht als Eingabe. [Nachweis und Grenzen](RECEIPT_OPEN_ENTRY_19.0.5.178.22.md). Native CI und GUI offen; keine historische Änderung.
+
+## 19.0.5.178.23 – direkte Bestellfreigabe (Punkt 10)
+Der operative Formularweg ist jetzt direkt aus Entwurf, gesendeter Anfrage oder alter ausstehender Freigabe vorgesehen. Die redundanten Vorlage-/Auslöseaktionen (einschließlich irreführender Listenaktion „Bestellungen erzeugen“) wurden entfernt. Der serverseitige Freigabepfad führt Bestätigungs-, Analytik- und Artikelgruppenprüfung aus, sichert den Bestellkopf und behandelt abgeschlossene/stornierte SAB-P-Belege nicht erneut. Normale Einkäufer behalten Vorbereitung, Anfragen, Lieferantenzusammenführung und Versand, jedoch keine Freigabeberechtigung. Alte programmatische Vorlagen bleiben aus Kompatibilitätsgründen erreichbar; keine vorgelagerte Vorlage mehr als Voraussetzung der Bedienung. [Paketnachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md). Native CI und Odoo.sh-/GUI-Abnahme offen.

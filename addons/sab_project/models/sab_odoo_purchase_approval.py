@@ -57,17 +57,37 @@ class PurchaseOrderSabMandatoryApproval(models.Model):
                 "hinterlegten Bestellfreigeber oder einen Systemadministrator "
                 "bestätigt werden."
             )
-        # Never reuse the first confirmation's result: quantities/rules can
-        # change before the final native approval. Do not re-gate history.
+        if protected_orders:
+            protected_orders.check_access("write")
+            protected_orders.flush_recordset(["state"])
+            protected_orders._sab_lock_membership_heads()
+            protected_orders.invalidate_recordset(["state"], flush=False)
         pending_orders = protected_orders.filtered(
             lambda order: order.state in ("draft", "sent", "to approve")
         )
         if pending_orders:
-            pending_orders.check_access("write")
             pending_orders._sab_assert_signal_group_approvals()
+            # Direct approval must run the same preflight as confirmation.
+            # Validate the entire batch before supplier updates or approval.
+            for order in pending_orders:
+                error_message = order._confirmation_error_message()
+                if error_message:
+                    raise ValidationError(error_message)
+                order.order_line._validate_analytic_distribution()
+            for order in pending_orders.filtered(
+                lambda record: record.state in ("draft", "sent")
+            ):
+                order._add_supplier_to_product()
+        # Do not approve already processed SAB-P orders again, even if a
+        # stale form or a repeated RPC invokes the action.
+        eligible_orders = (self - protected_orders) | pending_orders
+        if not eligible_orders:
+            return True
         with _sab_native_state_scope(pending_orders, "purchase"):
-            result = super().button_approve(force=force)
-        for order in protected_orders.filtered(
+            result = super(
+                PurchaseOrderSabMandatoryApproval, eligible_orders
+            ).button_approve(force=force)
+        for order in pending_orders.filtered(
             lambda record: record.state == "purchase"
         ):
             order.message_post(

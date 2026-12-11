@@ -457,3 +457,5 @@ Legende:
 
 - [ ] Punkte 9/12: tatsächliche Odoo-Listenansichten, Rollen, Suchfilter, lange Namen, Aktionen und horizontales Scrollen bei 19.0.5.178.21 prüfen.
 - [ ] Punkte 10/11/13: direkte Freigabe, vollständige Wareneingangsbedienung, Pflicht-Materialverwendung, NTG-Revisionskette und verbindliche Abrechnung inkl. Teilrechnungen. Verbindliche Details [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
+
+- [ ] Punkt 10 / 19.0.5.178.23: direkte Freigabe von draft/sent/to approve, reine Freigeberrolle, Bestätigungs-/Analytik-/Artikelampelprüfungen, keine doppelte Freigabe oder Lagerbewegung, Rollen/GUI und unveränderte RFQ-/Rechnung-/Versandpfade. [Nachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md). Die frühere separate Vorlage ist nicht mehr Bedienvoraussetzung.

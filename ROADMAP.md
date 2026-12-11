@@ -351,3 +351,6 @@ Version `19.0.5.178.20`: isolierte bestehende Recovery-Scope-Tests nach tatsäch
 
 
 Version `19.0.5.178.21`: Listenlayout für Beschaffungs-Dashboard und Projektübersicht, bestehende Aktionen und Rollen erhalten, isolierte Chromium-Prüfung bestanden; native CI/GUI offen. [Paketnachweis](docs/OVERVIEW_LIST_LAYOUT_19.0.5.178.21.md). Benutzerpunkte 9–13 in [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+## 19.0.5.178.23 – direkte Bestellfreigabe (Punkt 10)
+Der operative Formularweg ist jetzt direkt aus Entwurf, gesendeter Anfrage oder alter ausstehender Freigabe vorgesehen. Die redundanten Vorlage-/Auslöseaktionen (einschließlich irreführender Listenaktion „Bestellungen erzeugen“) wurden entfernt. Der serverseitige Freigabepfad führt Bestätigungs-, Analytik- und Artikelgruppenprüfung aus, sichert den Bestellkopf und behandelt abgeschlossene/stornierte SAB-P-Belege nicht erneut. Normale Einkäufer behalten Vorbereitung, Anfragen, Lieferantenzusammenführung und Versand, jedoch keine Freigabeberechtigung. Alte programmatische Vorlagen bleiben aus Kompatibilitätsgründen erreichbar; keine vorgelagerte Vorlage mehr als Voraussetzung der Bedienung. [Paketnachweis](docs/DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md). Native CI und Odoo.sh-/GUI-Abnahme offen.
