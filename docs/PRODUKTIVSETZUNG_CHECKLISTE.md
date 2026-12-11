@@ -441,3 +441,8 @@ Legende:
 - [x] 178.16: beide GitHub-Workflows success; 282 native Tests fehlerfrei, 5 PostgreSQL-Paralleltests, 593 isolierte Python-Tests (1 übersprungen). Gesonderte Aggregations- und Mindestbestandsdiagnosen weiterhin rot.
 - [x] Zeilenbezogene Überlieferungsbestätigung, unveränderte Bestellmengen als Nachbedingung, interne Notiz und 13 isolierte Mengentests.
 - [ ] Native Überlieferung mit Restartikel und Projektallokation/Netto-EK, neue CI, Odoo.sh und GUI/Rollenabnahme; Korrekturgegenbuchung und Mehrfachallokation weiterhin offen. Native Standardmaske nicht geändert.
+
+
+### Serverseitige Überlieferungsbestätigung 19.0.5.178.18
+- [x] 178.17: beide GitHub-Workflows success, 284 reguläre native Tests ohne Fehler, 5 PostgreSQL-Paralleltests; 599 Python-Tests (1 übersprungen). Gesonderte Aggregations- und Mindestbestandsdiagnosen weiterhin rot.
+- [ ] 178.18: ORM-Mengenänderung muss alte Überlieferungsbestätigung zurücksetzen; neue ausdrückliche Bestätigung und native Teil-/Restbuchung ohne Rechnung nachweisen. GUI-/Rollenabnahme, Aggregation und Korrekturgegenbuchung offen. Siehe Benutzerabnahme.

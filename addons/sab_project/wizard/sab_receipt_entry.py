@@ -230,6 +230,15 @@ class SabReceiptEntryLine(models.TransientModel):
     overdelivery_qty = fields.Float(string='Übermenge', digits='Product Unit', compute='_compute_overdelivery_qty')
     confirm_overdelivery = fields.Boolean(string='Überlieferung bestätigen', default=False)
 
+    def write(self, vals):
+        # An onchange is not executed by ORM/RPC callers. Do not carry an
+        # old approval forward to a different quantity or allocation. A new
+        # explicit confirmation in the same quantity write remains valid.
+        if (set(vals) & {'delivery_qty', 'purchase_line_id', 'wizard_id'}
+                and 'confirm_overdelivery' not in vals):
+            vals = dict(vals, confirm_overdelivery=False)
+        return super().write(vals)
+
     @api.depends('delivery_qty', 'open_qty')
     def _compute_overdelivery_qty(self):
         for row in self:

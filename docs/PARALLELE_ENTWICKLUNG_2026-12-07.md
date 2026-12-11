@@ -200,3 +200,7 @@ Ausgangs-SHA `2bb9c9d343a683be0dabb1d41b6f115f3db02f43`; isolierter SHA-basierte
 
 ## Überlieferungsbestätigung 19.0.5.178.17
 Ausgangs-SHA `f4c1f55e452c28869f666cb45b2ca388b9a05e8e`; SHA-basierter isolierter Kandidat nur für vorhandenen direkten Liefermengendialog, Regressionen und Nachweise. Keine Änderung der Aggregations-/Mindestbestandsmodelle, kein Merge, keine historischen oder Produktivdaten. Vor weiterer Änderung HEAD erneut prüfen; neue native CI/GUI offen.
+
+
+## Serverseitige Überlieferungsbestätigung 19.0.5.178.18
+Ausgangs-SHA `41331e040eb3f3542c4a48054c39b391b7c91f50`; SHA-basierter Kandidat ausschließlich für direkte Liefermengenerfassung, Regressionen und Nachweise. Keine Änderung der Aggregations-/Mindestbestandsmodelle oder historischer Buchungen. Kein Merge oder weiterer Entwicklungsauftrag. Native CI und GUI offen; vor weiteren Arbeiten HEAD erneut prüfen.

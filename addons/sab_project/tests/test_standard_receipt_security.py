@@ -186,6 +186,19 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertFalse(receipt.sab_supplier_delivery_note_number)
         self.assertNotIn(receipt.state, ('done', 'cancel'))
         row.confirm_overdelivery = True
+        # Direct ORM/RPC writes do not execute the form onchange.
+        row.write({'delivery_qty': 4})
+        self.assertFalse(row.confirm_overdelivery)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_book()
+        self.assertNotIn(receipt.state, ('done', 'cancel'))
+        self.assertFalse(receipt.sab_supplier_delivery_note_number)
+        self.assertEqual(order.order_line.mapped('qty_received'), [0.0, 0.0])
+        self.assertFalse(order.invoice_ids)
+        # A fresh explicit confirmation in the same write as a new quantity
+        # is valid; the original overdelivery/remaining-quantity checks follow.
+        row.write({'delivery_qty': 3, 'confirm_overdelivery': True})
+        self.assertTrue(row.confirm_overdelivery)
         wizard.action_book()
         self.assertEqual(receipt.state, 'done')
         self.assertEqual({line.product_id.id: line.product_qty for line in order.order_line},

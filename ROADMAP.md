@@ -341,3 +341,6 @@ Version `19.0.5.178.15`: direkte Liefermengenerfassung im Bestellungsdialog; nat
 Version `19.0.5.178.16`: synthetischen Dreiartikel-Testaufbau der operativen Liefermengenerfassung nach tatsächlichem Community-Fehler korrigiert; keine fachlichen Assertions entfernt. Native Abnahme erneut erforderlich. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
 Version `19.0.5.178.17`: ausdrückliche Bestätigung pro überlieferter offener Position im direkten Erfassungsdialog, Übermenge sichtbar, Bestellmengen geschützt, native Historiennotiz, isolierte und native Regressionen; neue native/GUI-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+
+Version `19.0.5.178.18`: direkte Liefermengenerfassung verwirft alte Überlieferungsbestätigung auch bei ORM/RPC-Mengen-/Zuordnungsschreibvorgängen, native Regression erweitert; neue CI/GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
