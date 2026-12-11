@@ -224,3 +224,7 @@ Ausgangs-SHA 542529a2748864a3c0ee1e08f6972ca03b65952d. Abgegrenztes Paket besteh
 
 ## 19.0.5.178.24 – Freigabe-Leerprüfung und reversible Nullsetzung im Wareneingang
 Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere Direktfreigabe nicht gesperrt). Operative positive Artikelprüfung an beiden Übergängen, gesamte Vorprüfung vor Nebenwirkungen. Einzelnes Zurückstellen/Wiederherstellen im Liefermengendialog ohne Lageränderung; zurückgestellte Zeilen ausgegraut, serverseitig gegen positive Menge gesichert. Native Verfügbarkeitsaktion nur bei SAB-P-Eingängen ausblenden; native Retourenregel bereits auf done begrenzt. Sieben plus fünf isolierte lokale Prüfungen erfolgreich. Neue CI/Odoo.sh/GUI noch offen. [Nachweis](PURCHASE_APPROVAL_AND_RECEIPT_SKIP_19.0.5.178.24.md).
+
+
+## 19.0.5.178.26 – dynamische Materialmatrix und direkter Einstieg
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_19.0.5.178.26.md). Auftrags-/Projektaktion, dynamische Schrankspalten, getrennte EK-Referenzen sowie vorhandene Bearbeitungs- und Freigabeaktionen angebunden. Direkte Zellenbearbeitung, vollständige Spalten, Bestellaggregation, native CI und GUI/Rollenabnahme bleiben offen.

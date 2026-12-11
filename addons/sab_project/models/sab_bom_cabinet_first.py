@@ -188,23 +188,44 @@ class BomCabinetFirst(models.Model):
             else:
                 bom.sab_engineering_status = 'legacy'
 
-    @api.depends('line_ids.product_id', 'line_ids.odoo_product_id', 'line_ids.quantity',
-                 'line_ids.unit', 'line_ids.optional')
+    @api.depends('bom_scope', 'sab_cabinet_first', 'line_ids', 'line_ids.product_id',
+                 'line_ids.product_id.odoo_product_id', 'line_ids.odoo_product_id', 'line_ids.quantity',
+                 'line_ids.unit', 'line_ids.optional', 'line_ids.sab_material_removed',
+                 'line_ids.unit_purchase_price', 'line_ids.sab_lv_position', 'line_ids.note',
+                 'line_ids.source_cabinet_bom_id', 'source_cabinet_bom_ids',
+                 'source_cabinet_bom_ids.name', 'source_cabinet_bom_ids.cabinet_line_id.description',
+                 'source_cabinet_bom_ids.sab_material_baseline', 'source_cabinet_bom_ids.sab_material_baseline_known',
+                 'source_cabinet_bom_ids.sab_material_release_rows', 'source_cabinet_bom_ids.sab_material_release_rows_known')
     def _compute_material_summary(self):
+        from .sab_material_matrix import render_matrix
         for bom in self:
-            buckets = {}
-            for line in bom.line_ids:
-                product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
-                key = (product._name, product.id, line.unit, line.optional)
-                if key not in buckets:
-                    buckets[key] = [product.display_name, line.unit, line.optional, 0.0]
-                buckets[key][3] += line.quantity
-            rows = [Markup('<tr><td>%s</td><td>%s</td><td>%s</td><td class="text-end">%s</td></tr>') %
-                    (label, unit, _('Optional') if optional else '', '%g' % qty)
-                    for label, unit, optional, qty in buckets.values()]
-            bom.sab_material_summary = (Markup('<table class="table table-sm"><thead><tr><th>Produkt</th>'
-                '<th>Einheit</th><th>Optional</th><th>Menge gesamt</th></tr></thead><tbody>')
-                + Markup('').join(rows) + Markup('</tbody></table>')) if rows else False
+            if not (bom.bom_scope == 'procurement' and bom.sab_cabinet_first):
+                buckets = {}
+                for line in bom.line_ids:
+                    product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
+                    key = (product._name, product.id, line.unit, line.optional)
+                    if key not in buckets:
+                        buckets[key] = [product.display_name, line.unit, line.optional, 0.0]
+                    buckets[key][3] += line.quantity
+                rows = [Markup('<tr><td>%s</td><td>%s</td><td>%s</td><td class="text-end">%s</td></tr>') %
+                        (label, unit, _('Optional') if optional else '', '%g' % qty)
+                        for label, unit, optional, qty in buckets.values()]
+                bom.sab_material_summary = (Markup('<table class="table table-sm"><thead><tr><th>Produkt</th>'
+                    '<th>Einheit</th><th>Optional</th><th>Menge gesamt</th></tr></thead><tbody>')
+                    + Markup('').join(rows) + Markup('</tbody></table>')) if rows else False
+                continue
+            cabinets = bom.source_cabinet_bom_ids.sorted('id')
+            cabinets.check_access('read')
+            bom.line_ids.check_access('read')
+            columns = [(b.id, b.cabinet_line_id.description or b.name) for b in cabinets]
+            offer_known, offer = bom._sab_material_baseline_rows()
+            tech_known, tech = bom._sab_material_technical_rows()
+            try:
+                bom.sab_material_summary = render_matrix(
+                    columns, bom._sab_material_rows(), offer if offer_known else None,
+                    tech if tech_known else None, bom.sab_material_currency_id.name)
+            except ValueError as exc:
+                bom.sab_material_summary = Markup('<p class="text-warning">%s</p>') % str(exc)
 
     def _sab_lock_technical_boms(self):
         managed = self.filtered(lambda b: b.sab_cabinet_first

@@ -1152,3 +1152,36 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(package.purchase_requirement_ids.odoo_purchase_line_id.product_qty, 6)
         self.assertEqual(legacy_requirement.odoo_purchase_line_id.product_qty, 2)
         self.assertFalse(requirements.mapped('purchase_order_line_id'))
+
+    def test_dynamic_matrix_navigation_and_current_cabinet_quantities(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        before = order.sab_material_matrix_html
+        self.assertIn('UV1', before)
+        self.assertIn('UV2', before)
+        self.assertIn('UV3', before)
+        self.assertIn('18', before)
+        self.assertIn('180.00', before)
+        cabinets[0].line_ids.quantity = 9
+        cabinets[2].line_ids.odoo_product_id = self.replacement.odoo_product_id
+        after = order.sab_material_matrix_html
+        self.assertIn('Material B', after)
+        self.assertIn('102.00', after)
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+        action = order.action_open_sab_material_matrix()
+        self.assertEqual(action['res_id'], order.id)
+        self.assertEqual(self.project.action_open_sab_material_matrix()['res_id'], order.id)
+        self.assertEqual(cabinets[0].action_sab_matrix_open_bom()['res_id'], cabinets[0].id)
+        package = self.package(order, cabinets)
+        self.assertIn('UV3', package.sab_material_summary)
+        self.assertIn('102.00', package.sab_material_summary)
+        self.assertEqual(order.sab_matrix_package_ids, package)
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+
+        wizard = self.edit(package.sab_material_group_ids.filtered(
+            lambda g: g.odoo_product_id == self.product.odoo_product_id))
+        wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[1]).quantity = 8
+        self.apply(wizard)
+        self.assertIn('170.00', order.sab_material_matrix_html)
+        self.assertIn('170.00', package.sab_material_summary)
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)

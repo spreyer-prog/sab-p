@@ -1,0 +1,62 @@
+"""Isolated checks of the actual matrix renderer, no Odoo runtime."""
+import sys
+import types
+from pathlib import Path
+import unittest
+from decimal import Decimal
+from lxml import html
+
+package = types.ModuleType('matrix_test_package')
+package.__path__ = [str(Path(__file__).resolve().parents[1] / 'models')]
+sys.modules[package.__name__] = package
+from matrix_test_package.sab_material_matrix import matrix_data, render_matrix
+
+
+def row(cabinet=1, product=11, qty=1, price=10, **extra):
+    return dict(cabinet_id=cabinet, odoo_product_id=product, product='Material %s' % product,
+                quantity=qty, unit_purchase_price=price, **extra)
+
+
+class MatrixTests(unittest.TestCase):
+    columns = [(1, 'UV1'), (2, 'UV2'), (3, 'UV3')]
+
+    def test_grouping(self):
+        current = [row(1), row(3), row(3), row(3), row(2, 12), row(1, 13), row(3, 13)]
+        result = matrix_data(self.columns, current, current, current)
+        self.assertEqual([r['quantity'] for r in result], [4, 1, 2])
+        self.assertEqual(result[0]['quantities'], {1: 1, 2: 0, 3: 3})
+
+    def test_replacement_and_removed(self):
+        data = matrix_data(self.columns, [row(product=12, qty=2, price=17), row(2, removed=True)],
+                           [row(qty=2)], [row(qty=2)])
+        self.assertEqual([(r['quantity'], r['costs']) for r in data], [(2, [34, 0, 0]), (0, [0, 20, 20])])
+
+    def test_unknown_price_and_reference(self):
+        result = matrix_data(self.columns, [row(price=0)], None, [])
+        self.assertEqual(result[0]['costs'], [None, None, 0])
+        self.assertIn('Nicht erfasst', render_matrix(self.columns, [row(price=0)]))
+
+    def test_units_optional_and_unassigned(self):
+        data = matrix_data(self.columns, [row(qty=.25), row(qty=.5), row(cabinet=99, qty=.25),
+                                          row(unit='m'), row(optional=True)])
+        self.assertEqual(data[0]['quantity'], Decimal('1.00'))
+        self.assertEqual(data[0]['unassigned'], Decimal('.25'))
+        self.assertEqual(len(data), 3)
+
+    def test_escaped_labels_and_deltas(self):
+        current = [row(1, qty=2, note='<script>x</script>'), row(3, 12, qty=1)]
+        base = [row(1), row(3, 12, qty=2)]
+        tree = html.fromstring(str(render_matrix([(1, '<UV>'), (3, '<UV>')], current, base, base)))
+        self.assertEqual(len(tree.xpath('//script')), 0)
+        self.assertIn('<UV> (#1)', tree.xpath('//th/text()'))
+        self.assertEqual(len(tree.xpath('//span[@class="text-danger"]')), 2)
+        self.assertEqual(len(tree.xpath('//span[@class="text-success"]')), 2)
+        self.assertTrue(all(len(r.xpath('td')) == len(tree.xpath('//th')) for r in tree.xpath('//tbody/tr')))
+
+    def test_duplicate_column_ids_rejected(self):
+        with self.assertRaises(ValueError):
+            matrix_data([(1, 'UV1'), (1, 'UV2')], [row()])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -294,3 +294,7 @@ Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere D
 
 ## 19.0.5.178.25 – Projektzuordnung bei Ersatzlieferung
 Punkte 4/11/13: Neue Projektzuordnungslisten berücksichtigen gebuchte, eindeutig verknüpfte Lieferantenretouren mit protokollierter Reservierungsfreigabe; keine historische Änderung. Alter Methodenkörper 5 Fehler von 12 isolierten Fällen, neuer 12/12 erfolgreich. Native Regression für Rückgabe und zwei Ersatz-Teilbuchungen ergänzt; CI/GUI offen. Ausgangs-SHA Community 289 Tests erfolgreich, bekannte Sollproben Aggregation 7 statt 3 und Mindestbestand 20 statt 15 weiterhin rot. [Nachweis](RECEIPT_RETURN_PROJECT_ASSIGNMENT_19.0.5.178.25.md).
+
+
+## 19.0.5.178.26 – dynamische Materialmatrix und direkter Einstieg
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_19.0.5.178.26.md). Auftrags-/Projektaktion, dynamische Schrankspalten, getrennte EK-Referenzen sowie vorhandene Bearbeitungs- und Freigabeaktionen angebunden. Direkte Zellenbearbeitung, vollständige Spalten, Bestellaggregation, native CI und GUI/Rollenabnahme bleiben offen.

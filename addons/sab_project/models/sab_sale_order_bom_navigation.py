@@ -1,4 +1,7 @@
-from odoo import models, _
+from markupsafe import Markup
+from odoo import api, fields, models, _
+
+from .sab_material_matrix import render_matrix
 from odoo.exceptions import ValidationError
 
 
@@ -21,3 +24,104 @@ class SaleOrderSabBomNavigation(models.Model):
             "context": {"create": False},
             "target": "current",
         }
+
+    sab_matrix_cabinet_ids = fields.Many2many(
+        "sab.project.bom", relation="sab_sale_matrix_cabinet_rel",
+        compute="_compute_sab_matrix_boms", compute_sudo=False)
+    sab_matrix_package_ids = fields.Many2many(
+        "sab.project.bom", relation="sab_sale_matrix_package_rel",
+        compute="_compute_sab_matrix_boms", compute_sudo=False)
+    sab_material_matrix_html = fields.Html(
+        string="Materialmatrix", compute="_compute_sab_material_matrix",
+        compute_sudo=False, sanitize=True)
+
+    @api.depends("sab_bom_ids", "sab_bom_ids.bom_scope", "sab_bom_ids.state",
+                 "sab_bom_ids.sab_cabinet_first")
+    def _compute_sab_matrix_boms(self):
+        for order in self:
+            boms = order.sab_bom_ids.filtered(
+                lambda b: b.sab_cabinet_first and b.state != "cancel")
+            order.sab_matrix_cabinet_ids = boms.filtered(lambda b: b.bom_scope == "cabinet")
+            order.sab_matrix_package_ids = boms.filtered(lambda b: b.bom_scope == "procurement")
+
+    @api.depends("sab_bom_ids", "sab_bom_ids.bom_scope", "sab_bom_ids.state",
+                 "sab_bom_ids.sab_cabinet_first", "sab_bom_ids.cabinet_line_id.description",
+                 "sab_bom_ids.name", "sab_bom_ids.line_ids",
+                 "sab_bom_ids.line_ids.quantity",
+                 "sab_bom_ids.line_ids.unit_purchase_price",
+                 "sab_bom_ids.line_ids.odoo_product_id",
+                 "sab_bom_ids.line_ids.product_id", "sab_bom_ids.line_ids.product_id.odoo_product_id",
+                 "sab_bom_ids.line_ids.unit",
+                 "sab_bom_ids.line_ids.optional",
+                 "sab_bom_ids.line_ids.note",
+                 "sab_bom_ids.line_ids.sab_lv_position",
+                 "sab_bom_ids.line_ids.sab_material_removed",
+                 "sab_bom_ids.sab_material_baseline",
+                 "sab_bom_ids.sab_material_baseline_known",
+                 "sab_bom_ids.sab_material_release_rows",
+                 "sab_bom_ids.sab_material_release_rows_known")
+    def _compute_sab_material_matrix(self):
+        for order in self:
+            cabinets = order.sab_matrix_cabinet_ids.sorted("id")
+            if not cabinets:
+                order.sab_material_matrix_html = False
+                continue
+            cabinets.check_access("read")
+            cabinets.line_ids.check_access("read")
+            columns = [(b.id, b.cabinet_line_id.description or b.name) for b in cabinets]
+            rows = [r for b in cabinets for r in b._sab_material_rows()]
+            offer = ([r for b in cabinets for r in (b.sab_material_baseline or [])]
+                     if all(cabinets.mapped("sab_material_baseline_known")) else None)
+            tech = ([r for b in cabinets for r in (b.sab_material_release_rows or [])]
+                    if all(cabinets.mapped("sab_material_release_rows_known")) else None)
+            try:
+                order.sab_material_matrix_html = render_matrix(
+                    columns, rows, offer, tech, order.company_id.currency_id.name)
+            except ValueError as exc:
+                order.sab_material_matrix_html = Markup('<p class="text-warning">%s</p>') % str(exc)
+
+    def action_open_sab_material_matrix(self):
+        self.ensure_one()
+        self.check_access("read")
+        if not self.sab_matrix_cabinet_ids:
+            raise ValidationError(_("Bitte zuerst die Einzelstücklisten des bestätigten Auftrags erzeugen."))
+        return {
+            "type": "ir.actions.act_window", "name": _("Materialmatrix – %s") % self.display_name,
+            "res_model": "sale.order", "res_id": self.id, "view_mode": "form",
+            "views": [(self.env.ref("sab_project.sab_sale_order_material_matrix_form").id, "form")],
+            "target": "current", "context": {"create": False},
+        }
+
+
+class SabMaterialMatrixBomNavigation(models.Model):
+    _inherit = "sab.project.bom"
+
+    def action_sab_matrix_open_bom(self):
+        self.ensure_one()
+        self.check_access("read")
+        return {"type": "ir.actions.act_window", "name": self.display_name,
+                "res_model": self._name, "res_id": self.id, "view_mode": "form",
+                "views": [(self.env.ref("sab_project.view_sab_project_bom_form").id, "form")],
+                "target": "current", "context": {"create": False}}
+
+
+class SabMaterialMatrixProjectNavigation(models.Model):
+    _inherit = "project.project"
+
+    def action_open_sab_material_matrix(self):
+        self.ensure_one()
+        self.check_access("read")
+        orders = self.env["sale.order"].search([
+            ("sab_project_id", "=", self.id), ("state", "in", ("sale", "done")),
+            ("sab_bom_cabinet_first", "=", True)])
+        orders = orders.filtered("sab_matrix_cabinet_ids")
+        if not orders:
+            raise ValidationError(_("Für dieses Projekt wurden noch keine Einzelstücklisten erzeugt."))
+        if len(orders) == 1:
+            return orders.action_open_sab_material_matrix()
+        return {"type": "ir.actions.act_window", "name": _("Materialmatrix – Auftrag auswählen"),
+                "res_model": "sale.order", "view_mode": "list,form",
+                "views": [(False, "list"),
+                          (self.env.ref("sab_project.sab_sale_order_material_matrix_form").id, "form")],
+                "domain": [("id", "in", orders.ids)], "target": "current",
+                "context": {"create": False}}
