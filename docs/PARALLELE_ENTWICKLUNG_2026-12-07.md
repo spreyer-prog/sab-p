@@ -204,3 +204,7 @@ Ausgangs-SHA `f4c1f55e452c28869f666cb45b2ca388b9a05e8e`; SHA-basierter isolierte
 
 ## Serverseitige Überlieferungsbestätigung 19.0.5.178.18
 Ausgangs-SHA `41331e040eb3f3542c4a48054c39b391b7c91f50`; SHA-basierter Kandidat ausschließlich für direkte Liefermengenerfassung, Regressionen und Nachweise. Keine Änderung der Aggregations-/Mindestbestandsmodelle oder historischer Buchungen. Kein Merge oder weiterer Entwicklungsauftrag. Native CI und GUI offen; vor weiteren Arbeiten HEAD erneut prüfen.
+
+
+## Restwareneingang nach Retoure 19.0.5.178.19
+Ausgangs-SHA `1e9e63c8ab6be490956ee9815464835a040593b6`; isolierter SHA-basierter Kandidat nur für vorhandene explizite Recovery-Aktion nach eindeutig abgeglichener abgeschlossener direkter Retoure, Regressionen und Nachweise. Keine Aggregation, automatische Gegenbuchung oder historische Datenänderung; kein Merge/Force-Push/Produktivzugriff. Native CI und Odoo.sh offen. Vor weiterer Änderung HEAD erneut prüfen.

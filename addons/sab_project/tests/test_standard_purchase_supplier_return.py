@@ -1,3 +1,5 @@
+from odoo import fields
+from odoo.exceptions import ValidationError
 from odoo.tests import Form
 
 from .test_standard_purchase_bridge import TestSabStandardPurchaseBridge
@@ -49,6 +51,13 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         return_picking = self.env["stock.picking"].browse(action["res_id"])
         self.assertEqual(len(return_picking.move_ids), 1)
 
+        # An unfinished native return must never be treated as an open
+        # replacement receipt, or trigger a second purchase.
+        before_return = purchase_order.picking_ids
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            purchase_order.action_sab_recover_receipt()
+        self.assertEqual(purchase_order.picking_ids, before_return)
+
         return_move = return_picking.move_ids
         self.assertEqual(return_move.sab_purchase_requirement_id, requirement)
         self.assertEqual(return_move.sab_project_id, requirement.project_id)
@@ -77,4 +86,48 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
             and movement.odoo_stock_move_id == return_move
         )
         self.assertEqual(len(return_release), 1)
+        self.assertEqual(return_release.quantity, 2.0)
+
+        # Explicit recovery after the completed, quantity-effective return.
+        # It restores a native incoming movement, not a new order or a booking.
+        self.assertTrue(purchase_order.sab_receipt_recovery_needed)
+        before = purchase_order.picking_ids
+        old_received = purchase_order.order_line.qty_received
+        old_ordered = purchase_order.order_line.product_qty
+        old_price = purchase_order.order_line.price_unit
+        invoices = purchase_order.invoice_ids
+        action = purchase_order.action_sab_recover_receipt()
+        replacement = self.env["stock.picking"].browse(action["res_id"])
+        self.assertEqual(purchase_order.picking_ids - before, replacement)
+        self.assertEqual(replacement.picking_type_id.code, "incoming")
+        self.assertEqual(replacement.move_ids.product_uom_qty, 2.0)
+        self.assertEqual(replacement.move_ids.quantity, 0.0)
+        self.assertEqual(replacement.move_ids.sab_purchase_requirement_id, requirement)
+        self.assertEqual(purchase_order.order_line.qty_received, old_received)
+        self.assertEqual(purchase_order.order_line.product_qty, old_ordered)
+        self.assertEqual(purchase_order.order_line.price_unit, old_price)
+        self.assertEqual(purchase_order.invoice_ids, invoices)
+        self.assertEqual(requirement.project_reserved_quantity, 4.0)
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(receipt.move_ids.quantity, 6.0)
+        self.assertEqual(return_picking.state, "done")
+        self.assertEqual(return_move.quantity, 2.0)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            purchase_order.action_sab_recover_receipt()
+        self.assertEqual(purchase_order.picking_ids - before, replacement)
+
+        replacement.write({
+            "sab_supplier_delivery_note_number": "LS-RETURN-REPLACEMENT",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        replacement.move_ids.quantity = 2.0
+        replacement.button_validate()
+        purchase_order.order_line.invalidate_recordset()
+        requirement.invalidate_recordset()
+        self.assertEqual(replacement.state, "done")
+        self.assertEqual(purchase_order.order_line.qty_received, 6.0)
+        self.assertEqual(requirement.project_reserved_quantity, 6.0)
+        self.assertEqual(requirement.shortage_quantity, 0.0)
+        self.assertFalse(purchase_order.sab_receipt_recovery_needed)
+        self.assertEqual(purchase_order.invoice_ids, invoices)
         self.assertEqual(return_release.quantity, 2.0)

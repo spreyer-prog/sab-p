@@ -2,6 +2,7 @@ from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 from psycopg2.errors import LockNotAvailable
 from .sab_purchase_signal_locking import lock_rows
+from .sab_minimum_stock_bound_receipt_adapter import read_bound_native_receipt_history
 
 
 class PurchaseOrderSabReceiptRecovery(models.Model):
@@ -31,6 +32,43 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
             lambda line: not line.display_type and line.product_id.type == "consu"
         )
 
+    def _sab_validate_recovery_moves(self, lines, moves, active_pickings, source, dest, warehouse):
+        """Accept only direct receipts and fully reconciled completed returns."""
+        return_moves = moves.filtered("origin_returned_move_id")
+        # A return can lose its purchase_line_id. Never create replacements
+        # from a partial history. Elevated access is limited to a scoped count.
+        reverse_count = self.env["stock.move"].with_context(active_test=False).sudo().search_count([
+            ("origin_returned_move_id", "in", moves.ids),
+        ])
+        if reverse_count != len(return_moves) or self.order_line.move_dest_ids:
+            raise ValidationError("Unvollständige Retourenhistorie oder verknüpfter Lagerweg: separat prüfen.")
+        direct_moves = moves - return_moves
+        for move in moves:
+            if (move.purchase_line_id not in lines or not move.picking_id
+                    or move.company_id != self.company_id
+                    or move.product_id != move.purchase_line_id.product_id):
+                raise ValidationError("Lagerbewegung gehört nicht eindeutig zur Bestellung.")
+            if move in return_moves:
+                origin = move.origin_returned_move_id
+                if (move.state != "done" or not move.to_refund
+                        or origin not in direct_moves or origin.state != "done"
+                        or origin.purchase_line_id != move.purchase_line_id
+                        or move.location_id != dest or move.location_dest_id != source):
+                    raise ValidationError("Nur vollständig gebuchte, bestellmengenwirksame direkte Retouren können wieder geöffnet werden.")
+            elif (move.picking_id.return_id or move.location_id != source
+                    or move.location_dest_id != dest
+                    or (move.state not in ("done", "cancel") and (
+                        move.picking_id not in active_pickings or move.picked))):
+                raise ValidationError("Verknüpfte Lagerwege oder erfasste Bewegungen separat prüfen.")
+        for line in lines:
+            line_moves = line.move_ids
+            if line_moves & return_moves:
+                evidence = read_bound_native_receipt_history(warehouse, line)
+                if {row.move_id for row in evidence.moves} != set(line_moves.ids):
+                    raise ValidationError("Die vollständige Retourenhistorie muss mit der Bestellposition verknüpft sein.")
+            elif line_moves.move_orig_ids or line_moves.move_dest_ids:
+                raise ValidationError("Verknüpfte Lagerwege separat prüfen.")
+
     def _sab_receipt_recovery_quantities(self):
         """Only simple supplier-to-stock paths with unambiguous remaining demand."""
         self.ensure_one()
@@ -48,16 +86,7 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                 or p.company_id != self.company_id or p.return_id
                 or p.sab_supplier_delivery_note_number for p in active_pickings)):
             raise ValidationError("Mehrere, abweichende oder bereits erfasste offene Eingänge separat prüfen.")
-        if (self.order_line.move_dest_ids or moves.move_orig_ids or moves.move_dest_ids
-                or any(move.origin_returned_move_id
-                       or move.purchase_line_id not in lines or not move.picking_id
-                       or move.picking_id.return_id or move.company_id != self.company_id
-                       or move.product_id != move.purchase_line_id.product_id
-                       or move.location_id != source or move.location_dest_id != dest
-                       or (move.state not in ("done", "cancel") and (
-                           move.picking_id not in active_pickings or move.picked))
-                       for move in moves)):
-            raise ValidationError("Verknüpfte Lagerwege, Retouren oder erfasste Bewegungen separat prüfen.")
+        self._sab_validate_recovery_moves(lines, moves, active_pickings, source, dest, warehouse)
         expected = {}
         for line in lines:
             uom = line.product_uom_id
@@ -103,7 +132,7 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                     raise ValidationError("Kein fehlender Restwareneingang: Bestellung und offene Eingänge prüfen.")
                 old_pickings = order.picking_ids
                 old_moves = order.order_line.move_ids
-                lock_rows(env.cr, "stock_picking", old_pickings.ids)
+                lock_rows(env.cr, "stock_picking", (old_pickings | old_moves.picking_id).ids)
                 lock_rows(env.cr, "stock_move", old_moves.ids)
                 lock_rows(env.cr, "stock_move_line", old_moves.move_line_ids.ids)
                 env.invalidate_all(flush=False)
@@ -116,10 +145,16 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                     if active_pickings.move_ids - old_moves:
                         raise ValidationError("Offener Wareneingang enthält fremde Bewegungen.")
                 old_received = {line.id: line.qty_received for line in order.order_line}
+                old_ordered = {line.id: line.product_qty for line in order.order_line}
+                old_invoices = order.invoice_ids.ids
                 def history():
                     return {
                         move.id: (move.state, move.product_uom_qty, move.quantity, move.picked,
-                                  move.picking_id.id, tuple(sorted((ml.id, ml.quantity, ml.picked)
+                                  move.picking_id.id, move.purchase_line_id.id,
+                                  move.origin_returned_move_id.id, move.product_uom.id,
+                                  move.location_id.id, move.location_dest_id.id,
+                                  tuple(sorted(move.move_orig_ids.ids)), tuple(sorted(move.move_dest_ids.ids)),
+                                  tuple(sorted((ml.id, ml.quantity, ml.picked)
                                                                    for ml in move.move_line_ids)))
                         for move in old_moves
                     }
@@ -158,6 +193,8 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                 env.invalidate_all(flush=False)
                 if (any(move.picked or not move.product_uom.is_zero(move.quantity) for move in new_moves)
                         or any(line.qty_received != old_received[line.id] for line in order.order_line)
+                        or {line.id: line.product_qty for line in order.order_line} != old_ordered
+                        or order.invoice_ids.ids != old_invoices
                         or old_moves.exists() != old_moves or old_history != history()):
                     raise ValidationError("Restwareneingang oder historische Mengen nicht unverändert; Vorgang abgebrochen.")
                 order.message_post(body="SAB-P: Fehlenden Restwareneingang neu angelegt; keine Ware gebucht.")

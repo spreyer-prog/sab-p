@@ -446,3 +446,8 @@ Legende:
 ### Serverseitige Überlieferungsbestätigung 19.0.5.178.18
 - [x] 178.17: beide GitHub-Workflows success, 284 reguläre native Tests ohne Fehler, 5 PostgreSQL-Paralleltests; 599 Python-Tests (1 übersprungen). Gesonderte Aggregations- und Mindestbestandsdiagnosen weiterhin rot.
 - [ ] 178.18: ORM-Mengenänderung muss alte Überlieferungsbestätigung zurücksetzen; neue ausdrückliche Bestätigung und native Teil-/Restbuchung ohne Rechnung nachweisen. GUI-/Rollenabnahme, Aggregation und Korrekturgegenbuchung offen. Siehe Benutzerabnahme.
+
+
+### Restwareneingang nach Retoure 19.0.5.178.19
+- [x] 178.18: beide GitHub-Workflows success; 284 native Tests ohne Fehler, 605 isolierte Tests (1 übersprungen). Gesonderte Diagnosen: Aggregation und Mindestbestand weiterhin rot.
+- [ ] 178.19: native direkte Retoure mit 6→4→6 netto und Projektreservierung, keine Änderung alter Buchungen, kein zweiter Auftrag/keine Rechnung, Wiederholung abweisen; Odoo.sh und GUI/Rollenabnahme. Automatische Gegenbuchung und automatisches Wiederöffnen weiterhin offen.
