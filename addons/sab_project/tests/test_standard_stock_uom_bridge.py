@@ -183,6 +183,61 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(project.sab_material_available_value, available * price)
         self.assertAlmostEqual(project.sab_material_procured_value, requirement.quantity * price)
 
+    def _check_pack_receipt_entry(self, *, unit, quantity, unit_price, pack_size, first_qty):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            unit=unit, quantity=quantity, unit_price=unit_price, pack_size=pack_size)
+        self.assertNotEqual(order.order_line.product_uom_id, reference)
+        buyer_order = order.with_user(self.procurement_user)
+        Wizard = self.env['sab.receipt.entry'].with_user(self.procurement_user)
+        first = Wizard.browse(buyer_order.action_sab_receipt_entry()['res_id'])
+        stale = Wizard.browse(buyer_order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(first.line_ids), 1)
+        self.assertEqual(first.line_ids.uom_id, reference)
+        self.assertAlmostEqual(first.line_ids.ordered_qty, quantity)
+        self.assertAlmostEqual(first.line_ids.received_qty, 0)
+        self.assertAlmostEqual(first.line_ids.delivery_qty, quantity)
+        first.delivery_note = 'SYN-PACK-ENTRY-1'
+        first.line_ids.delivery_qty = first_qty
+        self.assertEqual(first.booking_kind, 'partial')
+        first.line_ids.uom_id = order.order_line.product_uom_id
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_book_partial()
+        self.assertNotEqual(first.picking_id.state, 'done')
+        self.assertFalse(first.picking_id.sab_supplier_delivery_note_number)
+        first.line_ids.uom_id = reference
+        first.action_book_partial()
+        self.assertEqual(first.picking_id.state, 'done')
+        self.assertFalse(order.invoice_ids)
+        self._assert_project_purchase_progress(requirement, ordered=quantity - first_qty,
+            received=first_qty, available=first_qty, price=unit_price)
+        stale.delivery_note = 'SYN-PACK-ENTRY-STALE'
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_book()
+        second = Wizard.browse(buyer_order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(second.line_ids.uom_id, reference)
+        self.assertAlmostEqual(second.line_ids.ordered_qty, quantity)
+        self.assertAlmostEqual(second.line_ids.received_qty, first_qty)
+        self.assertAlmostEqual(second.line_ids.open_qty, quantity - first_qty)
+        self.assertAlmostEqual(second.line_ids.delivery_qty, quantity - first_qty)
+        self.assertEqual(second.line_ids.status, 'partial')
+        self.assertEqual(second.booking_kind, 'full')
+        second.delivery_note = 'SYN-PACK-ENTRY-2'
+        second.action_book_full()
+        self.assertEqual(second.picking_id.state, 'done')
+        self.assertAlmostEqual(order.order_line.product_qty, quantity / pack_size)
+        self.assertFalse(order.invoice_ids)
+        self._assert_project_purchase_progress(requirement, ordered=0,
+            received=quantity, available=quantity, price=unit_price)
+        self._assert_basis(cabinet, basis)
+
+    def test_receipt_entry_six_pack_uses_exact_pieces(self):
+        self._check_pack_receipt_entry(unit='pcs', quantity=6, unit_price=25,
+                                      pack_size=6, first_qty=2)
+
+    def test_receipt_entry_ten_meter_roll_uses_exact_meters(self):
+        self._check_pack_receipt_entry(unit='m', quantity=20, unit_price=3.5,
+                                      pack_size=10, first_qty=12.5)
+
     def test_project_overview_pack_partial_and_return_in_requirement_units(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
         self._assert_project_purchase_progress(requirement, ordered=6, received=0, available=0, price=25)

@@ -17,7 +17,7 @@
                 </group>
                 <div class="alert alert-info" role="alert">
                     Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
-                    Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Abweichende Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
+                    Alle Mengen sind in der Lager-/Produkteinheit angegeben (z. B. Stück statt Lieferantenpackung). Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Nicht eindeutig umrechenbare Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="not is_open or is_skipped" decoration-danger="overdelivery_qty &gt; 0">
@@ -25,7 +25,7 @@
                         <field name="is_open" column_invisible="True"/>
                         <field name="is_skipped" column_invisible="True"/>
                         <field name="product_id" readonly="1"/>
-                        <field name="uom_id" readonly="1"/>
+                        <field name="uom_id" string="Lagereinheit" readonly="1"/>
                         <field name="ordered_qty" readonly="1"/>
                         <field name="received_qty" readonly="1"/>
                         <field name="open_qty" readonly="1"/>

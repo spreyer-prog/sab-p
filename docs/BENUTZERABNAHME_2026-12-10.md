@@ -375,3 +375,7 @@ Ausgang 178.46: beide GitHub-Workflows success; 320 native Odoo-Tests, 5 Postgre
 ### 12.12.2026 – 19.0.5.178.48: Native Lagerbewegungen erhalten die interne Materialzuordnung
 
 Ausgang 178.47: 322 native Odoo-Tests, 5 PostgreSQL-Tests, beide Mindestbestandsproben und Schnelltests erfolgreich; Aggregationsdiagnose weiterhin 7 statt 3. Native Odoo-Merge-/Split-Hooks bewahren Bedarf, Projekt, Paket und Schrank; vollständige Kommissionierungsereignispaare sind bei Wiederholung terminal, widersprüchliche Paare bleiben gesperrt. 19 isolierte lokale Prüfungen bestanden, zwei neue native Regressionen ergänzt; CI/GUI/Odoo.sh des neuen Commits separat prüfen. Keine Änderung der Buchungshistorie oder Bestellaggregation. [Nachweis](STOCK_MOVE_ASSIGNMENT_19.0.5.178.48.md).
+
+### 12.12.2026 – 19.0.5.178.49 – Wareneingang in exakter Lagereinheit
+
+Operativer Buchungsdialog verwendet die gemeinsame native Mengenberechnung in Lagereinheit statt gerundeter Verpackungsmengen; Umrechnung bei nativer Buchung, serverseitiger Identitäts-/Mengenabgleich, Restmengen-/Rechnungsprüfung und bestehende Schutzmechanismen bleiben aktiv. 25 isolierte lokale Methoden-/Regressionstests bestanden (10 neue); zwei neue native Odoo-Testfälle für Sechserpack und Meterrolle ergänzt, neue CI noch gesondert zu prüfen. Ausgangs-SHA 9b027cc3: 324 native Tests fehlerfrei, Mindestbestandsproben PASS, Aggregation weiterhin 7 statt 3. Odoo.sh/GUI nicht nachgewiesen. Keine vollständige Abnahme. Details: [Paketnachweis](RECEIPT_ENTRY_STOCK_UNITS_19.0.5.178.49.md).

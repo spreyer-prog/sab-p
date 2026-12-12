@@ -2,23 +2,16 @@ from odoo import api, models, _
 from odoo.exceptions import ValidationError
 
 
-def _native_requirement_quantities(requirement, line):
-    """Commercial purchase progress in the requirement unit, not stock balance.
-
-    For a packaging RFQ, count the same completed moves as native Odoo, but
-    convert directly to the requirement unit before rounding. Converting the
-    rounded purchase quantity (e.g. 0.67 pack) back gives a wrong 4.02 pieces.
-    No elevated access, stock writes or invoice changes are involved.
-    """
-    if line.product_id != requirement.odoo_product_id:
-        raise ValidationError(_("Die Bestellposition gehört nicht zum Artikel des Materialbedarfs."))
-    target = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True):
+    """Use native receipt semantics, converting completed moves directly."""
+    check_unit(line.product_uom_id)
+    check_unit(line.product_id.uom_id)
     ordered = line.product_uom_id._compute_quantity(
-        line.product_qty or 0.0, target, rounding_method="HALF-UP",
+        line.product_qty or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
     )
     if line.qty_received_method != "stock_moves" or line.product_uom_id == target:
         received = line.product_uom_id._compute_quantity(
-            line.qty_received or 0.0, target, rounding_method="HALF-UP",
+            line.qty_received or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
         )
         return ordered, received
 
@@ -38,11 +31,21 @@ def _native_requirement_quantities(requirement, line):
             continue
         else:
             sign = 1
-        requirement._sab_check_stock_uoms(move.product_uom)
+        if move.product_id != line.product_id:
+            raise ValidationError("Lagerbewegung gehört zu einem anderen Artikel.")
+        check_unit(move.product_uom)
         received += sign * move.product_uom._compute_quantity(
-            move.quantity, target, rounding_method="HALF-UP",
+            move.quantity, target, rounding_method="HALF-UP", round=round_quantity,
         )
     return ordered, received
+
+
+def _native_requirement_quantities(requirement, line):
+    """Commercial purchase progress in the requirement unit, not stock balance."""
+    if line.product_id != requirement.odoo_product_id:
+        raise ValidationError(_("Die Bestellposition gehört nicht zum Artikel des Materialbedarfs."))
+    target = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+    return _native_line_quantities_in_uom(line, target, requirement._sab_check_stock_uoms)
 
 
 class ProjectProjectSabOdooProcurementStatus(models.Model):

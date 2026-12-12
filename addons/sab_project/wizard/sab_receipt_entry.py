@@ -1,11 +1,53 @@
 """Enter quantities against one simple native incoming picking, then validate it."""
 from decimal import Decimal, InvalidOperation
+from math import isfinite
 
 from psycopg2.errors import LockNotAvailable
 from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools.float_utils import float_round
 from ..models.sab_purchase_signal_locking import lock_rows
+from ..models.sab_odoo_purchase_project_status import _native_line_quantities_in_uom
+
+
+def _entry_stock_quantities(line):
+    """Use the product unit and native completed moves, not rounded pack counts."""
+    target = line.product_id.uom_id
+    purchase_uom = line.product_uom_id
+    if not target or not purchase_uom or line.qty_received_method != 'stock_moves':
+        raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
+    ordered, received = _native_line_quantities_in_uom(
+        line, target, lambda unit: _check_entry_unit(unit, target), round_quantity=False,
+    )
+    # Round once after summing, never back-convert rounded package displays.
+    ordered = _entry_rounded_quantity(ordered, target)
+    received = _entry_rounded_quantity(received, target)
+    if not isfinite(line.qty_received):
+        raise ValidationError('Ungültige gebuchte Menge.')
+    reported = target._compute_quantity(received, purchase_uom, round=False)
+    if purchase_uom.compare(reported, line.qty_received) != 0:
+        raise ValidationError('Bestell- und Lagerhistorie stimmen nicht überein.')
+    if received < 0 or ordered < 0:
+        raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
+    return target, ordered, received
+
+
+def _check_entry_unit(source, target):
+    if (not source or not target or not isfinite(source.factor) or not isfinite(target.factor)
+            or source.factor <= 0 or target.factor <= 0
+            or not isfinite(source.rounding) or source.rounding <= 0
+            or not isfinite(target.rounding) or target.rounding <= 0
+            or (source != target and not source._has_common_reference(target))):
+        raise ValidationError('Nicht kompatible Mengeneinheit: bitte nativen Wareneingang prüfen.')
+
+
+def _entry_rounded_quantity(quantity, target):
+    if not isfinite(quantity):
+        raise ValidationError('Ungültige Liefermenge.')
+    rounded = float_round(quantity, precision_rounding=target.rounding)
+    if abs(quantity - rounded) > max(1e-9, abs(quantity) * 1e-12):
+        raise ValidationError('Die Menge ist in der Lagereinheit nicht eindeutig darstellbar.')
+    return rounded
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -80,21 +122,24 @@ class PurchaseOrderReceiptEntry(models.Model):
         lines = self._sab_receipt_stock_lines().sorted('id')
         lines.check_access('read')
         for line in lines:
-            uom = line.product_uom_id
-            if not uom or line.qty_received_method != 'stock_moves' or uom.compare(line.qty_received, 0) < 0:
-                raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
-            open_qty = max(float_round(line.product_qty - line.qty_received, precision_rounding=uom.rounding), 0.0)
+            line.move_ids.check_access('read')
+            uom, ordered_qty, received_qty = _entry_stock_quantities(line)
+            open_qty = max(float_round(ordered_qty - received_qty, precision_rounding=uom.rounding), 0.0)
             moves = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
             if uom.compare(open_qty, 0) > 0:
                 if len(moves) != 1:
                     raise ValidationError('Fehlende oder mehrdeutige Restbewegung: bitte zunächst native Eingänge prüfen.')
                 move = moves
+                _check_entry_unit(move.product_uom, uom)
+                demand = _entry_rounded_quantity(
+                    move.product_uom._compute_quantity(move.product_uom_qty, uom, round=False), uom,
+                )
                 if (move.picking_id != picking or move.company_id != self.company_id
-                        or move.product_id != line.product_id or move.product_uom != uom
+                        or move.product_id != line.product_id
                         or move.location_id != source or move.location_dest_id != dest
                         or move.origin_returned_move_id or move.move_orig_ids or move.move_dest_ids
                         or move.picked or move.product_id.tracking != 'none'
-                        or uom.compare(move.product_uom_qty, open_qty) != 0
+                        or uom.compare(demand, open_qty) != 0
                         or any(ml.picked or ml.lot_id or ml.lot_name or ml.package_id
                                or ml.result_package_id or ml.owner_id for ml in move.move_line_ids)):
                     raise ValidationError('Abweichende Einheit, erfasste Mengen, Seriennummern oder komplexer Lagerweg: bitte nativen Wareneingang verwenden.')
@@ -105,12 +150,18 @@ class PurchaseOrderReceiptEntry(models.Model):
                     raise ValidationError('Vollständig gelieferte Position besitzt noch offene Bewegungen. Bitte nativ prüfen.')
                 open_qty = 0.0
                 move = self.env['stock.move']
-            rows.append((line, move, open_qty))
-            snapshot.append([line.id, line.product_id.id, uom.id, uom.rounding,
-                             line.product_qty, line.qty_received, open_qty,
+            rows.append((line, move, open_qty, uom, ordered_qty, received_qty))
+            snapshot.append([line.id, line.product_id.id, uom.id, uom.rounding, uom.factor,
+                             line.product_uom_id.id, line.product_uom_id.factor,
+                             line.product_qty, line.qty_received, ordered_qty, received_qty, open_qty,
                              move.id or 0, move.state if move else '',
+                             move.product_uom.id if move else 0,
+                             move.product_uom.factor if move else 0.0,
                              move.quantity if move else 0.0,
-                             [[ml.id, ml.quantity, ml.picked] for ml in move.move_line_ids.sorted('id')]])
+                             [[ml.id, ml.quantity, ml.picked] for ml in move.move_line_ids.sorted('id')],
+                             [[m.id, m.state, m.quantity, m.product_uom.id, m.product_uom.factor,
+                               m.origin_returned_move_id.id, m.to_refund]
+                              for m in line.move_ids.sorted('id')]])
         if not active_moves or active_moves != picking.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')):
             raise ValidationError('Offener Eingang enthält fremde oder keine buchbaren Bewegungen.')
         return picking, rows, snapshot
@@ -121,10 +172,10 @@ class PurchaseOrderReceiptEntry(models.Model):
             'order_id': self.id, 'picking_id': picking.id, 'snapshot': snapshot,
             'line_ids': [Command.create({
                 'purchase_line_id': line.id, 'product_id': line.product_id.id,
-                'uom_id': line.product_uom_id.id, 'ordered_qty': line.product_qty,
-                'received_qty': line.qty_received, 'open_qty': open_qty,
+                'uom_id': uom.id, 'ordered_qty': ordered_qty,
+                'received_qty': received_qty, 'open_qty': open_qty,
                 'is_open': True, 'delivery_qty': open_qty,
-            }) for line, move, open_qty in rows if move],
+            }) for line, move, open_qty, uom, ordered_qty, received_qty in rows if move],
         })
         return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
                 'res_model': wizard._name, 'view_mode': 'form',
@@ -189,7 +240,7 @@ class SabReceiptEntry(models.TransientModel):
         picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
         if picking.id != self.picking_id.id or snapshot != self.snapshot:
             raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
-        opened = {line.id: open_qty for line, move, open_qty in rows if move}
+        opened = {line.id: open_qty for line, move, open_qty, uom, ordered_qty, received_qty in rows if move}
         if (len(self.line_ids) != len(opened)
                 or set(self.line_ids.mapped('purchase_line_id').ids) != set(opened)):
             raise ValidationError('Bestellpositionen wurden verändert. Bitte neu öffnen.')
@@ -231,29 +282,45 @@ class SabReceiptEntry(models.TransientModel):
                 env.invalidate_all(flush=False)
                 lock_rows(env.cr, 'purchase_order_line', order.order_line.ids)
                 picking, rows, snapshot = order._sab_receipt_entry_data()
-                lock_rows(env.cr, 'stock_picking', picking.ids)
-                lock_rows(env.cr, 'stock_move', picking.move_ids.ids)
-                lock_rows(env.cr, 'stock_move_line', picking.move_ids.move_line_ids.ids)
+                history_moves = order.order_line.move_ids | picking.move_ids
+                lock_rows(env.cr, 'stock_picking', (history_moves.picking_id | picking).ids)
+                lock_rows(env.cr, 'stock_move', history_moves.ids)
+                lock_rows(env.cr, 'stock_move_line', history_moves.move_line_ids.ids)
                 env.invalidate_all(flush=False)
                 current, rows, current_snapshot = order._sab_receipt_entry_data()
                 if current != picking or current.id != self.picking_id.id or current_snapshot != snapshot or current_snapshot != self.snapshot:
                     raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
+                # Transient readonly fields are not a server-side permission
+                # boundary. Never interpret a quantity displayed in another unit.
+                expected_rows = {line.id: (line.product_id, uom, ordered_qty, received_qty, open_qty)
+                                 for line, move, open_qty, uom, ordered_qty, received_qty in rows if move}
+                for entry in self.line_ids:
+                    expected = expected_rows.get(entry.purchase_line_id.id)
+                    if not expected:
+                        raise ValidationError('Ungültige oder abgeschlossene Bestellposition.')
+                    product, unit, ordered_qty, received_qty, open_qty = expected
+                    if (entry.product_id != product or entry.uom_id != unit or not entry.is_open
+                            or any(unit.compare(actual, wanted) != 0 for actual, wanted in (
+                                (entry.ordered_qty, ordered_qty), (entry.received_qty, received_qty),
+                                (entry.open_qty, open_qty)))):
+                        raise ValidationError('Artikel, Einheit oder Bestellmengen des Dialogs wurden verändert. Bitte neu öffnen.')
                 quantities, kind = _entry_quantities_and_kind(
-                    [(line.id, open_qty, line.product_uom_id.rounding) for line, move, open_qty in rows],
+                    [(line.id, open_qty, uom.rounding) for line, move, open_qty, uom, ordered_qty, received_qty in rows],
                     self._sab_delivery_entries(),
                     confirmed_overdelivery_ids=[row.purchase_line_id.id for row in self.line_ids
                                                 if row.confirm_overdelivery],
                 )
                 if expected_kind and kind != expected_kind:
                     raise ValidationError('Die Liefermengen passen nicht zur gewählten Voll-/Teilbuchung.')
-                old_received = {line.id: line.qty_received for line, move, open_qty in rows}
+                old_received = {line.id: received_qty for line, move, open_qty, uom, ordered_qty, received_qty in rows}
                 old_invoices = order.invoice_ids.ids
                 old_ordered = {line.id: line.product_qty for line in order.order_line}
-                excess = [(line, quantities[line.id], open_qty) for line, move, open_qty in rows
-                          if line.product_uom_id.compare(quantities[line.id], open_qty) > 0]
-                for line, move, open_qty in rows:
+                excess = [(line, quantities[line.id], open_qty, uom)
+                          for line, move, open_qty, uom, ordered_qty, received_qty in rows
+                          if uom.compare(quantities[line.id], open_qty) > 0]
+                for line, move, open_qty, uom, ordered_qty, received_qty in rows:
                     if move:
-                        move.quantity = quantities[line.id]
+                        move.quantity = uom._compute_quantity(quantities[line.id], move.product_uom, round=False)
                 current.write({'sab_supplier_delivery_note_number': self.delivery_note.strip(),
                                'sab_supplier_delivery_note_date': self.delivery_date})
                 current.button_validate()
@@ -263,21 +330,24 @@ class SabReceiptEntry(models.TransientModel):
                     raise ValidationError('Native Buchung benötigt weitere Eingaben oder erzeugte eine Rechnung. Keine Änderung gespeichert; bitte nativen Eingang verwenden.')
                 if {line.id: line.product_qty for line in order.order_line} != old_ordered:
                     raise ValidationError('Die Wareneingangsbuchung darf die bestellten Mengen nicht ändern.')
-                for line, move, open_qty in rows:
-                    uom = line.product_uom_id
-                    if uom.compare(line.qty_received, old_received[line.id] + quantities[line.id]) != 0:
+                for line, move, open_qty, uom, ordered_qty, received_qty in rows:
+                    current_uom, current_ordered, current_received = _entry_stock_quantities(line)
+                    if (current_uom != uom or uom.compare(current_ordered, ordered_qty) != 0
+                            or uom.compare(current_received, old_received[line.id] + quantities[line.id]) != 0):
                         raise ValidationError('Gebuchte Menge stimmt nicht mit der Eingabe überein.')
                     active = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
-                    if any(m.product_uom != uom for m in active):
-                        raise ValidationError('Abweichende Einheit der Restlieferung.')
-                    remaining = sum(active.mapped('product_uom_qty'))
-                    if uom.compare(remaining, max(line.product_qty - line.qty_received, 0.0)) != 0:
+                    remaining = 0.0
+                    for rest in active:
+                        _check_entry_unit(rest.product_uom, uom)
+                        remaining += rest.product_uom._compute_quantity(rest.product_uom_qty, uom, round=False)
+                    remaining = _entry_rounded_quantity(remaining, uom)
+                    if uom.compare(remaining, max(current_ordered - current_received, 0.0)) != 0:
                         raise ValidationError('Offene Restmenge wurde nicht vollständig erhalten.')
                 if excess:
                     details = '; '.join(
                         f'{line.product_id.display_name}: offen {open_qty:g}, geliefert {qty:g}, '
-                        f'Übermenge {qty - open_qty:g} {line.product_uom_id.name}'
-                        for line, qty, open_qty in excess
+                        f'Übermenge {qty - open_qty:g} {uom.name}'
+                        for line, qty, open_qty, uom in excess
                     )
                     current.with_context(mail_notify_force_send=False).message_post(
                         body='Überlieferung bestätigt: ' + details,
@@ -301,7 +371,8 @@ class SabReceiptEntryLine(models.TransientModel):
     ordered_qty = fields.Float(string='Bestellt', digits='Product Unit', readonly=True)
     received_qty = fields.Float(string='Bereits erhalten (netto)', digits='Product Unit', readonly=True)
     open_qty = fields.Float(string='Offene Menge', digits='Product Unit', readonly=True)
-    status = fields.Selection(related='purchase_line_id.sab_receipt_line_status', readonly=True)
+    status = fields.Selection([('open', 'Offen'), ('partial', 'Teilgeliefert')],
+                              string='Lieferstatus', compute='_compute_entry_status')
     is_open = fields.Boolean(readonly=True)
     delivery_qty = fields.Float(string='Jetzt geliefert', digits='Product Unit')
     overdelivery_qty = fields.Float(string='Übermenge', digits='Product Unit', compute='_compute_overdelivery_qty')
@@ -336,10 +407,15 @@ class SabReceiptEntryLine(models.TransientModel):
         # An onchange is not executed by ORM/RPC callers. Do not carry an
         # old approval forward to a different quantity or allocation. A new
         # explicit confirmation in the same quantity write remains valid.
-        if (set(vals) & {'delivery_qty', 'purchase_line_id', 'wizard_id'}
+        if (set(vals) & {'delivery_qty', 'purchase_line_id', 'wizard_id', 'product_id', 'uom_id'}
                 and 'confirm_overdelivery' not in vals):
             vals = dict(vals, confirm_overdelivery=False)
         return super().write(vals)
+
+    @api.depends('received_qty')
+    def _compute_entry_status(self):
+        for row in self:
+            row.status = 'partial' if row.received_qty > 0 else 'open'
 
     @api.depends('delivery_qty', 'open_qty')
     def _compute_overdelivery_qty(self):
