@@ -107,3 +107,46 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertFalse(manual.sab_purchase_requirement_id)
         self.assertFalse(first.odoo_purchase_line_id)
         self.assertEqual(second.odoo_purchase_line_id.sab_purchase_requirement_id, second)
+
+    def test_bound_native_product_and_uom_are_validated_before_ordering(self):
+        order, first, second = self._order_and_requirements()
+        lines = self.env['purchase.order.line']
+        line = order.order_line
+        before = line.read(['product_id', 'product_uom_id', 'product_qty', 'price_unit'])
+        invalid = self._line_values(order, first)
+        invalid['product_id'] = second.odoo_product_id.id
+        with self.assertRaisesRegex(ValidationError, 'Materialbedarfs'), self.env.cr.savepoint():
+            lines.create(invalid)
+        with self.assertRaisesRegex(ValidationError, 'Materialbedarfs'), self.env.cr.savepoint():
+            line.write({'product_id': first.odoo_product_id.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.write({'product_uom_id': self.env.ref('uom.product_uom_kgm').id})
+        order.invalidate_recordset()
+        line.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(order.order_line, line)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, line)
+        self.assertEqual(line.read(['product_id', 'product_uom_id', 'product_qty', 'price_unit']), before)
+        reference = line.product_id.uom_id
+        pack = self.env['uom.uom'].create({
+            'name': 'Synthetische Verpackung Identitätsprüfung',
+            'relative_uom_id': reference.id, 'relative_factor': 6,
+        })
+        line.write({'product_uom_id': pack.id, 'product_qty': 0.5, 'price_unit': 120.0})
+        self.assertEqual(line.product_uom_id, pack)
+        self.assertAlmostEqual(second.sab_native_ordered_requirement_qty, 3.0)
+        self.assertAlmostEqual(second.sab_native_received_requirement_qty, 0.0)
+        self.assertFalse(second.sab_native_quantity_issue)
+        # Simulate an existing inconsistent synthetic draft without changing
+        # any historical record outside this rolled-back test savepoint.
+        with self.assertRaisesRegex(ValidationError, 'Materialbedarfs'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE purchase_order_line SET product_id = %s WHERE id = %s',
+                                [first.odoo_product_id.id, line.id])
+            line.invalidate_recordset(['product_id'], flush=False)
+            order._sab_check_nonempty_purchase()
+        line.invalidate_recordset()
+        self.assertEqual(line.product_id, second.odoo_product_id)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)

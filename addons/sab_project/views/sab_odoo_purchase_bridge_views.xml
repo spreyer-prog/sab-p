@@ -19,8 +19,11 @@
                 <field name="odoo_purchase_state" string="Bestellstatus" widget="badge" optional="show"/>
                 <field name="odoo_receipt_status" string="Wareneingang" widget="badge" optional="show"/>
                 <field name="odoo_invoice_status" string="Eingangsrechnung" widget="badge" optional="show"/>
-                <field name="odoo_quantity_received" string="Geliefert" optional="show"/>
-                <field name="odoo_quantity_invoiced" string="Berechnet" optional="hide"/>
+                <field name="sab_native_ordered_requirement_qty" optional="show" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_received_requirement_qty" optional="show" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_quantity_issue" optional="show" invisible="not sab_native_quantity_issue"/>
+                <field name="sab_native_purchase_uom_id" optional="show"/>
+                <field name="odoo_quantity_invoiced" string="Berechnet (Bestelleinheit)" optional="hide"/>
             </field>
         </field>
     </record>
@@ -38,8 +41,11 @@
                 <field name="odoo_purchase_state" readonly="1" widget="badge"/>
                 <field name="odoo_receipt_status" readonly="1" widget="badge"/>
                 <field name="odoo_invoice_status" readonly="1" widget="badge"/>
-                <field name="odoo_quantity_received" readonly="1"/>
-                <field name="odoo_quantity_invoiced" readonly="1"/>
+                <field name="sab_native_ordered_requirement_qty" readonly="1" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_received_requirement_qty" readonly="1" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_quantity_issue" readonly="1" invisible="not sab_native_quantity_issue"/>
+                <field name="sab_native_purchase_uom_id" readonly="1"/>
+                <field name="odoo_quantity_invoiced" string="Berechnet (Bestelleinheit)" readonly="1"/>
             </field>
         </field>
     </record>
