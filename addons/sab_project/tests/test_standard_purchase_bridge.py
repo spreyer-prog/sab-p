@@ -629,6 +629,84 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bill.action_post()
         self.assertEqual(bill.state, "posted")
 
+    def test_three_way_split_invoice_quantity_is_checked_as_total(self):
+        _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        self._receive_full_purchase_order(order, 'LS-3WAY-SPLIT')
+        order.action_create_invoice()
+        bill = order.invoice_ids
+        bill.write({'invoice_date': fields.Date.today(), 'ref': 'RE-3WAY-SPLIT'})
+        line = bill.invoice_line_ids.filtered('purchase_line_id')
+        self.assertEqual(len(line), 1)
+        line.quantity = 4
+        bill.write({'invoice_line_ids': [Command.create({
+            'name': line.name, 'product_id': line.product_id.id,
+            'purchase_line_id': line.purchase_line_id.id,
+            'product_uom_id': line.product_uom_id.id,
+            'quantity': 4, 'price_unit': line.price_unit,
+            'discount': line.discount, 'account_id': line.account_id.id,
+            'tax_ids': [Command.set(line.tax_ids.ids)],
+        })]})
+        other = bill.invoice_line_ids.filtered('purchase_line_id') - line
+        self.assertEqual(len(other), 1)
+        self.assertEqual(bill.sab_three_way_match_state, 'mismatch')
+        self.assertTrue(bill.sab_three_way_quantity_mismatch)
+        with self.assertRaises(ValidationError):
+            bill.action_post()
+        other.quantity = 2
+        self.assertEqual(bill.sab_three_way_match_state, 'matched')
+        bill.action_post()
+        self.assertEqual(bill.state, 'posted')
+        self.assertEqual(order.order_line.product_qty, 6)
+        self.assertEqual(order.order_line.qty_received, 6)
+
+    def test_three_way_pack_purchase_piece_invoice_and_partial_receipt(self):
+        _cabinet, _total, _package, _requirement, order = self._create_standard_purchase_order()
+        purchase_line = order.order_line
+        unit = purchase_line.product_id.uom_id
+        pack = self.env['uom.uom'].sudo().create({
+            'name': 'Three way six-pack', 'relative_uom_id': unit.id,
+            'relative_factor': 6,
+        })
+        purchase_line.write({'product_uom_id': pack.id, 'product_qty': 1,
+                             'price_unit': 187.5, 'discount': 20})
+        order.button_confirm()
+        if order.state == 'to approve':
+            order.button_approve()
+        self.assertEqual(order.state, 'purchase')
+        receipt = order.picking_ids.filtered(lambda p: p.picking_type_id.code == 'incoming'
+                                             and p.state not in ('done', 'cancel'))
+        receipt.write({'sab_supplier_delivery_note_number': 'LS-3WAY-PACK',
+                       'sab_supplier_delivery_note_date': fields.Date.today()})
+        move = receipt.move_ids
+        move.quantity = unit._compute_quantity(2, move.product_uom, round=False)
+        move.picked = True
+        receipt.button_validate()
+        self.assertEqual(receipt.state, 'done')
+        self.assertTrue(receipt.backorder_ids.filtered(lambda p: p.state not in ('done', 'cancel')))
+        order.action_create_invoice()
+        bill = order.invoice_ids
+        bill.write({'invoice_date': fields.Date.today(), 'ref': 'RE-3WAY-PACK'})
+        line = bill.invoice_line_ids.filtered('purchase_line_id')
+        line.write({'product_uom_id': unit.id, 'quantity': 2,
+                    'price_unit': 25, 'discount': 0})
+        self.assertEqual(bill.sab_three_way_match_state, 'matched')
+        detail = bill._sab_three_way_details()[0]
+        self.assertAlmostEqual(detail['received_qty'], 2 / 6)
+        self.assertAlmostEqual(detail['invoice_net'], 150)
+        line.quantity = 3
+        self.assertTrue(bill.sab_three_way_quantity_mismatch)
+        with self.assertRaises(ValidationError):
+            bill.action_post()
+        line.quantity = 2
+        line.price_unit = 26
+        self.assertTrue(bill.sab_three_way_price_mismatch)
+        line.price_unit = 25
+        self.assertEqual(bill.sab_three_way_match_state, 'matched')
+        bill.action_post()
+        self.assertEqual(bill.state, 'posted')
+        self.assertEqual(purchase_line.product_qty, 1)
+        self.assertEqual(purchase_line.product_uom_id, pack)
+
     def test_standard_purchase_receipt_and_vendor_bill_flow(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()
