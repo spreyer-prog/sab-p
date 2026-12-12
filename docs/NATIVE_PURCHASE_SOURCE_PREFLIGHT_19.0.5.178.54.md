@@ -19,3 +19,7 @@ Die Prüfung läuft in den vorhandenen Freigabe-/Bestätigungs- und offenen Vers
 ## Abnahmegrenze
 
 Keine native Mehrfachallokation oder Bestellaggregation, kein abgeschlossener Punkt 13. Der Guard ist eine konkrete Ergänzung zu Punkt 2/10; keine vollständige Abnahme. Bestehende bestätigte Bestellungen, Lager-/Rechnungsbuchungen und Kostenreferenzen unverändert. Nächster zentraler Entwicklungsschritt ist weiterhin das durchgängige Mehrfachallokationsmodell für echte native Bestellzeilen einschließlich aller abhängigen Lager-, Kosten- und Rechnungsabläufe. Die gesonderte Aggregationsprobe darf bis zur erfolgreichen Implementierung nicht als bestanden ausgegeben werden.
+
+
+### CI-Nachbesserung im selben Lauf
+Der erste veröffentlichte Stand f2567ab247f560f2a095587dc5326fca96179519 hatte einen Fehler in der isolierten Dispatch-Testattrappe (fehlende neue Methode _sab_check_bound_purchase_sources); Python-Syntax und JavaScript-Prüfungen waren erfolgreich. Die Attrappe wurde ergänzt, inklusive Regression für erneute Prüfung vor Versand/Druck und unveränderte Historie. Lokal wurden 18 gezielte isolierte Prüfungen (11 Materialquellen-, 7 Dispatch-Tests) erfolgreich ausgeführt. Modulversion unverändert; nur Tests und diese Dokumentation geändert. Native CI und Odoo.sh separat nachzuweisen.

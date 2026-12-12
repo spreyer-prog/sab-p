@@ -77,6 +77,12 @@ class Orders(module.PurchaseOrderSabActionSecurity):
             raise ValidationError('approval')
 
 
+    def _sab_check_bound_purchase_sources(self):
+        self.calls.append(('source', [row.id for row in self.rows]))
+        if any(not row.source_valid for row in self.rows):
+            raise ValidationError('source')
+
+
 class Composer(module.MailComposeSabPurchaseDispatch):
     def __init__(self, orders, model='purchase.order'):
         self.model = model
@@ -89,8 +95,9 @@ class Composer(module.MailComposeSabPurchaseDispatch):
         pass
 
 
-def row(id=1, suite=True, state='draft', approved=False):
-    return SimpleNamespace(id=id, sab_is_suite_order=suite, state=state, approved=approved)
+def row(id=1, suite=True, state='draft', approved=False, source_valid=True):
+    return SimpleNamespace(id=id, sab_is_suite_order=suite, state=state,
+                           approved=approved, source_valid=source_valid)
 
 
 class DispatchTests(unittest.TestCase):
@@ -109,6 +116,19 @@ class DispatchTests(unittest.TestCase):
         item.approved = False
         with self.assertRaises(ValidationError):
             Composer(orders)._action_send_mail_comment([1])
+        self.assertNotIn(('comment', [1]), orders.calls)
+
+    def test_supplier_source_is_rechecked_before_send_and_print(self):
+        item = row(approved=True)
+        orders = Orders([item])
+        self.assertEqual(orders.action_rfq_send(), 'open')
+        item.source_valid = False
+        with self.assertRaisesRegex(ValidationError, 'source'):
+            orders.print_quotation()
+        with self.assertRaisesRegex(ValidationError, 'source'):
+            Composer(orders)._action_send_mail_comment([1])
+        self.assertEqual(orders.calls.count(('source', [1])), 3)
+        self.assertNotIn('print', orders.calls)
         self.assertNotIn(('comment', [1]), orders.calls)
 
     def test_comment_checks_complete_target_set_before_native_send(self):
@@ -136,7 +156,7 @@ class DispatchTests(unittest.TestCase):
         wizard = Composer(orders)
         self.assertEqual(wizard._action_send_mail_comment([1, 2, 3]), 'comment')
         self.assertEqual(wizard._action_send_mail_mass_mail([1, 2, 3], True), 'mass')
-        self.assertFalse(any(isinstance(call, tuple) and call[0] == 'gate' for call in orders.calls))
+        self.assertFalse(any(isinstance(call, tuple) and call[0] in ('gate', 'source') for call in orders.calls))
         other = Orders([row()])
         self.assertEqual(Composer(other, 'sale.order')._action_send_mail_comment([1]), 'comment')
         self.assertEqual(other.calls, [('comment', [1])])
