@@ -489,3 +489,51 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
         self.assertAlmostEqual(requirement.shortage_quantity, 0)
         self._assert_basis(cabinet, basis)
+
+
+    def _assert_receipt_with_existing_reservation(self, initial):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        warehouse = order.picking_type_id.warehouse_id
+        self.env["stock.quant"]._update_available_quantity(
+            requirement.odoo_product_id, warehouse.lot_stock_id, initial,
+        )
+        self.env["sab.stock.movement"].create({
+            "product_id": requirement.product_id.id,
+            "odoo_product_id": requirement.odoo_product_id.id,
+            "movement_type": "receipt", "quantity": initial,
+            "unit": requirement.unit, "unit_cost": 25,
+            "note": "Synthetic preexisting free stock",
+        })
+        requirement._reserve_available_stock()
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, initial)
+        picking = self._incoming(order)
+        move = self._receive(picking, 6, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.warehouse_available, initial)
+        rows = picking.sab_receipt_assignment_list_ids.line_ids
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows.quantity_received, 6)
+        self.assertAlmostEqual(rows.quantity_project, 6 - initial)
+        self.assertAlmostEqual(rows.quantity_free_stock, initial)
+        event = self._events(requirement, "receipt").filtered(
+            lambda event: event.odoo_stock_move_id == move)
+        self.assertEqual(len(event), 1)
+        self.assertTrue(event.sab_receipt_allocation_known)
+        self.assertAlmostEqual(event.sab_receipt_project_quantity, 6 - initial)
+        with self.assertRaises(ValidationError):
+            event.write({"sab_receipt_project_quantity": 6})
+        picking._sab_create_receipt_assignment_list()
+        picking._sab_bridge_done_purchase_move(move)
+        self.assertEqual(picking.sab_receipt_assignment_list_ids.line_ids, rows)
+        self.assertAlmostEqual(rows.quantity_project, 6 - initial)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self._assert_basis(cabinet, basis)
+
+    def test_receipt_assignment_with_partially_reserved_opening_stock(self):
+        self._assert_receipt_with_existing_reservation(2)
+
+    def test_receipt_assignment_with_fully_reserved_opening_stock(self):
+        self._assert_receipt_with_existing_reservation(6)

@@ -1,4 +1,7 @@
+import math
+
 from odoo import Command, api, fields, models, _
+from odoo.exceptions import ValidationError
 
 
 class SabReceiptAssignmentList(models.Model):
@@ -182,6 +185,28 @@ class StockPickingSabReceiptAssignment(models.Model):
             return self._sab_move_quantity_in_requirement_uom(move, requirement)
         return move.quantity
 
+    def _sab_receipt_project_assignment(self, move, requirement, received_quantity):
+        """Use the recorded allocation, including a known zero; None denotes legacy data."""
+        receipts = self.env["sab.stock.movement"].sudo().search([
+            ("odoo_stock_move_id", "=", move.id),
+            ("odoo_bridge_event", "=", "receipt"),
+            ("purchase_requirement_id", "=", requirement.id),
+        ], limit=2)
+        if not receipts:
+            return None
+        if len(receipts) != 1:
+            raise ValidationError(_("Mehrdeutige Zuordnung des Wareneingangs."))
+        if not receipts.sab_receipt_allocation_known:
+            return None
+        quantity = receipts.sab_receipt_project_quantity
+        if (receipts.movement_type != "receipt" or receipts.odoo_product_id != move.product_id
+                or receipts.unit != requirement.unit
+                or not math.isfinite(quantity) or quantity < 0
+                or abs(receipts.quantity - received_quantity) > 0.000500001
+                or quantity > received_quantity + 0.000500001):
+            raise ValidationError(_("Die gespeicherte Projektzuordnung stimmt nicht mit dem Wareneingang überein."))
+        return min(quantity, received_quantity)
+
     def _sab_allocate_receipt_project_quantity(self, requirement, received_quantity, AssignmentLine, remaining_by_requirement):
         if requirement.id not in remaining_by_requirement:
             previous = AssignmentLine.search([
@@ -248,9 +273,17 @@ class StockPickingSabReceiptAssignment(models.Model):
 
                 project_quantity = 0.0
                 if requirement:
-                    project_quantity = picking._sab_allocate_receipt_project_quantity(
-                        requirement, received_quantity, AssignmentLine, remaining_by_requirement,
+                    actual = picking._sab_receipt_project_assignment(
+                        move, requirement, received_quantity,
                     )
+                    if actual is None:
+                        # Old receipts have no allocation evidence. Preserve
+                        # their existing historical calculation if requested.
+                        project_quantity = picking._sab_allocate_receipt_project_quantity(
+                            requirement, received_quantity, AssignmentLine, remaining_by_requirement,
+                        )
+                    else:
+                        project_quantity = actual
 
                 free_quantity = max(received_quantity - project_quantity, 0.0)
                 line_commands.append(

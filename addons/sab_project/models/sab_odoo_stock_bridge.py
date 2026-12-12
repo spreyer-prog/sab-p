@@ -1,4 +1,5 @@
 from collections import defaultdict
+import math
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -34,8 +35,39 @@ class SabStockMovementOdooBridge(models.Model):
         "Diese Odoo-Lagerbewegung wurde für den Einkaufsbedarf bereits übernommen.",
     )
 
+    sab_receipt_allocation_known = fields.Boolean(
+        string="Wareneingangszuordnung nachgewiesen", readonly=True, copy=False,
+    )
+    sab_receipt_project_quantity = fields.Float(
+        string="Projektmenge aus diesem Wareneingang", digits=(16, 3),
+        readonly=True, copy=False,
+    )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        protected = {"sab_receipt_allocation_known", "sab_receipt_project_quantity"}
+        if (any(protected.intersection(vals) for vals in vals_list)
+                or any("default_" + name in self.env.context for name in protected)):
+            raise ValidationError(_("Die Wareneingangszuordnung wird ausschließlich bei der Buchung ermittelt."))
+        return super().create(vals_list)
+
+    def _sab_set_receipt_allocation(self, quantity):
+        """Record the project share once on the newly posted receipt event."""
+        self.ensure_one()
+        if (self.odoo_bridge_event != "receipt" or self.movement_type != "receipt"
+                or not self.odoo_stock_move_id or self.odoo_stock_move_id.state != "done"
+                or self.sab_receipt_allocation_known):
+            raise ValidationError(_("Die Zuordnung darf nur beim neuen Wareneingang festgeschrieben werden."))
+        if not math.isfinite(quantity) or quantity < 0 or quantity > self.quantity + 1e-9:
+            raise ValidationError(_("Ungültige Projektmenge des Wareneingangs."))
+        return super().write({
+            "sab_receipt_allocation_known": True,
+            "sab_receipt_project_quantity": min(quantity, self.quantity),
+        })
+
     def write(self, vals):
-        if {"odoo_stock_move_id", "odoo_bridge_event"}.intersection(vals):
+        if {"odoo_stock_move_id", "odoo_bridge_event", "sab_receipt_allocation_known",
+                "sab_receipt_project_quantity"}.intersection(vals):
             raise ValidationError(
                 "Die technische Verbindung zu einer Odoo-Lagerbewegung darf "
                 "nach der Buchung nicht verändert werden."
@@ -286,7 +318,16 @@ class StockPickingSabCommissioningBridge(models.Model):
                 net_unit_cost = purchase_line.product_uom_id._compute_price(
                     net_unit_cost, target_uom,
                 )
-            self._sab_create_bridge_movement(
+            # Only a genuinely new receipt may establish allocation evidence.
+            # Re-entering a historical bridge event must not reserve again.
+            existing = self.env["sab.stock.movement"].sudo().search_count([
+                ("odoo_stock_move_id", "=", move.id),
+                ("odoo_bridge_event", "=", "receipt"),
+                ("purchase_requirement_id", "=", requirement.id),
+            ])
+            if existing:
+                return
+            receipt = self._sab_create_bridge_movement(
                 move=move,
                 requirement=requirement,
                 event="receipt",
@@ -299,7 +340,16 @@ class StockPickingSabCommissioningBridge(models.Model):
                 ),
             )
             requirement.invalidate_recordset()
+            reserved_before = requirement.project_reserved_quantity or 0.0
             requirement._reserve_available_stock()
+            requirement.invalidate_recordset()
+            # Reservation may also consume older free stock. At most the
+            # quantity of this receipt belongs on this receipt's assignment.
+            project_quantity = min(
+                quantity,
+                max((requirement.project_reserved_quantity or 0.0) - reserved_before, 0.0),
+            )
+            receipt._sab_set_receipt_allocation(project_quantity)
 
     def _sab_bridge_done_commission_move(self, move):
         requirement = move.sab_purchase_requirement_id
@@ -378,7 +428,7 @@ class StockPickingSabCommissioningBridge(models.Model):
                 for move in done_moves:
                     picking._sab_bridge_done_commission_move(move)
             elif picking.sab_is_suite_receipt:
-                for move in done_moves:
+                for move in done_moves.sorted("id"):
                     picking._sab_bridge_done_purchase_move(move)
 
         requirements = self.move_ids.mapped("sab_purchase_requirement_id")
