@@ -348,3 +348,8 @@ Operative Umrechnung nativer Bestell-/Empfangsmengen in der vorhandenen Projekt�
 ### 12.12.2026 – 19.0.5.178.42: Materialidentität und Bedarfseinheiten
 
 Native Bestellpositionen mit Materialzuordnung prüfen Artikel und kompatible Einheit bei Anlage/Änderung und im Freigabe-Preflight. Die Materialbedarfsliste und das Formular zeigen Bestell-/Nettoempfangsmengen in Bedarfseinheiten mit expliziter Fehleranzeige bei inkonsistenter Historie; native Rechnungsmenge bleibt in klar beschrifteter Bestelleinheit. 11 isolierte Prüfungen bestanden; native Regressionen ergänzt; neue CI, Odoo.sh und GUI offen. Ausgang 178.41: 314 native Tests und zwei Mindestbestandsproben erfolgreich, Aggregation weiterhin 7 statt 3. Keine historische Änderung, keine operative Aggregation. [Nachweis](NATIVE_MATERIAL_VALIDATION_19.0.5.178.42.md).
+
+
+### 12.12.2026 – 19.0.5.178.43: Direkte Freigabe markierter Bestellungen
+
+Der verbliebene native RPC-Einstieg action_sab_direct_order hat bisher zuerst Bestellköpfe zusammengeführt und dann den überholten Vorlageschritt ausgeführt. Er nutzt jetzt den bestehenden direkten Freigabeweg für die gesamte Auswahl ohne Zusammenführung, mit Kopf-/Mitgliedschaftssperre, Rechte-/Ampelprüfung, vollständiger Vorprüfung und idempotenter Buchung. Die Listenaktion ist für Bestellfreigeber und Administratoren sichtbar. Keine automatische E-Mail. Zwei native Regressionen ergänzt; CI/GUI/Odoo.sh des Kandidaten noch nicht nachgewiesen. Keine Aggregation oder historische Datenänderung. [Nachweis](DIRECT_BULK_APPROVAL_19.0.5.178.43.md).

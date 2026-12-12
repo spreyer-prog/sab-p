@@ -24,6 +24,12 @@
         <field name="arch" type="xml">
             <xpath expr="//list" position="inside">
                 <header>
+                    <button name="action_sab_direct_order"
+                            type="object"
+                            string="Bestellung freigeben"
+                            icon="fa-check"
+                            groups="sab_project.group_sab_purchase_approver,base.group_system"
+                            confirm="Ausgewählte Bestellungen verbindlich freigeben? Die Belege bleiben getrennt. Es wird keine E-Mail versendet."/>
                     <button name="action_sab_merge_selected_orders"
                             type="object"
                             string="Nach Lieferant zusammenfassen"

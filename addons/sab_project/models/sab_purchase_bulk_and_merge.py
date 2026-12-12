@@ -119,22 +119,33 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
         }
 
     def action_sab_direct_order(self):
-        targets = self._sab_merge_by_supplier()
-        for order in targets:
-            if order.state in ("draft", "sent"):
-                order.button_confirm()
-            if order.state == "to approve" and (
-                self.env.is_superuser()
-                or self.env.user.has_group("base.group_system")
-                or self.env.user.has_group("sab_project.group_sab_purchase_approver")
-            ):
-                order.button_approve()
+        """Approve selected orders, never merge or submit them first.
+
+        The legacy entry point is retained for existing action references.
+        The native approval boundary owns authorization, signal checks,
+        preflight, audit and idempotent stock creation.
+        """
+        orders = self.exists()
+        if not orders:
+            raise ValidationError(_("Bitte mindestens einen Bestellvorschlag auswählen."))
+        orders.check_access("write")
+        orders._sab_lock_membership_heads()
+        orders.invalidate_recordset(["state", "sab_is_suite_order"])
+        if any(not order.sab_is_suite_order for order in orders):
+            raise ValidationError(_("Es dürfen nur SAB-P-Bestellungen freigegeben werden."))
+        if any(order.state not in ("draft", "sent", "to approve", "purchase")
+               for order in orders):
+            raise ValidationError(_("Die Auswahl enthält eine stornierte oder nicht freigabefähige Bestellung."))
+        # Keep the complete recordset: native approval checks the full batch
+        # before creating stock moves. Do not silently drop closed selections
+        # or bypass authorization for already approved records.
+        orders.button_approve()
         return {
             "type": "ir.actions.act_window",
             "name": _("Bestellungen"),
             "res_model": "purchase.order",
             "view_mode": "list,form",
-            "domain": [("id", "in", targets.ids)],
+            "domain": [("id", "in", orders.ids)],
             "context": {"create": False},
             "target": "current",
         }

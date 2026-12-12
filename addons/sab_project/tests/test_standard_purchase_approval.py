@@ -391,3 +391,51 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         order.with_user(self.approver_user).button_approve(force=True)
         self.assertEqual(order.state, "cancel")
         self.assertFalse(order.picking_ids)
+
+    def test_bulk_direct_approval_preserves_order_identity(self):
+        product = self.env["product.product"].create({
+            "name": "SAB-P synthetischer Sammelfreigabeartikel",
+            "type": "consu", "is_storable": True, "purchase_ok": True,
+        })
+        draft, sent, pending = (self._create_sab_purchase_order() for _ in range(3))
+        orders = draft | sent | pending
+        orders.order_line.write({"product_id": product.id})
+        sent.with_user(self.purchasing_user).write({"state": "sent"})
+        pending.with_user(self.purchasing_user).button_confirm()
+        before = {order.id: order.order_line.ids for order in orders}
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            orders.with_user(self.purchasing_user).action_sab_direct_order()
+        self.assertEqual((draft.state, sent.state, pending.state),
+                         ("draft", "sent", "to approve"))
+        self.assertFalse(orders.picking_ids)
+        action = orders.with_user(self.approver_user).action_sab_direct_order()
+        self.assertEqual(set(action["domain"][0][2]), set(orders.ids))
+        self.assertEqual(set(orders.mapped("state")), {"purchase"})
+        self.assertEqual({order.id: order.order_line.ids for order in orders}, before)
+        for order in orders:
+            self.assertEqual(len(order.picking_ids), 1)
+            self.assertEqual(len(order.picking_ids.move_ids), 1)
+        pickings = orders.picking_ids.ids
+        orders.with_user(self.approver_user).action_sab_direct_order()
+        self.assertEqual(orders.picking_ids.ids, pickings)
+        for order in orders:
+            self.assertEqual(len(order.message_ids.filtered(
+                lambda msg: "Bestellung freigegeben durch" in msg.body)), 1)
+
+    def test_bulk_direct_approval_rejects_mixed_and_invalid_selection(self):
+        valid = self._create_sab_purchase_order()
+        regular = self._create_sab_purchase_order(suite=False)
+        cancelled = self._create_sab_purchase_order()
+        cancelled.with_user(self.purchasing_user).button_cancel()
+        empty = self.env["purchase.order"].create({
+            "partner_id": self.vendor.id, "sab_is_suite_order": True,
+        })
+        for invalid in (regular, cancelled, empty):
+            with self.subTest(invalid=invalid.id):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    (valid | invalid).with_user(self.approver_user).action_sab_direct_order()
+                self.assertEqual(valid.state, "draft")
+                self.assertFalse(valid.picking_ids)
+        self.assertEqual(regular.state, "draft")
+        self.assertEqual(cancelled.state, "cancel")
+        self.assertEqual(empty.state, "draft")
