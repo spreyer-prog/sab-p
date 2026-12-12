@@ -94,7 +94,7 @@ class TestFreeStockExtra(unittest.TestCase):
                    _sab_check_purchase_action_user=lambda: None,
                    env={'sab.native.stock.extra': store})
         action = context['action_sab_add_free_stock'](order)
-        self.assertEqual(store.vals, {'order_id': 3, 'price_unit': 0.0})
+        self.assertEqual(store.vals, {'order_id': 3, 'price_unit': 0.0, 'usage': 'stock'})
         self.assertEqual(action['res_id'], 7)
 
     def test_price_defaults_follow_selected_article_not_previous_price(self):
@@ -235,6 +235,77 @@ class TestMaterialUsage(unittest.TestCase):
         self.assertEqual(context['_material_usage_state'](row), 'unclassified')
         with self.assertRaises(ValidationError):
             context['_check_material_usage'](order)
+
+
+class TestProjectExtra(unittest.TestCase):
+    def setUp(self):
+        self.order = NS(company_id=1, sab_project_ids=[1])
+        self.package = NS(project_id=1, sab_cabinet_first=True, bom_scope='procurement',
+                          state='released', purchase_release_state='released',
+                          _sab_purchase_workflow_order=lambda: NS(company_id=1))
+        self.cabinet = NS(sab_handover_package_id=self.package, state='released')
+        self.package.source_cabinet_bom_ids = [self.cabinet]
+        self.order.sab_procurement_bom_ids = [self.package]
+
+    def test_explicit_stock_without_project(self):
+        context['_check_extra_usage']('stock', False, False)
+        for package, cabinet in [(self.package, False), (False, self.cabinet), (self.package, self.cabinet)]:
+            with self.assertRaises(ValidationError):
+                context['_check_extra_usage']('stock', package, cabinet)
+
+    def test_project_requires_both(self):
+        context['_check_extra_usage']('project_internal', self.package, self.cabinet)
+        for package, cabinet in [(False, False), (self.package, False), (False, self.cabinet)]:
+            with self.assertRaises(ValidationError):
+                context['_check_extra_usage']('project_internal', package, cabinet)
+
+    def test_unimplemented_ntg_and_empty_blocked(self):
+        for usage in (False, 'project_ntg', 'other'):
+            with self.assertRaises(ValidationError):
+                context['_check_extra_usage'](usage, self.package, self.cabinet)
+
+    def test_valid_target(self):
+        context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+
+    def test_foreign_package(self):
+        self.order.sab_procurement_bom_ids = []
+        with self.assertRaises(ValidationError):
+            context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+
+    def test_foreign_project(self):
+        self.order.sab_project_ids = [2]
+        with self.assertRaises(ValidationError):
+            context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+
+    def test_legacy_or_unreleased(self):
+        for key, value in [('sab_cabinet_first', False), ('bom_scope', 'total'),
+                           ('state', 'draft'), ('purchase_release_state', 'draft')]:
+            old = getattr(self.package, key)
+            setattr(self.package, key, value)
+            with self.assertRaises(ValidationError):
+                context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+            setattr(self.package, key, old)
+
+    def test_foreign_cabinet(self):
+        self.package.source_cabinet_bom_ids = []
+        with self.assertRaises(ValidationError):
+            context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+
+    def test_wrong_handover(self):
+        self.cabinet.sab_handover_package_id = False
+        with self.assertRaises(ValidationError):
+            context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+
+    def test_foreign_company(self):
+        self.package._sab_purchase_workflow_order = lambda: NS(company_id=2)
+        with self.assertRaises(ValidationError):
+            context['_check_project_extra_target'](self.order, self.package, self.cabinet)
+
+    def test_shortage_match(self):
+        context['_check_project_extra_shortage'](NS(shortage_quantity=2), 2)
+        for shortage in (0, 1, 3):
+            with self.assertRaises(ValidationError):
+                context['_check_project_extra_shortage'](NS(shortage_quantity=shortage), 2)
 
 
 if __name__ == '__main__':

@@ -131,7 +131,7 @@
                 <field name="receipt_status" invisible="1"/>
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="action_sab_add_free_stock" type="object" string="Lagerartikel ergänzen"
+                <button name="action_sab_add_material" type="object" string="Artikel ergänzen"
                         invisible="not sab_is_suite_order or state != 'draft'"
                         groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
@@ -177,6 +177,7 @@
                 <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show"/>
                 <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>
                 <field name="sab_material_usage_state" readonly="1" widget="badge" decoration-danger="sab_material_usage_state == 'unclassified'" decoration-success="sab_material_usage_state == 'stock'" optional="show" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_extra_material_usage" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
                 <field name="sab_free_stock_article_id" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
             </xpath>
         </field>
@@ -513,12 +514,20 @@
         <field name="name">sab.native.stock.extra.form</field>
         <field name="model">sab.native.stock.extra</field>
         <field name="arch" type="xml">
-            <form string="Lagerartikel ergänzen">
-                <div class="alert alert-info" role="alert">Diese Menge ist ausschließlich für freien Lagerbestand vorgesehen. Keine Projektzuordnung und kein Nachtrag.</div>
+            <form string="Artikel ergänzen">
+                <div class="alert alert-info" role="alert" invisible="usage != 'stock'">Freier Lagerbestand: keine Projektzuordnung und kein Nachtrag.</div>
+                <div class="alert alert-warning" role="alert" invisible="usage != 'project_ntg'">Die Nachtragsrevision ist noch nicht integriert. Diese Auswahl erzeugt keine Position.</div>
                 <group>
                     <field name="order_id" readonly="1"/>
                     <field name="supplier_id" invisible="1"/>
                     <field name="completed" invisible="1"/>
+                    <field name="usage" required="1" readonly="completed"/>
+                    <field name="available_package_ids" invisible="1"/>
+                    <field name="available_cabinet_ids" invisible="1"/>
+                    <field name="package_id" domain="[('id','in',available_package_ids)]" invisible="usage not in ('project_internal', 'project_ntg')" required="usage == 'project_internal'" readonly="completed" options="{'no_create': True}"/>
+                    <field name="project_id" invisible="usage not in ('project_internal', 'project_ntg')"/>
+                    <field name="cabinet_id" domain="[('id','in',available_cabinet_ids)]" invisible="usage not in ('project_internal', 'project_ntg')" required="usage == 'project_internal'" readonly="completed" options="{'no_create': True}"/>
+                    <field name="reason" invisible="usage not in ('project_internal', 'project_ntg')" required="usage == 'project_internal'" readonly="completed"/>
                     <field name="article_id" required="1" domain="[('supplier_id','=',supplier_id),('active','=',True),('odoo_product_id','!=',False)]"
                            options="{'no_create': True, 'no_open': True}" readonly="completed"/>
                     <field name="product_id"/>
@@ -527,7 +536,7 @@
                     <field name="price_unit" readonly="completed"/>
                 </group>
                 <footer>
-                    <button name="action_add" type="object" string="Als Lagerartikel übernehmen" class="btn-primary" invisible="completed"/>
+                    <button name="action_add" type="object" string="Zusatzartikel übernehmen" class="btn-primary" invisible="completed or not usage or usage == 'project_ntg'"/>
                     <button string="Schließen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

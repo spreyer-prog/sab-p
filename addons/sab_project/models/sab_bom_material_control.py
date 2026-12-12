@@ -473,6 +473,8 @@ class MaterialBomLine(models.Model):
     sab_source_calculation_line_id = fields.Many2one('sab.offer.calculation.line',
         string='Ursprüngliche Kalkulationsposition', readonly=True, copy=True, ondelete='restrict')
     sab_material_removed = fields.Boolean(string='Durch Revision entfallen', readonly=True, copy=False)
+    sab_extra_material_usage = fields.Selection([('internal', 'Interne Mehrkosten')],
+        string='Zusätzliche Materialverwendung', readonly=True, copy=False)
     sab_cabinet_label = fields.Char(string='Verteiler / Schrank', compute='_compute_material_cabinet')
 
     @api.depends('bom_id.cabinet_line_id.description', 'source_cabinet_bom_id.cabinet_line_id.description')
@@ -514,6 +516,8 @@ class MaterialBomLine(models.Model):
         prepared = []
         for incoming in vals_list:
             vals = dict(incoming)
+            if 'sab_extra_material_usage' in vals or 'default_sab_extra_material_usage' in self.env.context:
+                raise AccessError(_('Die zusätzliche Materialverwendung wird ausschließlich im freigegebenen Einkaufsdialog gesetzt.'))
             if vals.get('sab_material_removed') and not _SERVICE.get():
                 raise ValidationError(_('Entfallene Positionen werden nur über den Änderungsdialog gekennzeichnet.'))
             if vals.get('source_cabinet_line_id'):
@@ -523,6 +527,8 @@ class MaterialBomLine(models.Model):
         return super().create(prepared)
 
     def write(self, vals):
+        if 'sab_extra_material_usage' in vals:
+            raise AccessError(_('Die zusätzliche Materialverwendung ist festgeschrieben.'))
         if 'sab_material_removed' in vals and not _SERVICE.get():
             raise ValidationError(_('Bitte Positionen über den Materialänderungsdialog entfernen.'))
         if 'sab_source_calculation_line_id' in vals:
@@ -550,7 +556,8 @@ class MaterialBomLine(models.Model):
             raise AccessError(_('Kein Materialänderungsvorgang.'))
         allowed = {'bom_id', 'sequence', 'product_id', 'odoo_product_id', 'quantity', 'unit',
                    'optional', 'unit_purchase_price', 'supplier_product_id', 'note',
-                   'source_cabinet_bom_id', 'source_cabinet_line_id', 'sab_lv_position'}
+                   'source_cabinet_bom_id', 'source_cabinet_line_id', 'sab_lv_position',
+                   'sab_extra_material_usage'}
         if set(values) - allowed:
             raise ValidationError(_('Unzulässiges Materialfeld.'))
         return super(SabProjectBomLine, self).create(values)

@@ -637,6 +637,70 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(package.sab_material_calculated_ek, 60)
         self.assertFalse(package.sab_material_recheck_required)
 
+    def test_native_purchase_extra_internal_material_workflow(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id,
+                                  'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        first = original.filtered(lambda req: req.source_cabinet_bom_id == cabinets[0])
+        first.action_create_standard_purchase_orders()
+        purchase = first.odoo_purchase_order_id
+        self.assertEqual(purchase.state, 'draft')
+        self.assertEqual(len(purchase.order_line), 1)
+        baseline = package.sab_material_calculated_ek
+        technical = package.sab_material_technical_ek
+        current = package.sab_material_current_ek
+        old_audit = len(package.sab_material_change_ids)
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        self.assertFalse(wizard.usage)
+        with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
+            wizard.action_add()
+        wizard.write({'usage': 'project_ntg', 'package_id': package.id,
+                      'cabinet_id': cabinets[1].id, 'article_id': supplier_product.id,
+                      'quantity': 2, 'reason': 'SYN interner Mehrbedarf'})
+        with self.assertRaisesRegex(ValidationError, 'Nachtragsworkflow'), self.env.cr.savepoint():
+            wizard.action_add()
+        self.assertEqual(package.purchase_requirement_ids, original)
+        wizard.usage = 'project_internal'
+        wizard.action_add()
+        wizard.action_add()
+        req = package.purchase_requirement_ids - original
+        self.assertEqual(len(req), 1)
+        self.assertEqual(req.source_cabinet_bom_id, cabinets[1])
+        self.assertEqual(req.bom_line_id.source_cabinet_line_id.bom_id, cabinets[1])
+        self.assertEqual(req.bom_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual(req.bom_line_id.source_cabinet_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual((req.quantity, req.shortage_quantity, req.quantity_to_order), (2, 2, 2))
+        self.assertEqual(req.odoo_purchase_line_id, wizard.result_line_id)
+        self.assertEqual(wizard.result_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual(wizard.result_line_id.product_qty, 2)
+        self.assertEqual(len(purchase.order_line), 2)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek),
+                         (baseline, technical))
+        self.assertEqual(package.sab_material_current_ek, current + 20)
+        self.assertEqual(len(package.sab_material_change_ids), old_audit + 1)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            req.bom_line_id.write({'sab_extra_material_usage': False})
+        # A stock-covered new need must not produce an extra purchase or a
+        # half-created cabinet/requirement after the explicit rejection.
+        self.receive(self.product, 3)
+        retry = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        retry.write({'usage': 'project_internal', 'package_id': package.id,
+                     'cabinet_id': cabinets[1].id, 'article_id': supplier_product.id,
+                     'quantity': 2, 'reason': 'SYN bereits lagergedeckter Bedarf'})
+        with self.assertRaisesRegex(ValidationError, 'Lagerbestand verfügbar'), self.env.cr.savepoint():
+            retry.action_add()
+        self.assertEqual(package.purchase_requirement_ids, original | req)
+        self.assertEqual(len(purchase.order_line), 2)
+        self.assertEqual(package.sab_material_current_ek, current + 20)
+        self.assertEqual(len(package.sab_material_change_ids), old_audit + 1)
+        self.assertFalse(retry.completed)
+
     def test_41_removed_material_releases_stock_and_cancels_requirement(self):
         self.receive(self.product, 10)
         order = self.order(names=('UV1',))
