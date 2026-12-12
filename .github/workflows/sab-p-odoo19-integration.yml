@@ -9,6 +9,7 @@ on:
       - '!addons/sab_project/tools/**'
       - 'addons/sab_project/tools/check_odoo_integration_log.py'
       - 'addons/sab_project/tools/check_minimum_stock_gate_postgres.py'
+      - 'addons/sab_project/tools/check_minimum_stock_pending.py'
       - '.github/workflows/sab-p-odoo19-integration.yml'
 
 permissions:
@@ -79,7 +80,7 @@ jobs:
             "$ODOO_IMAGE" /mnt/extra-addons/sab_project/tools/check_minimum_stock_gate_postgres.py \
             2>&1 | tee integration-evidence/postgres-gate.log
           # Separate, explicitly tagged diagnostic on the same disposable CI DB.
-          # The main integration summary above never includes known failures.
+          # Both formerly failing minimum-stock probes now must pass (178.35 evidence).
           probe_status=0
           docker run --rm --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
@@ -89,7 +90,7 @@ jobs:
             --test-tags 'sab_minimum_stock_pending/sab_project:TestSabSharedMinimumStockPending' --log-level=info \
             2>&1 | tee integration-evidence/minimum-stock-probe.log || probe_status=$?
           python3 addons/sab_project/tools/check_minimum_stock_pending.py \
-            integration-evidence/minimum-stock-probe.log "$probe_status" \
+            integration-evidence/minimum-stock-probe.log "$probe_status" --require-pass \
             | tee integration-evidence/minimum-stock-probe-result.txt
           # Separate strict aggregation probe; never treat an unknown failure as the known defect.
           aggregation_status=0

@@ -6,9 +6,10 @@ it already passes or changing any application/stock data outside test rollback.
 """
 from copy import deepcopy
 
+from odoo import fields
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 
 from .test_standard_purchase_selection_and_supplier_choice import (
     TestSabStandardPurchaseSelectionAndSupplierChoice,
@@ -209,6 +210,73 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertFalse(second.odoo_purchase_line_id)
 
 
+    def _finish_ordinary_receipt(self, picking, quantity):
+        picking.move_ids.ensure_one()
+        picking.move_ids.quantity = quantity
+        picking.move_ids.picked = True
+        action = picking.button_validate()
+        if isinstance(action, dict) and action.get("res_model") == "stock.backorder.confirmation":
+            Form(self.env["stock.backorder.confirmation"].with_context(
+                action["context"],
+            )).save().process()
+        self.assertEqual(picking.state, "done")
+
+    def test_shared_unbound_full_return_requires_real_replacement(self):
+        first, second = self._shared_requirements()
+        warehouse = self.env["stock.warehouse"].search([
+            ("company_id", "=", self.env.company.id),
+        ])
+        warehouse.ensure_one()
+        product = first.odoo_product_id
+        order = self.env["purchase.order"].create({
+            "partner_id": self.supplier_a.partner_id.id,
+            "company_id": self.env.company.id,
+            "picking_type_id": warehouse.in_type_id.id,
+            "order_line": [Command.create({
+                "name": product.name, "product_id": product.id,
+                "product_qty": 5.0, "product_uom_id": product.uom_id.id,
+                "date_planned": fields.Datetime.now(), "price_unit": 20.0,
+                "tax_ids": [Command.clear()],
+            })],
+        })
+        order.button_confirm()
+        if order.state == "to approve":
+            order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        self.assertFalse(order.sab_is_suite_order)
+        line = order.order_line
+        self.assertFalse(line.sab_purchase_requirement_id)
+        receipt = order.picking_ids
+        receipt.ensure_one()
+        self._finish_ordinary_receipt(receipt, 5.0)
+        wizard = Form(self.env["stock.return.picking"].with_context(
+            active_model="stock.picking", active_id=receipt.id,
+            active_ids=receipt.ids,
+        )).save()
+        wizard.product_return_moves.ensure_one()
+        wizard.product_return_moves.write({"quantity": 5.0, "to_refund": True})
+        returned = self.env["stock.picking"].browse(wizard.action_create_returns()["res_id"])
+        self._finish_ordinary_receipt(returned, 5.0)
+        self.assertEqual(line.qty_received, 0.0)
+
+        selection = first | second
+        selection.write({"include_minimum_stock_replenishment": True})
+        selection._sab_prepare_order_quantities(force=True)
+        with self.assertRaisesRegex(ValidationError, "Bestell-/Wareneingangshistorie"), self.env.cr.savepoint():
+            selection.action_create_standard_purchase_orders_from_selection()
+        self.assertFalse(any(selection.mapped("odoo_purchase_line_id")))
+        # Explicit fixture action; the planner must never fabricate a replacement.
+        line._create_or_update_picking()
+        open_moves = line.move_ids.filtered(lambda move: move.state not in ("done", "cancel"))
+        self.assertEqual(sum(open_moves.mapped("product_uom_qty")), 5.0)
+        new_order = self._native_order(selection, selection)
+        self.assertEqual(self._ordered_by_requirement(new_order), {first.id: 6.0, second.id: 4.0})
+        self.assertEqual(line.product_qty, 5.0)
+        self.assertEqual(line.qty_received, 0.0)
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(returned.state, "done")
+
+
 @tagged("-standard", "sab_minimum_stock_pending")
 class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     """Strict desired invariants; run separately as an explicit defect probe."""
@@ -219,6 +287,7 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     test_shared_confirmed_unreceived_topup_not_repeated = None
     test_shared_cancelled_draft_does_not_cover_minimum = None
     test_shared_history_requires_reconciliation_manual_selection_works = None
+    test_shared_unbound_full_return_requires_real_replacement = None
 
     def test_pending_shared_topup_batch(self):
         first, second = self._shared_requirements()

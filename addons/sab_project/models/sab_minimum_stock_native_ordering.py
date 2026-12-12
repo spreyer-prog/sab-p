@@ -78,6 +78,20 @@ def _complete(model, domain):
     return records
 
 
+def _verified_open_incoming(scope, evidence, bound):
+    """Admit only reconciled, fully outstanding supply in an empty scope.
+
+    An unbound native line may have a completed, fully reversed receipt.
+    Count only real replacement moves, never the gross receipt or return.
+    Bound history still requires the separate SAB-P ledger reconciliation.
+    """
+    history = evidence.history
+    if (evidence.scope != scope or history.net_received or history.uncovered_order
+            or history.excess_order or (bound and (history.received or history.returned))):
+        raise ValueError('Bestell-/Wareneingangshistorie muss zuerst abgeglichen werden.')
+    return history.open_incoming
+
+
 def _fresh_scope(warehouse, product, selected):
     """Establish a complete fresh scope; refuse unsupported history, not guesses."""
     from .sab_minimum_stock_native_quants import read_native_quant_evidence
@@ -151,11 +165,7 @@ def _fresh_scope(warehouse, product, selected):
             quantity = row.quantity
         else:
             evidence = read_bound_native_receipt_history(warehouse, line)
-            history = evidence.history
-            if (evidence.scope != scope or history.received or history.returned
-                    or history.uncovered_order or history.excess_order):
-                raise ValueError('Bestell-/Wareneingangshistorie muss zuerst abgeglichen werden.')
-            quantity = history.open_incoming
+            quantity = _verified_open_incoming(scope, evidence, bool(owner))
         prior.append((line.id, owner.id if owner else None, quantity))
     if drafts:
         raise ValueError('Widersprüchliche native Bestellnachweise.')

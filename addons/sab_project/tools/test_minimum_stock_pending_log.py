@@ -1,6 +1,9 @@
 """Test the diagnostic classifier, not the Odoo business process."""
 import importlib.util
 import unittest
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
@@ -54,6 +57,24 @@ class TestPendingLog(unittest.TestCase):
             CHECK.classify(log() + "\n" + log(), 0)
         with self.assertRaises(ValueError):
             CHECK.classify(log().splitlines()[0] + "\n" + log(), 0)
+
+
+    def test_strict_gate_rejects_known_failure_and_incomplete_result(self):
+        CHECK.require_pass(CHECK.classify(log(), 0))
+        for result in (CHECK.classify(log(failed=1, markers=("BATCH",)), 1), {},
+                       {"test_pending_shared_topup_batch": "PASS"}):
+            with self.assertRaises(ValueError):
+                CHECK.require_pass(result)
+
+    def test_cli_gate_returns_nonzero_on_regression(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "probe.log"
+            for content, status, expected in ((log(), 0, 0), (log(failed=1, markers=("BATCH",)), 1, 1)):
+                path.write_text(content, encoding="utf-8")
+                result = subprocess.run([sys.executable, CHECK.__file__, str(path), str(status), "--require-pass"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected:
+                    self.assertIn("KNOWN_FAIL_20_INSTEAD_OF_15", result.stdout)
 
 
 if __name__ == "__main__":

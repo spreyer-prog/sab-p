@@ -36,10 +36,16 @@ def classify(log, exit_status):
             for name, label in PROBES.items()}
 
 
+def require_pass(result):
+    if set(result) != set(PROBES) or any(state != "PASS" for state in result.values()):
+        raise ValueError("Previously passing minimum-stock invariants regressed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("exit_status", type=int)
+    parser.add_argument("--require-pass", action="store_true", help="Reject any previously fixed defect")
     args = parser.parse_args()
     try:
         result = classify(args.log.read_text(encoding="utf-8", errors="replace"), args.exit_status)
@@ -47,6 +53,11 @@ def main():
         parser.exit(1, f"Minimum-stock probe rejected: {error}\n")
     for name, state in result.items():
         print(f"Minimum-stock diagnostic: {name}: {state}")
+    if args.require_pass:
+        try:
+            require_pass(result)
+        except ValueError as error:
+            parser.exit(1, f"Minimum-stock regression gate rejected: {error}\n")
     print("Separate diagnostic only; KNOWN_FAIL is not a successful business invariant or a release.")
 
 

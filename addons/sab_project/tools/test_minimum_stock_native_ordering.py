@@ -4,6 +4,7 @@ from fractions import Fraction
 from pathlib import Path
 import sys
 from types import ModuleType
+from typing import NamedTuple
 import unittest
 
 package = ModuleType('_sab_native_ordering_test_models')
@@ -69,6 +70,49 @@ class TestNativeSharedTopup(unittest.TestCase):
 
     def test_zero_minimum_keeps_only_need(self):
         self.assertEqual(self.plan([(1, 11, True), (2, 9, True)], minimum=0), {1: 6, 2: 4})
+
+
+class History(NamedTuple):
+    received: Fraction
+    returned: Fraction
+    net_received: Fraction
+    open_incoming: Fraction
+    uncovered_order: Fraction
+    excess_order: Fraction
+
+
+class Evidence(NamedTuple):
+    scope: tuple
+    history: History
+
+
+class TestVerifiedOpenIncoming(unittest.TestCase):
+    scope = (1, 2, 3, 4)
+
+    def evidence(self, values, scope=None):
+        return Evidence(scope or self.scope, History(*map(Fraction, values)))
+
+    def test_wholly_open_bound_and_unbound(self):
+        for bound in (False, True):
+            self.assertEqual(m._verified_open_incoming(self.scope, self.evidence((0, 0, 0, 5, 0, 0)), bound), 5)
+
+    def test_unbound_full_return_counts_only_replacement(self):
+        self.assertEqual(m._verified_open_incoming(self.scope, self.evidence((5, 5, 0, 5, 0, 0)), False), 5)
+
+    def test_unbound_full_return_without_replacement_rejected(self):
+        with self.assertRaises(ValueError):
+            m._verified_open_incoming(self.scope, self.evidence((5, 5, 0, 0, 5, 0)), False)
+
+    def test_bound_history_remains_blocked(self):
+        with self.assertRaises(ValueError):
+            m._verified_open_incoming(self.scope, self.evidence((5, 5, 0, 5, 0, 0)), True)
+
+    def test_positive_net_and_excess_and_wrong_scope_remain_blocked(self):
+        for values in ((5, 2, 3, 2, 0, 0), (5, 5, 0, 6, 0, 1)):
+            with self.assertRaises(ValueError):
+                m._verified_open_incoming(self.scope, self.evidence(values), False)
+        with self.assertRaises(ValueError):
+            m._verified_open_incoming(self.scope, self.evidence((5, 5, 0, 5, 0, 0), (1, 9, 3, 4)), False)
 
 
 if __name__ == '__main__':
