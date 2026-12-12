@@ -114,6 +114,25 @@ class StockMoveSabAssignmentBridge(models.Model):
         index=True,
     )
 
+    @api.model
+    def _prepare_merge_moves_distinct_fields(self):
+        """Native move merging must never discard a SAB-P material allocation."""
+        distinct = list(super()._prepare_merge_moves_distinct_fields())
+        for name in ("sab_purchase_requirement_id", "sab_project_id",
+                     "sab_procurement_bom_id", "sab_source_cabinet_bom_id"):
+            if name not in distinct:
+                distinct.append(name)
+        return distinct
+
+    def _prepare_move_split_vals(self, qty):
+        """Preserve the exact allocation on native backorders and splits."""
+        values = super()._prepare_move_split_vals(qty)
+        for name in ("sab_purchase_requirement_id", "sab_project_id",
+                     "sab_procurement_bom_id", "sab_source_cabinet_bom_id"):
+            if self[name]:
+                values[name] = self[name].id
+        return values
+
     def init(self):
         """Backfill SAB-P assignments on existing Odoo purchase stock moves."""
         self.env.cr.execute(
@@ -360,6 +379,28 @@ class StockPickingSabCommissioningBridge(models.Model):
             requirement,
         )
         if quantity <= 0:
+            return
+
+        # A completed commission is represented by exactly one release/issue
+        # pair. Re-entering the bridge must not require the reservation that
+        # the completed release already consumed. Never repair half a pair.
+        events = self.env["sab.stock.movement"].sudo().search([
+            ("odoo_stock_move_id", "=", move.id),
+            ("odoo_bridge_event", "in", ["commission_release", "commission_issue"]),
+        ])
+        if events:
+            releases = events.filtered(lambda row: row.odoo_bridge_event == "commission_release")
+            issues = events.filtered(lambda row: row.odoo_bridge_event == "commission_issue")
+            tolerance = 0.000500001  # ledger quantity precision: three decimals
+            if (len(releases) != 1 or len(issues) != 1
+                    or releases.movement_type != "release" or issues.movement_type != "issue"
+                    or any(row.purchase_requirement_id != requirement
+                           or row.odoo_product_id != move.product_id
+                           or row.project_id != requirement.project_id
+                           or row.unit != requirement.unit
+                           or not math.isfinite(row.quantity)
+                           or abs(row.quantity - quantity) > tolerance for row in events)):
+                raise ValidationError(_("Die bisherige Kommissionierungszuordnung ist nicht eindeutig. Bitte die Lagerhistorie prüfen."))
             return
 
         requirement.invalidate_recordset(

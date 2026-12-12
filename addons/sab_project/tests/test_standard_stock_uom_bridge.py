@@ -597,3 +597,119 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(assignment.quantity_project, 6)
         self.assertAlmostEqual(assignment.quantity_free_stock, 2)
         self._assert_basis(cabinet, basis)
+
+    def test_native_move_split_and_commission_replay(self):
+        cabinet, package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        first = self._incoming(order)
+        original = first.move_ids
+        assignment_fields = ("sab_purchase_requirement_id", "sab_project_id",
+                             "sab_procurement_bom_id", "sab_source_cabinet_bom_id")
+        expected = {name: original[name].id for name in assignment_fields}
+        self.assertTrue(all(expected.values()))
+        split_values = original._prepare_move_split_vals(4)
+        self.assertEqual({name: split_values.get(name) for name in assignment_fields}, expected)
+        self._receive(first, 2, reference, backorder=True)
+        remainder = self._incoming(order)
+        self.assertEqual({name: remainder.move_ids[name].id for name in assignment_fields}, expected)
+        self._receive(remainder, 4, reference)
+        self.assertFalse(order.invoice_ids)
+        package.write({"picking_user_id": self.env.user.id})
+        result = package.action_complete_picking()
+        picking = self.env["stock.picking"].browse(result["domain"][0][2])
+        self.assertEqual(picking.state, "done")
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
+        self.assertAlmostEqual(requirement.commissioned_quantity, 6)
+        release = self._events(requirement, "commission_release")
+        issue = self._events(requirement, "commission_issue")
+        self.assertEqual(len(release), 1)
+        self.assertEqual(len(issue), 1)
+        for _attempt in range(2):
+            picking._sab_bridge_done_commission_move(picking.move_ids)
+        self.assertEqual(self._events(requirement, "commission_release"), release)
+        self.assertEqual(self._events(requirement, "commission_issue"), issue)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.commissioned_quantity, 6)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
+        self._assert_basis(cabinet, basis)
+
+    def test_same_article_two_cabinet_commissioning_keeps_assignment(self):
+        reference = self.env.ref("uom.product_uom_unit")
+        self.product.write({"price_mode": "fixed", "fixed_purchase_price": 25})
+        self.supplier_product.write({"unit": "pcs", "purchase_price": 25})
+        product = self.product.odoo_product_id
+        product.product_tmpl_id.write({"uom_id": reference.id, "is_storable": True})
+        item = self.env["sab.calculation.item"].create({
+            "name": "Synthetic shared cabinet article", "quotation_text": "Synthetic article",
+            "product_line_ids": [Command.create({
+                "product_id": self.product.id, "quantity": 1, "unit": "pcs",
+            })],
+        })
+        for sequence, label, quantity in ((10, "UV1", 2), (40, "UV3", 3)):
+            self.env["sab.offer.calculation.line"].create([
+                {"order_id": self.sale_order.id, "line_type": "cabinet",
+                 "description": label, "sequence": sequence},
+                {"order_id": self.sale_order.id, "calculation_item_id": item.id,
+                 "quantity": quantity, "sequence": sequence + 10},
+                {"order_id": self.sale_order.id, "line_type": "cabinet_end",
+                 "sequence": sequence + 20},
+            ])
+        self.sale_order.action_sab_release_offer()
+        self.sale_order.write({"state": "sale"})
+        self.sale_order.action_generate_sab_cabinet_boms()
+        cabinets = self.sale_order.sab_bom_ids.filtered(lambda bom: bom.bom_scope == "cabinet")
+        self.assertEqual(len(cabinets), 2)
+        cabinets.line_ids.write({"supplier_product_id": self.supplier_product.id})
+        for cabinet in cabinets:
+            cabinet.action_release()
+        wizard = self.env["sab.procurement.package.wizard"].create({
+            "order_id": self.sale_order.id, "sab_cabinet_first": True,
+            "cabinet_bom_ids": [Command.set(cabinets.ids)],
+        })
+        package = self.env["sab.project.bom"].browse(wizard.action_create_procurement_package()["res_id"])
+        package.action_release_for_purchase()
+        requirements = package.purchase_requirement_ids
+        self.assertEqual(len(requirements), 2)
+        self.assertEqual(sorted(requirements.mapped("quantity")), [2, 3])
+        self.assertEqual(set(requirements.mapped("source_cabinet_bom_id").ids), set(cabinets.ids))
+        requirements._sab_prepare_order_quantities(force=True)
+        action = requirements.action_create_standard_purchase_orders()
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        self.assertEqual(len(order), 1)
+        order.button_confirm()
+        if order.state == "to approve":
+            order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        receipt = self._incoming(order)
+        receipt.write({"sab_supplier_delivery_note_number": "SYN-UV-RECEIPT",
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        for move in receipt.move_ids:
+            move.quantity = move.product_uom_qty
+            move.picked = True
+        receipt.button_validate()
+        self.assertEqual(receipt.state, "done")
+        self.assertFalse(order.invoice_ids)
+        requirements.invalidate_recordset()
+        for requirement in requirements:
+            self.assertAlmostEqual(requirement.project_reserved_quantity, requirement.quantity)
+        package.write({"picking_user_id": self.env.user.id})
+        result = package.action_complete_picking()
+        picking = self.env["stock.picking"].browse(result["domain"][0][2])
+        self.assertEqual(picking.state, "done")
+        self.assertEqual(len(picking.move_ids), 2)
+        self.assertEqual(set(picking.move_ids.mapped("sab_purchase_requirement_id").ids), set(requirements.ids))
+        self.assertEqual(set(picking.sab_source_cabinet_bom_ids.ids), set(cabinets.ids))
+        requirements.invalidate_recordset()
+        for requirement in requirements:
+            move = picking.move_ids.filtered(lambda row: row.sab_purchase_requirement_id == requirement)
+            self.assertEqual(len(move), 1)
+            self.assertEqual(move.sab_source_cabinet_bom_id, requirement.source_cabinet_bom_id)
+            self.assertAlmostEqual(move.quantity, requirement.quantity)
+            self.assertAlmostEqual(requirement.commissioned_quantity, requirement.quantity)
+            self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
+            for event in ("commission_release", "commission_issue"):
+                rows = self._events(requirement, event).filtered(lambda row: row.purchase_requirement_id == requirement)
+                self.assertEqual(len(rows), 1)
+                self.assertAlmostEqual(rows.quantity, requirement.quantity)
+        self.assertAlmostEqual(product.with_context(location=order.picking_type_id.warehouse_id.lot_stock_id.id).qty_available, 0)
