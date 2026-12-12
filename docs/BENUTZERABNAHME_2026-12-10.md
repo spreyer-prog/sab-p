@@ -1,0 +1,355 @@
+# Benutzerabnahme – priorisierte Korrekturen vom 10.12.2026
+
+Verbindlicher Arbeitsbereich: ausschließlich `agent/leitfaden-gesamtstand`.
+Ausgangs-SHA: `183463f638ff32ea529a35430a85ee2f020dc865`, Modul 19.0.5.177.4.
+Neues Paket: 19.0.5.178.0, ausschließlich Layout, Regression und Dokumentation.
+Die fünf Punkte haben Vorrang vor weiterer allgemeiner Roadmap-Arbeit.
+
+## 1. Nachrichtenbereich und Formularbreite
+
+Umgesetzt: zentrales Backend-SCSS-Asset für alle Odoo-Formularansichten,
+auch die von SAB-P aufgerufenen Standardformulare (Projekt, Bestellung,
+Wareneingang). Die Odoo-19-Formcompiler-Klassen
+`o-mail-Form-chatter` und `o-mail-ChatterContainer` werden unabhängig
+von Bildschirmbreite und seitlicher/unterer Position ausgeblendet.
+Breitenbegrenzungen von Renderer, Sheet-Hintergrund und Sheet aufgehoben.
+Normale Innenabstände bleiben bestehen. Die bereits vorhandene
+angebotsbezogene SAB-P-Wiederverwendungsspalte behält ihre speziellen
+Layoutregeln (Asset-Reihenfolge). Keine Änderung am Mail-Modell,
+Nachrichtenbestand, Berechtigungen, Versandfunktionen oder Buchungen.
+Eigenständiges Discuss und Portal werden nicht vom Backend-Formularselektor
+erfasst. Chatter-exklusive manuelle Anhang-/Aktivitätsbedienung ist absichtlich
+nicht mehr im Formular zugänglich; explizite Liefer-/Rechnungsbelegfelder,
+Anhangsvorschau und Geschäftsbuttons bleiben unverändert.
+
+Quelle der geprüften Selektoren: Odoo 19.0
+`addons/mail/static/src/chatter/web/form_compiler.js`,
+`form_renderer.scss` und `addons/web/static/src/views/form/form_controller.scss`.
+
+Prüfung: lokaler Chromium-Test mit nachgebautem DOM und Original-Kandidaten-CSS
+bei 1600 und 720 px: beide Anordnungen vorher sichtbar, danach verborgen,
+volle Breite, normaler Innenabstand, E-Mail-Button, Datei-Input, eigenständige
+Nachrichtenfläche, Anhangsvorschau und SAB-P-Wiederverwendungsfläche sichtbar.
+Python-Syntaxprüfung der neuen Testdatei erfolgreich. Das ist kein echter
+Odoo-Browser-/Rollen- oder SCSS-Bundle-Installationsnachweis.
+Der neue CI-Test prüft die Backend-Asset-Registrierung; Chromium-Teil läuft
+nur bei vorhandenen Python-Playwright- und Chromium-Installationen.
+Ausgangs-SHA: GitHub Schnelltests 48518318187 und Community 48518318236
+abgeschlossen/success. Neuer SHA: GitHub-CI und Odoo.sh separat prüfen.
+Odoo.sh-Sitzung und Odoo-Laufzeit in diesem Lauf nicht verfügbar.
+
+## 2. Aggregierte Lieferantenbestellung (offen)
+
+Identische kompatible Artikel je Lieferant bereits beim Erzeugen in eine
+Position zusammenfassen, auch über Projekt-/Schrankgrenzen. Preise, UoM,
+Lieferkonditionen, Firma, Währung und Artikel-Ampel korrekt berücksichtigen.
+Interne Mehrfachallokation mit Mengen und unveränderlicher Herkunft für
+Wareneingang, Rückgabe, Projektkosten und Kommissionierung erhalten.
+Beispiel P00128: 1SL1922A00 zweimal 1 Stück, Lieferanten-Art.-Nr. 1 bzw.
+1SL1922A00; Quelle der Lieferantennummer prüfen. Keine internen Zuordnungen
+auf dem Lieferantenbeleg. Der aktuelle Schreibschutz einer einzelnen
+Bedarfsidentität darf nicht umgangen werden; explizite Mehrfachrelation
+und Mengenbilanz mit nativen Regressionen einführen.
+
+## 3. Wareneingang ohne Rechnungserstellung (offen)
+
+Rechnung nur über Bestellung/Rechnungsbereich, weder Schaltfläche noch
+automatische Rechnung durch Wareneingang. Native Rechnungszuordnung und
+Drei-Wege-Abgleich erhalten. Die übermittelte Aufnahme WH/IN/00035 und
+die gelesene Standard-Wareneingangsansicht zeigen keinen Rechnungsbutton;
+alle effektiven Odoo-Ansichten, Legacy-Pfade und tatsächliche Buchung
+separat prüfen, keinen bereits nicht vorhandenen Button erfinden.
+
+## 4. Wareneingang, Restlieferung und Fehlerkorrektur (offen)
+
+WH/IN/00035, Build 43729803: Status Bereit -> Abgebrochen, genaue Ursache
+ohne Laufzeit-/Aktionslog unbekannt. Bestellung insgesamt je Artikel
+anzeigen: bestellt, netto geliefert, offen, neue Menge, Status. Gelieferte
+Zeilen ausgrauen und sperren, Filter nur offene, Teil-/Restlieferung ohne
+Neubestellung, Überlieferung nur bewusst bestätigen, Fehlbuchungen nur
+über autorisierte protokollierte Gegenbuchung mit Wiederöffnung der
+Restmenge. Keine direkte Änderung abgeschlossener Bewegungen.
+Regressionen: Nullmengen, Teil-/Restlieferungen, Wiederholung, Korrektur,
+aggregierte Bestellposition, Lager/Projektwerte und Rollen.
+Die bereits vorhandenen UoM- und Zuordnungslistentests bleiben bestehen.
+
+## 5. Kundenlieferschein für fertige Schaltanlagen (offen)
+
+Aktion im Projektbereich mit Auswahlfenster für eindeutig identifizierte
+Schaltschränke/UVen, Sollmenge, fertig/freigegeben, bereits geliefert, offen,
+auswählbare Liefermenge. Nur fertiggestellte, freigegebene offene Mengen
+auswählbar, Entwürfe/Reservierungen berücksichtigen. Teil-/Sammellieferungen,
+echte native Auslieferung, PDF mit Projekt-/Auftragsnummer, Kundenreferenz,
+Lieferadresse, UV-Bezeichnung, Menge, Lieferscheinnummer und Datum.
+Keine Komponenten oder Preise. Druck/Erstellung getrennt von tatsächlicher
+Auslieferungsbuchung. Korrektur/Storno nachvollziehbar und Rollen-/Parallel-
+transaktionsschutz. Test: UV1 fertig, UV2 unfertig, UV3 bereits geliefert,
+zwei Teillieferungen und parallele Entwürfe.
+
+Erst nach diesen fünf Punkten übrige Roadmap fortsetzen. Kein Zugriff auf
+Produktivdaten, kein Merge nach main. Vollständige Abnahme noch offen.
+
+## Teilpaket 19.0.5.178.1 – automatische Restlieferung
+
+Odoo 19 stock.picking.button_validate kann bei „Keine Restlieferung“ bzw. einer Vorgangsart mit Einstellung Never cancel_backorder=True an die Lagerbuchung übergeben. Dann storniert stock.move._action_done offene Bewegungen bzw. erstellt keine Restbewegungen. Dies ist ein konkreter Quellcodepfad, **kein Nachweis** der Ursache von WH/IN/00035. SAB-P-Eingänge (incoming, keine Retoure, nicht abgeschlossen/storniert) werden aus dem Restlieferungsdialog herausgenommen und ihre tatsächliche Buchung erhält cancel_backorder=False. Normale Transfers, Retouren und globale Vorgangsarteinstellungen bleiben unverändert. Kein Eingriff in historische Buchungen oder Rechnungslogik. Drei vorhandene native Teilzugangsregressionen und der Bestell-/Rechnungstest wurden angepasst; der Sechserpack-Test erzwingt in isolierten Daten Never und prüft Erhalt der Restlieferung, ohne Konfigurationsänderung außerhalb der Testtransaktion. Teil-/Restzugänge müssen ohne Rechnung bleiben. Native CI und Odoo.sh/GUI noch offen. Isoliert fünf lokale Methodenkörperprüfungen erfolgreich (Scope, gemischte Recordsets, Kontextflag, geschützte und ungeschützte Vorgänge). Keine echte Odoo-Laufzeit in diesem Lauf. Punkt 4 bleibt insgesamt offen (Gesamtübersicht, Korrekturbuchung, Überlieferungen, Nullmenge und konkrete Fehlerursache); Punkt 3 bleibt bis effektiver Ansichts-/Rollenprüfung offen. Aggregation bleibt offen.
+
+
+## 6. Angebotskalkulation: Breite (19.0.5.178.2)
+
+Die Tabelle stand trotz nolabel in einem Odoo-Formular-Group mit Titel
+Kalkulationspositionen. Die Group wurde ausschließlich um diese Tabelle
+entfernt, durch einen direkt über der Tabelle stehenden Separator ersetzt
+und der auf die alte Group zielende Vererbungs-XPath des Schaltschrankwidgets
+angepasst. Der Feldinhalt einschließlich aller Spalten, Readonly- und
+Editierregeln bleibt erhalten. Der funktionale Projektpositionen-Reuse-Panel
+bleibt unverändert. Keine Änderung an Kalkulation, Lager, Bestellungen oder
+Historie. Zwei isolierte XML-Regressionen und ein nativer Test in
+TestSabSchematicSwitchboard für die effektive View, Widget und Panel ergänzt.
+Ausgangs-SHA 7b743586950a1cda7407a1307be72c358339c8f4: beide GitHub-Workflows success
+(48540145512 / 48540145119). Neue Laufzeit-/GUI-Abnahme offen.
+Chromium lokal startbar, aber Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTRATOR;
+kein authentifizierter Zugriff auf Build oder Logs. Git direkt nicht
+auflösbar, GitHub-API verfügbar. Gezielter atomarer Commit mit HEAD-Prüfung.
+
+## 7. Gesamtstücklistenmatrix und erneuter Aggregationsnachweis (offen)
+
+P00130, Entwicklungsbuild 43741266: 1SL1920A00 viermal einzeln (UV1=1,
+UV3=3), 1SL1921A00 einmal (UV1=1), 1SL1931A00 zweimal (UV1=1, UV3=1).
+Bei gleichen Konditionen drei echte native Bestellzeilen mit Mengen 4, 1, 2.
+Nicht nur die PDF-Anzeige ändern. Bestehende bestätigte Bestellungen
+unverändert lassen. Mehrfachallokation, Ampel, Einkauf, Wareneingang,
+Retouren, Storno, Mindestbestand, Kostenreferenzen, Rechnungsabgleich prüfen.
+
+Aus freigegebenem auftragsbezogenem Materialstand dynamische Matrix:
+eine Artikelzeile je identischer Artikel-/Einheitengruppe, links Pos.,
+eindeutiges BMK, Gesamtmenge, Einheit, Artikelnummer/Text, Lieferant,
+Bemerkung, Liefertermin, Fehlmenge, Bestellnummer; rechts dynamisch
+NSHV/UV1/UV2 usw. mit Mengen. Summen einschließlich separat ausgewiesenem
+unzugeordnetem Bedarf; mehrere Liefertermine und Bestellnummern transparent,
+keine willkürliche Auswahl. Bestehende Einzelstücklisten und Herkunft
+beibehalten; unveränderliche Angebotsbasis von aktuellen Technik- und
+Einkaufsständen unterscheiden. Fixierte Artikelspalten bzw. horizontal
+scrollbare Matrix; Excel-/Druckausgabe und Rollen prüfen.
+
+
+## Teilpaket 19.0.5.178.3 – Nullmengen beim Wareneingang
+
+Ausgangs-SHA e4aa0c77494ac582c9adf4f1ced29e521e8aead7; beide GitHub-Workflows success (48549917077 / 48549917171). Der konkrete GUI-Fall P00130, WH/IN/00035, Build 43741266 zeigt genau einen erledigten Wareneingang mit sichtbaren Nullmengen und weiterhin offenen Bestellmengen. Der tatsächliche historische Aktions-/Logpfad ist unbekannt. Odoo 19 stock.picking.button_validate prüft Nullmengen normalerweise, lässt aber skip_sanity_check zu; bei mehreren Pickings ist die native Prüfung nicht in jedem Fall streng je Picking. Bei Entwurfs-Pickings kann die native Validierung außerdem Nullmengen automatisch mit Bedarfsmengen befüllen. Vor der nativen Schaltflächenaktion und unmittelbar vor _action_done prüft SAB-P nun jeden offenen, nicht als Rückgabe angelegten eigenen Lieferanteneingang auf eine positive Menge. Ist eine Pick-Auswahl vorhanden, zählen nur positiv gepickte Bewegungszeilen; am endgültigen Buchungspunkt ausschließlich gepickte Zeilen. Native Teil-/Restlieferungsregel aus 178.1 unverändert, andere Transfers/Retouren unverändert. Keine historische Reparatur. Elf isolierte Prüfungen des Kandidaten-Methodenkörpers lokal erfolgreich und Python-Syntax des isolierten Kandidaten geprüft; zusätzlich ein statischer CI-Aufrufvertrag und zwei native Regressionen ergänzt. TestSabStandardReceiptSecurity jetzt ausdrücklich im Community-Testvollständigkeitsprüfer. Native Laufzeit und tatsächliche GUI-Abnahme ausstehend. Chromium lokal vorhanden, aber kein nutzbarer angemeldeter Odoo.sh-Zugang; direkte Netzwerkauflösung github.com/www.odoo.sh fehlgeschlagen, GitHub-API verfügbar. Der Befund beweist nicht, dass die historische Nullbuchung auf skip_sanity_check beruhte. Die Wiederherstellung fehlender Restpickings, explizite Korrektur, Übersicht und Überlieferungsdialog bleiben offen. Gemischte Entwurfs-Pickings mit einzelnen positiven und einzelnen Nullmengen separat prüfen; keine Aussage über deren vollständige Abnahme.
+
+### Verbindliche Erweiterung Punkt 7
+
+Dynamische Verteilermatrix als operative Technik-/Einkaufsmaske, nicht nur Export: direkte Artikelersetzung, Hinzufügen/Entfernen und Mengen je Verteiler, eindeutige Auswahl eines/aller betroffenen Schränke; zugrunde liegende Einzelstücklisten, Summen, Reservierungen und Fehlmengen konsistent aktualisieren. Unveränderliche Angebots-Netto-EK-Basis; Differenz je Artikel (Alt/Neu), Schrank und Gesamtprojekt, auch bei entfallenen/zusätzlichen Artikeln; unbekannte EK ausdrücklich kennzeichnen, nicht als Null ansetzen. Technikfreigabe direkt aus der Matrix; unveränderlicher freigegebener Technikstand. Einkauf optimiert dieselbe Matrix mit beiden Kostenreferenzen, ohne pauschale zweite technische Freigabe. Rollen, Protokoll und atomare Datenkonsistenz. Abnahme: Artikel in UV1 ersetzen, UV2 unverändert, Menge UV3 ändern, Kosten je Verteiler und gesamt, Freigabe aus Matrix, Einkauf ändert Artikel/Menge und sieht beide Deltas, Bestellung aggregiert mit Allokationen. Offen.
+
+## 8. NTG-Zuschlag (offen)
+
+GUI-Befund A26.0008-04, Build 43741266: Plantasche DIN A4 LV 1.1 und neu eingefügte NTG 1 jeweils VK 55,91. In den tatsächlich gelesenen Preisformeln von sab_offer_calculation_line.py und sab_offer_unit_rounding.py wird is_ntg nicht als Zuschlagsfaktor verwendet; sab_offer_project_price_binding.py hält bereits preisgebundene umnummerierte Zeilen ausdrücklich beim alten Preis und registriert diesen für den neuen Code. Das ist eine relevante Quellcode-Schwachstelle, aber noch keine vollständige Reproduktion des konkreten GUI-Falls. Vor Korrektur vorhandene fachliche NTG-Zuschlagsdefinition und gespeicherte Preisbindung zusammen prüfen; keine willkürliche Zuschlagshöhe, keine rückwirkende Neuverpreisung freigegebener Angebote. Test Haken an/aus/an, beide Angebotsarten und Rundungsregeln, Speichern/Reload, Kopie/Übernahme, Bauteil, Angebots-/Kundenpositionssummen. Keine zweite Technikfreigabe oder Änderung der EK-Basis. Offen.
+
+## Teilpaket 19.0.5.178.4 – fehlenden Restwareneingang gezielt wiederherstellen
+
+Ausgangs-SHA 664e51878c8d9f6730bef5c4e0bc5fbbe9398e49; beide GitHub-Workflows success (48561075217 / 48561075659). Native Odoo-19-Quellcodeprüfung: purchase_stock/models/purchase_order.py berechnet receipt_status='full', wenn alle vorhandenen Pickings done/cancel sind, unabhängig von qty_received. Der alte SAB-P-Upgrade-Repair schloss solche Bestellungen durch receipt_status != full sogar aus. Das erklärt den Widerspruch zwischen abgeschlossenem Wareneingang und offener Menge als konkreten Mechanismus; die historische Aktion in P00130 bleibt ungeklärt.
+
+Neue gespeicherte Mengenlückenkennzeichnung und Filter: Bestellungen mit Restbedarf ohne offenes Picking bleiben im offenen SAB-P-Bestellbereich. Der Einkauf erhält in der Bestellung eine explizit bestätigte Aktion „Restwareneingang wiederherstellen“. Nur bestätigte SAB-P-Bestellungen der aktiven Firma, Einkaufs-/Systemrolle plus Schreibrecht. Unter Bestell-/Positionssperren aktuelle Historie prüfen, native _create_picking nur für eindeutige direkte einstufige Lieferanteneingänge ohne offene, verknüpfte oder Rückgabebewegungen; native Beschaffungsmenge muss zur gebuchten Menge passen. Überlieferung, abweichende Lagerwege und widersprüchliche Historie abweisen. Nach Erzeugung exakt erwartete Restmengen je Original-Bestellposition, ein neues offenes Picking, unveränderte historische Mengen und null neu erfasste Liefermenge prüfen; Abweichung rollt Aktion zurück. Keine zweite Bestellung, keine automatische Buchung, kein Belegabschluss, protokollierte Aktion. Wiederholung bei vorhandenem offenen Picking abweisen. Alter globaler Upgrade-Repair samt XML-Aufruf entfernt; keine automatische historische Massenkorrektur bei Modulupgrade.
+
+Lokal Python-Syntax des Kandidaten und elf isolierte Methodenkörperprüfungen erfolgreich (Mengenvergleich, normale/geschlossene/fremde Bestellung, Restbedarf, Überlieferung, Retouren, offene Bewegungen, Mehrstufenwege). Kandidaten-Blob mit lokal geprüftem Git-Blob identisch: aad69e7a0a5ba188647798029f4066a850ed973d. Bestehenden historischen Löschfall auf neue explizite Aktion umgestellt, zwei native Regressionen ergänzt (Rollen, komplett abgebrochener Eingang, echte Teillieferung mit abgebrochenem Rest, Wiederholung, keine Rechnung/Bestandsänderung durch Wiederherstellung). Native CI/GUI und tatsächliche Paralleltransaktionen des neuen Pakets noch nachweisen. Lokales Chromium verfügbar; DNS für GitHub/Odoo.sh fehlgeschlagen, GitHub-API verfügbar; keine authentifizierte Odoo.sh-Sitzung, keine Logs. P00130 und Produktionsdaten nicht verändert. Keine automatische Wiederherstellung komplexer Lagerwege oder Retouren; fehlende Teilbewegungen bei gleichzeitig noch offenem Picking, Korrekturgegenbuchung, vollständige Mengenübersicht, Überlieferungsdialog, Aggregation und NTG bleiben offen. Punkt 4 nicht vollständig abgenommen.
+
+## Teilpaket 19.0.5.178.5 – Schutz vor Sammelentfernung von Wareneingangspositionen
+
+Ausgangs-SHA `95f2a92a6023dd2bba3c66da13bbdabb51dab72e`. Beide GitHub-Workflows dieser SHA abgeschlossen/success (48574546374 / 48574546544). Gelesene Logs: 543 isolierte Python-Tests, 65 JavaScript-Prüfungen, 268 echte Community-Odoo-Tests ohne Fehler, 5 PostgreSQL-Paralleltests erfolgreich. Die getrennte Mindestbestandsdiagnose reproduziert weiterhin zweimal 20 statt 15 Stück (bekannte offene Fehler, kein fachlicher Erfolg trotz grünem Workflow). Keine Odoo.sh-Statusmeldung am Commit. Direktes Git und Odoo.sh im aktuellen Container nicht per DNS erreichbar, lokaler Chromium ohne bestätigte Sitzung, kein lokales Odoo.
+
+Konkreter Quellcodebefund: Der bestehende Schutz im `stock.picking.write` ersetzt einzelne DELETE/UNLINK-Befehle durch Mengen-Nullung, aber CLEAR/SET und Mehrfach-Recordsets konnten den Schutz umgehen. Der neue Guard sperrt nur destruktive Sammelbefehle auf offenen SAB-P-Lieferanteneingängen für tatsächliche Bestellpositionsbewegungen. Individuelles Löschen bleibt wie zuvor eine Nullung, gewöhnliche Mengenänderungen bleiben zulässig. Keine Änderung von abgeschlossenen Buchungen, globalen Vorgangsarten, Mindestbestand, Rechnungspfad oder Produktionsdaten. Keine pauschale Sperre für normale Transfers. Direkte interne `stock.move.unlink`-Pfade sind nicht Teil dieses Pakets.
+
+Neun isolierte Methodenkörperprüfungen lokal erfolgreich; Syntax der isolierten Kandidatenmethode und Testdatei geprüft. Zwei native Regressionen ergänzt: CLEAR/SET für beide Bewegungsfelder, und drei synthetische Bestellpositionen mit 4/1/2, Teillieferung 2/0/1, Nullzeile per DELETE, anschließende Restlieferung 2/1/1 sowie keine Eingangsrechnung. Der zweite Test erzeugt drei native Bestellzeilen manuell; er beweist ausdrücklich noch nicht die Aggregation aus sieben Materialbedarfen. Native Tests des neuen Commits, Odoo.sh und GUI erst nach tatsächlichem Lauf nachgewiesen. Punkt 4 bleibt offen (Überlieferung, Korrekturbuchung, Übersicht und komplexe Lagerwege), Punkt 2/7 Aggregation und Punkt 8 NTG weiterhin offen.
+
+## Teilpaket 19.0.5.178.6 – native CI-Fehler der Wareneingangsregression
+
+Ausgangs-SHA `5019e65d6e1759cb2202d309b9cf8edc3e03ee85`; Schnelltests 48598428101 success, Community 48598427585 failure. Tatsächlich gelesener Job 149337503665: 0 failed, 3 error(s) of 270 tests. Zwei Subtests versuchten das in der konkreten Odoo-19-Community-Registry nicht vorhandene Feld `move_ids_without_package` zu schreiben (KeyError). Der Dreiartikeltest scheiterte bereits bei der Anlage der zweiten Bestellzeile mit PostgreSQL NotNullViolation für `purchase_order_line.name`; die Warenbuchung wurde in diesem Test nicht erreicht. Ursache des leeren Namens auf der kopierten Produktfixture nicht abschließend nachgewiesen.
+
+Korrektur: Guard und Normalisierung greifen ausschließlich auf registrierte Felder zu; unbekannte Felder bleiben der nativen ORM-Validierung überlassen. Die nativen CLEAR/SET-Subtests prüfen alle tatsächlich vorhandenen Bewegungsfelder, insbesondere weiterhin `move_ids`. Dreiartikeltest verwendet einzeln explizit neu angelegte benannte Produkte und deren Namen als Bestellzeilentext statt Produktkopien. Alle fachlichen Mengen-, Restlieferungs- und Rechnungsassertionen unverändert. Kein Eingriff in native Bestellzeilenpflichtfelder oder historische Buchungen. Zehn isolierte Prüfungen des Kandidaten-Methodenkörpers erfolgreich, Syntax des isolierten Methodenausschnitts und Testskripts geprüft; neue Legacy-Feld-Regression scheitert mit altem Methodenkörper. Keine lokale Odoo-Laufzeit. Direkter Git- und Odoo.sh-DNS-Zugriff fehlgeschlagen, GitHub-API verfügbar, keine bestätigte authentifizierte Sitzung oder Odoo.sh-Logs. Parallele frühere Entwicklungsautomation deaktiviert laut Aufgabenübersicht. Native CI und GUI des Kandidaten bleiben offen. Aggregation, NTG, Gegenbuchung und vollständige Übersicht weiterhin offen. Keine Produktiv-/Testhistorien geändert.
+
+## Teilpaket 19.0.5.178.7 – Bestellpositionsbezogene Wareneingangsübersicht
+
+Ausgangs-SHA `1acbfddafe27f4e82b8187163c8ccf333332361b`: GitHub Schnelltests 48613826203 und Community 48613826371 abgeschlossen/success. Gelesene Logs: 553 isolierte Python-Tests, 270 reguläre Odoo-Tests (alle gestarteten Methoden, 0 Fehler), fünf PostgreSQL-Paralleltests erfolgreich. Die getrennten Mindestbestands-Solltests schlagen weiterhin beide mit 20 statt 15 fehl. Kein verfügbarer authentifizierter Odoo.sh-Zugang (DNS), kein lokales Odoo.
+Bestätigte SAB-P-Bestellungen erhalten die schreibgeschützte Aktion Wareneingangsübersicht, mit bestellter Menge, nativer kaufmännischer Netto-Empfangsmenge in Bestelleinheit, offener Menge und Status. Vollständig gelieferte Positionen ausgegraut, überlieferte rot, Filter nur offene Mengen. Kein neues Bestell-, Lager- oder Rechnungsobjekt, keine neuen Rechte, keine Änderung historischer Bewegungen. Nur abgeleitete gespeicherte Anzeigefelder; native Buchung bleibt der bestehende Weg. Einheitenvergleich über Odoo-UoM. Keine Aggregation unterschiedlicher Zeilen; physische Retouren ohne kaufmännische Anpassung sind nicht mit qty_received gleichzusetzen. Erfassung neuer Liefermengen direkt in dieser Übersicht, gemeinsame Artikelaggregation, Gegenbuchungen, physischer Retourenabgleich und GUI-/Rollenabnahme bleiben offen. Lokal: zehn isolierte Compute-Fälle sowie Syntax der neuen Methodenkörper und XML-Teilstück geprüft, nicht die gesamte Suite. Eine native Regression in TestSabStandardReceiptSecurity ergänzt, Ausführung in CI offen. Keine historische oder produktive Buchung.
+
+## Teilpaket 19.0.5.178.8 – Operativer Einstieg in den Wareneingang aus der Übersicht
+
+Ausgangs-SHA `f784dc786c54212579fbc39f525a726a1afd3a12`: Schnelltests 48621981675 und Community 48621981673 success. Gelesene Joblogs 149422426993 und 149422429544: 553 isolierte Python-Tests im Lauf, 271 native Odoo-Tests ohne Fehler, 5 PostgreSQL-Paralleltests erfolgreich. Die getrennten Mindestbestands-Solltests schlagen weiterhin beide mit 20 statt 15 fehl; kein Abnahmenachweis. Parallelaufgabe „SAB-P laufende Entwicklung“ in der Aufgabenübersicht deaktiviert. Kein lokaler vollständiger Checkout oder Odoo-Runtime; SHA-basierte isolierte Bearbeitung. Direkter Git-/Odoo.sh-DNS-Zugriff fehlgeschlagen; Chromium vorhanden, keine authentifizierte Odoo.sh-Sitzung, Build-ID oder Logs bestätigt.
+
+Offene Bestellpositionen erhalten eine Aktion zum Öffnen ausschließlich tatsächlich zugeordneter offener Lieferanteneingänge. Einzelner Eingang öffnet direkt im nativen Formular, mehrere als begrenzte Liste; das schreibgeschützte Übersichtskontextflag blockiert die native Eingabe nicht. Bereits gelieferte Positionen, fremde Firmen, fehlende Rechte, Retouren und abgeschlossene Bewegungen werden nicht als buchbare Eingänge angeboten. Bei fehlendem Restwareneingang ist die explizite bestätigte bestehende, transaktionsgeschützte Wiederherstellung direkt aus der Übersicht erreichbar; keine automatische Reparatur, keine Lagerbuchung und keine Rechnung durch die Aktion. Zusätzlicher Savepoint um Wiederherstellung und Aktionsprüfung. Zehn isolierte Tests der tatsächlichen neuen Methodenkörper lokal bestanden, Python-Syntax der Ausschnitte geprüft; zwei echte Odoo-Regressionen ergänzt, native CI des Kandidaten und GUI noch offen. Direkte Mengeneingabe innerhalb der Übersicht, Korrekturgegenbuchung, partiell fehlende Bewegungen bei noch offenem anderem Picking, Bestellaggregation und NTG bleiben offen. P00130 und historische Buchungen nicht verändert.
+
+## Teilpaket 19.0.5.178.9 – Lieferanten-Bestellzeilentext ohne interne Zuordnung
+
+Ausgangs-SHA `12eaed5ea53f9ee591197c7807797f249f02491d`: Schnelltests 48632666649 und Community 48632666418 abgeschlossen/success. Gelesene Joblogs 149460505186 und 149460505555: 563 isolierte Python-Tests (1 übersprungen), 273 native Odoo-Tests ohne Fehler und fünf PostgreSQL-Paralleltests erfolgreich. Die getrennten Mindestbestands-Solltests schlagen weiterhin beide mit 20 statt 15 fehl. Kein Commit-Status von Odoo.sh. Direkter Git-/Odoo.sh-DNS-Zugriff fehlgeschlagen; lokaler Chromium vorhanden, kein bestätigter authentifizierter Browser/Logzugriff, kein lokales Odoo.
+
+Konkreter Quellcodebefund zu Punkt 2/7: der operative native Bestellerzeuger in sab_odoo_purchase_bridge_runtime.py schrieb die internen Projekt- und Schrankreferenzen mit dem Präfix „Zuordnung:“ in purchase.order.line.name. Der Versanddokumentadapter verwendet diesen Text. Bei neu erzeugten Bestellzeilen wird der Zuordnungszusatz nun nicht mehr angehängt. Die Zuordnung in sab_purchase_requirement_id, den verwandten Schrankfeldern und Bestellkopfrelationen bleibt unverändert. Die explizit gewählte Lieferantenartikelnummer wird wie bisher übernommen; fehlende Nummer wird nicht erfunden, führende Nullen bleiben erhalten. Keine Änderung der Artikelstammdaten, der Preis-/Mengenlogik, der Bestellungshistorie oder des Auftragsursprungsfeldes.
+
+Drei isolierte Prüfungen des aus dem Quellcode übernommenen Beschreibungsausschnitts lokal: alle drei schlagen vor der Korrektur wegen der enthaltenen internen Zuordnung fehl; danach 3/3 erfolgreich. Syntax des isolierten Ausschnitts und der Testdatei geprüft. Die isolierte Testdatei im Repository extrahiert den tatsächlichen Methodenausschnitt per AST. Die vorhandene native Regression test_requirement_creates_real_odoo_purchase_order prüft zusätzlich den sichtbaren Artikeltext, Lieferantenartikelnummer, Supplierinfo und fortbestehende relationale Zuordnung. Native CI des neuen Kandidaten, tatsächliches PDF, E-Mail, Bestellkopf-Herkunft und mögliche andere Lieferantenbelegpfade separat nachweisen; kein vollständiger Nachweis für sämtliche Belege. Der widersprüchliche historische Lieferantencode in P00128 bleibt ungeklärt, kein automatisches Umdeuten. Die Bestellaggregation bleibt offen: der operative Erzeuger erstellt pro Bedarf weiterhin eine Bestellzeile, und die singuläre Bedarfsrelation wird von Lager-/Ampel-/Historienpfaden verwendet. Keine blinde Zusammenfassung. Wareneingangs-Korrektur, NTG, Mindestbestand und Matrix bleiben offen.
+
+## Teilpaket 19.0.5.178.10 – Fehlende einzelne Wareneingangsbewegung
+
+Ausgangs-SHA `ebbd2e6122bab56304d84437fa9a59964b53322b`: Schnelltests 48645240574 und Community 48645240606 success. Gelesene Joblogs 149505416156 und 149505415392: 566 isolierte Python-Tests (1 übersprungen), 273 reguläre native Odoo-Tests ohne Fehler, 5 PostgreSQL-Paralleltests erfolgreich. Zwei separate Mindestbestands-Solltests weiterhin 20 statt 15. Odoo.sh-Commitstatus leer; direkter Git-/Odoo.sh-DNS-Zugriff fehlgeschlagen, lokaler Chromium ohne bestätigte Sitzung, kein lokales Odoo.
+
+Konkreter Quellcodebefund: bisher unterdrückt bereits irgendein offenes Picking das Bestell-Recovery-Flag, auch wenn eine andere offene Bestellposition gar keine offene Bewegung besitzt. Der neue Flag prüft pro Bestellposition; die Übersicht trennt Öffnen und Wiederherstellen je Zeile. Die bestehende explizite Wiederherstellung unterstützt nun zusätzlich genau einen noch offenen direkten Lieferanteneingang ohne erfassten Lieferschein und ohne gepickte Bewegungen. Die native Erzeugung darf nur fehlende Positionen ergänzen; vorhandene offene Mengen müssen vollständig zum Netto-Rest passen. NOWAIT-Sperren auf Bestell-, Picking-, Bewegungs- und Detailzeilen; Sollmengen, alte Bewegungszustände/-mengen/-details und unveränderte empfangene Mengen prüfen, bei Abweichung Savepoint-Rollback. Keine automatische Buchung, keine Rechnung, keine rückwirkende Änderung historischer Bewegungen. Komplexe Lagerwege, Retouren, mehrere offene Pickings, bereits erfasste Eingänge und nur teilweise fehlende Bewegungen derselben Bestellzeile werden weiterhin abgelehnt. Zehn lokale isolierte Prüfungen der Kandidaten-Methodenkörper erfolgreich; echte neue Odoo-Regression in TestSabStandardReceiptSecurity ergänzt, native CI des Kandidaten und GUI noch offen. Kein vollständiger Checkout oder Odoo.sh-Nachweis. Aggregation, direkte Mengeneingabe, Gegenbuchung, NTG und Matrix weiterhin offen. Keine Änderung an P00130.
+
+## Teilpaket 19.0.5.178.11 – Rollenprüfung am finalen Buchungspunkt
+
+Ausgangs-SHA `27e1ff6bb5059124d777e93a7f860e70eab6659f`. Beide GitHub-Workflows success (48657464662 / 48657464877). Gelesene Joblogs 149549077615 und 149549078556: 570 isolierte Python-Tests (1 übersprungen), 274 reguläre native Odoo-Tests ohne Fehler einschließlich test_recover_missing_line_with_other_open_receipt_move, 5 PostgreSQL-Paralleltests erfolgreich. Beide gesonderten Mindestbestands-Solltests weiterhin 20 statt 15. Odoo.sh-Commitstatus leer, direkter Git-/Odoo.sh-DNS-Zugriff fehlgeschlagen, lokales Chromium vorhanden, kein bestätigter authentifizierter Browser/Logzugriff und kein lokales Odoo.
+
+Die bestehende Rollenprüfung in sab_odoo_receipt_security_fix.py lag ausschließlich in button_validate, nicht in der abschließenden stock.picking._action_done-Kette. Die bisherige Prüfung wird jetzt gemeinsam an beiden Grenzen ausgeführt. Nur offene SAB-P-Wareneingänge und Lieferantenrücksendungen im bestehenden Geltungsbereich werden geprüft; Lager/Einkauf und echte Superuser-Berechtigung bleiben zugelassen. Gemischte Recordsets werden vor der nativen Buchung abgewiesen, normale Transfers und abgeschlossene Vorgänge behalten ihr Verhalten. Keine neuen ACL, keine Änderung von Lagerbewegungen oder Bestellmengen. Der Befund beweist keinen öffentlich erreichbaren RPC-Bypass. Vier isolierte Tests mit mehreren Subfällen lokal bestanden, vier negative Subfälle reproduzieren das Fehlen der Prüfung im alten isolierten Modell. Python-Syntax der isolierten Kandidatendateien und des nativen Testausschnitts geprüft. Native Regression: Freigaberolle ohne Lager/Einkauf darf auch am finalen Buchungspunkt nicht buchen; unveränderte Bestellmenge, kein neuer Eingang, keine Rechnung; anschließend erlaubte Lagerbuchung. Native CI des Kandidaten und GUI-/Rollenabnahme offen.
+
+NTG-Quellcodeabgleich: sale_order.py und res_config_settings.py enthalten einen gespeicherten Planungszuschlag (sab_planning_surcharge_factor), aber die tatsächlich gelesenen Preisformeln enthalten keinen ausdrücklichen NTG-Faktor. Eine Gleichsetzung mit dem Planungszuschlag ist nicht fachlich belegt. Keine willkürliche Änderung der Projektpreisbindung oder der historischen Preise. Die eindeutige Zuschlagsregel und sichere Änderung der Entwurfsbindung bleiben offen. Aggregation, direkte Mengenbearbeitung, Überlieferungsfreigabe, Gegenbuchung, Matrix und Lieferschein weiter offen. Keine Produktivdaten oder historischen Testbelege verändert.
+
+## Teilpaket 19.0.5.178.12 – Geschäftskonditionen beim Zusammenführen
+
+Ausgangs-SHA `1388aa350af2e05f1a1b9a450b6d5928ac072d68`. Beide GitHub-Workflows success (48667081902 / 48667081928); gelesene Joblogs 149582970546 / 149582970022: 574 isolierte Python-Tests (1 übersprungen), 275 reguläre native Tests ohne Fehler, einschließlich test_final_booking_boundary_requires_receipt_role, 5 PostgreSQL-Paralleltests erfolgreich. Beide gesonderten Mindestbestands-Solltests weiterhin 20 statt 15. Odoo.sh-Commitstatus leer; direkter Git-/Odoo.sh-DNS-Zugriff fehlgeschlagen, lokales Chromium ohne bestätigten Login oder Logs, keine lokale Odoo-Laufzeit.
+
+Punkt 2, konkreter Codebefund: sab_purchase_bulk_and_merge.py gruppierte Entwürfe nur nach Partner, Firma, Währung, Vorgangstyp und Lieferadresse. Beim Verschieben der Zeilen auf einen anderen Bestellkopf konnten dessen Zahlungsbedingungen, Steuerposition, Incoterm, Lieferantenreferenz oder Konditionstext an die Stelle der ursprünglichen Konditionen treten. Die Gruppierung und erneute Prüfung nach bestehender Kopfsperre berücksichtigen jetzt zusätzlich SAB-P-Lieferant, payment_term_id, fiscal_position_id, incoterm_id, optional incoterm_location, partner_ref und das echte Odoo-19-Feld note. Verschiedene Schlüssel bleiben getrennt; gleiche bleiben zusammenführbar. Keine automatische Harmonisierung, keine Änderung historischer Belege; versendete RFQs werden weiterhin nicht innerhalb derselben Gruppe zusammengeführt. Liefertermine der Zeilen und die bisherige Behandlung der RFQ-Kopffrist bleiben unverändert.
+
+Isolierte Regression des tatsächlichen Modellcodes: 8/8 Tests nach Korrektur; 8 fehlgeschlagene Subfälle vor Korrektur. Python-Syntax beider lokal identisch zum Ausgangsblob gelesenen Kandidatendateien und des nativen Testausschnitts geprüft. Zwei native Regressionen ergänzt: fünf tatsächlich unterschiedliche Geschäftskonditionen lassen beide Bestellentwürfe inklusive Mitgliedschaftsrevision unverändert; identische Konditionen erhalten alle Zeilen und Beträge bei Zusammenführung. Native CI und GUI des Kandidaten noch nicht nachgewiesen.
+
+**Nicht mit Artikelaggregation verwechseln:** action_create_standard_purchase_orders im Runtime-Modell erzeugt weiterhin je Bedarf einen Command.create mit sab_purchase_requirement_id. Die Bestell-, Lager- und Rechnungsbrücke verwendet einzelne Many2one-Bezüge; die Stock-Move-Zuordnung, Netto-Empfangsberechnung, Rücksendungen, Storno-/Unlink-Schutz, Ampel und Rechnungsbezüge müssen auf mengenbezogene Mehrfachallokationen umgestellt und gemeinsam getestet werden. Kein behaupteter 7→3-Nachweis. Lieferantenartikelnummer P00128 ohne Stamm-/Belegdaten nicht verifiziert. Keine historische oder produktive Datenänderung.
+
+
+## 11.12.2026 – Lieferantenbeleg und native Aggregationsdiagnose (19.0.5.178.13)
+
+Ausgangs-SHA `8f7dc9bc9d55cf4fed5f2e6aeb159113235d96b5`. GitHub-Workflows 48676129843 und 48676129825 abgeschlossen/success; gelesene Logs: 577 isolierte Python-Tests (1 übersprungen), 277 reguläre native Odoo-Tests ohne Fehler, 5 PostgreSQL-Paralleltests erfolgreich. Beide Mindestbestands-Solltests weiter 20 statt 15. Odoo.sh-Status nicht vorhanden; direkter Git-/Odoo.sh-DNS-Zugriff fehlgeschlagen, lokaler Chromium ohne bestätigte Sitzung, kein lokales Odoo.
+
+Konkreter Quellcodebefund: Der alte Lieferantenreport sab_purchase_order_report.xml enthielt Projektkopf und Projektspalte, die geerbte Beschaffungspaket-Ansicht zusätzlich Materialanforderung und Verteiler. Der Lieferantendruck entfernt diese Zuordnungen, erhält Artikelnummer, Menge, Einheit, Preis, Liefertermin und Gesamtsumme; die installierte View-ID bleibt erhalten. Keine Änderung gespeicherter Belege oder Zuordnungen; ein erneuter Ausdruck historischer Altbelege nutzt allerdings die korrigierte Vorlage. Zwei echte native HTML-Renderregressionen ergänzt (Altbeleg und native Anfrage/Bestellung), keine externe E-Mail. PDF/GUI und tatsächliche Ausführung noch offen.
+
+Die separate native 7→3-Diagnose erzeugt synthetische UV1/UV3-Stücklisten und sieben echte Bedarfe, verwendet die reale Bestellerzeugung, prüft 4/1/2 Stück, Netto 255,90 EUR, Lieferantenartikelnummern, unveränderte Quellbezüge und keine Rechnung. Erst anschließend verlangt sie drei native purchase.order.line. Der separate CI-Logprüfer akzeptiert ausschließlich einen tatsächlich nachgewiesenen 7-statt-3-Assertionfehler als KNOWN_FAIL, niemals als fachlichen Erfolg; Fixture-/andere Fehler führen zu einem roten Workflow. Sechs lokale isolierte Tests des Logprüfers sowie Python-Syntax der neuen Testausschnitte erfolgreich. Neue native CI noch ausstehend. Die Aggregation selbst und Mehrfachallokation, Teil-/Restwareneingang auf aggregierten Positionen, Matrix, NTG, Gegenbuchung und Mindestbestand bleiben offen. Keine historische oder produktive Datenänderung.
+
+## 11.12.2026 – QWeb-Einheitenanzeige im Lieferantenbeleg (19.0.5.178.14)
+
+Ausgangs-SHA `652c54c2585d52408c3c6daa7242137f06a51c1d`. Schnelltests 48686531189 success (Job 149650655570: 583 Python-Tests, 1 übersprungen). Community 48686531136 failure (Job 149650655230): 0 Failures, 1 Error von 279 Tests. Tatsächlicher Fehler in test_supplier_document_render_has_no_internal_allocations, Template sab_project.report_sab_purchase_order, QWeb-Pfad tbody/tr/td[5]/span: TypeError: 'function' object is not iterable. Die gesonderten PostgreSQL-, Mindestbestands- und Aggregationsdiagnosen wurden in diesem Lauf wegen des vorherigen Fehlers nicht erreicht. Frühere Mindestbestandsbefunde bleiben offen und sind kein neuer Nachweis.
+
+Die alte Ausgabe versuchte, die interne Selection-Metadatenfunktion des verwandten Feldes unit wie eine Liste zu behandeln. Die Lieferantenreport-Vorlage verwendet jetzt Odoos nativen t-field-Selection-Konverter für line.unit. Der Odoo-19-Quellcode (ir_qweb_fields.py, IrQwebFieldSelection.record_to_html) bestätigt den vorgesehenen Weg über get_description(env) und sprachabhängige Labels. Keine Änderung von Mengen, Stammdaten, Preisen, internen Zuordnungen oder der Druckspaltenstruktur. Die bestehende native Renderregression wird nicht abgeschwächt und prüft zusätzlich die tatsächliche Einheitenbezeichnung gegen fields_get. Drei lokale XML-Strukturregressionen auf dem per Blob-SHA abgeglichenen Original: 2 Fehler vor Korrektur, 3/3 bestanden nach Korrektur; Syntax der isolierten Testdatei geprüft. Kein lokaler QWeb-/Odoo-Laufzeitnachweis.
+
+Direkter Git-DNS-Zugriff fehlgeschlagen, lokaler Chromium gestartet, Navigation zu Odoo.sh mit ERR_BLOCKED_BY_ADMINISTRATOR abgewiesen; keine bestätigte authentifizierte Sitzung, Build-ID oder Logs. GitHub-API erreichbar, Odoo.sh-Commitstatus leer. Isolierter SHA-basierter Kandidat, kein vollständiger Checkout. Offener PR #1 bleibt unangetastet, kein Merge/Force-Push. Native CI des neuen Kandidaten, PDF/GUI und 7→3-Aggregation bleiben offen. Keine historische oder produktive Datenänderung.
+
+
+### 11.12.2026 – 19.0.5.178.15: operative Liefermengenerfassung
+
+Ausgangs-SHA `504b1d3817353d827f7e3745e72671d6caad111b`. Bestellkopf und Wareneingangsübersicht öffnen einen echten transienten Odoo-Dialog mit Bestellt/Netto erhalten/Offen/Neue Liefermenge/Status, initial 0, abgeschlossene Zeilen grau und gesperrt. Lieferscheinnummer und Datum erforderlich. Der Dialog verwendet ausschließlich die native Validierung eines offenen direkten Eingangs, mit erneutem Mengen-/Zuordnungsabgleich, geordneten NOWAIT-Zeilensperren, Abbruch bei veraltetem Stand, Überlieferung oder Null-Gesamtmenge. Nach der Buchung werden neue Nettoeingänge, verbleibende Bewegungsmengen und unveränderte Rechnungszuordnung geprüft; bei Abweichung Rollback. Keine neue Bestellung, kein Eingriff in historische Bewegungen. Nur Einkaufsrolle für diesen Bestellungsdialog; Lagerrolle behält den nativen Wareneingang. Mehrere Eingänge, Tracking, abweichende Einheiten, komplexe Lagerwege oder Überlieferung bleiben bewusst im nativen Ablauf; explizite Rückbuchung und automatisierte Korrekturabnahme noch offen.
+
+Lokale Prüfung: 7 isolierte Mengentests am Original-Quelltext, Python-Syntax der neuen Dateien/Testmethoden und 3 XML-Strukturprüfungen erfolgreich. Drei native Regressionen ergänzt (Teil-/Restlieferung, Null/Überlieferung/Rolle, veralteter Dialog, Projektzuordnung); Ausführung erst in neuer Community-CI nachgewiesen. Ausgangscommit: beide Workflows erfolgreich, 279 reguläre Odoo-Tests und 5 PostgreSQL-Paralleltests, separate Aggregationsdiagnose weiterhin 7 statt 3 und beide Mindestbestandsdiagnosen 20 statt 15. Odoo.sh-Browser gestartet, Navigation ERR_BLOCKED_BY_ADMINISTRATOR; keine Anmeldung, Build-ID oder Protokolle nachgewiesen. Lokaler Odoo/PostgreSQL fehlt; kein direktes Git wegen DNS, SHA-basierter isolierter Arbeitsbaum via GitHub. Kein Merge, kein Produktivzugriff. Nächster Schritt: native Tests auswerten, bei Erfolg GUI/Rollenabnahme und operative Mehrfachallokation; NTG-Preisregel weiterhin nicht verifiziert.
+
+## 11.12.2026 – 19.0.5.178.16: native CI-Fixture der Liefermengenerfassung
+
+Ausgangs-SHA `2bb9c9d343a683be0dabb1d41b6f115f3db02f43`. Schnelltests [48702618072](https://github.com/spreyer-prog/sab-p/actions/runs/48702618072) success; Community [48702618112](https://github.com/spreyer-prog/sab-p/actions/runs/48702618112) failure. Tatsächlich gelesenes Joblog 149705709599: 0 failed, 1 error(s) of 282 tests. TestSabStandardReceiptSecurity.test_receipt_entry_mixed_partial_rest_and_duplicate bricht bei der synthetischen Bestellanlage ab, bevor der Dialog gebucht wird: die beiden per product.product.copy erzeugten Varianten liefern im INSERT keinen Artikelnamen, keine Produkt-ID und keine Einheit; NOT NULL auf purchase_order_line.name. Derselbe Testaufbau mit Kopien war schon früher problematisch. Jetzt wie im bestehenden erfolgreichen Dreiartikel-Wareneingangstest zwei eigenständige benannte Lagerartikel explizit erzeugen, Name, Einheit und drei unterschiedliche IDs vor Bestellanlage prüfen. Mengen, Preise, Rollen und sämtliche nachfolgenden Teil-/Restlieferungs-, Sperr-, Duplikat- und Rechnungsassertionen unverändert. Kein Eingriff in Buchungslogik, historische Daten oder Produktivdaten. Lokaler Syntaxcheck des geänderten isolierten Methodenausschnitts und zwei Fixture-Prüfungen mit Testdoubles erfolgreich; kein nativer Lauf lokal. Keine Aussage über die noch nicht erreichte Buchung im fehlerhaften Test. Nachgelagerte PostgreSQL-/Mindestbestands-/Aggregationsdiagnosen dieses fehlgeschlagenen Laufs wurden nicht erreicht; frühere Befunde 7 statt 3 und 20 statt 15 bleiben offen. GitHub-API verfügbar, direktes Git und Odoo.sh per DNS nicht erreichbar, Chromium headless gestartet, Navigation ohne DOM-Ergebnis innerhalb 15 s, keine authentifizierte Sitzung, keine Build-ID/Logs; kein lokales Odoo/psql. GitHub-Odoo.sh-Status des Ausgangscommits leer. Offenen PR #1 nicht verändert. Neue native CI, Odoo.sh und GUI/Rollenabnahme noch offen.
+
+
+## 11.12.2026 – 19.0.5.178.17: bewusst bestätigte Überlieferung im Erfassungsdialog
+
+Ausgangs-SHA `f4c1f55e452c28869f666cb45b2ca388b9a05e8e`. Ausgangs-CI tatsächlich gelesen: [Schnelltests 48708592564](https://github.com/spreyer-prog/sab-p/actions/runs/48708592564) und [Community 48708592602](https://github.com/spreyer-prog/sab-p/actions/runs/48708592602) abgeschlossen/success. 593 isolierte Python-Tests (1 übersprungen), 282 native Tests ohne Failures/Errors, fünf PostgreSQL-Paralleltests erfolgreich. Die korrigierte Dreiartikel-Teil-/Restlieferungsregression und Rollen-/Null-/Überlieferungsablehnung wurden tatsächlich gestartet und liefen fehlerfrei. Separate native Diagnosen weiterhin rot: Aggregation 7 statt 3, Mindestbestand Batch und sequenziell 20 statt 15. Keine vollständige Abnahme.
+
+Neues operatives Teilpaket Punkt 4: je offene Zeile wird eine Übermenge angezeigt und rot hervorgehoben; jede überlieferte Zeile braucht eine explizite Bestätigung. Neue Mengeneingabe setzt die UI-Bestätigung zurück. Ohne Bestätigung, bei vollständig gelieferter Zeile, unzulässiger Einheit, Null-Gesamtmenge oder veraltetem Dialog bleibt die Buchung gesperrt. Die bestehenden Transaktionssperren, native Buchung, Restmengen-/Rechnungsprüfung bleiben aktiv; neue zusätzliche Nachbedingung verhindert Änderung der bestellten Mengen. Erfolgreich gebuchte Überlieferung erhält eine interne Notiz mit Benutzer (nativer Autor), Artikel, offener Menge, gelieferter Menge und Übermenge. Keine Änderung der historischen Belege oder globalen Lagerkonfiguration. Eingeschränkt auf bisherigen einfachen direkten Wareneingang; komplexe Lagerwege, nicht vergleichbare Einheiten und bereits abgeschlossene Positionen werden nicht neu geöffnet. Native Standardmaske selbst nicht geändert.
+
+Lokal 13 isolierte Mengentests am Kandidaten-Funktionskörper erfolgreich (6 neue); Syntax der isolierten Funktion, Tests und neuen Feldmethoden sowie XML-Teilstück geprüft. Zwei neue echte Odoo-Regressionen ergänzt: bestätigte Überlieferung mit Null-Restartikel, unveränderte Bestellmenge, kein Rechnungseintrag, interner Autor, geschlossene Zeile und Restbuchung; projektbezogene Überlieferung mit begrenzter Reservierung, freiem Überschuss, EK/Lagerzuordnung und unveränderter Angebots-/Technikbasis. Native Ausführung des neuen Commits und tatsächliche GUI/Rollenabnahme noch offen.
+
+GitHub-API verfügbar; direkter Checkout nicht möglich (DNS), isolierter SHA-basierter Kandidat. Chromium gestartet, Navigation zur angeforderten Odoo.sh-Branch-URL mit ERR_BLOCKED_BY_ADMINISTRATOR abgewiesen. Keine authentifizierte Sitzung, Build-ID oder install.log/odoo.log gelesen. Kein lokales Odoo/PostgreSQL. GitHub-Statusliste für Odoo.sh auf Ausgangs-SHA leer. Bestehenden PR #1 nicht verändert, kein Merge/Force-Push/Produktivzugriff. Nächste Priorität weiterhin operative Mehrfachallokation/Bestellaggregation, Gegenbuchung und native Überlieferungsregression; Mindestbestand und NTG-Zuschlagsregel offen.
+
+
+## 11.12.2026 – Serverseitige Überlieferungsbestätigung (19.0.5.178.18)
+
+Ausgangs-SHA `41331e040eb3f3542c4a48054c39b391b7c91f50`. Tatsächlich gelesene CI: Schnelltests [48716982227](https://github.com/spreyer-prog/sab-p/actions/runs/48716982227) und Community [48716982305](https://github.com/spreyer-prog/sab-p/actions/runs/48716982305) success; 599 isolierte Python-Tests (1 übersprungen), 284 native Odoo-Tests ohne Fehler, 5 PostgreSQL-Paralleltests erfolgreich. Neue Überlieferungsfälle einschließlich Projektbedarf/Restartikel wurden ausgeführt. Separate Diagnosen weiterhin rot: 7 statt 3 Bestellzeilen und beide Mindestbestandsfälle 20 statt 15.
+
+Konkreter Quellcodebefund: Die Bestätigung wurde bisher nur durch @api.onchange beim Wechsel der Liefermenge zurückgesetzt. ORM/RPC-Schreibvorgänge führen onchange nicht aus; eine bestehende Bestätigung konnte dadurch für eine geänderte Liefermenge fortbestehen. Der persistente transiente Positionsschreibpfad verwirft die alte Bestätigung bei Schreibvorgängen auf Menge oder Zuordnung, sofern die neue Bestätigung nicht ausdrücklich im selben Schreibvorgang übergeben wird. Keine Änderung der nativen Buchungslogik, der Berechtigungen oder historischer Daten. Sechs lokale isolierte Tests des Kandidaten-Methodenkörpers sowie Syntaxprüfung des lokalen Methodenausschnitts und Testharness erfolgreich; kein nativer Odoo-Lauf lokal. Bestehende echte Überlieferungsregression erweitert: alte Bestätigung nach ORM-Mengenänderung weg, Buchung verweigert ohne Mengen-/Lieferschein-/Rechnungsänderung; neue explizite Bestätigung gemeinsam mit Menge erlaubt, anschließende bisherige Restmengen-/Auditprüfungen unverändert. Neue CI und GUI noch offen. Das Paket behebt nicht die fehlende Mehrfachallokation, Korrekturgegenbuchung oder Mindestbestandsplanung.
+
+Direkte Git-/Odoo.sh-Verbindung per DNS nicht erreichbar, Chromium headless ohne bestätigten Zugriff auf die Branchseite, kein lokales Odoo/psql. GitHub-API verfügbar, Odoo.sh-Status des Ausgangscommits leer, keine Build-ID/Logs. Isolierter SHA-basierter Kandidat, kein vollständiger Checkout. Offener PR #1 unangetastet; kein Merge/Force-Push/Produktivzugriff. Nächste Priorität: operative Mehrfachallokation und 7→3-Regressionsnachweis, nicht weitere rein kosmetische Pakete. Keine vollständige Abnahme.
+
+
+## 11.12.2026 – Restwareneingang nach abgeschlossener Retoure (19.0.5.178.19)
+
+Ausgangs-SHA `1e9e63c8ab6be490956ee9815464835a040593b6`. Ausgangs-CI: Schnelltests 48724576062 success, 605 Tests (1 übersprungen); Community 48724576057 success, 284 reguläre native Tests ohne Fehler. Tatsächlich gelesene Logs: separate Mindestbestandsdiagnosen beide 20 statt 15, Aggregation 7 statt 3 weiterhin rot. Keine neue Gesamtfreigabe.
+
+Quellcodebefund: die vorhandene Restwareneingangsaktion verweigert bisher pauschal jede Bewegung mit Retourenursprung oder zugehöriger Bewegungskette, selbst wenn eine native, bestellmengenwirksame Retoure die Netto-Liefermenge eindeutig reduziert. Neu: direkte abgeschlossene Retouren mit to_refund, eindeutigem ursprünglichem Zugang, identischem Produkt/Bestellpositionslink/Firma und direktem Lagerweg werden über den bereits vorhandenen nativen Historienadapter abgeglichen; unvollständige Rückverknüpfungen, offene oder nicht bestellmengenwirksame Retouren und komplexe Wege bleiben gesperrt. Die scoped Vollständigkeitszählung liefert keine fremden Datensätze. Vorhandene Bestell-/Picking-/Bewegungssperren, Nachbedingungen und Savepoint-Rollback bleiben bestehen; zusätzliche historische Relationen, Bestellmengen und Rechnungsidentitäten werden verglichen. Wiederherstellung erzeugt ausschließlich fehlende native Restbewegungen, keine Buchung oder neue Bestellung.
+
+Neun isolierte Methodenkörperprüfungen und Python-Syntax des lokalen Methodenausschnitts bestanden. Vorhandener echter Projekt-Retourentest erweitert: offene Retoure abweisen, 6 erhalten → 2 zurück → 4 netto und reserviert → 2 Restwareneingang ohne Buchung, Wiederholung abweisen, 2 Ersatzartikel buchen → 6 netto und reserviert, keine Rechnung, alte Bewegungen unverändert. Native Ausführung des neuen Commits noch nicht bestätigt. Kein vollständiger Checkout oder Odoo/psql lokal; GitHub-API verfügbar, direkter Git/Odoo.sh-DNS fehlgeschlagen, Chromium headless ohne bestätigte Anmeldung/Buildseite. Keine Odoo.sh-Logs. PR unangetastet, kein Merge/Force-Push/Produktivzugriff. Kein automatischer Korrekturbutton oder automatisches Wiederöffnen beim Retourenabschluss; explizite bestehende Aktion erst nach abgeschlossener Retoure. Aggregation, Matrix, Mindestbestand und NTG bleiben offen.
+
+
+## 19.0.5.178.20 – Korrektur tatsächlicher Schnelltestfehler
+
+178.19 Schnelltests 48731803885: Python-Syntax erfolgreich, 614 isolierte Tests, 9 Errors und 1 Skip. Tatsächlicher Fehler: ältere isolierte Scope-Test-Doubles besitzen die neue Methode `_sab_validate_recovery_moves` nicht. Kein Fehlernachweis des nativen Retourenpfades. Die Test-Doubles führen jetzt zusätzlich den echten AST-Methodenkörper aus und bilden Recordset-Operationen sowie den scoped Retourenzähler nach. Alle fachlichen Assertions unverändert; ungültiger Retourenursprung weiterhin explizit abgewiesen. Lokal 24/24 kombinierte isolierte Methodenprüfungen erfolgreich (15 bestehende + 9 neue); keine Änderung an produktiven Modellen. Native CI 178.19 noch in Arbeit, neue CI und GUI offen.
+
+
+## Verbindliche zusätzliche Benutzerpunkte vom 11.12.2026 (9–13)
+
+Die Reihenfolge der offenen Punkte ist freigestellt; alle müssen vollständig abgenommen werden. Keine Kleinpakete als Ersatz für die operative Gesamtfunktion.
+
+- 9/12: Beschaffungs-Dashboard als Paketliste und Projektübersicht ohne Überlagerungen; Projektnummer, Name/Kunde bzw. MA-Nr., Verteilerzahl, Kommissionierungszuständigkeit, Materialstatus und Aktionen sichtbar. Paket 19.0.5.178.21 siehe [Listenlayout](OVERVIEW_LIST_LAYOUT_19.0.5.178.21.md), native GUI-Abnahme offen.
+- 10: direkte verbindliche Bestellfreigabe durch berechtigte Freigeber aus draft/sent/to approve, keine separate Vorlage oder Auslösen-Schaltfläche; Rollen, Ampel, Prüfgates, Audit, Versandtrennung und native Lagerbewegungen erhalten.
+- 11/4: separate Buchungsmaske nur für netto offene Mengen, vollständig gelieferte Positionen nur in der Gesamtübersicht; Jetzt geliefert vs. Bereits erhalten unterscheiden. Dynamische Voll-/Teilbuchung, Nullsperre, reversible Ausblendung, Wiederherstellung einzelner/aller Positionen, keine destruktive Löschung; Verfügbarkeitsprüfung beim Lieferanteneingang ausblenden, Retoure erst nach Buchung; Backorders, Retouren und Korrekturgegenbuchung durchgängig prüfen.
+- 13: manuelle Bestellartikel benötigen explizit Lagerartikel, interne Projektmehrkosten oder zusätzlich abrechenbarer NTG; bei Projektmaterial Projekt und Verteiler bestimmen. Lagerartikel in frei verfügbaren nativen Bestand, keine falschen Projektkosten. Bei NTG das zugehörige Angebot als Entwurf kopieren bzw. passenden offenen Nachtragsentwurf verwenden; Produktvorschläge aus exakten Kalkulationsartikel-Komponenten, Menge/Einheit/EK/Arbeitszeit/VK, explizite Auswahl oder manuelle Kalkulation, NTG im richtigen Verteiler. Keine zweite Materialbestellung, kein Kundenversand oder automatische Beauftragung. Ursprüngliches Angebot in Positionen und Preisen schützen, sichtbaren bidirektionalen Revisionsvermerk ergänzen. Projekt und Rechnungsworkflow müssen letzte verbindliche (nicht bloß technisch bearbeitete) Vertragsbasis inklusive genehmigter Nachträge verwenden, alte Angebote gegen Doppelabrechnung sperren, bereits fakturierte Mengen/Abschläge anrechnen. Offene Nachträge vor Schlussrechnung ausdrücklich entscheiden. Keine historische Änderung, Regressionen für Teilwareneingang, Kosten, Rollen, Revisionen, Parallelität und Abrechnung erforderlich. Operativ noch offen.
+
+
+## 19.0.5.178.22 – Buchungsmaske nur offene Mengen
+Punkte 4/11: offener Liefermengendialog, Restmengen vorbelegt, Voll-/Teilaktionen mit erneuter serverseitiger Prüfung, Nullsetzung und Wiederherstellung ohne Buchung. Abgeschlossene Zeilen nur in vollständiger Übersicht/Snapshot, nicht als Eingabe. [Nachweis und Grenzen](RECEIPT_OPEN_ENTRY_19.0.5.178.22.md). Native CI und GUI offen; keine historische Änderung.
+
+## 19.0.5.178.23 – direkte Bestellfreigabe (Punkt 10)
+Der operative Formularweg ist jetzt direkt aus Entwurf, gesendeter Anfrage oder alter ausstehender Freigabe vorgesehen. Die redundanten Vorlage-/Auslöseaktionen (einschließlich irreführender Listenaktion „Bestellungen erzeugen“) wurden entfernt. Der serverseitige Freigabepfad führt Bestätigungs-, Analytik- und Artikelgruppenprüfung aus, sichert den Bestellkopf und behandelt abgeschlossene/stornierte SAB-P-Belege nicht erneut. Normale Einkäufer behalten Vorbereitung, Anfragen, Lieferantenzusammenführung und Versand, jedoch keine Freigabeberechtigung. Alte programmatische Vorlagen bleiben aus Kompatibilitätsgründen erreichbar; keine vorgelagerte Vorlage mehr als Voraussetzung der Bedienung. [Paketnachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md). Native CI und Odoo.sh-/GUI-Abnahme offen.
+
+## 19.0.5.178.24 – Freigabe-Leerprüfung und reversible Nullsetzung im Wareneingang
+Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere Direktfreigabe nicht gesperrt). Operative positive Artikelprüfung an beiden Übergängen, gesamte Vorprüfung vor Nebenwirkungen. Einzelnes Zurückstellen/Wiederherstellen im Liefermengendialog ohne Lageränderung; zurückgestellte Zeilen ausgegraut, serverseitig gegen positive Menge gesichert. Native Verfügbarkeitsaktion nur bei SAB-P-Eingängen ausblenden; native Retourenregel bereits auf done begrenzt. Sieben plus fünf isolierte lokale Prüfungen erfolgreich. Neue CI/Odoo.sh/GUI noch offen. [Nachweis](PURCHASE_APPROVAL_AND_RECEIPT_SKIP_19.0.5.178.24.md).
+
+
+## 19.0.5.178.25 – Projektzuordnung bei Ersatzlieferung
+Punkte 4/11/13: Neue Projektzuordnungslisten berücksichtigen gebuchte, eindeutig verknüpfte Lieferantenretouren mit protokollierter Reservierungsfreigabe; keine historische Änderung. Alter Methodenkörper 5 Fehler von 12 isolierten Fällen, neuer 12/12 erfolgreich. Native Regression für Rückgabe und zwei Ersatz-Teilbuchungen ergänzt; CI/GUI offen. Ausgangs-SHA Community 289 Tests erfolgreich, bekannte Sollproben Aggregation 7 statt 3 und Mindestbestand 20 statt 15 weiterhin rot. [Nachweis](RECEIPT_RETURN_PROJECT_ASSIGNMENT_19.0.5.178.25.md).
+
+
+## 19.0.5.178.26 – dynamische Materialmatrix und direkter Einstieg
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_19.0.5.178.26.md). Auftrags-/Projektaktion, dynamische Schrankspalten, getrennte EK-Referenzen sowie vorhandene Bearbeitungs- und Freigabeaktionen angebunden. Direkte Zellenbearbeitung, vollständige Spalten, Bestellaggregation, native CI und GUI/Rollenabnahme bleiben offen.
+
+## 19.0.5.178.27 – Material-EK je Verteiler und gesamt
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_COSTS_19.0.5.178.27.md). Operative Kostenübersicht in Auftrags-/Paketmatrix, verbindliche und optionale Kosten getrennt, individuelle bekannte Technikreferenzen und unbekannte Preise korrekt ausgewiesen. Native CI und GUI des Kandidaten, direkte Matrixbearbeitung, Bestellaggregation, NTG und Mindestbestand offen. Keine historische oder produktive Datenänderung.
+
+## 19.0.5.178.28 – Beschaffungsspalten in der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_PROCUREMENT_19.0.5.178.28.md). Artikelnummer, Lieferant, Liefertermine mit Bestellreferenz, Fehlmenge und Bestellnummern in der vorhandenen Auftrags-/Paketmatrix aus echten Zuordnungen; keine Buchungs-/Mengenänderung oder Rechteerweiterung. 14 isolierte Prüfungen bestanden; native CI/GUI, direkte Zellenbearbeitung, Aggregation und NTG offen.
+
+
+## 19.0.5.178.30 – Excel-Export der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_EXPORT_19.0.5.178.30.md). Downloadaktion in Auftrags-/Projektmatrix und aktiver Einkaufs-Gesamtstückliste; echte XLSX mit dynamischen Spalten, Kosten-/Beschaffungsreferenzen, numerischen Mengen/gerundeten EK und Textschutz. Keine neue Mengenberechnung oder Buchung, keine Rechteerweiterung. Vier isolierte XLSX-Prüfungen bestanden; native CI, HTTP-/Rollen-/GUI-Abnahme und praktische Druckausgabe offen. Aggregation, direkte Zellenbearbeitung und NTG bleiben offen.
+
+## 19.0.5.178.31 – direkte Bearbeitungseinstiege aus der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_DIRECT_EDIT_19.0.5.178.31.md). Technische Mengen verlinken auf die jeweiligen Originalpositionen, Ergänzung mit expliziter Verteilerauswahl, Einkauf-Artikel/Lieferant auf vorhandene Dialoge. Keine neue Mengen-/Buchungslogik, Inline-Editierung und GUI/CI offen. Ausgangs-CI erfolgreich, separate Aggregations- und Mindestbestandsproben weiter rot.
+
+## Paket 19.0.5.178.32 – direkter Ergänzungsdialog in der Matrix
+
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_ZERO_CELL_19.0.5.178.32.md). Roter nativer Ausgangstest 48853499736: Reihenfolge der identischen Verteiler-IDs; stabile Auswahlreihenfolge hergestellt. Nullzelle eines aktuellen Artikels öffnet einen ausdrücklich zu speichernden technischen Ergänzungsdialog mit exakter Verteiler- und Produktidentität; keine fremden Preis-/LV-/Ursprungswerte übernommen. Lokale isolierte Aktions-/Renderer-/Node-Prüfungen erfolgreich. Native neue CI und GUI offen; keine Aussage über Bestellaggregation, Mindestbestand, NTG oder Revisionsabrechnung als gelöst.
+
+### NTG 19.0.5.178.34
+Vorhandener Angebotsfaktor jetzt für neue Zeilen in beiden Rundungswegen und Vorschau berücksichtigt; alte Preise bleiben geschützt. Gebundene Entwurfszeilen können noch nicht per Haken umklassifiziert werden. Keine vollständige Abnahme. [Nachweis](NTG_PRICE_FACTOR_19.0.5.178.34.md).
+
+
+### 12.12.2026 – 19.0.5.178.35: Operative native Mindestbestandsauffüllung (Teilumfang)
+
+Gemeinsamer Auffüllrest beim nativen Bestellvorschlag im belegten direkten Ein-Lager-Fall ohne Lagerhistorie. Offene RFQs und vollständig offene direkte Zugänge berücksichtigt, manuelle Mengen unverändert. Bestehende Historie und mehrdeutige Lagerwege für automatische Auffüllung gesperrt. 10 isolierte Tests erfolgreich; native CI, Teilwareneingang/Retouren, volle Transaktionsabdeckung, GUI und Gesamtfreigabe offen. Details: [docs/MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md](MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md).
+
+
+### 12.12.2026 – 19.0.5.178.36: Mindestbestand bei vollständig retournierter nativer Fremdbestellung
+
+Ausgang 178.35: Community 304 Tests, PostgreSQL 5 Tests, beide separat ausgeführten Mindestbestandsproben PASS (15 statt 20); Aggregationsprobe weiterhin 7 statt 3. Ab 178.36 müssen die beiden zuvor erfolgreichen Mindestbestandsproben zwingend bestehen. Im unverändert leeren und geprüften direkten Lagerumfang wird ein vollständig retournierter, nicht SAB-P-bedarfgebundener nativer Einkauf nur bei tatsächlich offenen, vollständig abgeglichenen Ersatzbewegungen angerechnet. Kein positiver Nettobestand, keine SAB-P-Historie, keine Änderung alter Buchungen. 7 isolierte Kandidatenprüfungen erfolgreich; neue native Regression und CI-/Odoo.sh-/GUI-Abnahme offen. [Nachweis](MINIMUM_STOCK_FULL_RETURN_19.0.5.178.36.md).
+
+
+### 12.12.2026 – 19.0.5.178.38: Abgeglichene Vollzugänge und freier Überschuss
+
+Ausgang 178.37: Community 306 native Tests, PostgreSQL 5 Tests, beide verpflichtenden Mindestbestandsproben PASS; native Aggregationsprobe weiterhin 7 statt 3. Gemeinsame operative Auffüllung berücksichtigt im direkt abgeglichenen Ein-Lager-Fall nun vollständige projektgebundene Zugänge und den tatsächlich freien physischen Überschuss nach allen belegten Projektreservierungen. Offene Restbewegungen werden getrennt und nicht doppelt gezählt. Nullmengen nach gemeinsamer Neuberechnung erzeugen keine Bestellung. Keine automatische neue Projektreservierung, keine historische Buchungsänderung. Bei ungedeckten nicht disponierten Bedarfen und freiem Bestand, gebundenen Retouren, Kommissionierung oder nicht abgeglichener Historie weiterhin sichere Sperre. Neun isolierte lokale Funktionsausschnitt-Prüfungen erfolgreich; vier neue native Regressionen ergänzt, neue CI/GUI/Odoo.sh noch offen. [Nachweis](MINIMUM_STOCK_VERIFIED_FREE_RECEIPTS_19.0.5.178.38.md).
+
+### 12.12.2026 – 19.0.5.178.39: Exakte Lieferantenartikel im nativen Bestellvorschlag
+
+Ausgang 178.38: 310 native Tests ohne Fehler, 5 PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS; 7→3-Aggregationsprobe weiterhin rot. Die tatsächliche Bestellerzeugung prüft gewählte Lieferantenartikel vor Nebenwirkungen auf aktive, aktuell gültige, produktgenaue Identität und vorhandene Artikelnummer. Lieferantenbeschreibung ohne geerbten Fremdlieferantenkontext, exakte Nummer der gewählten Zuordnung. Acht isolierte lokale Prüfungen erfolgreich, zwei neue native Regressionen und bestehender Auswahltest erweitert. Neue CI, Odoo.sh und GUI offen; keine historische Änderung, keine operative Aggregation. [Nachweis](NATIVE_SUPPLIER_ARTICLE_19.0.5.178.39.md).
+
+Version `19.0.5.178.40`: roter Schnelltest 48927736161 (drei AttributeErrors der bisherigen isolierten Beschreibungsharness) korrigiert. Tatsächlicher Helper im Test gebunden, drei bisherige Erwartungswerte unverändert, Vorprüfung weiter verbindlich. 11 lokale Ausschnitt-/Harness-Tests bestanden. Neue CI offen; keine Abnahme. [Nachweis](NATIVE_SUPPLIER_ARTICLE_19.0.5.178.39.md).
+
+
+### 12.12.2026 – 19.0.5.178.41: Projektübersicht in Bedarfseinheiten
+
+Operative Umrechnung nativer Bestell-/Empfangsmengen in der vorhandenen Projektübersicht, bei Pack-/Rolleneinheit direkte Auswertung der nach Odoo-Empfangslogik zählenden Bewegungen statt gerundeter Packanzeige. Projekt-EK-Fortschritt korrigiert, keine Lager- oder Historienänderung. 15 isolierte lokale Funktionsprüfungen bestanden; zwei native Regressionen ergänzt; neue CI, Odoo.sh, Rollen-/GUI-Abnahme und Aggregation offen. [Nachweis](PROJECT_PROCUREMENT_UOM_19.0.5.178.41.md).
+
+### 12.12.2026 – 19.0.5.178.42: Materialidentität und Bedarfseinheiten
+
+Native Bestellpositionen mit Materialzuordnung prüfen Artikel und kompatible Einheit bei Anlage/Änderung und im Freigabe-Preflight. Die Materialbedarfsliste und das Formular zeigen Bestell-/Nettoempfangsmengen in Bedarfseinheiten mit expliziter Fehleranzeige bei inkonsistenter Historie; native Rechnungsmenge bleibt in klar beschrifteter Bestelleinheit. 11 isolierte Prüfungen bestanden; native Regressionen ergänzt; neue CI, Odoo.sh und GUI offen. Ausgang 178.41: 314 native Tests und zwei Mindestbestandsproben erfolgreich, Aggregation weiterhin 7 statt 3. Keine historische Änderung, keine operative Aggregation. [Nachweis](NATIVE_MATERIAL_VALIDATION_19.0.5.178.42.md).
+
+
+### 12.12.2026 – 19.0.5.178.43: Direkte Freigabe markierter Bestellungen
+
+Der verbliebene native RPC-Einstieg action_sab_direct_order hat bisher zuerst Bestellköpfe zusammengeführt und dann den überholten Vorlageschritt ausgeführt. Er nutzt jetzt den bestehenden direkten Freigabeweg für die gesamte Auswahl ohne Zusammenführung, mit Kopf-/Mitgliedschaftssperre, Rechte-/Ampelprüfung, vollständiger Vorprüfung und idempotenter Buchung. Die Listenaktion ist für Bestellfreigeber und Administratoren sichtbar. Keine automatische E-Mail. Zwei native Regressionen ergänzt; CI/GUI/Odoo.sh des Kandidaten noch nicht nachgewiesen. Keine Aggregation oder historische Datenänderung. [Nachweis](DIRECT_BULK_APPROVAL_19.0.5.178.43.md).

@@ -1,0 +1,203 @@
+"""Isolated checks of the actual recovery scope; no Odoo runtime."""
+import ast
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as N
+
+
+class ValidationError(Exception):
+    pass
+
+
+class Records(list):
+    @property
+    def ids(self):
+        return [x.id for x in self]
+
+    def filtered(self, f):
+        if isinstance(f, str):
+            return Records(x for x in self if getattr(x, f))
+        return Records(x for x in self if f(x))
+
+    def __sub__(self, other):
+        return Records(x for x in self if x not in other)
+
+    def __and__(self, other):
+        return Records(x for x in self if x in other)
+
+    def __getattr__(self, attr):
+        return Records(v for x in self for v in getattr(x, attr))
+
+
+class StockMoveCount:
+    def __init__(self, order):
+        self.order = order
+
+    def with_context(self, **kwargs):
+        return self
+
+    def sudo(self):
+        return self
+
+    def search_count(self, domain):
+        field, operator, ids = domain[0]
+        assert (field, operator) == ("origin_returned_move_id", "in")
+        return sum(getattr(getattr(move, field, None), "id", None) in ids
+                   for move in self.order.order_line.move_ids)
+
+
+class Unit:
+    def compare(self, a, b):
+        return (round(a, 2) > round(b, 2)) - (round(a, 2) < round(b, 2))
+
+    def _compute_quantity(self, qty, uom, rounding_method=None):
+        return qty
+
+
+SOURCE = Path(__file__).resolve().parents[1] / "models" / "sab_receipt_line_delete_fix.py"
+TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
+CLS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
+           and n.name == "PurchaseOrderSabReceiptRecovery")
+METHODS = {n.name: n for n in CLS.body if isinstance(n, ast.FunctionDef)}
+namespace = {"ValidationError": ValidationError}
+for name in ("_sab_receipt_stock_lines", "_sab_validate_recovery_moves", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed"):
+    node = METHODS[name]
+    node.decorator_list = []
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
+
+
+class Order(N):
+    _sab_receipt_stock_lines = namespace["_sab_receipt_stock_lines"]
+    _sab_validate_recovery_moves = namespace["_sab_validate_recovery_moves"]
+    _sab_receipt_recovery_quantities = namespace["_sab_receipt_recovery_quantities"]
+
+    def ensure_one(self):
+        pass
+
+
+def order(qty=4, received=1):
+    source = N(usage="supplier")
+    dest = N(usage="internal")
+    line = N(id=1, display_type=False, product_id=N(type="consu"),
+             product_qty=qty, qty_received=received, product_uom_id=Unit(),
+             qty_received_method="stock_moves", move_ids=Records(), move_dest_ids=Records(),
+             _get_qty_procurement=lambda: received)
+    rec = Order(sab_is_suite_order=True, state="purchase", picking_ids=Records([N(state="done")]),
+                company_id=1, dest_address_id=False, partner_id=N(property_stock_supplier=source),
+                picking_type_id=N(code="incoming", warehouse_id=N(reception_steps="one_step", lot_stock_id=dest),
+                                  default_location_dest_id=dest), order_line=Records([line]))
+    rec.env = {"stock.move": StockMoveCount(rec)}
+    return rec
+
+
+class TestReceiptRecoveryScope(unittest.TestCase):
+    def test_exact_remainder(self):
+        self.assertEqual(order()._sab_receipt_recovery_quantities(), {1: 3})
+
+    def test_already_fulfilled(self):
+        with self.assertRaises(ValidationError):
+            order(received=4)._sab_receipt_recovery_quantities()
+
+    def test_overdelivered(self):
+        with self.assertRaises(ValidationError):
+            order(received=5)._sab_receipt_recovery_quantities()
+
+    def test_negative_net(self):
+        with self.assertRaises(ValidationError):
+            order(received=-1)._sab_receipt_recovery_quantities()
+
+    def test_procurement_mismatch(self):
+        rec = order()
+        rec.order_line[0]._get_qty_procurement = lambda: 2
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_multistep(self):
+        rec = order()
+        rec.picking_type_id.warehouse_id.reception_steps = "two_steps"
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def add_open(self, rec, qty=2, picked=False):
+        line = N(id=2, display_type=False, product_id=N(type="consu", name="other"),
+                 product_qty=2, qty_received=0, product_uom_id=Unit(),
+                 qty_received_method="stock_moves", move_ids=Records(), move_dest_ids=Records(),
+                 _get_qty_procurement=lambda: qty)
+        picking = N(state="assigned", picking_type_id=rec.picking_type_id, company_id=rec.company_id,
+                    return_id=False, sab_supplier_delivery_note_number=False)
+        move = N(id=20+len(rec.order_line), state="assigned", purchase_line_id=line, picking_id=picking, company_id=rec.company_id,
+                 product_id=line.product_id, location_id=rec.partner_id.property_stock_supplier,
+                 location_dest_id=rec.picking_type_id.default_location_dest_id,
+                 origin_returned_move_id=False, picked=picked, move_orig_ids=[], move_dest_ids=[],
+                 product_uom=Unit(), product_uom_qty=qty)
+        line.move_ids.append(move)
+        rec.order_line.append(line)
+        rec.picking_ids.append(picking)
+        return line, picking, move
+
+    def test_other_open_receipt_does_not_hide_missing_line(self):
+        rec = order()
+        self.add_open(rec)
+        self.assertEqual(rec._sab_receipt_recovery_quantities(), {1: 3})
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertTrue(rec.sab_receipt_recovery_needed)
+
+    def test_open_move_with_incomplete_same_line_quantity(self):
+        rec = order()
+        self.add_open(rec, qty=1)
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_picked_open_move(self):
+        rec = order()
+        self.add_open(rec, picked=True)
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_open_receipt_with_delivery_note(self):
+        rec = order()
+        _, picking, _ = self.add_open(rec)
+        picking.sab_supplier_delivery_note_number = "LS"
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_multiple_open_pickings(self):
+        rec = order()
+        self.add_open(rec)
+        self.add_open(rec)
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_return_move(self):
+        rec = order()
+        rec.order_line[0].move_ids.append(N(id=30, state="done", origin_returned_move_id=N(id=99),
+                                            move_orig_ids=[], move_dest_ids=[]))
+        with self.assertRaises(ValidationError):
+            rec._sab_receipt_recovery_quantities()
+
+    def test_gap_is_not_native_picking_status(self):
+        rec = order()
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertTrue(rec.sab_receipt_recovery_needed)
+        rec.picking_ids.append(N(state="assigned"))
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertTrue(rec.sab_receipt_recovery_needed)
+        rec.order_line[0].move_ids.append(N(state="assigned"))
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertFalse(rec.sab_receipt_recovery_needed)
+
+    def test_completed_and_non_suite(self):
+        a, b = order(received=4), order()
+        b.sab_is_suite_order = False
+        namespace["_compute_sab_receipt_recovery_needed"]([a, b])
+        self.assertFalse(a.sab_receipt_recovery_needed)
+        self.assertFalse(b.sab_receipt_recovery_needed)
+
+    def test_rounding(self):
+        rec = order(qty=4, received=3.999)
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertFalse(rec.sab_receipt_recovery_needed)
+
+
+if __name__ == "__main__":
+    unittest.main()

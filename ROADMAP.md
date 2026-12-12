@@ -1,17 +1,429 @@
-# SAB-P Suite – Roadmap
+# SAB-P Suite – Leitfaden / Entwicklungsstand
 
-## Abgeschlossen
-- Version 0.1: Projekt- und Angebotsnummern
-- Version 0.2: konfigurierbarer Nummernkreis
+## 1. Verbindliche Kernarchitektur
 
-## In Arbeit
-- Version 0.3.3: Projektübersicht, Statusfarben und frei pflegbare Stammdaten
+Die SAB-P Suite bildet den vereinbarten Gesamtprozess ab:
 
-## Geplant
-- Version 0.4: Kalkulation
-- Version 0.5: Angebotsdokumente und Versionierung
-- Version 0.6: Stücklisten
-- Version 0.7: Fertigung
-- Version 0.8: Lager
-- Version 0.9: Nachkalkulation
-- Version 1.0: produktive SAB-P Suite
+**Projekt → Angebot → Kalkulationsartikel → Kalkulationspositionen → SAB-Produkt → Lieferantenartikel → Lieferant/DATANORM → Stückliste → Einkauf/Lager → Fertigung → Dokumentation/Zeiten → Nachkalkulation → Kundenportal**
+
+Zusätzlich gehören verbindlich zur V1:
+
+- **Mitarbeiter-App / mobile Mitarbeiteroberfläche** für Fertigung, Montage und Service,
+- **Kundenportal / Kunden-App** für ausdrücklich freigegebene Projektinformationen,
+- **vollständige deutschsprachige Bedienungs- und Systemdokumentation**.
+
+`main` bleibt bis zur vollständigen Abnahme stabil. Die Gesamtentwicklung erfolgt auf `agent/leitfaden-gesamtstand`.
+
+---
+
+## 2. Aktueller technischer Meilenstein
+
+**Entwicklungspaket vom 11.12.2026: `19.0.5.178.17`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+
+Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.177.3` sperrt doppelte Bedarfsidentitäten bei der nativen Bestellpositionsanlage, auch bei effektiven Kontextdefaults und einem fehlenden Rücklink auf eine bereits aktive Bestellposition. Keine Änderung von Mengen, historischen Links oder Bestandswerten; vollständige Paralleltransaktionen und projektübergreifende Mindestbestandsauffüllung bleiben offen. Siehe [Bedarfsidentität](docs/NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
+
+Version `19.0.5.177.2` prüft bei der tatsächlichen nativen Bestellvorschlagserzeugung die aktive Einkaufsfirma gegen sämtliche ausgewählten Kundenaufträge und weist fremde Firmenvorgaben ab. Mehrere Projekte derselben Firma bleiben gemeinsam bestellbar. Die native Bestellung erhält die Firmen-ID ausdrücklich. Keine Änderung der Mengenlogik oder historischen Buchungen. Siehe [Firmenabgrenzung](docs/NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
+
+Version `19.0.5.177.1` begrenzt die Projektzuordnung mehrerer Bewegungen desselben Wareneingangs auf den einmalig ermittelten Restbedarf; vorhandene Listen und Lager-/Bestellbuchungen bleiben unverändert. Zwei neue native Regressionen und sechs isolierte Prüfungen. Die beiden getrennten Mindestbestands-Solltests der Ausgangs-SHA reproduzieren in echtem Odoo 20 statt 15 Stück; diese Mengenlogik bleibt offen. Siehe [Projektzuordnung mehrerer Bewegungen](docs/RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).
+
+Version `19.0.5.177.0` verbindet den historischen Bestellpositionsabgleich mit echten Odoo-Lagerbewegungen. Ein privater, rein lesender Adapter ermittelt tatsächliche Zugänge, Rückgaben einschließlich Retouren ohne Bestellpositionslink, stornierte Rückstände und offene Ersatzbewegungen in der Produktreferenzeinheit. Fehlende Sichtbarkeit, widersprüchliche Empfangsmengen, nicht unterstützte Routen und datierte Buchhaltungskontexte werden abgewiesen. 25 neue isolierte Prüfungen und neun echte Odoo-Regressionen sichern den Adapter; die vollständige lokale Upgrade-Auswahl umfasst 248 fehlerfreie Tests. Die operative gemeinsame Mindestbestandsauffüllung bleibt offen. Siehe [Nativer Bestellpositionsabgleich](docs/MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
+
+Version `19.0.5.176.0` korrigiert die tatsächliche Lageranbindung bei abweichenden Bestell-Verpackungseinheiten: Wareneingang, Retoure, Reservierung, Kommissionierung und Projektzuordnungsliste verwenden die Bedarfseinheit; Netto-EK werden passend umgerechnet. Fremde Artikel und unpassende Referenzeinheiten werden abgewiesen. Sechs echte Odoo-Regressionen reproduzieren den Fehler gegen den Ausgangsstand. Historische Buchungen bleiben unverändert; gemeinsame Mindestbestandsauffüllung bleibt als nächste operative Integration offen. Siehe [Operative Lageranbindung](docs/STOCK_UOM_BRIDGE_19.0.5.176.0.md).
+
+Version `19.0.5.161.0` öffnet nach der Nachfrage im Einkauf sofort die tatsächliche Lieferantenliste für den ersten Artikel ohne Zuordnung. Der Artikelname steht im Dialogtitel; weitere offene Artikel sind über einen eigenen Button erreichbar. Abbrechen lässt die Zuordnungstabelle bedienbar. Die Auswahl wird zunächst nur in der betreffenden Dialogzeile vorgemerkt; Stammzuordnung und anschließender Kostenvergleich benötigen weiterhin die ausdrückliche Übernahme. Die unabhängig ergänzte Mindestbestandsplanung bis `19.0.5.160.0` bleibt erhalten. Siehe [Lieferantenzuordnung im Einkauf](docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
+
+Version `19.0.5.157.1` vereinfacht Schrankköpfe im Schaltplan-Angebot auf LV-Position und Namen, erhält die manuelle LV-Referenz beim Speichern und kennzeichnet Eingaben hellgrau sowie Schrankabschlusszeilen durchgehend grau. Beim Zusammenfassen erklären konkrete Hinweise fehlende, noch nicht technisch freigegebene oder bereits zusammengefasste Einzelstücklisten. Fehlende Lieferanten werden im Einkauf nach ausdrücklicher Nachfrage direkt bei den bereits ausgewählten Artikeln zugeordnet; anschließend folgt der bestehende Lieferanten-/Kostenvergleich. Die Patchversion korrigiert die Hinweisbox und eine doppelte veraltete Reportdefinition, die Modulupdates blockierte; die endgültige Druckvorlage bleibt identisch. Der erwartete Eindeutigkeitsfehler im Versandaufnahme-Negativtest wird gezielt geprüft, ohne eine rote SQL-Fehlermeldung zu erzeugen; Ausnahmeart und Datenbankregel werden ausdrücklich geprüft. Keine automatische Technikfreigabe, Bestellung oder Datenmigration. Siehe [Schrankzeilen und Auswahlführung](docs/SCHALTPLAN_SCHRANKZEILEN_2026-12-09.md) und [Lieferantenzuordnung im Einkauf](docs/LIEFERANTENZUORDNUNG_IM_EINKAUF_2026-12-09.md).
+
+Das Paket ergänzt unveränderliche Technik-Positionssnapshots, Kostenvergleiche zu Angebot und Technikstand sowie zur aktuellen Bearbeitung, Projekt-/Schranksummen ohne doppelte Beschaffungskopien, technische Änderungsprotokolle und sofortige Disposition geänderter Materialanforderungen. Native Bestellwege werden gegen gleichzeitige Materialänderungen gesperrt. Details, Prüfungen und offene Abnahme: [Materialworkflow 19.0.5.118.0](docs/MATERIAL_WORKFLOW_19.0.5.118.0.md).
+
+Version `19.0.5.119.0` korrigiert den Bestellweg der neuen Artikelübersicht und des allgemeinen Bestelleinstiegs für neue Beschaffungspakete auf native Odoo-Bestellungen. Außerdem werden die Odoo-19-Testfehler aus dem übergebenen Buildprotokoll sowie schrankbezogene Kostenreferenzen in der Lieferantenauswahl behandelt. Diagnose, Nachweisgrenzen und nächste Abnahme: [Materialworkflow-Korrektur 19.0.5.119.0](docs/MATERIAL_WORKFLOW_FIX_19.0.5.119.0.md).
+
+Version `19.0.5.120.0` ergänzt die schreibgeschützte Artikel-Ampel einschließlich gelber Höchstmenge in technischen Stücklisten, beiden Gesamtmaterialansichten und der Lieferantenauswahl. Der vollständige separate Ampel-Freigabeworkflow bleibt offen; siehe [Ampel-Sichtbarkeit und Abnahme](docs/MATERIAL_SIGNAL_VISIBILITY_19.0.5.120.0.md).
+
+Version `19.0.5.121.0` härtet den serverseitigen Schreibschutz der reinen Bestellfreigaberolle gegen manipulierbare Kontextvorgaben und unzulässige Bestell-/Positionszuordnungen. Die Artikel-Ampelfreigabe bleibt separat offen; siehe [Freigabe-Schreibschutz](docs/PURCHASE_APPROVER_SCOPE_19.0.5.121.0.md).
+
+Version `19.0.5.122.0` ergänzt die systemseitige, monotone Ampel-Regelrevision am Produktstamm und schließt die Lücke in der Community-Testauswahl für die native Einkaufsbrücke. Noch kein verbindlicher Ampel-Bestellschutz; siehe [Regelrevision](docs/PURCHASE_SIGNAL_RULE_REVISION_19.0.5.122.0.md).
+
+Version `19.0.5.123.0` ergänzt die systemseitige Positionsrevision für explizite Änderungen am nativen Bestellpositions-Geltungsbereich. Kein aktiver Gelb-/Rot-Bestellschutz; siehe [Positionsrevision](docs/PURCHASE_SIGNAL_LINE_REVISION_19.0.5.123.0.md).
+
+Version `19.0.5.124.0` ergänzt den serverseitigen Freigabe-Geltungsbereich der nativen Bestellposition einschließlich Einheitenumrechnung. Noch kein aktiver Gelb-/Rot-Bestellschutz; siehe [Geltungsbereich](docs/PURCHASE_SIGNAL_SCOPE_19.0.5.124.0.md).
+
+Version `19.0.5.125.0` ergänzt die monotone Bestellrevision bei expliziten Firmenwechseln. Die Einbindung in den Freigabeschlüssel, gemeinsame Sperrordnung und verbindliche Bestellprüfung bleiben offen; siehe [Bestellrevision](docs/PURCHASE_SIGNAL_ORDER_REVISION_19.0.5.125.0.md).
+
+Version `19.0.5.126.0` ergänzt die monotone Mengeneinheitenrevision und die lesbare Revisionskette einschließlich übergeordneter Referenzeinheiten. Einbindung in den Freigabeschlüssel, gemeinsame Sperrung und Bestellschutz bleiben offen; siehe [Mengeneinheitenrevision](docs/PURCHASE_SIGNAL_UOM_REVISION_19.0.5.126.0.md).
+
+Version `19.0.5.127.0` verbindet alle bisher implementierten Revisionen im versionierten Freigabeschlüssel v2 einschließlich beider vollständigen Mengeneinheitenketten. Gemeinsame Sperrung, persistente Entscheidungen und Bestellschutz bleiben offen; siehe [Freigabeschlüssel v2](docs/PURCHASE_SIGNAL_KEY_V2_19.0.5.127.0.md).
+
+Version `19.0.5.128.0` ergänzt die private gesperrte Ermittlung des Artikelfreigabe-Geltungsbereichs für ausgewählte Bestellpositionen. Persistente Entscheidungen, vollständige Bestellmitgliedschaft und verbindliche Bestell-/Versandprüfung bleiben offen; siehe [Geltungsbereichssperre](docs/PURCHASE_SIGNAL_LOCKING_19.0.5.128.0.md).
+
+Es wird in vollständigen fachlichen Paketen gearbeitet und erst nach lokalen Prüfungen gebündelt auf den Entwicklungsbranch gepusht. Die stündlich eingerichtete Fortsetzung ist keine garantierte ununterbrochene Laufzeit. Keine Änderungen an `main`, keine Produktivdatenbank und kein automatischer Merge.
+
+Isolierte Python-/JavaScript-Tests und ein Odoo-Modulimport ersetzen keinen Registryaufbau, kein Datenbankupgrade und keine Odoo-Integrationstests. Der echte Odoo.sh-Nachweis für jeden neuen Paketcommit bleibt erforderlich und wird separat in `docs/BUILD_STATUS.md` geführt. Bis dahin wird der Stand nicht als produktiv abgenommen bezeichnet.
+
+---
+
+## 3. Bereits umgesetzt
+
+### 3.1 Projekt / Angebot
+
+- automatische, konfigurierbare SAB-P Projektnummern,
+- automatische Angebotsnummern je Projekt,
+- SAB-P Projektübersicht,
+- Angebote und Angebotsrevisionen,
+- Projektstatus, Klassifikationen, Kommission, Liefertermin und Wiedervorlage.
+
+Version `19.0.5.130.0` ergänzt den Antragsdialog an der nativen Bestellung und die rollen- und firmenbezogene, schreibgeschützte Entscheidungsliste. Benachrichtigung, Bestellmitgliedschaft und verbindliche Bestell-/Versandsperren bleiben offen; siehe [Freigabeoberfläche](docs/PURCHASE_SIGNAL_UI_19.0.5.130.0.md).
+
+### 3.2 Kalkulationsartikel / Produkte / Einkaufspreise
+
+- Kalkulationsartikel mit Suchbegriffen,
+- mehrere Produktpositionen je Kalkulationsartikel,
+- Produktfaktoren für Mechanik, Verdrahtung, Prüfung und Platz,
+- SAB-Produkte mit absoluten Platzeinheiten und absoluten Zeiten,
+- Herstellerbezug und Lieferanten/Lieferantenartikel,
+- bevorzugte bzw. günstigste aktive Bezugsquelle,
+- Einkaufspreis-/Rabattlogik,
+- kalkulationswirksamer Netto-EK,
+- historische Angebotssnapshots,
+- Produktpreis kann als Lieferantenartikelpreis, Fixpreis oder Baugruppe aus mehreren Lieferantenartikeln ermittelt werden.
+
+### 3.3 DATANORM 5
+
+- Import realer DATANORM-5-Dateien,
+- direkter `.001`-Upload und Lieferanten-ZIP,
+- ABB-ZIP-Auswahl,
+- Herstellerartikelnummer, Text, Typ, EAN, Einheit und DATANORM-Preis,
+- wiederholbarer Aktualisierungsimport,
+- technische SAB-P Werte werden nicht überschrieben,
+- vorhandener EK bleibt erhalten; fehlt ein EK, kann der Listenpreis als Fallback dienen.
+
+### 3.4 Verbindliche Angebotsfreigabe vor Auftragsannahme
+
+- neuer Workflowstatus **In Bearbeitung / Zum Verschicken freigegeben**,
+- eigener Button **Angebot zum Verschicken freigeben**,
+- LV-Positionen werden erst mit dieser Freigabe projektweit festgeschrieben,
+- Senden und PDF-Ausgabe eines SAB-P Angebots setzen die Freigabe voraus,
+- ein freigegebenes Angebot ist einschließlich Kalkulation und kaufmännischer Positionen gesperrt,
+- Änderungen erfolgen über eine neue, wieder bearbeitbare Angebotsrevision,
+- der bisherige Odoo-Button **Bestätigen** heißt in der SAB-P Bedienoberfläche **Auftrag erhalten**,
+- erst **Auftrag erhalten** setzt das Projekt auf Auftrag gewonnen und startet den eigentlichen Auftragsprozess,
+- vorhandene gesendete bzw. bestätigte Altangebote werden beim Upgrade als freigegeben übernommen.
+
+### 3.5 LV-/NTG- und Bauteilregeln
+
+- ein zuvor freigegebenes LV-Angebot ist zwingende Grundlage für projektweite NTG-Zuordnungen,
+- ohne freigegebenes LV-Angebot entstehen keine automatischen NTG-Positionen,
+- einzeln ergänzte neue Positionen erhalten nach vorhandener LV-Grundlage fortlaufende NTG-Nummern,
+- ein vollständiges Bauteil ist genau eine kaufmännische LV-/NTG-Position,
+- alle Unterpositionen eines Bauteils übernehmen ausschließlich die Position des Bauteils,
+- beim vollständigen Übernehmen eines Bauteils entstehen keine separaten NTG-Nummern für dessen Unterpositionen,
+- dasselbe Bauteil wird in der rechten Projektpositionsliste nur einmal angezeigt,
+- unter dem Bauteil werden alle Angebotsnummern aufgeführt, in denen es verwendet wird,
+- nicht freigegebene Bauteile aus anderen Angebotsentwürfen werden nicht als projektweit feste Position angeboten,
+- PDF und Kundenportal enthalten eine vollständige sichtbare Leerzeile vor und nach jedem Bauteilblock.
+
+### 3.6 Stückliste → Einkauf / Lager
+
+- die technische Stücklistenfreigabe ist der Projektleitung vorbehalten,
+- eine freigegebene Gesamtstückliste wird automatisch in den Einkaufsarbeitsplatz übergeben,
+- neuer Menübereich **Einkauf / Lager** mit **Neue Stücklisten** und **Beschaffungs-Dashboard**,
+- Dashboard nach Projekt und Beschaffungsstatus,
+- automatische Erzeugung der projektweiten Einkaufsbedarfe,
+- automatische Prüfung und Reservierung des verfügbaren Lagerbestands,
+- je Position sichtbarer Bedarf, Lagerbestand, Lagerwert, Projektreservierung, Fehlbestand, Lieferant und Bestellstatus,
+- automatisch ermittelte Bestellvorschlagsmenge aus dem **realen Projektfehlbestand**; Lieferanten-Mindestbestellmengen und Verpackungseinheiten werden **nur als Hinweise** angezeigt und erhöhen die Projektbestellmenge nicht ungefragt; eine separate Mindestbestandsauffüllung erfolgt nur nach ausdrücklicher Auswahl,
+- vom Einkauf bearbeitbares Feld **Jetzt bestellen**; Wert `0` schließt die Position aus der aktuellen Bestellung aus,
+- ausgewählte Positionen werden lieferantenweise zu echten SAB-P Bestellvorschlägen zusammengefasst,
+- die erzeugten Entwürfe erscheinen im offenen Bestellbereich und durchlaufen anschließend Bestellfreigabe, Versand und Wareneingang,
+- technische Projektleitung erhält dadurch keine Einkaufsrechte; die automatische Übergabe läuft serverseitig, während Bearbeitung und Bestellung rollenbasiert bleiben,
+- vorhandene freigegebene Gesamtstücklisten werden beim Upgrade in den neuen Einkaufsarbeitsplatz übernommen.
+
+### 3.7 Artikel-Ampel – Grundstufe
+
+- eindeutige Einfachauswahl **Grün / Gelb / Rot** am Artikel,
+- Standardwert neuer und bestehender Artikel ist Grün,
+- bei Gelb wird die Höchstmenge je Bestellposition eingeblendet,
+- Gelb ohne Höchstmenge größer `0` ist technisch unzulässig,
+- Ampel und Höchstmenge bleiben bei DATANORM- und Preisimporten erhalten.
+
+### 3.8 bis 3.17 Weitere bestehende V1-Bereiche
+
+Die bereits umgesetzten Bereiche Angebotskalkulation, Stückliste, Einkauf/Lager, Fertigung, Dokumente, Zeit/Service/Montage, Nachkalkulation/Reporting, Mitarbeiteroberfläche, Kundenportal, Kundenstatus, Tests/Härtung und Dokumentation bleiben verbindlicher Bestandteil des Gesamtstands.
+
+---
+
+Version `19.0.5.129.0` ergänzt private persistente Artikelanträge und einmalige rollen- und revisionsgebundene Entscheidungen. Operative UI und verbindlicher Bestellschutz bleiben offen; siehe [Antragsmodell](docs/PURCHASE_SIGNAL_REQUEST_19.0.5.129.0.md).
+
+Version `19.0.5.131.0` ergänzt firmenbezogene interne E-Mail-Aufträge bei Antragstellung. Gelb an Einkaufsleitung und Geschäftsführung zur Entscheidung; Rot an Geschäftsführung zur Entscheidung und Einkaufsleitung zur Information. Benutzerrollen, Firmenzuordnung und Benutzer-E-Mail bestimmen die Empfänger. Zustellung, Empfängerkonfiguration in der Praxis und verbindliche Bestell-/Versandsperren bleiben offen; siehe [Benachrichtigung](docs/PURCHASE_SIGNAL_NOTIFICATION_19.0.5.131.0.md).
+
+## 4. Verbindlich vorgemerkt: vollständiger Artikel-Ampel-Freigabeworkflow
+
+Für **jedes SAB-Produkt / jeden bestellbaren Artikel** wird die bereits angelegte Einkaufsampel im tatsächlichen Bestellprozess vollständig erzwungen.
+
+### Grün – Standardartikel
+
+- Der Artikel darf ohne besondere Mengenbegrenzung über den normalen Einkaufsprozess bestellt werden.
+- Keine zusätzliche Begründung oder Ampelfreigabe erforderlich.
+
+### Gelb – mengenbegrenzter Artikel
+
+- Bis einschließlich der hinterlegten Höchstmenge kann der Artikel über den normalen Einkaufsprozess bestellt werden.
+- Wird die Höchstmenge überschritten, öffnet sich zwingend ein Eingabefenster mit **Begründung als Pflichtfeld**.
+- Ohne Begründung kann die Bestellung nicht weitergeführt werden.
+- Die Freigabeanforderung wird an die berechtigten Freigeber gestellt. **Einkaufsleiter oder Geschäftsführung** können die Überschreitung freigeben.
+- Eine Ablehnung sperrt die Bestellung in der beantragten Menge; für einen neuen Versuch ist eine neue bzw. geänderte Anforderung erforderlich.
+- Antragsteller, Artikel, normale Höchstmenge, beantragte Menge, Überschreitung, Begründung, Projekt/Bestellbezug, Zeitpunkt, Entscheidung und Freigebender werden nachvollziehbar gespeichert.
+- Die Mengenprüfung muss im tatsächlichen Bestell-/Freigabeprozess technisch erzwungen werden und darf nicht nur ein Hinweis sein.
+
+### Rot – freigabepflichtiger Artikel
+
+- Der Artikel darf unabhängig von der Menge nicht ohne ausdrückliche Begründung bestellt werden.
+- Ohne Begründung kann der Vorgang nicht weitergeführt werden.
+- Anschließend wird eine Freigabeanforderung an die **Geschäftsführung** gesendet; der **Einkaufsleiter** wird zusätzlich informiert.
+- Die Bestellung darf erst nach dokumentierter Freigabe durch einen dafür berechtigten Freigeber fortgesetzt werden.
+- Begründung, Antragsteller, Artikel, Menge, Projekt/Bestellbezug, Zeitpunkt, Freigabeentscheidung und Freigebender müssen nachvollziehbar gespeichert werden.
+
+---
+
+Version `19.0.5.132.0` korrigiert die vier Odoo.sh-ORM-Warnungen der Artikelampel-Anzeige durch explizite Abhängigkeiten über die tatsächlichen Material- und Artikelrelationen. Siehe [Ampel-Abhängigkeiten](docs/MATERIAL_SIGNAL_DEPENDENCIES_19.0.5.132.0.md). Die verbindliche Bestell-/Versandsperre bleibt offen.
+
+Version `19.0.5.133.0` ergänzt die private, revisionsgebundene Sammelprüfung ausgewählter Bestellpositionen gegen geschützte Ampel-Entscheidungen. Siehe [Prüfung geschützter Entscheidungen](docs/PURCHASE_SIGNAL_BATCH_GUARD_19.0.5.133.0.md). Vollständige Bestellmitgliedschaft und verbindliche Bestell-/Versandübergänge bleiben offen.
+
+Version `19.0.5.134.0` ergänzt die isolierte, exakt rechnende Summenregel je Firma, Bestellung und Produktvariante als Grundlage gegen Aufteilung gelber Artikel auf mehrere Positionen. Siehe [Summenregel](docs/PURCHASE_SIGNAL_AGGREGATE_19.0.5.134.0.md). Vollständige transaktionssichere Bestellmitgliedschaft, revisionsgebundene Gruppenentscheidungen und Aktivierung bleiben offen.
+
+Version `19.0.5.135.0` ergänzt den isolierten kanonischen Gruppenfreigabeschlüssel einschließlich Positionsmitgliedern und Mengen-, Regel-, Bestell-, Mitgliedschafts- und Mengeneinheitenrevisionen. Siehe [Gruppenschlüssel](docs/PURCHASE_SIGNAL_GROUP_KEY_19.0.5.135.0.md). Die gesperrte Ermittlung des vollständigen Bestellstands, monotone Mitgliedschaftsrevision, geschützte Gruppenentscheidungen und operative Sperren bleiben offen.
+
+Version `19.0.5.136.0` ergänzt den privaten Resolver sämtlicher im Transaktionssnapshot sichtbarer Bestellpositionen mit geordneten Kopf-/Positionssperren, erneuter Mitgliedschaftsprüfung und exakter rationaler Mengenumrechnung. Siehe [Bestellmitgliedschaft](docs/PURCHASE_SIGNAL_ORDER_MEMBERSHIP_19.0.5.136.0.md). Monotone Mitgliedschaftsrevision, echte Paralleltransaktionen und operative Sperren bleiben offen.
+
+Version `19.0.5.137.0` ergänzt eine geschützte monotone Bestellmitgliedschaftsrevision für native ORM-Positionsänderungen. Siehe [Mitgliedschaftsrevision](docs/PURCHASE_SIGNAL_MEMBERSHIP_REVISION_19.0.5.137.0.md). Einbindung in den Gruppenschlüsselresolver, Paralleltransaktionsnachweis, persistente Gruppenentscheidungen und operative Sperren bleiben offen.
+
+Version `19.0.5.138.0` verbindet die vollständige gesperrte Bestellpositionsabfrage mit dem kanonischen Gruppenschlüssel einschließlich der monotonen Mitgliedschaftsrevision. Siehe [Gruppenschlüsselresolver](docs/PURCHASE_SIGNAL_LOCKED_GROUP_KEYS_19.0.5.138.0.md). Persistente Gruppenentscheidungen, Paralleltransaktionsnachweis und operative Sperren bleiben offen.
+
+Version `19.0.5.139.0` ergänzt die private, geschützte Persistenz von Gruppenanträgen und einmaligen Entscheidungen. Siehe [Gruppenfreigabe-Persistenz](docs/PURCHASE_SIGNAL_GROUP_STORAGE_19.0.5.139.0.md). Öffentliche Gruppenmaske, Benachrichtigung, operative Sperren und Paralleltransaktionsnachweis bleiben offen.
+
+Version `19.0.5.140.0` ergänzt Gruppenantragsmaske, rollen- und firmengebundene Lese-/Entscheidungsrechte, unveränderliche Mengenanzeige und rollenbezogene E-Mail-Warteschlange. Siehe [Gruppenfreigabe-Oberfläche](docs/PURCHASE_SIGNAL_GROUP_UI_19.0.5.140.0.md). Operative Bestell-/Versandsperren und Paralleltransaktionsnachweis bleiben offen.
+
+Version `19.0.5.141.0` ergänzt die private vollständige Prüfung aller aktuellen Gruppenfreigaben gegen geschützte Auditentscheidungen einschließlich Snapshot-Identität. Siehe [Gruppenfreigabeprüfung](docs/PURCHASE_SIGNAL_GROUP_GUARD_19.0.5.141.0.md). Operative Bestell-/Versandsperren und Paralleltransaktionsnachweis bleiben offen.
+
+Version `19.0.5.142.0` bindet die vollständige Gruppenfreigabeprüfung in die nativen Bestätigungs- und Freigabeaktionen offener SAB-P-Bestellungen ein. Direkte Status-/Kennzeichenänderungen, RFQ-/Mailversand und Paralleltransaktionsnachweis bleiben offen. Siehe [Bestellaktionen](docs/PURCHASE_SIGNAL_CONFIRMATION_19.0.5.142.0.md).
+
+Version `19.0.5.143.0` schützt direkte native Bestellstatus- und Kennzeichenänderungen durch einen privaten aktionsgebundenen Schreibbereich und prüft effektive Erstellungsdefaults. RFQ-/Mailversand, Zuordnung von Materialpositionen zu unmarkierten Bestellungen und echte Paralleltransaktionen bleiben offen. Siehe [Statusschutz](docs/PURCHASE_STATE_GUARD_19.0.5.143.0.md).
+
+Version `19.0.5.144.0` schützt explizite native Positionszuordnungen und effektive Erstellungsdefaults gegen den Wechsel von SAB-P-Positionen in unmarkierte Bestellungen. Siehe [Positionszuordnung](docs/PURCHASE_LINE_ASSIGNMENT_GUARD_19.0.5.144.0.md). Versand, implizite ORM-Pfade, vollständige Verknüpfungsintegrität und Paralleltransaktionsnachweis bleiben offen.
+
+Version `19.0.5.145.0` schützt bereits versendete RFQs vor Zusammenführung, prüft alle Gruppen vor Schreibzugriffen und trennt Entwürfe nach Lieferant, Firma, Währung und Lieferweg. Siehe [Merge-Vorprüfung](docs/PURCHASE_MERGE_PREFLIGHT_19.0.5.145.0.md). Tatsächlicher Mail-/Druckversand und Paralleltransaktionsnachweis bleiben offen.
+
+Version `19.0.5.146.0` bindet die aktuelle Gruppenfreigabe in den nativen RFQ-Dialog, die RFQ-Druckaktion und die Kommentarmail-Erzeugung des Odoo-Composers ein. Offene SAB-P-Bestellungen werden nicht über den Massenmailmodus versandt. Direkte Report-/Mailpfade, bereits gerenderte Anlagen, Warteschlange und Paralleltransaktionsnachweis bleiben offen; siehe [Versandvorprüfung](docs/PURCHASE_DISPATCH_GUARD_19.0.5.146.0.md).
+
+Version `19.0.5.147.0` ergänzt die Freigabeprüfung vor der tatsächlichen nativen PDF-/HTML-/Text-Berichtserzeugung und wählt für die beiden nativen Einkaufsberichte gezielt die Primärdatenbank. Keine vollständige SMTP-/Anlagensperre; direkte HTTP-/Odoo.sh-Integration noch offen. Siehe [Report-Versandgrenze](docs/PURCHASE_REPORT_DISPATCH_19.0.5.147.0.md).
+
+Version `19.0.5.148.0` korrigiert die zeitliche Trennung von Composer-Anlagenberechnung und Rot-Änderung im Community-Regressionstest und ergänzt zwei verpflichtende Report-Regressionen. Die Schutzlogik bleibt unverändert. Community-Fehler der Ausgangsbasis dokumentiert; neuer Lauf offen. Siehe [Report-Regression](docs/PURCHASE_REPORT_REGRESSION_19.0.5.148.0.md).
+
+Version `19.0.5.149.0` ergänzt einen isolierten Digest des vollständigen Bestell-Signalstands einschließlich nicht freigabepflichtiger Gruppen als Grundlage für die Warteschlangenprüfung. Vorhandene Freigabeschlüssel unverändert; keine operative Mail-/Anlagensperre. Siehe [Versand-Signalstand](docs/PURCHASE_DISPATCH_SIGNAL_DIGEST_19.0.5.149.0.md). Community-CI der Version 19.0.5.148.0 erfolgreich.
+
+Version `19.0.5.150.0` bindet den vollständigen Versand-Signal-Digest an die vorhandene gesperrte Bestellmitgliedschaft: Gruppenfreigabeschlüssel und Digest entstehen aus demselben serverseitigen Snapshot. Bestehende Freigabewege bleiben unverändert; Beleginhalt, Queue und tatsächlicher Versand noch offen. Siehe [Gesperrter Versand-Snapshot](docs/PURCHASE_DISPATCH_LOCKED_SNAPSHOT_19.0.5.150.0.md). Beide GitHub-Prüfungen der Version 19.0.5.149.0 erfolgreich.
+
+Version `19.0.5.151.0` ergänzt den isolierten, versionierten Fingerabdruck kaufmännischer Bestellwerte einschließlich Textpositionen, Preise, Rabatte, Liefer-/Zahlungsbedingungen und Steuerzuordnung. Noch kein ORM-Adapter, keine Freigabe und keine operative Versandsperre. Siehe [Beleg-Fingerabdruck](docs/PURCHASE_DISPATCH_DOCUMENT_19.0.5.151.0.md). Beide GitHub-Prüfungen der Version 19.0.5.150.0 erfolgreich.
+
+## 5. Noch technisch/fachlich abzuarbeiten
+
+- aktuellen Odoo.sh-Upgrade- und Integrationstestlauf für den jeweils aktuellen Entwicklungsstand (derzeit `19.0.5.176.0`) nachweislich grün abschließen und Buildlogs prüfen,
+- expliziter Upgrade-Test auf bestehender/produktionsnaher Datenbank,
+- Browser-/Mobil-Smoke-Test,
+- reales Projekt Ende-zu-Ende,
+- Alt-Excel gegen Odoo vergleichen,
+- ABB-DATANORM praktisch prüfen,
+- Lageranfangsbestände und Anfangsbewertung,
+- Pflichtdokumente/Rollen/Managementgrenzen,
+- **gelben und roten Artikel-Ampel-Freigabeworkflow vollständig implementieren und testen**,
+- Geschäftsführer- und Einkaufsleiter-Benutzer/E-Mail für Ampelfreigaben konfigurierbar machen,
+- Handbuch und Produktivcheckliste finalisieren,
+- Backup-/Rollback-Test,
+- erst nach vollständiger Abnahme Merge in `main`.
+
+---
+
+## 6. Entwicklungsregeln
+
+- `main` bleibt stabil und wird vor der Abnahme nicht als Entwicklungsbranch benutzt.
+- Entwicklungsbranch: `agent/leitfaden-gesamtstand`.
+- Keine Architekturideen außerhalb dieses Leitfadens ohne fachliche Freigabe.
+- Reale Odoo.sh Buildfehler haben Vorrang vor neuen Komfortfunktionen.
+- Historische Angebots-, Stücklisten-, Dokument-, Zeit- und Lagerwerte dürfen durch spätere Stammdatenänderungen nicht rückwirkend verfälscht werden.
+- Mitarbeiter-App, Kundenportal und vollständige Dokumentation sind fester V1-Umfang.
+- Interne Informationen dürfen niemals automatisch ungefiltert an Kunden veröffentlicht werden.
+- Kundenfreigaben müssen bewusst und serverseitig berechtigt erfolgen.
+- Ohne grüne technische Abnahme und vollständige Dokumentation erfolgt kein Merge in `main`.
+
+Version `19.0.5.152.0` ergänzt den privaten Odoo-Feldadapter und den kombinierten gesperrten Signal-/Belegsnapshot einschließlich Anzeigezeilen. Noch keine operative Versandfreigabe. Siehe [Versand-Belegadapter](docs/PURCHASE_DISPATCH_ADAPTER_19.0.5.152.0.md).
+
+Version `19.0.5.153.0` ergänzt isolierte, getrennte Fingerabdrücke für Mailpayload (Empfänger, Inhalte, tatsächliche Anlagenbytes) und finalen SMTP-Umschlag/MIME. Keine operative Queue-/SMTP-Sperre; siehe [Versand-Umschlag](docs/PURCHASE_DISPATCH_ENVELOPE_19.0.5.153.0.md). Beide GitHub-Prüfungen der Version 19.0.5.152.0 erfolgreich.
+
+Version `19.0.5.154.0` ergänzt einen privaten, noch nicht aktiv aufgerufenen Odoo-Mailadapter und einen Fingerabdruck der vollständigen vorbereiteten Varianten vor MIME-Aufbau. Kein Queue-/SMTP-Eingriff. Beide GitHub-Prüfungen der Version 19.0.5.153.0 erfolgreich. Siehe [Native Mailvarianten](docs/PURCHASE_DISPATCH_PREPARED_19.0.5.154.0.md).
+
+Version `19.0.5.155.0` ergänzt eine geschützte, einmalige persistente Versandaufnahme pro Mail mit Benutzer-, Firmen-, Bestell- und Nachrichtenidentität sowie drei Digests. Keine aktive Versandfreigabe und keine Änderung bestehender Mails oder Bestellungen; Herkunft, Aktualität der PDF und SMTP-Prüfung bleiben offen. Beide GitHub-Prüfungen der Version 19.0.5.154.0 erfolgreich. Siehe [Versandaufnahme-Persistenz](docs/PURCHASE_DISPATCH_BINDING_19.0.5.155.0.md).
+
+Version `19.0.5.156.0` ergänzt fünf registrierte Odoo-ORM-/ACL-Regressionen für die private Versandaufnahme. Keine operative Versandänderung. Beide GitHub-Prüfungen der Version 19.0.5.155.0 erfolgreich (173 Community-Tests); bewusst fehlende ACL im Registry-Log sichtbar. Siehe [ORM-/ACL-Regressionen](docs/PURCHASE_DISPATCH_BINDING_ORM_19.0.5.156.0.md).
+
+Version `19.0.5.158.0` ergänzt die isolierte gemeinsame Mindestbestandsplanung je Firma, Lager, Produktvariante und Referenzeinheit mit einer einzigen ausdrücklich ausgewählten Auffüllzuordnung. Noch keine operative Änderung; Bestands-/Zugangsadapter, echte Transaktionssperren und Odoo-Integration bleiben offen. Siehe [Mindestbestandsplanung](docs/MINIMUM_STOCK_PLAN_19.0.5.158.0.md).
+
+Version `19.0.5.159.0` ergänzt einen rein lesenden, noch nicht operativ verbundenen Adapter für offene bestätigte native Wareneingangsbewegungen bei einstufigen Lagerwegen. Keine Bestellmengenänderung; vollständige Bestands-/Bedarfserfassung, Mehrstufenwege, offene RFQs, Legacy-Deduplizierung und Sperren bleiben offen. Siehe [Native Zugänge](docs/MINIMUM_STOCK_NATIVE_RECEIPTS_19.0.5.159.0.md). Beide GitHub-Workflows der Version 19.0.5.158.0 erfolgreich.
+
+Version `19.0.5.160.0` ergänzt einen rein lesenden Adapter für native offene Bestellentwürfe getrennt von physischen Zugängen, einschließlich eindeutiger Bedarfsbindung, direktem Lagerweg und Einheitenumrechnung. Keine operative Bestelländerung; explizite Lagerzuordnung unbestellter Bedarfe, vollständige Bestandsaufnahme, Deduplizierung und gemeinsame Sperren bleiben offen. Beide GitHub-Workflows der Version 19.0.5.159.0 erfolgreich. Siehe [Native Bestellentwürfe](docs/MINIMUM_STOCK_NATIVE_RFQS_19.0.5.160.0.md).
+
+Version `19.0.5.162.0` ergänzt die rein lesende Prüfung eines ausdrücklich ausgewählten Lagers für einen noch ungebundenen Materialbedarf, einschließlich Firmen-, Lieferweg-, Einheiten- und Historienprüfung. Keine automatische Lagerzuordnung und keine operative Änderung. Persistenz, historischer Reservierungsabgleich, gemeinsame Sperren und Odoo.sh-Abnahme bleiben offen. Die Lieferanten-UI aus Version 19.0.5.161.0 bleibt unverändert. Siehe [Lager-Geltungsbereich](docs/MINIMUM_STOCK_REQUIREMENT_SCOPE_19.0.5.162.0.md).
+
+Version `19.0.5.163.0` ergänzt die rein lesende Diagnose historischer Reservierungen je Produkt, Bedarf und historischer Einheit. Keine automatische Lagerzuordnung, keine operative Änderung. Vollständigkeit, native Quant-Verrechnung und gemeinsame Sperren bleiben offen. Beide GitHub-Workflows der Version 19.0.5.162.0 erfolgreich. Siehe [Reservierungsprüfung](docs/MINIMUM_STOCK_RESERVATION_AUDIT_19.0.5.163.0.md).
+
+Version `19.0.5.164.0` verbindet native Zugangs- und RFQ-Evidenz in einer isolierten bestätigten/bedingten Deckungsdiagnose. Keine operative Bestelländerung; persistente Lagerzuordnung, vollständige Reservierungs-/Quant-Sicht und gemeinsame Sperren bleiben offen. Beide GitHub-Workflows der Version 19.0.5.163.0 erfolgreich. Siehe [Native Beschaffungsdeckung](docs/MINIMUM_STOCK_COVERAGE_19.0.5.164.0.md).
+
+Version `19.0.5.165.0` ergänzt die rein lesende native Quant-Evidenz je Firma, Lager, Produkt und Referenzeinheit. Negative Mengen bleiben sichtbar; native und SAB-P-Reservierungen werden nicht ungeprüft verrechnet. Beide GitHub-Workflows der Version 164.0 erfolgreich. Keine operative Aktivierung; siehe [Native Quant-Evidenz](docs/MINIMUM_STOCK_NATIVE_QUANTS_19.0.5.165.0.md).
+
+Version `19.0.5.166.0` ergänzt den lesenden Abgleich nativer Quant- und Bewegungszeilenreservierungen je Lagerort, Los und Paket, mit bedarfsbezogener Diagnose nur bei exakter Übereinstimmung. Beide GitHub-Workflows der Version 165.0 erfolgreich. Keine operative Aktivierung; siehe [Reservierungszuordnung](docs/MINIMUM_STOCK_RESERVATION_MATCH_19.0.5.166.0.md).
+
+Version `19.0.5.167.0` härtet die isolierte Reservierungszuordnung gegen Scheinzuordnungen mit Nullmenge und unterstützt exakte rationale Mengen. Eine echte Odoo-Regression für Wareneingang, konkurrierende Materialbewegungen, Teilreservierung und Entreservierung ist im bereits ausgewählten Community-Testfall ergänzt; Ausführung im neuen CI-Lauf noch offen. Beide GitHub-Workflows der Version 166.0 erfolgreich. Keine operative Aktivierung; siehe [Reservierungszyklus](docs/MINIMUM_STOCK_RESERVATION_CYCLE_19.0.5.167.0.md).
+
+Version `19.0.5.167.1` korrigiert die Odoo-19-Testfixture des nativen Reservierungszyklus: `stock.move` akzeptiert das alte Feld `name` nicht. Der Community-Lauf für 167.0 meldete 0 Failures und 1 Error bei 228 Tests. Keine Änderung der operativen Lagerlogik oder der fünf Sollprüfungen. Neuer Community-/Odoo.sh-Nachweis offen. Siehe [Testfixture-Korrektur](docs/MINIMUM_STOCK_RESERVATION_CYCLE_FIX_19.0.5.167.1.md).
+
+Version `19.0.5.168.0` speichert einen privaten unveränderlichen Lagerplanungsnachweis pro Bedarf, ohne operative Zuteilung. Beide GitHub-Workflows von 167.1 erfolgreich; Revisionen, erneute gesperrte Validierung, vollständiger Historienabgleich und Odoo.sh-Abnahme offen. Siehe [Lagerplanungsnachweis](docs/MINIMUM_STOCK_SCOPE_BINDING_19.0.5.168.0.md).
+
+Version `19.0.5.169.0` ergänzt private unveränderliche Änderungsnachweise zur Lagerplanung mit erwarteter Revision, Pflichtbegründung und Datenbank-Eindeutigkeit; ursprüngliche Zuordnung bleibt erhalten. Beide GitHub-Workflows von 168.0 erfolgreich. Keine operative Aktivierung; gemeinsame Geschäftsdaten-/Bestellsperren und Odoo.sh-Nachweis offen. Siehe [Lagerplanungsrevision](docs/MINIMUM_STOCK_SCOPE_REVISION_19.0.5.169.0.md).
+
+Version `19.0.5.170.0` ergänzt die rein lesende erneute Prüfung der letzten gespeicherten Lagerplanungsrevision gegen die aktuellen Geschäftsdaten und erwartete Revision. Beide GitHub-Workflows von 169.0 erfolgreich. Keine operative Aktivierung; gemeinsame Transaktionssperren, Historienabgleich und Odoo.sh-Nachweis offen. Siehe [Aktualitätsprüfung](docs/MINIMUM_STOCK_SCOPE_CURRENT_19.0.5.170.0.md).
+
+Version `19.0.5.171.0` ergänzt eine private, lagerübergreifende Transaktionssperre je Firma und Produkt mit tatsächlicher Zeilenversionierung. Keine operative Aktivierung; gemeinsame Schreibpfade, echte Paralleltransaktionen und Retry-Grenze bleiben offen. Beide GitHub-Prüfungen von 170.0 erfolgreich. Siehe [Transaktionssperre](docs/MINIMUM_STOCK_TRANSACTION_GATE_19.0.5.171.0.md).
+
+Das CI-Abnahmepaket vom 10.12.2026 ergänzt fünf echte PostgreSQL-Paralleltransaktionstests der privaten Sperrtabelle auf einer frischen Community-Testdatenbank. Beide GitHub-Prüfungen des Ausgangsstands 171.0 erfolgreich. Keine Änderung der Modulversion oder der operativen Geschäftslogik. Neuer PostgreSQL-/Community-Lauf und Odoo.sh-Nachweis offen. Siehe [Parallelprüfung](docs/MINIMUM_STOCK_TRANSACTION_GATE_POSTGRES_CI_2026-12-10.md).
+
+Version `19.0.5.172.0` verbindet die aktuelle explizite Lagerzuordnung, native Quant-/Reservierungsevidenz und historische Reserve-/Release-Prüfung zu einer gemeinsamen physischen Fehlmengendiagnose ohne doppelte Anrechnung freien Bestands. Die beiden GitHub-Workflows des Ausgangs-SHA 0c83639b sind erfolgreich (230 Community- und 5 PostgreSQL-Tests). Keine operative Aktivierung; vollständige Bedarfserfassung, historische Zuordnung, Sperrteilnahme und Odoo.sh offen. Siehe [Physische Fehlmengendiagnose](docs/MINIMUM_STOCK_PHYSICAL_DEFICIT_19.0.5.172.0.md).
+
+Version `19.0.5.173.0` ergänzt die private serverseitige Ermittlung des aktiven Pflichtbedarfs je Firma/Produkt mit Vergleich der sichtbaren Zeilenzahl und einer erhöht gelesenen Gesamtzahl, sowie Prüfung aller aktuellen Lagerzuordnungen vor der gemeinsamen physischen Fehlmengendiagnose. Keine operative Aktivierung; bestellte oder historisch gebundene Bedarfe blockieren die Diagnose weiterhin. Beide GitHub-Workflows von 172.0 erfolgreich. Siehe [Bedarfsumfang](docs/MINIMUM_STOCK_DEMAND_SET_19.0.5.173.0.md).
+
+Version `19.0.5.174.0` verbindet die gemeinsame physische Fehlmengendiagnose mit bestätigten nativen Zugängen und bedingten RFQs in einer privaten Lesekette. Projektgebundene Mehrmengen werden nicht als freier Bestand gewertet. Beide GitHub-Workflows von 173.0 erfolgreich. Keine operative Aktivierung; gebundene/historische Bedarfe, vollständige Evidenz und Sperrteilnahme bleiben offen. Siehe [Gemeinsame Deckungsdiagnose](docs/MINIMUM_STOCK_POOLED_COVERAGE_19.0.5.174.0.md).
+
+Version `19.0.5.175.0` ergänzt den isolierten historischen Abgleich bestätigter Bestellpositionen mit Teilzugängen, Rückgaben, Rückständen und tatsächlichen offenen Bewegungen; kein doppelter Ansatz abgeschlossener Zugänge. Beide GitHub-Workflows von 174.0 erfolgreich. Noch kein ORM-Adapter oder operativer Aufruf; siehe [Bestellhistorie](docs/MINIMUM_STOCK_BOUND_RECEIPT_HISTORY_19.0.5.175.0.md).
+
+Version `19.0.5.177.4` schützt die einmal angelegte Bedarfsidentität einer nativen Bestellposition vor direktem Entfernen, Ersetzen oder nachträglichem Anheften. Unveränderte Identität und bisher erlaubte Bestellkopfwechsel bleiben möglich. Keine Historienkorrektur, keine Mindestbestandsänderung. [Paketnachweis](docs/NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).
+
+Version `19.0.5.178.0`: zentrales Backend-Formularlayout ohne Chatter, volle Breite; isolierter Chromium-Test auf Desktop und schmaler Ansicht erfolgreich. Live-Odoo-Abnahme offen. Die fünf Benutzerkorrekturen (Layout, Bestellaggregation, Rechnungstrennung, Wareneingang und Kundenlieferschein) sind verbindlich priorisiert: [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version 19.0.5.178.1: automatische native Restlieferung für SAB-P-Eingänge ohne Stornierung offener Mengen durch den Backorder-Dialog oder Vorgangsart Never; keine Änderung gemeinsamer Einstellungen. Bestehende native Tests erweitert, lokale isolierte Methodenkörperprüfungen erfolgreich, Live-Odoo-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.3`: Nullmengen-Sperre je SAB-P-Lieferanteneingang vor nativer Validierung und endgültiger Buchung, isolierte Methodenkörperprüfungen, native Regressionen und verbindliche Ergänzungen zu Matrix/NTG. Keine historische Reparatur; Community-/Odoo.sh-Abnahme des Kandidaten offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.4`: gezielte Wiederherstellung fehlender direkter Restwareneingänge mit Mengenlückenkennzeichnung, Rollenprüfung, Bestell-/Positionssperren und nativer Erzeugung ohne Buchung; kein automatischer Upgrade-Massenrepair. Elf isolierte Prüfungen bestanden; native CI/GUI offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.5`: Schutz vor destruktiver Sammelentfernung nativer Wareneingangspositionen sowie echte Regression für drei Bestellzeilen mit gemischter Null-/Teil-/Restlieferung. Neun isolierte Prüfungen bestanden; native CI/GUI noch offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.6`: Korrektur der drei im nativen CI von 178.5 beobachteten Fehler (nicht vorhandenes Legacy-Bewegungsfeld, synthetische Produktanlage/Bestellzeilentext). Zehn isolierte Guard-Prüfungen bestanden; native CI und Odoo.sh des neuen Kandidaten offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.7`: bestellpositionsbezogene, schreibgeschützte Wareneingangsübersicht mit offenen Mengen, Status und Filter. Aggregation, direkte Buchung in Übersicht und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.8`: direkte Navigation aus der Wareneingangsübersicht zu noch offenen nativen Lieferanteneingängen je Bestellposition; explizite Wiederherstellung ohne Buchung auch aus der Übersicht. Keine direkte Mengeneingabe in der Übersicht, keine automatische Reparatur. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.9`: interne Projekt-/Verteilerzuordnung aus dem neu erzeugten nativen Bestellzeilentext entfernt, explizite Lieferantenartikelnummer und relationale Zuordnung bleiben erhalten. Keine Umgruppierung oder historische Änderung. Native CI und Lieferanten-PDF/GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.10`: fehlende einzelne Bestellbewegungen auch bei einem anderen noch offenen, unbenutzten direkten Eingang erkennen und explizit wiederherstellen. Zeilenbezogene Aktionen; Bestell-, Picking-, Bewegungs- und Detailzeilensperren, Mengen-/Historiennachprüfung. Native CI und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.11`: bestehende SAB-P-Wareneingangsrollenprüfung auch am finalen Buchungspunkt, isolierte und native Regressionen. Keine Historienänderung. Beide GitHub-Workflows von 178.10 erfolgreich, gesonderte Mindestbestandsdiagnose weiterhin rot. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.12`: native Zusammenführung von Bestellentwürfen nach identischen Geschäftskonditionen; abweichende Zahlungsbedingungen, Steuerposition, Incoterm, Lieferantenreferenz, SAB-P-Lieferant und Konditionstext bleiben getrennt. Bestehende Sperren und Bestellzeilen erhalten. Echte Artikelaggregation und Mehrfachallokation noch offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+
+Version `19.0.5.178.13`: Lieferantenreport ohne interne Projekt-/Verteiler-/Materialanforderungsfelder, native HTML-Renderregressionen und gesonderte strikte 7→3-Diagnose der tatsächlichen Bestellerzeugung. Keine operative Aggregation. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.14`: QWeb-Laufzeitfehler der Lieferantenreport-Einheitenanzeige aus 178.13-Community-CI korrigiert, native Renderregression erweitert; tatsächliche Aggregation und neue CI/GUI-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.15`: direkte Liefermengenerfassung im Bestellungsdialog; native Validierung und Restmengen-/Rechnungsprüfung, lokale Mengenregressionen; native CI und GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.16`: synthetischen Dreiartikel-Testaufbau der operativen Liefermengenerfassung nach tatsächlichem Community-Fehler korrigiert; keine fachlichen Assertions entfernt. Native Abnahme erneut erforderlich. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.17`: ausdrückliche Bestätigung pro überlieferter offener Position im direkten Erfassungsdialog, Übermenge sichtbar, Bestellmengen geschützt, native Historiennotiz, isolierte und native Regressionen; neue native/GUI-Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+
+Version `19.0.5.178.18`: direkte Liefermengenerfassung verwirft alte Überlieferungsbestätigung auch bei ORM/RPC-Mengen-/Zuordnungsschreibvorgängen, native Regression erweitert; neue CI/GUI offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.19`: explizite Restwareneingangswiederherstellung nach einer abgeschlossenen direkten, bestellmengenwirksamen Lieferantenretoure. Vorhandener nativer Historienabgleich wird operativ wiederverwendet; keine automatische Gegenbuchung, keine historische Mengenänderung. Native Abnahme offen. [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+Version `19.0.5.178.20`: isolierte bestehende Recovery-Scope-Tests nach tatsächlichem roten CI-Lauf an den neuen geprüften Retourenpfad anbinden; keine Änderung produktiver Methoden. 24 lokale isolierte Tests bestanden. Neue CI offen.
+
+
+Version `19.0.5.178.21`: Listenlayout für Beschaffungs-Dashboard und Projektübersicht, bestehende Aktionen und Rollen erhalten, isolierte Chromium-Prüfung bestanden; native CI/GUI offen. [Paketnachweis](docs/OVERVIEW_LIST_LAYOUT_19.0.5.178.21.md). Benutzerpunkte 9–13 in [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
+
+## 19.0.5.178.23 – direkte Bestellfreigabe (Punkt 10)
+Der operative Formularweg ist jetzt direkt aus Entwurf, gesendeter Anfrage oder alter ausstehender Freigabe vorgesehen. Die redundanten Vorlage-/Auslöseaktionen (einschließlich irreführender Listenaktion „Bestellungen erzeugen“) wurden entfernt. Der serverseitige Freigabepfad führt Bestätigungs-, Analytik- und Artikelgruppenprüfung aus, sichert den Bestellkopf und behandelt abgeschlossene/stornierte SAB-P-Belege nicht erneut. Normale Einkäufer behalten Vorbereitung, Anfragen, Lieferantenzusammenführung und Versand, jedoch keine Freigabeberechtigung. Alte programmatische Vorlagen bleiben aus Kompatibilitätsgründen erreichbar; keine vorgelagerte Vorlage mehr als Voraussetzung der Bedienung. [Paketnachweis](docs/DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md). Native CI und Odoo.sh-/GUI-Abnahme offen.
+
+## 19.0.5.178.24 – Freigabe-Leerprüfung und reversible Nullsetzung im Wareneingang
+Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere Direktfreigabe nicht gesperrt). Operative positive Artikelprüfung an beiden Übergängen, gesamte Vorprüfung vor Nebenwirkungen. Einzelnes Zurückstellen/Wiederherstellen im Liefermengendialog ohne Lageränderung; zurückgestellte Zeilen ausgegraut, serverseitig gegen positive Menge gesichert. Native Verfügbarkeitsaktion nur bei SAB-P-Eingängen ausblenden; native Retourenregel bereits auf done begrenzt. Sieben plus fünf isolierte lokale Prüfungen erfolgreich. Neue CI/Odoo.sh/GUI noch offen. [Nachweis](docs/PURCHASE_APPROVAL_AND_RECEIPT_SKIP_19.0.5.178.24.md).
+
+
+## 19.0.5.178.25 – Projektzuordnung bei Ersatzlieferung
+Punkte 4/11/13: Neue Projektzuordnungslisten berücksichtigen gebuchte, eindeutig verknüpfte Lieferantenretouren mit protokollierter Reservierungsfreigabe; keine historische Änderung. Alter Methodenkörper 5 Fehler von 12 isolierten Fällen, neuer 12/12 erfolgreich. Native Regression für Rückgabe und zwei Ersatz-Teilbuchungen ergänzt; CI/GUI offen. Ausgangs-SHA Community 289 Tests erfolgreich, bekannte Sollproben Aggregation 7 statt 3 und Mindestbestand 20 statt 15 weiterhin rot. [Nachweis](docs/RECEIPT_RETURN_PROJECT_ASSIGNMENT_19.0.5.178.25.md).
+
+
+Version `19.0.5.178.26`: dynamische Materialmatrix mit direktem Einstieg aus Auftrag/Projekt und bestehenden technischen/einkaufsseitigen Bearbeitungs- und Freigabeaktionen. [Nachweis und Grenzen](docs/MATERIAL_MATRIX_19.0.5.178.26.md). Native Bestellaggregation, direkte Matrixzellenbearbeitung und Abnahme offen.
+
+## 19.0.5.178.27 – Material-EK je Verteiler und gesamt
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_COSTS_19.0.5.178.27.md). Operative Kostenübersicht in Auftrags-/Paketmatrix, verbindliche und optionale Kosten getrennt, individuelle bekannte Technikreferenzen und unbekannte Preise korrekt ausgewiesen. Native CI und GUI des Kandidaten, direkte Matrixbearbeitung, Bestellaggregation, NTG und Mindestbestand offen. Keine historische oder produktive Datenänderung.
+
+## 19.0.5.178.28 – Beschaffungsspalten in der Materialmatrix
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_PROCUREMENT_19.0.5.178.28.md). Artikelnummer, Lieferant, Liefertermine mit Bestellreferenz, Fehlmenge und Bestellnummern in der vorhandenen Auftrags-/Paketmatrix aus echten Zuordnungen; keine Buchungs-/Mengenänderung oder Rechteerweiterung. 14 isolierte Prüfungen bestanden; native CI/GUI, direkte Zellenbearbeitung, Aggregation und NTG offen.
+
+
+## 19.0.5.178.29 – Matrix-Scroll und Lieferantenauswahl-Regression
+[Nachweis und offene Abnahme](docs/MATRIX_SCROLL_AND_SUPPLIER_REGRESSION_19.0.5.178.29.md). Ausgangs-Community-CI 48820143730: 1 Fehler von 294 Tests (0 native Bestellungen statt 2 nach nicht abgeschlossenem Lieferantenauswahldialog). Test führt den vorhandenen Dialog vollständig aus, behält sämtliche Beschaffungsassertionen. Matrix markiert scrollbaren Bereich und hält Pos./Artikel auf Desktop sichtbar. Keine Bestellmengen-/Lageränderung. Native CI und GUI des Kandidaten offen.
+
+
+## 19.0.5.178.30 – Excel-Export der Materialmatrix
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_EXPORT_19.0.5.178.30.md). Downloadaktion in Auftrags-/Projektmatrix und aktiver Einkaufs-Gesamtstückliste; echte XLSX mit dynamischen Spalten, Kosten-/Beschaffungsreferenzen, numerischen Mengen/gerundeten EK und Textschutz. Keine neue Mengenberechnung oder Buchung, keine Rechteerweiterung. Vier isolierte XLSX-Prüfungen bestanden; native CI, HTTP-/Rollen-/GUI-Abnahme und praktische Druckausgabe offen. Aggregation, direkte Zellenbearbeitung und NTG bleiben offen.
+
+## 19.0.5.178.31 – direkte Bearbeitungseinstiege aus der Materialmatrix
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_DIRECT_EDIT_19.0.5.178.31.md). Technische Mengen verlinken auf die jeweiligen Originalpositionen, Ergänzung mit expliziter Verteilerauswahl, Einkauf-Artikel/Lieferant auf vorhandene Dialoge. Keine neue Mengen-/Buchungslogik, Inline-Editierung und GUI/CI offen. Ausgangs-CI erfolgreich, separate Aggregations- und Mindestbestandsproben weiter rot.
+
+## Paket 19.0.5.178.32 – direkter Ergänzungsdialog in der Matrix
+
+[Nachweis und offene Abnahme](docs/MATERIAL_MATRIX_ZERO_CELL_19.0.5.178.32.md). Roter nativer Ausgangstest 48853499736: Reihenfolge der identischen Verteiler-IDs; stabile Auswahlreihenfolge hergestellt. Nullzelle eines aktuellen Artikels öffnet einen ausdrücklich zu speichernden technischen Ergänzungsdialog mit exakter Verteiler- und Produktidentität; keine fremden Preis-/LV-/Ursprungswerte übernommen. Lokale isolierte Aktions-/Renderer-/Node-Prüfungen erfolgreich. Native neue CI und GUI offen; keine Aussage über Bestellaggregation, Mindestbestand, NTG oder Revisionsabrechnung als gelöst.
+
+Version `19.0.5.178.34` bindet den vorhandenen NTG-Faktor für neue Kalkulationspositionen in Vorschau und operative Preisberechnung ein; historische Preisbindungen bleiben unverändert. Kontrollierte Umklassifizierung gebundener Entwürfe und GUI/CI-Abnahme noch offen. Siehe [NTG-Rechenweg](docs/NTG_PRICE_FACTOR_19.0.5.178.34.md).
+
+
+### 12.12.2026 – 19.0.5.178.35: Operative native Mindestbestandsauffüllung (Teilumfang)
+
+Gemeinsamer Auffüllrest beim nativen Bestellvorschlag im belegten direkten Ein-Lager-Fall ohne Lagerhistorie. Offene RFQs und vollständig offene direkte Zugänge berücksichtigt, manuelle Mengen unverändert. Bestehende Historie und mehrdeutige Lagerwege für automatische Auffüllung gesperrt. 10 isolierte Tests erfolgreich; native CI, Teilwareneingang/Retouren, volle Transaktionsabdeckung, GUI und Gesamtfreigabe offen. Details: [docs/MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md](docs/MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md).
+
+
+### 12.12.2026 – 19.0.5.178.36: Mindestbestand bei vollständig retournierter nativer Fremdbestellung
+
+Ausgang 178.35: Community 304 Tests, PostgreSQL 5 Tests, beide separat ausgeführten Mindestbestandsproben PASS (15 statt 20); Aggregationsprobe weiterhin 7 statt 3. Ab 178.36 müssen die beiden zuvor erfolgreichen Mindestbestandsproben zwingend bestehen. Im unverändert leeren und geprüften direkten Lagerumfang wird ein vollständig retournierter, nicht SAB-P-bedarfgebundener nativer Einkauf nur bei tatsächlich offenen, vollständig abgeglichenen Ersatzbewegungen angerechnet. Kein positiver Nettobestand, keine SAB-P-Historie, keine Änderung alter Buchungen. 7 isolierte Kandidatenprüfungen erfolgreich; neue native Regression und CI-/Odoo.sh-/GUI-Abnahme offen. [Nachweis](docs/MINIMUM_STOCK_FULL_RETURN_19.0.5.178.36.md).
+
+
+### 12.12.2026 – 19.0.5.178.37: Vollständig projektreservierte native Teilzugänge
+
+Ausgang 178.36: Community 305 reguläre Tests, PostgreSQL 5 Tests, beide verpflichtenden Mindestbestandsproben PASS, native Aggregationsprobe weiterhin 7 statt 3. Teilpaket: automatische gemeinsame Auffüllung berücksichtigt direkt gebuchte projektgebundene Teilzugänge nur bei exakt abgeglichenen nativen Bewegungen, SAB-P-Zugangsjournal, individuellen Reservierungen und vollständig projektreserviertem physischem Bestand. Normale Picking-Abschlüsse für konfigurierte Mindestbestandsartikel verwenden den bestehenden Firma/Produkt-Transaktionszaun. Keine Änderung historischer Bewegungen. Freier physischer Bestand, gebundene Retouren, Kommissionierung und nicht kooperierende Schreibpfade weiterhin offen. 5 isolierte lokale Abgleichprüfungen erfolgreich; neue native CI, GUI und Odoo.sh offen. [Nachweis](docs/MINIMUM_STOCK_RESERVED_PARTIAL_RECEIPT_19.0.5.178.37.md).
+
+
+### 12.12.2026 – 19.0.5.178.38: Abgeglichene Vollzugänge und freier Überschuss
+
+Ausgang 178.37: Community 306 native Tests, PostgreSQL 5 Tests, beide verpflichtenden Mindestbestandsproben PASS; native Aggregationsprobe weiterhin 7 statt 3. Gemeinsame operative Auffüllung berücksichtigt im direkt abgeglichenen Ein-Lager-Fall nun vollständige projektgebundene Zugänge und den tatsächlich freien physischen Überschuss nach allen belegten Projektreservierungen. Offene Restbewegungen werden getrennt und nicht doppelt gezählt. Nullmengen nach gemeinsamer Neuberechnung erzeugen keine Bestellung. Keine automatische neue Projektreservierung, keine historische Buchungsänderung. Bei ungedeckten nicht disponierten Bedarfen und freiem Bestand, gebundenen Retouren, Kommissionierung oder nicht abgeglichener Historie weiterhin sichere Sperre. Neun isolierte lokale Funktionsausschnitt-Prüfungen erfolgreich; vier neue native Regressionen ergänzt, neue CI/GUI/Odoo.sh noch offen. [Nachweis](docs/MINIMUM_STOCK_VERIFIED_FREE_RECEIPTS_19.0.5.178.38.md).
+
+### 12.12.2026 – 19.0.5.178.39: Exakte Lieferantenartikel im nativen Bestellvorschlag
+
+Ausgang 178.38: 310 native Tests ohne Fehler, 5 PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS; 7→3-Aggregationsprobe weiterhin rot. Die tatsächliche Bestellerzeugung prüft gewählte Lieferantenartikel vor Nebenwirkungen auf aktive, aktuell gültige, produktgenaue Identität und vorhandene Artikelnummer. Lieferantenbeschreibung ohne geerbten Fremdlieferantenkontext, exakte Nummer der gewählten Zuordnung. Acht isolierte lokale Prüfungen erfolgreich, zwei neue native Regressionen und bestehender Auswahltest erweitert. Neue CI, Odoo.sh und GUI offen; keine historische Änderung, keine operative Aggregation. [Nachweis](docs/NATIVE_SUPPLIER_ARTICLE_19.0.5.178.39.md).
+
+Version `19.0.5.178.40`: roter Schnelltest 48927736161 (drei AttributeErrors der bisherigen isolierten Beschreibungsharness) korrigiert. Tatsächlicher Helper im Test gebunden, drei bisherige Erwartungswerte unverändert, Vorprüfung weiter verbindlich. 11 lokale Ausschnitt-/Harness-Tests bestanden. Neue CI offen; keine Abnahme. [Nachweis](docs/NATIVE_SUPPLIER_ARTICLE_19.0.5.178.39.md).
+
+
+### 12.12.2026 – 19.0.5.178.41: Projektübersicht in Bedarfseinheiten
+
+Operative Umrechnung nativer Bestell-/Empfangsmengen in der vorhandenen Projektübersicht, bei Pack-/Rolleneinheit direkte Auswertung der nach Odoo-Empfangslogik zählenden Bewegungen statt gerundeter Packanzeige. Projekt-EK-Fortschritt korrigiert, keine Lager- oder Historienänderung. 15 isolierte lokale Funktionsprüfungen bestanden; zwei native Regressionen ergänzt; neue CI, Odoo.sh, Rollen-/GUI-Abnahme und Aggregation offen. [Nachweis](docs/PROJECT_PROCUREMENT_UOM_19.0.5.178.41.md).
+
+### 12.12.2026 – 19.0.5.178.42: Materialidentität und Bedarfseinheiten
+
+Native Bestellpositionen mit Materialzuordnung prüfen Artikel und kompatible Einheit bei Anlage/Änderung und im Freigabe-Preflight. Die Materialbedarfsliste und das Formular zeigen Bestell-/Nettoempfangsmengen in Bedarfseinheiten mit expliziter Fehleranzeige bei inkonsistenter Historie; native Rechnungsmenge bleibt in klar beschrifteter Bestelleinheit. 11 isolierte Prüfungen bestanden; native Regressionen ergänzt; neue CI, Odoo.sh und GUI offen. Ausgang 178.41: 314 native Tests und zwei Mindestbestandsproben erfolgreich, Aggregation weiterhin 7 statt 3. Keine historische Änderung, keine operative Aggregation. [Nachweis](docs/NATIVE_MATERIAL_VALIDATION_19.0.5.178.42.md).
+
+
+### 12.12.2026 – 19.0.5.178.43: Direkte Freigabe markierter Bestellungen
+
+Der verbliebene native RPC-Einstieg action_sab_direct_order hat bisher zuerst Bestellköpfe zusammengeführt und dann den überholten Vorlageschritt ausgeführt. Er nutzt jetzt den bestehenden direkten Freigabeweg für die gesamte Auswahl ohne Zusammenführung, mit Kopf-/Mitgliedschaftssperre, Rechte-/Ampelprüfung, vollständiger Vorprüfung und idempotenter Buchung. Die Listenaktion ist für Bestellfreigeber und Administratoren sichtbar. Keine automatische E-Mail. Zwei native Regressionen ergänzt; CI/GUI/Odoo.sh des Kandidaten noch nicht nachgewiesen. Keine Aggregation oder historische Datenänderung. [Nachweis](docs/DIRECT_BULK_APPROVAL_19.0.5.178.43.md).

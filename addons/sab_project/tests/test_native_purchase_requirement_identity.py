@@ -1,0 +1,152 @@
+"""Native RFQ creation must not duplicate a material requirement."""
+from odoo import fields
+from odoo.exceptions import AccessError, ValidationError
+
+from .test_standard_purchase_selection_and_supplier_choice import (
+    TestSabStandardPurchaseSelectionAndSupplierChoice,
+)
+
+
+class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionAndSupplierChoice):
+    test_only_explicitly_selected_requirement_is_ordered = None
+    test_multiple_suppliers_require_explicit_choice = None
+    test_draft_purchase_proposal_accepts_manual_product_and_text_lines = None
+    test_native_creation_rechecks_selected_supplier_article = None
+    test_native_description_uses_selected_supplier_not_inherited_context = None
+
+    def _order_and_requirements(self):
+        first, second = self._create_released_requirements()
+        action = second.action_create_standard_purchase_orders_from_selection()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(order), 1)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, order.order_line)
+        return order, first, second
+
+    def _line_values(self, order, requirement):
+        product = requirement.odoo_product_id
+        return {
+            'order_id': order.id,
+            'product_id': product.id,
+            'name': 'Synthetische Materialposition',
+            'product_qty': 1.0,
+            'product_uom_id': (product.uom_po_id or product.uom_id).id,
+            'price_unit': 10.0,
+            'date_planned': fields.Datetime.now(),
+            'sab_purchase_requirement_id': requirement.id,
+        }
+
+    def test_batch_and_context_defaults_cannot_duplicate_unbound_requirement(self):
+        order, first, second = self._order_and_requirements()
+        lines = self.env['purchase.order.line']
+        before = order.order_line.ids
+        values = self._line_values(order, first)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            lines.create([dict(values), dict(values)])
+        context_values = dict(values)
+        context_values.pop('sab_purchase_requirement_id')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            lines.with_context(default_sab_purchase_requirement_id=first.id).create([
+                dict(context_values), dict(context_values),
+            ])
+        order.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(order.order_line.ids, before)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, order.order_line)
+        # Distinct needs still work; no blanket product/order restriction.
+        first_line = lines.create(values)
+        self.assertEqual(first.odoo_purchase_line_id, first_line)
+        self.assertEqual(len(order.order_line), 2)
+
+    def test_active_forward_link_blocks_duplicate_even_if_inverse_is_missing(self):
+        order, _first, second = self._order_and_requirements()
+        line = order.order_line
+        before = line.read(['product_qty', 'price_unit', 'sab_purchase_requirement_id'])
+        # Deliberately simulate a pre-existing inconsistent inverse link on the
+        # synthetic test database; no automatic historical repair is expected.
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE sab_purchase_requirement SET odoo_purchase_line_id = NULL WHERE id = %s',
+                            [second.id])
+        second.invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+        self.assertFalse(second.odoo_purchase_line_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['purchase.order.line'].create(self._line_values(order, second))
+        order.invalidate_recordset()
+        line.invalidate_recordset()
+        second.invalidate_recordset()
+        self.assertEqual(order.order_line, line)
+        self.assertEqual(line.read(['product_qty', 'price_unit', 'sab_purchase_requirement_id']), before)
+        self.assertFalse(second.odoo_purchase_line_id)
+
+
+    def test_existing_line_material_identity_is_immutable(self):
+        order, first, second = self._order_and_requirements()
+        line = order.order_line
+        for new_id in (False, first.id):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                line.write({'sab_purchase_requirement_id': new_id})
+        line.write({'sab_purchase_requirement_id': second.id})
+        line.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(line.sab_purchase_requirement_id, second)
+        self.assertEqual(second.odoo_purchase_line_id, line)
+        self.assertFalse(first.odoo_purchase_line_id)
+
+    def test_manual_line_cannot_be_retroactively_bound(self):
+        order, first, second = self._order_and_requirements()
+        values = self._line_values(order, first)
+        values.pop('sab_purchase_requirement_id')
+        manual = self.env['purchase.order.line'].create(values)
+        self.assertFalse(manual.sab_purchase_requirement_id)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            manual.write({'sab_purchase_requirement_id': first.id})
+        manual.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertFalse(manual.sab_purchase_requirement_id)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id.sab_purchase_requirement_id, second)
+
+    def test_bound_native_product_and_uom_are_validated_before_ordering(self):
+        order, first, second = self._order_and_requirements()
+        lines = self.env['purchase.order.line']
+        line = order.order_line
+        before = line.read(['product_id', 'product_uom_id', 'product_qty', 'price_unit'])
+        invalid = self._line_values(order, first)
+        invalid['product_id'] = second.odoo_product_id.id
+        with self.assertRaisesRegex(ValidationError, 'Materialbedarfs'), self.env.cr.savepoint():
+            lines.create(invalid)
+        with self.assertRaisesRegex(ValidationError, 'Materialbedarfs'), self.env.cr.savepoint():
+            line.write({'product_id': first.odoo_product_id.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.write({'product_uom_id': self.env.ref('uom.product_uom_kgm').id})
+        order.invalidate_recordset()
+        line.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(order.order_line, line)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, line)
+        self.assertEqual(line.read(['product_id', 'product_uom_id', 'product_qty', 'price_unit']), before)
+        reference = line.product_id.uom_id
+        pack = self.env['uom.uom'].create({
+            'name': 'Synthetische Verpackung Identitätsprüfung',
+            'relative_uom_id': reference.id, 'relative_factor': 6,
+        })
+        line.write({'product_uom_id': pack.id, 'product_qty': 0.5, 'price_unit': 120.0})
+        self.assertEqual(line.product_uom_id, pack)
+        self.assertAlmostEqual(second.sab_native_ordered_requirement_qty, 3.0)
+        self.assertAlmostEqual(second.sab_native_received_requirement_qty, 0.0)
+        self.assertFalse(second.sab_native_quantity_issue)
+        # Simulate an existing inconsistent synthetic draft without changing
+        # any historical record outside this rolled-back test savepoint.
+        with self.assertRaisesRegex(ValidationError, 'Materialbedarfs'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE purchase_order_line SET product_id = %s WHERE id = %s',
+                                [first.odoo_product_id.id, line.id])
+            line.invalidate_recordset(['product_id'], flush=False)
+            order._sab_check_nonempty_purchase()
+        line.invalidate_recordset()
+        self.assertEqual(line.product_id, second.odoo_product_id)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)

@@ -1,0 +1,114 @@
+name: SAB-P Odoo 19 Community Integration (Testdaten)
+
+on:
+  push:
+    branches:
+      - agent/leitfaden-gesamtstand
+    paths:
+      - 'addons/sab_project/**'
+      - '!addons/sab_project/tools/**'
+      - 'addons/sab_project/tools/check_odoo_integration_log.py'
+      - 'addons/sab_project/tools/check_minimum_stock_gate_postgres.py'
+      - 'addons/sab_project/tools/check_minimum_stock_pending.py'
+      - '.github/workflows/sab-p-odoo19-integration.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sab-p-odoo19-integration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  community-integration:
+    name: Odoo 19 Community + PostgreSQL (kein Odoo.sh-Nachweis)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ODOO_IMAGE: 'odoo:19.0-20261203'
+      POSTGRES_IMAGE: 'postgres:16'
+    steps:
+      - name: Exakten Entwicklungscommit auschecken
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Testquellen und Images identifizieren
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = 'refs/heads/agent/leitfaden-gesamtstand'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p integration-evidence
+          git rev-parse HEAD > integration-evidence/commit.txt
+          python3 addons/sab_project/tools/check_odoo_integration_log.py --tags > integration-evidence/tags.txt
+          docker pull "$ODOO_IMAGE"
+          docker pull "$POSTGRES_IMAGE"
+          docker image inspect "$ODOO_IMAGE" "$POSTGRES_IMAGE" --format '{{json .RepoDigests}}' > integration-evidence/images.txt
+      - name: Frische isolierte Datenbank und echte Odoo-Tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          suffix="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          network="sab-ci-${suffix}"
+          database="sab-ci-db-${suffix}"
+          odoo="sab-ci-odoo-${suffix}"
+          cleanup() {
+            docker rm -fv "$odoo" "$database" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create --internal "$network"
+          docker run --rm -d --name "$database" --network "$network" --network-alias db \
+            -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=sab_test_only -e POSTGRES_DB=postgres "$POSTGRES_IMAGE"
+          ready=0
+          for i in $(seq 1 60); do
+            if docker exec "$database" pg_isready -h 127.0.0.1 -U odoo -d postgres; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          tags=$(cat integration-evidence/tags.txt)
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d sab_ci -i sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 --test-tags "$tags" --log-level=info \
+            2>&1 | tee integration-evidence/odoo-install.log
+          python3 addons/sab_project/tools/check_odoo_integration_log.py --check integration-evidence/odoo-install.log
+          # Only the fresh CI DB on the internal Docker network is accessible.
+          docker run --rm --network "$network" --entrypoint python3 \
+            -e SAB_GATE_DISPOSABLE_CI=yes \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" /mnt/extra-addons/sab_project/tools/check_minimum_stock_gate_postgres.py \
+            2>&1 | tee integration-evidence/postgres-gate.log
+          # Separate, explicitly tagged diagnostic on the same disposable CI DB.
+          # Both formerly failing minimum-stock probes now must pass (178.35 evidence).
+          probe_status=0
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 \
+            --test-tags 'sab_minimum_stock_pending/sab_project:TestSabSharedMinimumStockPending' --log-level=info \
+            2>&1 | tee integration-evidence/minimum-stock-probe.log || probe_status=$?
+          python3 addons/sab_project/tools/check_minimum_stock_pending.py \
+            integration-evidence/minimum-stock-probe.log "$probe_status" --require-pass \
+            | tee integration-evidence/minimum-stock-probe-result.txt
+          # Separate strict aggregation probe; never treat an unknown failure as the known defect.
+          aggregation_status=0
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 \
+            --test-tags 'sab_purchase_aggregation_pending/sab_project:TestSabNativeAggregationPending.test_pending_native_seven_to_three' \
+            --log-level=info 2>&1 | tee integration-evidence/purchase-aggregation-probe.log || aggregation_status=$?
+          python3 addons/sab_project/tools/check_purchase_aggregation_pending.py \
+            integration-evidence/purchase-aggregation-probe.log "$aggregation_status" \
+            | tee integration-evidence/purchase-aggregation-probe-result.txt
+      - name: Testnachweis sichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sab-p-odoo19-community-${{ github.sha }}
+          path: integration-evidence/
+          if-no-files-found: warn
+          retention-days: 7

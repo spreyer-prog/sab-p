@@ -1,0 +1,113 @@
+"""Native regressions, synthetic offers only."""
+from odoo.exceptions import ValidationError
+from odoo.tests.common import TransactionCase
+
+
+class TestSabNtgPricing(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.customer = cls.env["res.partner"].create({"name": "NTG test customer"})
+        cls.project = cls.env["project.project"].create({
+            "name": "NTG test project", "partner_id": cls.customer.id,
+        })
+        cls.item = cls.env["sab.calculation.item"].create({
+            "name": "NTG test 30 minutes", "quotation_text": "NTG test",
+            "legacy_time_minutes": 30, "mechanical_factor": 100,
+            "wiring_factor": 0, "testing_factor": 0,
+        })
+
+    def order(self, **overrides):
+        vals = {
+            "partner_id": self.customer.id, "sab_project_id": self.project.id,
+            "sab_calculation_source": "lv", "currency_id": self.env.ref("base.EUR").id,
+            "sab_hourly_rate": 80.0, "sab_material_factor": 1.0,
+            "sab_aux_material_factor": 1.15, "sab_time_factor": 1.25,
+            "sab_difficulty_factor": 1.0, "sab_packaging_factor": 1.03,
+            "sab_skonto_factor": 1.03, "sab_margin_factor": 1.35,
+            "sab_rebate_factor": 1.125, "sab_additional_order_factor": 1.2,
+            "sab_object_discount_percent": 0.0, "sab_transport_cost": 0.0,
+        }
+        vals.update(overrides)
+        return self.env["sale.order"].create(vals)
+
+    def line(self, order, **overrides):
+        vals = {"order_id": order.id, "calculation_item_id": self.item.id,
+                "quantity": 3, "lv_position": "1.1.1"}
+        vals.update(overrides)
+        return self.env["sab.offer.calculation.line"].create(vals)
+
+    def test_new_ntg_manual_checkbox_preview_and_save_both_offer_types(self):
+        source = self.order()
+        original = self.line(source)
+        self.assertEqual(original.unit_recommended_net_price, 80.56)
+        source.action_sab_release_offer()
+        Line = self.env["sab.offer.calculation.line"]
+        self.assertTrue(Line.default_get(["sab_ntg_factor_v1"])["sab_ntg_factor_v1"])
+        for offer_type in ("lv", "schematic"):
+            with self.subTest(offer_type=offer_type):
+                order = self.order(sab_calculation_source=offer_type)
+                if offer_type == "schematic":
+                    Line.create({"order_id": order.id, "line_type": "cabinet",
+                                 "description": "UV1", "sequence": 10})
+                    Line.create({"order_id": order.id, "line_type": "cabinet_end",
+                                 "sequence": 30})
+                virtual = Line.new({
+                    "order_id": order.id, "line_type": "item",
+                    "calculation_item_id": self.item.id, "quantity": 3,
+                    "sab_ntg_factor_v1": True, "sab_position_choice": "pending",
+                })
+                virtual._onchange_sab_preview_calculation_item()
+                for flag, expected in ((True, 96.67), (False, 80.56), (True, 96.67)):
+                    virtual.is_ntg = flag
+                    virtual._onchange_sab_ntg_checkbox()
+                    virtual._compute_price()
+                    self.assertAlmostEqual(virtual.unit_recommended_net_price, expected, places=2)
+                line = self.line(order, lv_position=False, is_ntg=True,
+                                 sab_position_choice="pending", sequence=20)
+                self.assertTrue(line.is_ntg)
+                self.assertTrue(line.lv_position.startswith("NTG "))
+                self.assertTrue(line.sab_ntg_factor_v1)
+                self.assertEqual(line.unit_recommended_net_price, 96.67)
+                self.assertEqual(line.recommended_net_price, 290.01)
+                self.assertEqual(order.sab_recommended_net_price, 290.01)
+                self.assertEqual(order.sab_offer_subtotal, 290.01)
+                self.assertEqual(order.order_line.filtered(
+                    "sab_generated_from_calculation").filtered(
+                    lambda x: not x.display_type).price_unit, 96.67)
+                self.env.flush_all()
+                line.invalidate_recordset()
+                self.assertEqual(line.unit_recommended_net_price, 96.67)
+                self.assertEqual(original.unit_recommended_net_price, 80.56)
+                self.assertEqual(original.lv_position, "1.1.1")
+
+    def test_legacy_rounding_current_ntg_uses_factor_without_changing_old_rows(self):
+        order = self.order(sab_price_rounding_version="legacy")
+        old = self.line(order, lv_position="NTG 1", is_ntg=True,
+                        sab_position_choice="existing", sab_ntg_factor_v1=False)
+        new = self.line(order, lv_position="NTG 2", is_ntg=True,
+                        sab_position_choice="existing")
+        self.assertFalse(old.sab_ntg_factor_v1)
+        self.assertTrue(new.sab_ntg_factor_v1)
+        self.assertAlmostEqual(old.unit_recommended_net_price, 80.56, places=2)
+        self.assertAlmostEqual(new.unit_recommended_net_price, 96.67, places=2)
+        old_price = old.recommended_net_price
+        order.write({"sab_additional_order_factor": 1.35})
+        self.assertAlmostEqual(old.recommended_net_price, old_price)
+        self.assertAlmostEqual(new.unit_recommended_net_price, 108.76, places=2)
+        self.assertAlmostEqual(order.sab_recommended_net_price,
+                               old.recommended_net_price + new.recommended_net_price, places=2)
+
+    def test_fixed_price_and_released_factor_cannot_be_silently_changed(self):
+        source = self.order()
+        original = self.line(source)
+        source.action_sab_release_offer()
+        order = self.order()
+        ntg = self.line(order, lv_position=False, sab_position_choice="new_ntg", is_ntg=True)
+        self.assertEqual(ntg.unit_recommended_net_price, 96.67)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            ntg.write({"is_ntg": False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            source.with_context(sab_offer_release_write=True).write({"sab_additional_order_factor": 1.5})
+        self.assertEqual(original.unit_recommended_net_price, 80.56)
+        self.assertEqual(ntg.unit_recommended_net_price, 96.67)

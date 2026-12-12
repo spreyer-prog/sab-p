@@ -1,0 +1,24 @@
+/* SAB-P: hide the standard chatter in every backend form, not its stored data.
+ * Keep standalone Discuss, portal, attachment previews and business buttons intact. */
+.o_form_view .o-mail-Form-chatter,
+.o_form_view .o-mail-ChatterContainer {
+    display: none !important;
+}
+
+.o_form_view .o_form_renderer,
+.o_form_view .o_form_sheet_bg,
+.o_form_view .o_form_sheet {
+    max-width: none !important;
+    min-width: 0;
+}
+
+.o_form_view .o_form_renderer,
+.o_form_view .o_form_sheet_bg {
+    width: 100%;
+}
+
+/* Odoo reduces the right padding when an aside chatter exists in the DOM.
+ * Restore the normal padding even though the chatter is now invisible. */
+.o_form_view .o_form_sheet_bg:has(+ .o-mail-Form-chatter.o-aside) {
+    --formView-sheetBg-padding-right: var(--formView-sheetBg-padding-x);
+}

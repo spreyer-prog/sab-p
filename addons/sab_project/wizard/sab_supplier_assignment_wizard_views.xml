@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_supplier_assignment_wizard_form" model="ir.ui.view">
+        <field name="name">sab.supplier.assignment.wizard.form</field>
+        <field name="model">sab.supplier.assignment.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Lieferanten zuordnen" js_class="sab_supplier_assignment_form">
+                <field name="state" invisible="1"/>
+                <field name="resume_order" invisible="1"/>
+                <field name="company_id" invisible="1"/>
+                <field name="currency_id" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="state != 'confirm'">
+                    <strong>Für folgende Artikel fehlt ein gültiger Lieferant:</strong>
+                    <field name="product_summary" readonly="1" nolabel="1"/>
+                    <p class="mb-0">Möchten Sie die Lieferanten jetzt zuordnen? Die betroffenen Artikel
+                        sind bereits ausgewählt. Sie bleiben in diesem Bestellvorgang.</p>
+                </div>
+                <div class="alert alert-info" role="status" invisible="state != 'assign'">
+                    Wählen Sie den Lieferanten direkt beim Artikel aus und ergänzen Sie dessen
+                    Artikelnummer und Einkaufspreis. Vorhandene Lieferantenartikel können Sie über
+                    die zusätzliche Spalte auswählen. Die Zuordnung erstellt noch keine Bestellung.
+                </div>
+                <group invisible="state != 'assign'">
+                    <field name="currency_id" string="Preise in" readonly="1" options="{'no_open': True}"/>
+                </group>
+                <field name="line_ids" nolabel="1" invisible="state != 'assign'">
+                    <list editable="bottom" create="0" delete="0">
+                        <field name="odoo_product_id" string="Artikel" readonly="1" options="{'no_open': True}"/>
+                        <field name="unit" readonly="1"/>
+                        <field name="existing_supplier_product_id" string="Vorhandener Lieferantenartikel" optional="hide"
+                               domain="[('active', '=', True), ('odoo_product_id', '=', odoo_product_id), ('supplier_id.partner_id', '!=', False)]"
+                               options="{'no_create': True, 'no_open': True}"/>
+                        <field name="supplier_id" string="Lieferant"
+                               required="not existing_supplier_product_id" readonly="existing_supplier_product_id"
+                               domain="[('active', '=', True), ('partner_id', '!=', False), ('partner_id.company_id', 'in', [False, parent.company_id])]"
+                               options="{'no_create': True, 'no_open': True}"/>
+                        <field name="supplier_article_number" string="Lieferantenartikelnummer"
+                               required="not existing_supplier_product_id" readonly="existing_supplier_product_id"/>
+                        <field name="purchase_price" string="Netto-EK je Einheit" readonly="existing_supplier_product_id"/>
+                    </list>
+                </field>
+                <footer>
+                    <button name="action_start_assignment" type="object" string="Ja, Lieferanten auswählen"
+                            class="btn-primary" invisible="state != 'confirm'"/>
+                    <button name="action_start_assignment" type="object" string="Weiteren Lieferanten auswählen"
+                            class="btn-secondary" invisible="state != 'assign'"/>
+                    <button name="action_apply" type="object" string="Zuordnen und Preise prüfen"
+                            class="btn-primary" invisible="state != 'assign' or not resume_order"/>
+                    <button name="action_apply" type="object" string="Lieferanten zuordnen"
+                            class="btn-primary" invisible="state != 'assign' or resume_order"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,491 @@
+"""Real receipt, return and commissioning regressions across purchase units.
+
+These tests deliberately change an editable native RFQ to a pack/roll after
+the SAB-P proposal was created.  Stock and the frozen material references
+continue to use the original requirement unit.
+"""
+from copy import deepcopy
+
+from odoo import fields
+from odoo.exceptions import ValidationError
+from odoo.fields import Command
+from odoo.tests import Form, tagged
+
+from .test_standard_commissioning_bridge import TestSabStandardCommissioningBridge
+
+
+@tagged("sab_stock_uom_bridge")
+class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
+    # Reuse the genuine purchasing/warehouse user fixture without duplicating
+    # its separate, already registered commissioning and assignment tests.
+    test_received_material_is_commissioned_through_odoo_stock = None
+    test_receipt_creates_project_assignment_list_from_done_quantity = None
+
+    def _pack_order(self, *, unit="pcs", quantity=6, unit_price=25, pack_size=6, discount=0, ordered_quantity=None, use_reference_unit=False):
+        reference = self.env.ref({
+            "pcs": "uom.product_uom_unit", "m": "uom.product_uom_meter",
+        }[unit])
+        self.product.write({"price_mode": "fixed", "fixed_purchase_price": unit_price})
+        self.supplier_product.write({"unit": unit, "purchase_price": unit_price})
+        native_product = self.product.odoo_product_id
+        native_product.product_tmpl_id.write({"uom_id": reference.id, "is_storable": True})
+        item = self.env["sab.calculation.item"].create({
+            "name": "UoM regression material", "quotation_text": "UoM material",
+            "product_line_ids": [Command.create({
+                "product_id": self.product.id, "quantity": quantity, "unit": unit,
+            })],
+        })
+        self.env["sab.offer.calculation.line"].create([
+            {"order_id": self.sale_order.id, "line_type": "cabinet",
+             "description": "UV-UOM", "sequence": 10},
+            {"order_id": self.sale_order.id, "calculation_item_id": item.id,
+             "quantity": 1, "sequence": 20},
+            {"order_id": self.sale_order.id, "line_type": "cabinet_end", "sequence": 30},
+        ])
+        self.sale_order.action_sab_release_offer()
+        self.sale_order.write({"state": "sale"})
+        self.sale_order.action_generate_sab_cabinet_boms()
+        cabinet = self.sale_order.sab_bom_ids.filtered(lambda bom: bom.bom_scope == "cabinet")
+        self.assertEqual(len(cabinet), 1)
+        # A fixed-price quotation does not choose a purchasing source.  The
+        # technician selects the already existing supplier before release.
+        cabinet.line_ids.write({"supplier_product_id": self.supplier_product.id})
+        cabinet.action_release()
+        wizard = self.env["sab.procurement.package.wizard"].create({
+            "order_id": self.sale_order.id, "sab_cabinet_first": True,
+            "cabinet_bom_ids": [Command.set(cabinet.ids)],
+        })
+        package = self.env["sab.project.bom"].browse(wizard.action_create_procurement_package()["res_id"])
+        package.action_release_for_purchase()
+        requirement = package.purchase_requirement_ids
+        self.assertEqual(len(requirement), 1)
+        self.assertEqual(requirement.unit, unit)
+        self.assertEqual(requirement.quantity, quantity)
+        self.assertTrue(cabinet.sab_material_baseline_known)
+        self.assertTrue(cabinet.sab_material_release_rows_known)
+        self.assertAlmostEqual(cabinet.sab_material_calculated_ek, quantity * unit_price)
+        self.assertAlmostEqual(cabinet.sab_material_release_ek, quantity * unit_price)
+        basis = deepcopy((cabinet.sab_material_baseline, cabinet.sab_material_release_rows,
+                          cabinet.sab_material_calculated_ek, cabinet.sab_material_release_ek))
+        requirement._sab_prepare_order_quantities(force=True)
+        action = requirement.action_create_standard_purchase_orders()
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        self.assertEqual(len(order.order_line), 1)
+        purchase_uom = reference if use_reference_unit else self.env["uom.uom"].create({
+            "name": "UoM regression pack/roll", "relative_uom_id": reference.id,
+            "relative_factor": pack_size,
+        })
+        # A buyer can choose a compatible native purchase unit on the RFQ.
+        # A pack price must never become the ledger's price per single item.
+        order.order_line.write({
+            "product_uom_id": purchase_uom.id,
+            "product_qty": (quantity if ordered_quantity is None else ordered_quantity) / pack_size,
+            "price_unit": unit_price * pack_size / (1 - discount / 100),
+            "discount": discount,
+        })
+        order.button_confirm()
+        if order.state == "to approve":
+            order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        return cabinet, package, requirement, order, reference, basis
+
+    def _incoming(self, order):
+        picking = order.picking_ids.filtered(lambda row: row.picking_type_id.code == "incoming"
+                                             and row.state not in ("done", "cancel"))
+        self.assertEqual(len(picking), 1)
+        return picking
+
+    def _receive(self, picking, quantity, reference, *, backorder=False):
+        picking.write({"sab_supplier_delivery_note_number": "UOM-%s" % picking.id,
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        self.assertEqual(len(picking.move_ids), 1)
+        move = picking.move_ids
+        move.quantity = reference._compute_quantity(quantity, move.product_uom, round=False)
+        move.picked = True
+        action = picking.button_validate()
+        if backorder:
+            if isinstance(action, dict):
+                self.assertNotEqual(action.get("res_model"), "stock.backorder.confirmation")
+            self.assertTrue(picking.backorder_ids.filtered(lambda row: row.state not in ("done", "cancel")))
+        self.assertEqual(picking.state, "done")
+        return move
+
+    def _assert_basis(self, cabinet, basis):
+        cabinet.invalidate_recordset()
+        self.assertEqual((cabinet.sab_material_baseline, cabinet.sab_material_release_rows,
+                          cabinet.sab_material_calculated_ek, cabinet.sab_material_release_ek), basis)
+
+    def _events(self, requirement, event):
+        return self.env["sab.stock.movement"].search([
+            ("odoo_product_id", "=", requirement.odoo_product_id.id),
+            ("odoo_bridge_event", "=", event),
+        ])
+
+    def _return(self, receipt, quantity, reference):
+        wizard = Form(self.env["stock.return.picking"].with_context(
+            active_ids=receipt.ids, active_id=receipt.id, active_model="stock.picking",
+        )).save()
+        self.assertEqual(len(wizard.product_return_moves), 1)
+        source_move = receipt.move_ids
+        wizard.product_return_moves.write({
+            "quantity": reference._compute_quantity(quantity, source_move.product_uom, round=False),
+            "to_refund": True,
+        })
+        result = wizard.action_create_returns()
+        returned = self.env["stock.picking"].browse(result["res_id"])
+        move = returned.move_ids
+        move.quantity = reference._compute_quantity(quantity, move.product_uom, round=False)
+        move.picked = True
+        returned.button_validate()
+        self.assertEqual(returned.state, "done")
+        return returned
+
+    def test_confirmed_receipt_entry_overdelivery_reserves_only_project_need(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        picking = self._incoming(order)
+        buyer_order = order.with_user(self.procurement_user)
+        wizard = self.env['sab.receipt.entry'].with_user(self.procurement_user).browse(
+            buyer_order.action_sab_receipt_entry()['res_id'])
+        wizard.delivery_note = 'SYN-PROJECT-EXCESS'
+        self.assertEqual(len(wizard.line_ids), 1)
+        wizard.line_ids.write({'delivery_qty': 8, 'confirm_overdelivery': True})
+        wizard.action_book()
+        self.assertEqual(picking.state, 'done')
+        self.assertEqual(order.order_line.product_qty, 6)
+        self.assertEqual(order.order_line.qty_received, 8)
+        self.assertFalse(order.invoice_ids)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        events = self._events(requirement, 'receipt')
+        self.assertAlmostEqual(sum(events.mapped('quantity')), 8)
+        self.assertAlmostEqual(sum(events.mapped('total_value')), 200)
+        assignment = picking.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(sum(assignment.mapped('quantity_received')), 8)
+        self.assertAlmostEqual(sum(assignment.mapped('quantity_project')), 6)
+        self.assertAlmostEqual(sum(assignment.mapped('quantity_free_stock')), 2)
+        self.assertEqual(order.order_line.product_uom_id, reference)
+        self._assert_basis(cabinet, basis)
+
+    def _assert_project_purchase_progress(self, requirement, *, ordered, received, available, price):
+        project = requirement.project_id
+        self.assertEqual(project.sab_material_requirement_count, 1)
+        self.assertAlmostEqual(project.sab_material_required_quantity, requirement.quantity)
+        self.assertAlmostEqual(project.sab_material_ordered_quantity, ordered)
+        self.assertAlmostEqual(project.sab_material_received_quantity, received)
+        self.assertAlmostEqual(project.sab_material_reserved_quantity, available)
+        self.assertFalse(requirement.sab_native_quantity_issue)
+        self.assertAlmostEqual(requirement.sab_native_ordered_requirement_qty, ordered + received)
+        self.assertAlmostEqual(requirement.sab_native_received_requirement_qty, received)
+        self.assertEqual(requirement.sab_native_purchase_uom_id, requirement.odoo_purchase_line_id.product_uom_id)
+        self.assertAlmostEqual(project.sab_material_received_value, received * price)
+        self.assertAlmostEqual(project.sab_material_available_value, available * price)
+        self.assertAlmostEqual(project.sab_material_procured_value, requirement.quantity * price)
+
+    def test_project_overview_pack_partial_and_return_in_requirement_units(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
+        self._assert_project_purchase_progress(requirement, ordered=6, received=0, available=0, price=25)
+        first = self._incoming(order)
+        self._receive(first, 2, reference, backorder=True)
+        self._assert_project_purchase_progress(requirement, ordered=4, received=2, available=2, price=25)
+        self._receive(self._incoming(order), 4, reference)
+        self._assert_project_purchase_progress(requirement, ordered=0, received=6, available=6, price=25)
+        self._return(first, 2, reference)
+        self.assertAlmostEqual(order.order_line.qty_received, 0.67)
+        self._assert_project_purchase_progress(requirement, ordered=2, received=4, available=4, price=25)
+        self._assert_basis(cabinet, basis)
+
+    def test_project_overview_meter_roll_partial_and_return(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            unit="m", quantity=20, unit_price=3.5, pack_size=10)
+        self._assert_project_purchase_progress(requirement, ordered=20, received=0, available=0, price=3.5)
+        first = self._incoming(order)
+        self._receive(first, 12.5, reference, backorder=True)
+        self._assert_project_purchase_progress(requirement, ordered=7.5, received=12.5, available=12.5, price=3.5)
+        self._receive(self._incoming(order), 7.5, reference)
+        self._return(first, 2.5, reference)
+        self._assert_project_purchase_progress(requirement, ordered=2.5, received=17.5, available=17.5, price=3.5)
+        self._assert_basis(cabinet, basis)
+
+    def test_pack_partial_receipts_preserve_requirement_units_and_value(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
+        self.assertAlmostEqual(order.order_line.price_unit, 187.5)
+        first = self._incoming(order)
+        # Even a shared operation type set to Never must preserve SAB-P demand.
+        # This change is restricted to the synthetic transaction test database.
+        first.picking_type_id.create_backorder = "never"
+        first_move = self._receive(first, 2, reference, backorder=True)
+        self.assertEqual(first.picking_type_id.create_backorder, "never")
+        self.assertFalse(order.invoice_ids)
+        requirement.invalidate_recordset()
+        receipt_rows = self._events(requirement, "receipt")
+        self.assertEqual(len(receipt_rows), 1)
+        self.assertEqual(receipt_rows.unit, "pcs")
+        self.assertAlmostEqual(receipt_rows.quantity, 2)
+        self.assertAlmostEqual(receipt_rows.unit_cost, 25)
+        self.assertAlmostEqual(receipt_rows.total_value, 50)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 2)
+        self.assertAlmostEqual(requirement.shortage_quantity, 4)
+        self.assertAlmostEqual(first.sab_receipt_assignment_list_ids.line_ids.quantity_received, 2)
+        self.assertAlmostEqual(first.sab_receipt_assignment_list_ids.line_ids.quantity_project, 2)
+        self.assertEqual(first.sab_receipt_assignment_list_ids.line_ids.uom_id, reference)
+        historical_rows = receipt_rows.read(["quantity", "unit", "unit_cost", "total_value"])
+
+        remainder = self._incoming(order)
+        self.assertEqual(remainder.backorder_id, first)
+        self._receive(remainder, 4, reference)
+        requirement.invalidate_recordset()
+        receipt_rows = self._events(requirement, "receipt")
+        self.assertEqual(len(receipt_rows), 2)
+        self.assertAlmostEqual(sum(receipt_rows.mapped("quantity")), 6)
+        self.assertAlmostEqual(sum(receipt_rows.mapped("total_value")), 150)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        self.assertEqual(self.env["sab.stock.movement"].browse(historical_rows[0]["id"]).read(
+            ["quantity", "unit", "unit_cost", "total_value"]), historical_rows)
+        # Reconciliation of an already posted move must not duplicate stock.
+        before_ids = self.env["sab.stock.movement"].search([
+            ("odoo_product_id", "=", requirement.odoo_product_id.id)]).ids
+        first._sab_bridge_done_purchase_move(first_move)
+        self.assertEqual(self.env["sab.stock.movement"].search([
+            ("odoo_product_id", "=", requirement.odoo_product_id.id)]).ids, before_ids)
+        self._assert_basis(cabinet, basis)
+
+    def test_pack_commissioning_issues_six_items_not_six_packs(self):
+        cabinet, package, requirement, order, reference, basis = self._pack_order()
+        self._receive(self._incoming(order), 6, reference)
+        package.write({"picking_user_id": self.env.user.id})
+        result = package.action_complete_picking()
+        picking = self.env["stock.picking"].browse(result["domain"][0][2])
+        self.assertEqual(picking.state, "done")
+        self.assertAlmostEqual(picking.move_ids.product_uom._compute_quantity(
+            picking.move_ids.quantity, reference, round=False), 6)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.commissioned_quantity, 6)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        self.assertEqual(package.picking_state, "done")
+        for event in ("commission_release", "commission_issue"):
+            rows = self._events(requirement, event)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows.unit, "pcs")
+            self.assertAlmostEqual(rows.quantity, 6)
+        self.assertAlmostEqual(self._events(requirement, "commission_issue").total_value, 150)
+        warehouse = order.picking_type_id.warehouse_id
+        self.assertAlmostEqual(requirement.odoo_product_id.with_context(
+            location=warehouse.lot_stock_id.id).qty_available, 0)
+        before_ids = self._events(requirement, "commission_issue").ids
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.action_complete_picking()
+        self.assertEqual(self._events(requirement, "commission_issue").ids, before_ids)
+        self._assert_basis(cabinet, basis)
+
+    def test_pack_return_reopens_two_items_without_commissioning(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order()
+        receipt = self._incoming(order)
+        self._receive(receipt, 6, reference)
+        returned = self._return(receipt, 2, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 4)
+        self.assertAlmostEqual(requirement.shortage_quantity, 2)
+        self.assertAlmostEqual(requirement.commissioned_quantity, 0)
+        self.assertEqual(requirement.stock_status, "partial_received")
+        release = self._events(requirement, "return_release")
+        issue = self._events(requirement, "return_issue")
+        self.assertEqual(len(release), 1)
+        self.assertEqual(len(issue), 1)
+        self.assertAlmostEqual(release.quantity, 2)
+        self.assertAlmostEqual(issue.quantity, 2)
+        self.assertAlmostEqual(issue.total_value, 50)
+        self.assertEqual(issue.unit, "pcs")
+        self.assertFalse(issue.purchase_requirement_id)
+        self.assertEqual(issue.odoo_stock_move_id, returned.move_ids)
+        self.assertEqual(release.purchase_requirement_id, requirement)
+        # Native purchasing keeps 0.01-pack precision: returning 2/6 pack
+        # leaves 0.67 pack commercially.  Physical stock remains exactly 4
+        # items; converting that rounded display back must not drive the ledger.
+        self.assertAlmostEqual(order.order_line.qty_received, 0.67)
+        self.assertAlmostEqual(requirement.odoo_product_id.with_context(
+            location=order.picking_type_id.warehouse_id.lot_stock_id.id).qty_available, 4)
+        returned._sab_bridge_done_purchase_move(returned.move_ids)
+        self.assertEqual(self._events(requirement, "return_issue"), issue)
+        self.assertEqual(self._events(requirement, "return_release"), release)
+        self._assert_basis(cabinet, basis)
+
+    def test_replacement_receipts_restore_project_assignment_after_supplier_return(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        original = self._incoming(order)
+        self._receive(original, 6, reference)
+        original_rows = original.sab_receipt_assignment_list_ids.line_ids
+        snapshot_fields = ["quantity_received", "quantity_project", "quantity_free_stock"]
+        self.assertEqual(original_rows.quantity_project, 6)
+        snapshot = original_rows.read(snapshot_fields)
+        self._return(original, 2, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 4)
+        self.assertAlmostEqual(requirement.shortage_quantity, 2)
+        order.invalidate_recordset()
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        order.with_user(self.procurement_user).action_sab_recover_receipt()
+        first = self._incoming(order)
+        self.assertAlmostEqual(first.move_ids.product_uom_qty, 2)
+        self._receive(first, 1, reference, backorder=True)
+        first_rows = first.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(first_rows.quantity_project, 1)
+        self.assertAlmostEqual(first_rows.quantity_free_stock, 0)
+        second = self._incoming(order)
+        self._receive(second, 1, reference)
+        second_rows = second.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(second_rows.quantity_project, 1)
+        self.assertAlmostEqual(second_rows.quantity_free_stock, 0)
+        second._sab_create_receipt_assignment_list()
+        self.assertEqual(second.sab_receipt_assignment_list_ids.line_ids, second_rows)
+        self.assertEqual(original_rows.read(snapshot_fields), snapshot)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        self.assertAlmostEqual(order.order_line.qty_received, 6)
+        self.assertFalse(order.invoice_ids)
+        self._assert_basis(cabinet, basis)
+
+    def test_meter_roll_preserves_fractional_receipt_return_and_commission(self):
+        cabinet, package, requirement, order, reference, basis = self._pack_order(
+            unit="m", quantity=20, unit_price=3.5, pack_size=10)
+        first = self._incoming(order)
+        self._receive(first, 12.5, reference, backorder=True)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 12.5)
+        self.assertAlmostEqual(requirement.shortage_quantity, 7.5)
+        self.assertAlmostEqual(self._events(requirement, "receipt").total_value, 43.75)
+        self._receive(self._incoming(order), 7.5, reference)
+        self._return(first, 2.5, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 17.5)
+        self.assertAlmostEqual(requirement.shortage_quantity, 2.5)
+        issue = self._events(requirement, "return_issue")
+        self.assertEqual(issue.unit, "m")
+        self.assertAlmostEqual(issue.quantity, 2.5)
+        self.assertAlmostEqual(issue.total_value, 8.75)
+        package.write({"picking_user_id": self.env.user.id})
+        result = package.action_complete_picking()
+        picking = self.env["stock.picking"].browse(result["domain"][0][2])
+        self.assertEqual(picking.state, "done")
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.commissioned_quantity, 17.5)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
+        self.assertAlmostEqual(requirement.shortage_quantity, 2.5)
+        self.assertEqual(package.picking_state, "partial")
+        self.assertAlmostEqual(self._events(requirement, "commission_issue").total_value, 61.25)
+        self._assert_basis(cabinet, basis)
+
+    def test_incompatible_receipt_unit_does_not_post_native_or_ledger_stock(self):
+        cabinet, _package, requirement, order, _reference, basis = self._pack_order()
+        picking = self._incoming(order)
+        picking.write({"sab_supplier_delivery_note_number": "UOM-INVALID",
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        picking.move_ids.write({"product_uom": self.env.ref("uom.product_uom_kgm").id,
+                                "product_uom_qty": 6, "quantity": 6, "picked": True})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.button_validate()
+        self.assertNotEqual(picking.state, "done")
+        self.assertFalse(self._events(requirement, "receipt"))
+        self.assertAlmostEqual(requirement.odoo_product_id.with_context(
+            location=order.picking_type_id.warehouse_id.lot_stock_id.id).qty_available, 0)
+        self._assert_basis(cabinet, basis)
+
+    def test_foreign_receipt_product_does_not_post_native_or_ledger_stock(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order()
+        picking = self._incoming(order)
+        foreign_product = self.env["product.product"].create({
+            "name": "Different receipt article", "type": "consu",
+            "is_storable": True, "uom_id": reference.id,
+        })
+        picking.write({"sab_supplier_delivery_note_number": "UOM-FOREIGN-PRODUCT",
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        picking.move_ids.write({"product_id": foreign_product.id,
+                                "product_uom": reference.id,
+                                "product_uom_qty": 6, "quantity": 6, "picked": True})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.button_validate()
+        self.assertNotEqual(picking.state, "done")
+        self.assertFalse(self.env["sab.stock.movement"].search([
+            ("odoo_stock_move_id", "in", picking.move_ids.ids),
+        ]))
+        location = order.picking_type_id.warehouse_id.lot_stock_id.id
+        self.assertAlmostEqual(foreign_product.with_context(location=location).qty_available, 0)
+        self.assertAlmostEqual(requirement.odoo_product_id.with_context(location=location).qty_available, 0)
+        self._assert_basis(cabinet, basis)
+
+    def _receive_split_assignment(self, picking, reference, quantities):
+        picking.write({"sab_supplier_delivery_note_number": "UOM-SPLIT-%s" % picking.id,
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        first = picking.move_ids
+        first.ensure_one()
+        first.product_uom_qty = reference._compute_quantity(quantities[0], first.product_uom, round=False)
+        second = self.env["stock.move"].create({
+            "product_id": first.product_id.id,
+            "product_uom": first.product_uom.id,
+            "product_uom_qty": reference._compute_quantity(quantities[1], first.product_uom, round=False),
+            "location_id": first.location_id.id,
+            "location_dest_id": first.location_dest_id.id,
+            "picking_id": picking.id,
+            "company_id": first.company_id.id,
+            "purchase_line_id": first.purchase_line_id.id,
+            "sab_purchase_requirement_id": first.sab_purchase_requirement_id.id,
+            "sab_project_id": first.sab_project_id.id,
+            "sab_procurement_bom_id": first.sab_procurement_bom_id.id,
+            "sab_source_cabinet_bom_id": first.sab_source_cabinet_bom_id.id,
+        })
+        second._action_confirm(merge=False)
+        self.assertEqual(set(picking.move_ids.ids), {first.id, second.id})
+        for move, quantity in zip((first, second), quantities):
+            move.quantity = reference._compute_quantity(quantity, move.product_uom, round=False)
+            move.picked = True
+        picking.button_validate()
+        self.assertEqual(picking.state, "done")
+        self.assertEqual(set(picking.move_ids.filtered(lambda move: move.state == "done").ids), {first.id, second.id})
+        lines = picking.sab_receipt_assignment_list_ids.line_ids
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(set(lines.stock_move_id.ids), {first.id, second.id})
+        self.assertEqual(set(lines.uom_id.ids), {reference.id})
+        return lines.sorted(key=lambda line: line.stock_move_id.id)
+
+    def test_receipt_assignment_caps_multiple_moves(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=2, ordered_quantity=8)
+        picking = self._incoming(order)
+        lines = self._receive_split_assignment(picking, reference, (4, 4))
+        self.assertEqual(lines.mapped("quantity_received"), [4, 4])
+        self.assertEqual(lines.mapped("quantity_project"), [4, 2])
+        self.assertEqual(lines.mapped("quantity_free_stock"), [0, 2])
+        self.assertEqual(lines.purchase_requirement_id, requirement)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        before = lines.read(["quantity_received", "quantity_project", "quantity_free_stock"])
+        picking._sab_create_receipt_assignment_list()
+        self.assertEqual(picking.sab_receipt_assignment_list_ids.line_ids, lines)
+        self.assertEqual(lines.read(["quantity_received", "quantity_project", "quantity_free_stock"]), before)
+        self._assert_basis(cabinet, basis)
+
+    def test_receipt_assignment_caps_multiple_moves_after_partial(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=2, ordered_quantity=8)
+        first = self._incoming(order)
+        self._receive(first, 2, reference, backorder=True)
+        old = first.sab_receipt_assignment_list_ids.line_ids
+        before = old.read(["quantity_received", "quantity_project", "quantity_free_stock"])
+        self.assertEqual(old.quantity_project, 2)
+        picking = self._incoming(order)
+        lines = self._receive_split_assignment(picking, reference, (3, 3))
+        self.assertEqual(lines.mapped("quantity_received"), [3, 3])
+        self.assertEqual(lines.mapped("quantity_project"), [3, 1])
+        self.assertEqual(lines.mapped("quantity_free_stock"), [0, 2])
+        self.assertEqual(lines.purchase_requirement_id, requirement)
+        self.assertEqual(old.read(["quantity_received", "quantity_project", "quantity_free_stock"]), before)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.shortage_quantity, 0)
+        self._assert_basis(cabinet, basis)

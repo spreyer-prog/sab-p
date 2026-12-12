@@ -1,0 +1,99 @@
+/* SAB-P overview lists only: preserve the user's columns instead of crushing them. */
+.o_list_renderer:has(> .o_list_table > thead th[data-name="sab_project_reference"]):has(> .o_list_table > thead th[data-name="sab_status"]),
+.o_list_renderer:has(> .o_list_table > thead th[data-name="procurement_reference"]):has(> .o_list_table > thead th[data-name="purchase_release_state"]) {
+    min-width: 0;
+    overflow-x: auto;
+}
+.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]),
+.o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"]) {
+    width: max-content !important;
+    min-width: 100%;
+    table-layout: auto !important;
+}
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]) {
+    min-width: 105px;
+    max-width: 320px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]):is([data-name="name"], [name="name"], [data-name="project_id"], [name="project_id"], [data-name="partner_id"], [name="partner_id"]) {
+    min-width: 210px;
+}
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]):is([data-name="sab_material_available_percent"], [name="sab_material_available_percent"], [data-name="sab_material_procured_percent"], [name="sab_material_procured_percent"], [data-name="sab_material_missing_percent"], [name="sab_material_missing_percent"], [data-name="purchase_release_state"], [name="purchase_release_state"], [data-name="sab_procurement_state"], [name="sab_procurement_state"]) {
+    min-width: 160px;
+}
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(.badge, .o_field_widget, .o_progressbar) {
+    max-width: 100%;
+    min-width: 0;
+}
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) .badge {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) .o_list_button {
+    white-space: nowrap;
+    min-width: max-content;
+}
+
+/* Keep the reference visible without changing the table or action ordering. */
+.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]) :is(th[data-name="sab_project_reference"], td[data-name="sab_project_reference"], td[name="sab_project_reference"]) {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background-color: var(--bs-body-bg, white);
+}
+.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]) th[data-name="sab_project_reference"] {
+    z-index: 3;
+}
+
+
+/* The material matrix is deliberately wider than the form. Keep the two
+ * identifying columns visible while scrolling to the actual cabinet quantities. */
+.sab_material_matrix_scroll {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+}
+.sab_material_matrix_table {
+    width: max-content;
+    min-width: 100%;
+    table-layout: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.sab_material_matrix_table :is(th, td) {
+    min-width: 90px;
+    max-width: 260px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.sab_material_matrix_table :is(th, td):nth-child(1) {
+    box-sizing: border-box;
+    width: 56px;
+    min-width: 56px;
+    max-width: 56px;
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background-color: var(--bs-body-bg, white);
+}
+.sab_material_matrix_table :is(th, td):nth-child(2) {
+    box-sizing: border-box;
+    width: 240px;
+    min-width: 240px;
+    max-width: 240px;
+    position: sticky;
+    left: 56px;
+    z-index: 2;
+    background-color: var(--bs-body-bg, white);
+    box-shadow: 2px 0 3px rgba(0, 0, 0, 0.12);
+}
+.sab_material_matrix_table th:nth-child(-n+2) {
+    z-index: 3;
+}
+@media (max-width: 600px) {
+    .sab_material_matrix_table :is(th, td):nth-child(-n+2) {
+        position: static;
+        box-shadow: none;
+    }
+}

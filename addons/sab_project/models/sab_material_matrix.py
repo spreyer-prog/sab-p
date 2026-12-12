@@ -1,0 +1,122 @@
+"""Dynamic cabinet matrix, calculated exclusively from existing material rows."""
+from collections import Counter
+from decimal import Decimal
+from markupsafe import Markup
+
+from .sab_material_logic import material_key, number, row_cost
+from .sab_material_matrix_procurement import procurement_cells
+
+
+def matrix_data(columns, current, offer=None, technical=None):
+    """Use cabinet IDs (not labels) and the existing product/unit/optional key.
+
+    None means an incomplete reference snapshot; [] means a known empty one.
+    Removed rows never count towards quantities or costs. A reference-only
+    article remains visible with zero current quantity. Zero EK on a positive
+    quantity is not assumed to be a verified price.
+    """
+    ids = [cid for cid, _ in columns]
+    if not all(ids) or len(set(ids)) != len(ids):
+        raise ValueError("Verteilerzuordnung ist nicht eindeutig.")
+    buckets = {}
+    unknown = [False, offer is None, technical is None]
+    for stage, rows in enumerate((current, offer or [], technical or [])):
+        for row in rows:
+            if row.get("removed"):
+                continue
+            key = material_key(row)
+            qty = Decimal(str(number(row.get("quantity"))))
+            cost = row_cost(row)
+            bucket = buckets.setdefault(key, {
+                "key": key, "product": row.get("product") or key,
+                "unit": row.get("unit", "pcs"), "optional": bool(row.get("optional")),
+                "quantities": dict.fromkeys(ids, Decimal(0)), "unassigned": Decimal(0),
+                "costs": [Decimal(0), Decimal(0), Decimal(0)],
+                "missing": [False, False, False], "lv": set(), "notes": set(), "current_ids": [],
+            })
+            bucket["costs"][stage] += cost
+            if qty > 0 and not number(row.get("unit_purchase_price")):
+                bucket["missing"][stage] = True
+            if stage == 0:
+                bucket["current_ids"].append(row.get("id"))
+                cid = row.get("cabinet_id")
+                if cid in bucket["quantities"]:
+                    bucket["quantities"][cid] += qty
+                else:
+                    bucket["unassigned"] += qty
+                if row.get("lv"):
+                    bucket["lv"].add(row["lv"])
+                if row.get("note"):
+                    bucket["notes"].add(row["note"])
+    for bucket in buckets.values():
+        bucket["quantity"] = sum(bucket["quantities"].values(), bucket["unassigned"])
+        bucket["costs"] = [None if unknown[i] or bucket["missing"][i] else cost
+                           for i, cost in enumerate(bucket["costs"])]
+    return list(buckets.values())
+
+
+def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None,
+                  edit_cabinets=(), purchase_edit=False, purchase_keys=()):
+    rows = matrix_data(columns, current, offer, technical)
+    labels = Counter(name for _, name in columns)
+    headers = ["Pos.", "Artikel", "LV / NTG", "Optional", "Einheit",
+               "Gesamtmenge", "Angebots-EK", "Aktueller EK", "Δ Angebot",
+               "Technik-EK", "Δ Technik", "Bemerkung"]
+    if procurement is not None:
+        headers += ["Artikelnummer", "Lieferant", "Voraussichtlicher Liefertermin", "Fehlmenge", "Bestellung"]
+    headers += [name if labels[name] == 1 else "%s (#%s)" % (name, cid)
+                for cid, name in columns]
+    has_unassigned = any(row["unassigned"] for row in rows)
+    if has_unassigned:
+        headers.append("Nicht zugeordnet")
+
+    def qty(value):
+        return format(value, "f").rstrip("0").rstrip(".") if "." in format(value, "f") else format(value, "f")
+
+    def money(value, signed=False):
+        if value is None:
+            return "Nicht erfasst"
+        return ("%+.2f" if signed else "%.2f") % value + " " + currency
+
+    def delta(now, old):
+        if now is None or old is None:
+            return "Nicht erfasst"
+        value = now - old
+        color = "text-danger" if value > 0 else "text-success" if value < 0 else ""
+        return Markup('<span class="%s">%s</span>') % (color, money(value, True))
+
+    def link(kind, cabinet_id, key, value):
+        # The link is only an action selector; the server resolves live records
+        # and repeats role, scope and state checks before opening an editor.
+        return Markup('<a href="#sab-matrix/%s/%s/%s">%s</a>') % (
+            kind, cabinet_id, key, value)
+
+    head = Markup("").join(Markup("<th>%s</th>") % h for h in headers)
+    body = []
+    for index, row in enumerate(rows, 1):
+        now, base, tech = row["costs"]
+        cells = [index, row["product"], ", ".join(sorted(row["lv"])),
+                 "Ja" if row["optional"] else "", row["unit"], qty(row["quantity"]),
+                 money(base), money(now), delta(now, base), money(tech), delta(now, tech),
+                 "; ".join(sorted(row["notes"]))]
+        if procurement is not None:
+            cells += procurement_cells(row["current_ids"], procurement, row["optional"])
+        if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
+            cells[1] = link("purchase", 0, row["key"], cells[1])
+            if procurement is not None:
+                cells[13] = link("supplier", 0, row["key"], cells[13])
+        cells += [
+            link("technical", cid, row["key"], qty(row["quantities"][cid]))
+            if cid in edit_cabinets and row["quantities"][cid] > 0
+            else link("technical-add", cid, row["key"], qty(row["quantities"][cid]))
+            if cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0
+            else qty(row["quantities"][cid])
+            for cid, _ in columns
+        ]
+        if has_unassigned:
+            cells.append(qty(row["unassigned"]))
+        body.append(Markup("<tr>%s</tr>") % Markup("").join(
+            Markup("<td>%s</td>") % cell for cell in cells))
+    return Markup('<div class="table-responsive sab_material_matrix_scroll"><table class="table table-sm table-striped sab_material_matrix_table">'
+                  '<thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>') % (
+                      head, Markup("").join(body))

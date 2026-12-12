@@ -1,0 +1,293 @@
+# SAB-P: parallele Entwicklungs- und Abnahme-Pakete – 07.12.2026
+
+## Nachweisgrundlage
+
+- Arbeitsbranch: `agent/leitfaden-gesamtstand`; `main` und Produktivdatenbank sind tabu.
+- Grüne Ausgangsbasis: Odoo.sh-Screenshot und Auszug vom 07.12.2026 zu `692df6fc`; im Log: `0 failed, 0 error(s) of 368 tests`. Dies ist **kein** Nachweis für spätere Commits.
+- Einkaufsfreigabe-Fix: `5fadd072`, Modulversion `19.0.5.114.0`: automatische Alt-Freigabe entfernt, neuer Odoo-Regressionstest. Isolierte GitHub-Actions grün; Odoo.sh-Integration für diesen SHA **noch nicht bestätigt**.
+- Die neue isolierte Vertragsprüfung in `tools/test_purchase_release_contract.py` sichert zentralen Quellcode gegen eine Wiedereinführung der automatischen Freigabe ab. Sie ersetzt keine echte Odoo-Berechtigungsprüfung.
+
+## Paket A: Einkaufsfreigabe – Odoo-Integration (P1)
+
+1. Odoo.sh-Build `5fadd072` mit SHA und vollständigem Testabschluss nachweisen.
+2. Altes technisch freigegebenes Beschaffungspaket ohne `purchase_release_state=released` darf über Odoo-`purchase.order` keine Bestellung erzeugen; keine Änderung von `purchase_released_at` oder `purchase_released_by_id`.
+3. Rechtmäßig freigegebene Pakete funktionieren weiterhin; getrennte Rollen Einkauf/Freigeber bleiben erhalten.
+4. Normale, nicht mit SAB-P verknüpfte Odoo-Bestellungen dürfen keine SAB-P-Sondersperren erhalten.
+
+## Paket B: Mindestbestände und Überbestellung (P1)
+
+- Mehrere Anforderungen desselben Produkts, auch projektübergreifend: optionales Auffüllen bis Mindestbestand **nur einmal**, mit dokumentierter Zuordnung des Zusatzbedarfs.
+- Bereits bestellte, aber noch nicht gelieferte Positionen über `purchase.order.line` berücksichtigen; stornierte Bestellungen nicht anrechnen.
+- Teilwareneingänge/Retouren, `stock.move` und `stock.picking` berücksichtigen, ohne Doppelzählung.
+- Optionale Stücklistenpositionen nicht als verbindlichen Fehlbestand werten.
+- Bestände/Bestellungen strikt nach Unternehmen, Lager und Produkt abgrenzen.
+- Mindestbestellmenge und Verpackungseinheit nur anzeigen, nicht stillschweigend aufrunden.
+- Für alle Fälle Odoo-Integrationstests; **kein** risikoreicher Eingriff in Buchungs-/Bestellmengen vor dem nachweislich grünen Ausgangsbuild.
+
+## Paket C: Fertigung, Dokumente, Portal (P2)
+
+- Tatsächliche Bedienwege (Browser/Tablet) anhand `docs/FERTIGUNGSDRUCK_TYPENSCHILD_SAMMELSTAND.md` und `docs/PROTOKOLLERSTELLUNG_SAMMELSTAND.md` prüfen.
+- Pro physischem Schrank eigenständiger Typenschild-/Dokumentdatensatz; alle Druck-Snapshots und Revisionen erhalten.
+- Kundenportal ausschließlich mit explizit freigegebenen Dokumenten; keine Einkaufspreise und internen Kalkulationen offenlegen.
+
+## Paket D: Produktivabnahme / Daten (P2)
+
+- Bestehende Datenbank explizit upgraden, auf einer produktionsnahen Kopie prüfen, reale ABB-DATANORM-Daten und Altkalkulation vergleichen.
+- Lageranfangsbestände, Echtbenutzer, Rechte, Kundenkonten und Rollback auf Kopie praktisch testen.
+- Ergebnis jedes Pakets mit Datum, SHA, getrennter Angabe **isolierte CI** vs. **echte Odoo.sh-Integration** dokumentieren.
+
+## Regeln für gleichzeitige Arbeit
+
+Unabhängige Analysen, Regressionstests und Dokumentation parallel vorbereiten. GitHub-Änderungen jedoch in kontrollierten Commits hintereinander übernehmen, jeden SHA prüfen und den neuen Odoo.sh-Status zuordnen. Kein Merge nach `main` und keine Produktivänderungen ohne vollständige fachliche und technische Abnahme.
+
+## Abgegrenztes Bedienpaket am 09.12.2026
+
+`19.0.5.161.0` ergänzt ausschließlich den sofort geöffneten Lieferantenauswahldialog
+des Einkaufswizards, dessen isolierte Frontendprüfungen, Asset-/Viewanbindung und
+Dokumentation. Ausgangs-HEAD ist `5647cbeb06055fb6e95395f8f8b220d816f74120`
+(`19.0.5.160.0`). Die drei seit `95697df7` hinzugekommenen Mindestbestandspakete
+wurden vor Beginn geprüft und unverändert in den isolierten Arbeitsstand übernommen.
+Frontendimplementierung, unabhängige Prüfung und isolierte Laufzeitprüfung sind
+getrennt; nur der koordinierende Lauf aktualisiert den Branch mit erwartetem HEAD.
+Keine zweite Umsetzung der laufenden Mindestbestandsarbeiten, keine Änderung an
+Bestell-/Buchungshistorie und keine zusätzliche technische Freigabe.
+
+## Operative Lageranbindung am 10.12.2026
+
+Paket `19.0.5.176.0` beginnt auf geprüftem HEAD
+`6197ec69122927f734a97e4c37b59025e09b0073` (`19.0.5.175.0`). Die bisherige
+Entwicklungsautomation ist pausiert; der sofortige Lauf im neuen Chat besitzt
+dieses Paket. Isolierter Checkout, getrennte Testdatenbank und nur ein
+koordinierender Branch-Schreiber. Andere Arbeitsverzeichnisse bleiben erhalten.
+
+Umfang: tatsächlicher Wareneingang, Rücksendung, Kommissionierung und
+Projektzuordnungsliste bei abweichenden Bestell-Verpackungseinheiten. SAB-P führt
+Mengen und Einstandspreise weiterhin in der Einheit der Materialanforderung;
+unpassende Referenzeinheiten werden abgewiesen. Bestehende Lagerbuchungen und
+Bestellhistorie werden nicht nachträglich umgeschrieben. Die vorbereiteten
+Mindestbestands- und Transaktionsbausteine werden nicht parallel neu entwickelt.
+Vor Veröffentlichung sind Syntax, Regressionen und isolierte echte Odoo-Tests
+sowie der unveränderte erwartete Remote-HEAD zu prüfen.
+
+Prüfabschluss dieses Pakets: 464 isolierte Python-Tests, 65 JavaScript-Prüfungen,
+28 gezielte und anschließend 239 vollständige Community-Tests erfolgreich.
+Sechs neue Tests reproduzieren den Fehler auf Version 175 und bestehen auf 176.
+Die Entwicklungs- und Testagenten haben ihre abgegrenzte Arbeit beendet;
+Veröffentlichung ausschließlich durch den koordinierenden Lauf. Nächste
+operative Aufgabe ist die gemeinsame Mindestbestandsauffüllung; Details und
+offene Grenzen im [Paketnachweis](STOCK_UOM_BRIDGE_19.0.5.176.0.md).
+
+## Unabhängiger nativer Historienabgleich am 10.12.2026
+
+Der Nutzer hat ausdrücklich auf zwei gleichzeitig arbeitende Chats hingewiesen.
+Dieser Lauf hat deshalb ausschließlich den privaten lesenden Historienadapter
+und dessen isolierte/native Tests bearbeitet. Das parallel belegte operative
+Einheitenpaket 176 und dessen Checkout wurden nicht verändert.
+
+Die erste Analyse begann auf `6197ec69122927f734a97e4c37b59025e09b0073`.
+Nach Veröffentlichung von Paket 176 wurde dessen kompletter Diff geprüft und
+der finale eigene Checkout neu auf
+`e568fba2b9a6189dfa2d5cd24c2b919acf111938` angelegt. Sämtliche Modelländerungen,
+Testimporte, CI-Testziele und Dokumentationsänderungen aus 176 bleiben erhalten.
+Die Modulversion des zusammengeführten Arbeitsstands ist `19.0.5.177.0`.
+Es entsteht kein Mergecommit.
+
+Zuständigkeiten innerhalb dieses Laufs: Adapterimplementierung/-review,
+isolierte Regressionen und eigene synthetische Odoo-Laufzeit getrennt;
+ausschließlich der koordinierende Lauf veröffentlicht. Abschluss: 489 isolierte
+Tests und 248 echte Odoo-Upgrade-Tests erfolgreich, Quellen während des Laufs
+unverändert, eigene Testdatenbank beendet. Die zwei GitHub-Läufe und Odoo.sh-Build
+43715512 der Basis 176 waren vor Veröffentlichung abgeschlossen.
+
+Ein gebündelter Branch-Update darf nur mit erneut geprüftem erwartetem HEAD
+`e568fba2b9a6189dfa2d5cd24c2b919acf111938` erfolgen. Bei abweichendem Remote-HEAD
+zuerst neue Änderungen prüfen und integrieren; keine erzwungene Überschreibung.
+Die Historienfunktion bleibt privat und rein lesend. Operative gemeinsame
+Mindestbestandsauffüllung und Versandwarteschlange bleiben gesonderte Pakete.
+Siehe [Paketnachweis 177](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
+
+## Unabhängige operative RFQ-Regressionen (10.12.2026)
+
+Basis `2c49eac021d03e95888c192134f48e311d367a2b` (177.0), geprüft über
+GitHub einschließlich tatsächlicher Workflowlogs. Dieses unabhängige Paket
+ändert ausschließlich Tests, Testauswahl, CI-Diagnose und Dokumentation; keine
+Mengenlogik, kein Lager-/Versandmodell und keine Bestandsdaten. Der vorherige
+Historienadapter und operative Einheitenfix werden unverändert übernommen.
+Ein zusätzlicher Odoo.sh-Build entsteht nur zusammen mit dem gebündelten
+Testpaket, nicht durch einzelne Dateien. Der getrennte Solltestlauf verwendet
+ausschließlich die frische isolierte CI-Datenbank. Die tatsächliche operative
+Korrektur bleibt einem gesondert abgegrenzten, laufzeitgeprüften Paket vorbehalten.
+Details [Prüfpaket](MINIMUM_STOCK_SHARED_OPERATIONAL_TESTS_2026-12-10.md).
+
+## Abgegrenzte Projektzuordnungsliste (10.12.2026)
+
+Patch 177.1 auf `516190512c1b4328bdfc77a0b5661c341632d3c6`: ausschließlich Zuordnungsliste, bestehende Testklasse, isolierte Regressionen und Dokumentation. Keine Änderung der gemeinsam bearbeiteten Mindestbestands-/Bestellmengenlogik, der Reservierung, des Historienadapters oder historischer Daten. Die zwei separaten Mindestbestands-Solltests sind in der Ausgangs-SHA reproduziert; der Korrekturweg bleibt einem eigenständigen Paket vorbehalten. [Nachweis](RECEIPT_ASSIGNMENT_MULTI_MOVE_19.0.5.177.1.md).
+
+## Abgegrenzte Firmenprüfung nativer Bestellvorschläge (10.12.2026)
+
+Patch 177.2 auf `ad1ddf4458c8ca708ac877e446a22cb887849ed3`: native Bestellvorschlagserzeugung prüft die aktive Einkaufsfirma gegen sämtliche tatsächlich gewählten Bedarfe; fremde Kontextvorgaben werden vor Lieferantenauswahl bzw. Bestellerzeugung abgewiesen. Explizite Firma im neuen Bestellentwurf. Kein Eingriff in Mengen, Lager, historische Belege, Mindestbestandsplaner oder parallele Bestellmengenarbeiten. Sechs isolierte Methodenkörperprüfungen erfolgreich, zwei native Regressionen für die reguläre CI ergänzt. Odoo.sh-Ausgangsbuild nicht live prüfbar; daher keine riskante Änderung der Bestellmengenlogik. [Nachweis](NATIVE_PURCHASE_COMPANY_SCOPE_19.0.5.177.2.md).
+
+## Abgegrenzte Bedarfsidentität nativer Bestellpositionen (10.12.2026)
+
+Patch 177.3 auf c2d5a9024412762f6f4e0643ba0f6f147707fbab: operative
+Batch-Duplikat- und aktive Vorwärtslinkprüfung, isolierte Tests und zwei
+native Regressionen. Keine Mengenänderung und keine Historienkorrektur.
+Kein aktueller Odoo.sh-Ausgangsbuild verfügbar; keine riskante Änderung
+der Bestellmengenlogik. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IDENTITY_19.0.5.177.3.md).
+
+## Abgegrenzter Schreibschutz bestehender nativer Bedarfsidentitäten (10.12.2026)
+
+Patch 177.4 auf 33e98801dc192d635851f1d14b84e501179b4704: ausschließlich bestehender Positionsguard, isolierte/native Regressionen und Dokumentation. Keine Änderung der Mengen-/Lagerdisposition oder der noch gesammelten UI-/Bestellgruppierungswünsche. Vorhandene Bedarfsrelation auf einer bereits angelegten nativen Bestellzeile kann nicht direkt ersetzt, entfernt oder nachträglich gesetzt werden; erlaubte Bestellkopfwechsel bleiben unverändert. [Nachweis](NATIVE_PURCHASE_REQUIREMENT_IMMUTABILITY_19.0.5.177.4.md).
+
+## Benutzerkorrekturen – Layout 178.0 (10.12.2026)
+
+Ausgangs-SHA 183463f638ff32ea529a35430a85ee2f020dc865; ausschließlich neues Backend-SCSS, Asset-Registrierung, Regression und Dokumentation. Keine Änderung der Mengen-/Buchungs-/Bestell-/Berechtigungslogik. Vorhandenes Angebotspanel bleibt erhalten. Fünf Benutzerpunkte priorisiert, siehe [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md). Die weitere Entwicklungsautomation ist laut aktueller Aufgabenübersicht pausiert; vor jeder Änderung HEAD erneut prüfen.
+
+## Benutzerkorrekturen – Restlieferungsentscheidung 178.1
+
+Abgegrenztes Teilpaket auf e84c7938344aa765ead97c3ae8457635680bb468: native Wareneingangs-/Backorder-Entscheidung, Hinweistexte, bestehende Regressionen und Dokumentation; keine Bestellaggregation, kein Eingriff in historische Lagerbewegungen. Kein authentifizierter Odoo.sh-Zugang in diesem Lauf. Vor weiterer Änderung HEAD erneut prüfen.
+
+## Abgegrenztes Angebotslayout 19.0.5.178.2 (10.12.2026)
+Ausgangs-SHA 7b743586950a1cda7407a1307be72c358339c8f4. Nur Formularstruktur, betroffener View-XPath, Regressionen und Dokumentation. Keine parallele Veränderung von Bestell-, Wareneingangs- oder Materialmengenlogik. Vor weiterer Änderung HEAD erneut prüfen. Kein Odoo.sh-Login in diesem Lauf; native CI/GUI-Abnahme offen.
+
+
+## Nullmengen-Sperre 19.0.5.178.3 (10.12.2026)
+Ausgangs-SHA e4aa0c77494ac582c9adf4f1ced29e521e8aead7; isolierter Arbeitsstand, ausschließlich Guard an den beiden nativen Wareneingangsgrenzen, Tests und Dokumentation; keine Mengenhistorie verändert, keine Aggregation oder Restmengenreparatur. Vor weiterem Paket HEAD erneut prüfen. Kein direkter Git-/Odoo.sh-Zugang in diesem Lauf; GitHub-API verfügbar. [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
+
+## Fehlender Restwareneingang 19.0.5.178.4
+
+Ausgangs-SHA 664e51878c8d9f6730bef5c4e0bc5fbbe9398e49; isolierter Arbeitsstand ausschließlich Mengenlückenanzeige, explizite native Wiederherstellung direkter Lieferanteneingänge, Regressionen und Dokumentation; globale automatische Upgrade-Reparatur entfernt. Keine Aggregation, keine historische Buchung, kein NTG-Eingriff. Native CI/GUI/Parallelabnahme des Kandidaten offen, kein authentifizierter Odoo.sh-Zugang. [Benutzerabnahme](BENUTZERABNAHME_2026-12-10.md).
+
+## Wareneingang Sammelbefehle 19.0.5.178.5
+
+Ausgangs-SHA 95f2a92a6023dd2bba3c66da13bbdabb51dab72e; isolierter per SHA gelesener Kandidat, nur Guard in bestehendem Wareneingangsmodell, zwei native und neun isolierte Regressionen, Manifest und Nachweisdokumentation. Keine Aggregation, NTG-, Mindestbestands- oder historische Datenänderung. Vor weiterem Paket HEAD erneut prüfen. Kein authentifizierter Odoo.sh-Zugang; native CI des Kandidaten offen.
+
+## Native Wareneingangs-CI-Korrektur 19.0.5.178.6
+
+Ausgangs-SHA `5019e65d6e1759cb2202d309b9cf8edc3e03ee85`; isolierter SHA-basierter Arbeitsstand ausschließlich Guard-Feldkompatibilität, synthetische Testfixture, Regression, Manifest und Nachweise. Keine parallele frühere Entwicklungsautomation aktiv; kein lokales Odoo oder authentifizierter Odoo.sh-Zugang. Vor weiterer Änderung HEAD erneut prüfen. Keine Aggregation oder historische Datenänderung.
+
+## Wareneingangsübersicht 19.0.5.178.7
+Ausgangs-SHA `1acbfddafe27f4e82b8187163c8ccf333332361b`; ausschließlich abgeleitete Bestellpositionsanzeige, vorhandene View, Regressionen und Nachweise. Keine Bestellmengen-, Lagerbuchungs-, NTG- oder historische Datenänderung. SHA-basierter isolierter Arbeitsstand; GUI und native CI des Kandidaten offen.
+
+## Wareneingangsübersicht: operative Aktionen 19.0.5.178.8
+Ausgangs-SHA `f784dc786c54212579fbc39f525a726a1afd3a12`; nur Verknüpfung der Übersicht mit bestehender nativer Buchungsmaske und expliziter Wiederherstellung, Tests und Dokumentation. Keine Änderung der Bestell-/Lagerbuchungslogik, keine Aggregation oder parallele Mengenentwicklung. Native CI und GUI offen.
+
+## Lieferanten-Bestellzeilentext 19.0.5.178.9
+
+Ausgangs-SHA `12eaed5ea53f9ee591197c7807797f249f02491d`; SHA-basierter isolierter Kandidat nur für den neuen Bestellzeilentext, Regressionen, Manifest und Nachweise. Keine Bestellaggregation, keine Änderung historischer Bestellungen, Mengen, Preise, Produktivdaten oder Bestellkopf-Herkunft. Native CI, Odoo.sh und tatsächlicher Lieferantenbeleg bleiben offen. Vor weiterer Änderung HEAD erneut prüfen.
+
+## Teilweise fehlender Wareneingang 19.0.5.178.10
+Ausgangs-SHA `ebbd2e6122bab56304d84437fa9a59964b53322b`; SHA-basierter Kandidat nur für Erkennung und explizite Wiederherstellung fehlender einzelner Lieferantenbewegungen bei genau einem kompatiblen offenen Eingang, Tests, View und Dokumentation. Keine Aggregation oder historische Datenänderung. Native CI/GUI offen, vor weiterem Paket HEAD erneut prüfen.
+
+## Rollenprüfung am finalen Buchungspunkt 19.0.5.178.11
+Ausgangs-SHA `27e1ff6bb5059124d777e93a7f860e70eab6659f`; SHA-basierter Kandidat nur für die bestehende Wareneingangsrollenprüfung an beiden Buchungsgrenzen, Tests, Manifest und Dokumentation. Keine Aggregation, Mengenänderung, historische Datenänderung oder zweite Entwicklungsautomation. Native CI und Odoo.sh-/GUI-Abnahme offen.
+
+## Geschäftskonditionen beim Zusammenführen 19.0.5.178.12
+Ausgangs-SHA `1388aa350af2e05f1a1b9a450b6d5928ac072d68`; SHA-basierter isolierter Kandidat nur für vorhandenen nativen Entwurfs-Merge, zusätzliche Geschäftskonditionen, Regressionen, Manifest und Dokumentation. Keine Aggregation, keine historische oder produktive Datenänderung. Direkter Checkout und Odoo.sh-Zugang nicht erreichbar. Native CI des Kandidaten offen. Vor weiterem Paket HEAD erneut prüfen.
+
+
+## Lieferantenbeleg und Aggregationsdiagnose 19.0.5.178.13
+Ausgangs-SHA `8f7dc9bc9d55cf4fed5f2e6aeb159113235d96b5`; SHA-basierter Kandidat nur für Lieferantenreport, native Render- und 7→3-Diagnose, CI-Prüfer, Manifest und Nachweise. Keine Bestellmengen-, Lager- oder historischen Datenänderungen. Vor weiterem Paket HEAD erneut prüfen. Native CI und Odoo.sh/GUI noch offen.
+
+## QWeb-Einheitenanzeige 19.0.5.178.14
+Ausgangs-SHA `652c54c2585d52408c3c6daa7242137f06a51c1d`; isolierter SHA-basierter Kandidat nur für reproduzierten roten QWeb-Renderpfad, Regressionen, Manifest und Nachweise. Kein Merge des bestehenden PR #1, keine Aggregation oder historische Datenänderung. Native CI/GUI offen. Vor weiterer Änderung HEAD erneut prüfen.
+
+
+11.12.2026, 19.0.5.178.15: Ausgangs-SHA `504b1d3817353d827f7e3745e72671d6caad111b`; isolierter SHA-basierter Arbeitsbaum, ausschließlich operative Liefermengenerfassung, keine Änderung der Aggregations-/Mindestbestandsmodelle oder historischer Buchungen. Kein Merge, keine zusätzliche Automation. Native CI und Odoo.sh-Abnahme noch offen.
+
+## Native CI-Fixture 19.0.5.178.16
+Ausgangs-SHA `2bb9c9d343a683be0dabb1d41b6f115f3db02f43`; isolierter SHA-basierter Kandidat nur für den tatsächlich fehlgeschlagenen synthetischen Dreiartikel-Test, Manifest und Nachweise. Keine Änderung produktiver Modelle oder historischer Daten, keine zusätzliche Automation, kein Merge. Vor weiterer Änderung HEAD erneut prüfen. Native CI/GUI offen.
+
+## Überlieferungsbestätigung 19.0.5.178.17
+Ausgangs-SHA `f4c1f55e452c28869f666cb45b2ca388b9a05e8e`; SHA-basierter isolierter Kandidat nur für vorhandenen direkten Liefermengendialog, Regressionen und Nachweise. Keine Änderung der Aggregations-/Mindestbestandsmodelle, kein Merge, keine historischen oder Produktivdaten. Vor weiterer Änderung HEAD erneut prüfen; neue native CI/GUI offen.
+
+
+## Serverseitige Überlieferungsbestätigung 19.0.5.178.18
+Ausgangs-SHA `41331e040eb3f3542c4a48054c39b391b7c91f50`; SHA-basierter Kandidat ausschließlich für direkte Liefermengenerfassung, Regressionen und Nachweise. Keine Änderung der Aggregations-/Mindestbestandsmodelle oder historischer Buchungen. Kein Merge oder weiterer Entwicklungsauftrag. Native CI und GUI offen; vor weiteren Arbeiten HEAD erneut prüfen.
+
+
+## Restwareneingang nach Retoure 19.0.5.178.19
+Ausgangs-SHA `1e9e63c8ab6be490956ee9815464835a040593b6`; isolierter SHA-basierter Kandidat nur für vorhandene explizite Recovery-Aktion nach eindeutig abgeglichener abgeschlossener direkter Retoure, Regressionen und Nachweise. Keine Aggregation, automatische Gegenbuchung oder historische Datenänderung; kein Merge/Force-Push/Produktivzugriff. Native CI und Odoo.sh offen. Vor weiterer Änderung HEAD erneut prüfen.
+
+19.0.5.178.20: isolierter Folgekandidat auf `7004b10e7c8bd01d7164db01a8cc4d3a310fa110` ausschließlich für den tatsächlich fehlgeschlagenen bestehenden Scope-Testharness, Manifest und Nachweise. Keine Änderung der operativen Methoden; native CI/GUI offen, vor weiterer Arbeit HEAD prüfen.
+
+
+## Listenlayout 19.0.5.178.21
+SHA-basierter Kandidat auf `099d4949d0d47b7dd12d2794b67bfb569ddcaaad`, nur Übersicht-Views/CSS, Regressionen und Nachweise. Keine Änderung der Preis-, Bestell- oder Lagerlogik; keine weitere Automation. Native CI/GUI offen; vor weiteren Arbeiten HEAD prüfen.
+
+
+## Offener Wareneingangsdialog 19.0.5.178.22
+Isolierter Kandidat auf `db7d65a212208c60d965c23b424e9f198af44ad7`, nur bestehender Liefermengendialog, Einstieg, Regressionen und Nachweise. Keine Änderung der Mengenaggregation, Mindestbestandslogik oder historischer Buchungen. Kein Merge; vor weiterer Arbeit HEAD prüfen. [Paketnachweis](RECEIPT_OPEN_ENTRY_19.0.5.178.22.md).
+
+## Direkte Bestellfreigabe 19.0.5.178.23
+Ausgangs-SHA 542529a2748864a3c0ee1e08f6972ca03b65952d. Abgegrenztes Paket bestehende native Freigabe, beide geerbten UI-Views, Regressionen und Dokumentation; keine Mengenaggregation, Materialverwendungs- oder historische Datenänderung. Keine parallele aktive Entwicklungsautomation festgestellt. Direkter Git-/Odoo.sh-Zugang blockiert; GitHub-API verfügbar. [Nachweis](DIRECT_PURCHASE_APPROVAL_19.0.5.178.23.md).
+
+## 19.0.5.178.24 – Freigabe-Leerprüfung und reversible Nullsetzung im Wareneingang
+Tatsächlicher roter Community-Lauf 48767583834 (1 Fehler von 287 Tests: leere Direktfreigabe nicht gesperrt). Operative positive Artikelprüfung an beiden Übergängen, gesamte Vorprüfung vor Nebenwirkungen. Einzelnes Zurückstellen/Wiederherstellen im Liefermengendialog ohne Lageränderung; zurückgestellte Zeilen ausgegraut, serverseitig gegen positive Menge gesichert. Native Verfügbarkeitsaktion nur bei SAB-P-Eingängen ausblenden; native Retourenregel bereits auf done begrenzt. Sieben plus fünf isolierte lokale Prüfungen erfolgreich. Neue CI/Odoo.sh/GUI noch offen. [Nachweis](PURCHASE_APPROVAL_AND_RECEIPT_SKIP_19.0.5.178.24.md).
+
+
+## 19.0.5.178.26 – dynamische Materialmatrix und direkter Einstieg
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_19.0.5.178.26.md). Auftrags-/Projektaktion, dynamische Schrankspalten, getrennte EK-Referenzen sowie vorhandene Bearbeitungs- und Freigabeaktionen angebunden. Direkte Zellenbearbeitung, vollständige Spalten, Bestellaggregation, native CI und GUI/Rollenabnahme bleiben offen.
+
+## 19.0.5.178.27 – Material-EK je Verteiler und gesamt
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_COSTS_19.0.5.178.27.md). Operative Kostenübersicht in Auftrags-/Paketmatrix, verbindliche und optionale Kosten getrennt, individuelle bekannte Technikreferenzen und unbekannte Preise korrekt ausgewiesen. Native CI und GUI des Kandidaten, direkte Matrixbearbeitung, Bestellaggregation, NTG und Mindestbestand offen. Keine historische oder produktive Datenänderung.
+
+## 19.0.5.178.28 – Beschaffungsspalten in der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_PROCUREMENT_19.0.5.178.28.md). Artikelnummer, Lieferant, Liefertermine mit Bestellreferenz, Fehlmenge und Bestellnummern in der vorhandenen Auftrags-/Paketmatrix aus echten Zuordnungen; keine Buchungs-/Mengenänderung oder Rechteerweiterung. 14 isolierte Prüfungen bestanden; native CI/GUI, direkte Zellenbearbeitung, Aggregation und NTG offen.
+
+
+## 19.0.5.178.29 – Matrix-Scroll und Lieferantenauswahl-Regression
+[Nachweis und offene Abnahme](MATRIX_SCROLL_AND_SUPPLIER_REGRESSION_19.0.5.178.29.md). Ausgangs-Community-CI 48820143730: 1 Fehler von 294 Tests (0 native Bestellungen statt 2 nach nicht abgeschlossenem Lieferantenauswahldialog). Test führt den vorhandenen Dialog vollständig aus, behält sämtliche Beschaffungsassertionen. Matrix markiert scrollbaren Bereich und hält Pos./Artikel auf Desktop sichtbar. Keine Bestellmengen-/Lageränderung. Native CI und GUI des Kandidaten offen.
+
+
+## 19.0.5.178.30 – Excel-Export der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_EXPORT_19.0.5.178.30.md). Downloadaktion in Auftrags-/Projektmatrix und aktiver Einkaufs-Gesamtstückliste; echte XLSX mit dynamischen Spalten, Kosten-/Beschaffungsreferenzen, numerischen Mengen/gerundeten EK und Textschutz. Keine neue Mengenberechnung oder Buchung, keine Rechteerweiterung. Vier isolierte XLSX-Prüfungen bestanden; native CI, HTTP-/Rollen-/GUI-Abnahme und praktische Druckausgabe offen. Aggregation, direkte Zellenbearbeitung und NTG bleiben offen.
+
+## 19.0.5.178.31 – direkte Bearbeitungseinstiege aus der Materialmatrix
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_DIRECT_EDIT_19.0.5.178.31.md). Technische Mengen verlinken auf die jeweiligen Originalpositionen, Ergänzung mit expliziter Verteilerauswahl, Einkauf-Artikel/Lieferant auf vorhandene Dialoge. Keine neue Mengen-/Buchungslogik, Inline-Editierung und GUI/CI offen. Ausgangs-CI erfolgreich, separate Aggregations- und Mindestbestandsproben weiter rot.
+
+## Paket 19.0.5.178.32 – direkter Ergänzungsdialog in der Matrix
+
+[Nachweis und offene Abnahme](MATERIAL_MATRIX_ZERO_CELL_19.0.5.178.32.md). Roter nativer Ausgangstest 48853499736: Reihenfolge der identischen Verteiler-IDs; stabile Auswahlreihenfolge hergestellt. Nullzelle eines aktuellen Artikels öffnet einen ausdrücklich zu speichernden technischen Ergänzungsdialog mit exakter Verteiler- und Produktidentität; keine fremden Preis-/LV-/Ursprungswerte übernommen. Lokale isolierte Aktions-/Renderer-/Node-Prüfungen erfolgreich. Native neue CI und GUI offen; keine Aussage über Bestellaggregation, Mindestbestand, NTG oder Revisionsabrechnung als gelöst.
+
+Paket 178.34 auf bedf090dfbf5d688341a4743ee99add65615b2cb: NTG-Preisberechnung, Vorschau, Schutz historischer Preisbindung und Regressionen; keine Bestell-/Lageränderung. [Nachweis](NTG_PRICE_FACTOR_19.0.5.178.34.md).
+
+
+### 12.12.2026 – 19.0.5.178.35: Operative native Mindestbestandsauffüllung (Teilumfang)
+
+Gemeinsamer Auffüllrest beim nativen Bestellvorschlag im belegten direkten Ein-Lager-Fall ohne Lagerhistorie. Offene RFQs und vollständig offene direkte Zugänge berücksichtigt, manuelle Mengen unverändert. Bestehende Historie und mehrdeutige Lagerwege für automatische Auffüllung gesperrt. 10 isolierte Tests erfolgreich; native CI, Teilwareneingang/Retouren, volle Transaktionsabdeckung, GUI und Gesamtfreigabe offen. Details: [docs/MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md](MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md).
+
+
+### 12.12.2026 – 19.0.5.178.36: Mindestbestand bei vollständig retournierter nativer Fremdbestellung
+
+Ausgang 178.35: Community 304 Tests, PostgreSQL 5 Tests, beide separat ausgeführten Mindestbestandsproben PASS (15 statt 20); Aggregationsprobe weiterhin 7 statt 3. Ab 178.36 müssen die beiden zuvor erfolgreichen Mindestbestandsproben zwingend bestehen. Im unverändert leeren und geprüften direkten Lagerumfang wird ein vollständig retournierter, nicht SAB-P-bedarfgebundener nativer Einkauf nur bei tatsächlich offenen, vollständig abgeglichenen Ersatzbewegungen angerechnet. Kein positiver Nettobestand, keine SAB-P-Historie, keine Änderung alter Buchungen. 7 isolierte Kandidatenprüfungen erfolgreich; neue native Regression und CI-/Odoo.sh-/GUI-Abnahme offen. [Nachweis](MINIMUM_STOCK_FULL_RETURN_19.0.5.178.36.md).
+
+
+### 12.12.2026 – 19.0.5.178.37: Vollständig projektreservierte native Teilzugänge
+
+Ausgang 178.36: Community 305 reguläre Tests, PostgreSQL 5 Tests, beide verpflichtenden Mindestbestandsproben PASS, native Aggregationsprobe weiterhin 7 statt 3. Teilpaket: automatische gemeinsame Auffüllung berücksichtigt direkt gebuchte projektgebundene Teilzugänge nur bei exakt abgeglichenen nativen Bewegungen, SAB-P-Zugangsjournal, individuellen Reservierungen und vollständig projektreserviertem physischem Bestand. Normale Picking-Abschlüsse für konfigurierte Mindestbestandsartikel verwenden den bestehenden Firma/Produkt-Transaktionszaun. Keine Änderung historischer Bewegungen. Freier physischer Bestand, gebundene Retouren, Kommissionierung und nicht kooperierende Schreibpfade weiterhin offen. 5 isolierte lokale Abgleichprüfungen erfolgreich; neue native CI, GUI und Odoo.sh offen. [Nachweis](MINIMUM_STOCK_RESERVED_PARTIAL_RECEIPT_19.0.5.178.37.md).
+
+
+### 12.12.2026 – 19.0.5.178.38: Abgeglichene Vollzugänge und freier Überschuss
+
+Ausgang 178.37: Community 306 native Tests, PostgreSQL 5 Tests, beide verpflichtenden Mindestbestandsproben PASS; native Aggregationsprobe weiterhin 7 statt 3. Gemeinsame operative Auffüllung berücksichtigt im direkt abgeglichenen Ein-Lager-Fall nun vollständige projektgebundene Zugänge und den tatsächlich freien physischen Überschuss nach allen belegten Projektreservierungen. Offene Restbewegungen werden getrennt und nicht doppelt gezählt. Nullmengen nach gemeinsamer Neuberechnung erzeugen keine Bestellung. Keine automatische neue Projektreservierung, keine historische Buchungsänderung. Bei ungedeckten nicht disponierten Bedarfen und freiem Bestand, gebundenen Retouren, Kommissionierung oder nicht abgeglichener Historie weiterhin sichere Sperre. Neun isolierte lokale Funktionsausschnitt-Prüfungen erfolgreich; vier neue native Regressionen ergänzt, neue CI/GUI/Odoo.sh noch offen. [Nachweis](MINIMUM_STOCK_VERIFIED_FREE_RECEIPTS_19.0.5.178.38.md).
+
+### 12.12.2026 – 19.0.5.178.39: Exakte Lieferantenartikel im nativen Bestellvorschlag
+
+Ausgang 178.38: 310 native Tests ohne Fehler, 5 PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS; 7→3-Aggregationsprobe weiterhin rot. Die tatsächliche Bestellerzeugung prüft gewählte Lieferantenartikel vor Nebenwirkungen auf aktive, aktuell gültige, produktgenaue Identität und vorhandene Artikelnummer. Lieferantenbeschreibung ohne geerbten Fremdlieferantenkontext, exakte Nummer der gewählten Zuordnung. Acht isolierte lokale Prüfungen erfolgreich, zwei neue native Regressionen und bestehender Auswahltest erweitert. Neue CI, Odoo.sh und GUI offen; keine historische Änderung, keine operative Aggregation. [Nachweis](NATIVE_SUPPLIER_ARTICLE_19.0.5.178.39.md).
+
+Version `19.0.5.178.40`: roter Schnelltest 48927736161 (drei AttributeErrors der bisherigen isolierten Beschreibungsharness) korrigiert. Tatsächlicher Helper im Test gebunden, drei bisherige Erwartungswerte unverändert, Vorprüfung weiter verbindlich. 11 lokale Ausschnitt-/Harness-Tests bestanden. Neue CI offen; keine Abnahme. [Nachweis](NATIVE_SUPPLIER_ARTICLE_19.0.5.178.39.md).
+
+
+### 12.12.2026 – 19.0.5.178.41: Projektübersicht in Bedarfseinheiten
+
+Operative Umrechnung nativer Bestell-/Empfangsmengen in der vorhandenen Projektübersicht, bei Pack-/Rolleneinheit direkte Auswertung der nach Odoo-Empfangslogik zählenden Bewegungen statt gerundeter Packanzeige. Projekt-EK-Fortschritt korrigiert, keine Lager- oder Historienänderung. 15 isolierte lokale Funktionsprüfungen bestanden; zwei native Regressionen ergänzt; neue CI, Odoo.sh, Rollen-/GUI-Abnahme und Aggregation offen. [Nachweis](PROJECT_PROCUREMENT_UOM_19.0.5.178.41.md).
+
+### 12.12.2026 – 19.0.5.178.42: Materialidentität und Bedarfseinheiten
+
+Native Bestellpositionen mit Materialzuordnung prüfen Artikel und kompatible Einheit bei Anlage/Änderung und im Freigabe-Preflight. Die Materialbedarfsliste und das Formular zeigen Bestell-/Nettoempfangsmengen in Bedarfseinheiten mit expliziter Fehleranzeige bei inkonsistenter Historie; native Rechnungsmenge bleibt in klar beschrifteter Bestelleinheit. 11 isolierte Prüfungen bestanden; native Regressionen ergänzt; neue CI, Odoo.sh und GUI offen. Ausgang 178.41: 314 native Tests und zwei Mindestbestandsproben erfolgreich, Aggregation weiterhin 7 statt 3. Keine historische Änderung, keine operative Aggregation. [Nachweis](NATIVE_MATERIAL_VALIDATION_19.0.5.178.42.md).
+
+
+### 12.12.2026 – 19.0.5.178.43: Direkte Freigabe markierter Bestellungen
+
+Der verbliebene native RPC-Einstieg action_sab_direct_order hat bisher zuerst Bestellköpfe zusammengeführt und dann den überholten Vorlageschritt ausgeführt. Er nutzt jetzt den bestehenden direkten Freigabeweg für die gesamte Auswahl ohne Zusammenführung, mit Kopf-/Mitgliedschaftssperre, Rechte-/Ampelprüfung, vollständiger Vorprüfung und idempotenter Buchung. Die Listenaktion ist für Bestellfreigeber und Administratoren sichtbar. Keine automatische E-Mail. Zwei native Regressionen ergänzt; CI/GUI/Odoo.sh des Kandidaten noch nicht nachgewiesen. Keine Aggregation oder historische Datenänderung. [Nachweis](DIRECT_BULK_APPROVAL_19.0.5.178.43.md).

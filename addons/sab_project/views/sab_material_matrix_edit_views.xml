@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="sab_matrix_technical_line_form" model="ir.ui.view">
+        <field name="name">sab.project.bom.line.matrix.technical.form</field>
+        <field name="model">sab.project.bom.line</field>
+        <field name="arch" type="xml">
+            <form string="Technische Materialposition" duplicate="0">
+                <header>
+                    <button name="action_sab_matrix_remove_technical_line" type="object"
+                            string="Position entfernen" invisible="not id"
+                            confirm="Diese Materialposition aus dem technischen Entwurf entfernen?"
+                            groups="project.group_project_manager,base.group_system"/>
+                </header>
+                <group>
+                    <field name="bom_id" required="1" readonly="id"
+                           domain="[('id', 'in', context.get('sab_matrix_cabinet_ids', []))]"
+                           options="{'no_create': True, 'no_create_edit': True}"/>
+                    <field name="odoo_product_id" options="{'no_create': True, 'no_create_edit': True}"/>
+                    <field name="product_id" options="{'no_create': True, 'no_create_edit': True}"/>
+                    <field name="sab_lv_position"/>
+                    <field name="quantity"/>
+                    <field name="unit"/>
+                    <field name="optional"/>
+                    <field name="unit_purchase_price"/>
+                    <field name="purchase_total" readonly="1"/>
+                    <field name="supplier_product_id" options="{'no_create': True, 'no_create_edit': True}"/>
+                    <field name="note"/>
+                </group>
+            </form>
+        </field>
+    </record>
+    <record id="sab_matrix_technical_line_list" model="ir.ui.view">
+        <field name="name">sab.project.bom.line.matrix.technical.list</field>
+        <field name="model">sab.project.bom.line</field>
+        <field name="arch" type="xml">
+            <list string="Technische Materialzuordnungen" editable="bottom" create="0">
+                <field name="bom_id" readonly="1"/>
+                <field name="sab_lv_position"/>
+                <field name="odoo_product_id" options="{'no_create': True, 'no_create_edit': True}"/>
+                <field name="product_id" optional="hide" options="{'no_create': True, 'no_create_edit': True}"/>
+                <field name="quantity"/>
+                <field name="unit"/>
+                <field name="optional"/>
+                <field name="unit_purchase_price"/>
+                <field name="purchase_total" readonly="1"/>
+                <field name="note"/>
+            </list>
+        </field>
+    </record>
+</odoo>

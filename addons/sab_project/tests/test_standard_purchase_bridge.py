@@ -1,0 +1,944 @@
+from datetime import timedelta
+
+from odoo import fields
+from odoo.addons.account.tests.common import AccountTestInvoicingCommon
+from odoo.exceptions import ValidationError
+from odoo.fields import Command
+
+
+class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env.ref("sab_project.group_sab_purchasing").write(
+            {"user_ids": [Command.link(cls.env.user.id)]}
+        )
+        cls.env.ref("sab_project.group_sab_purchase_approver").write(
+            {"user_ids": [Command.link(cls.env.user.id)]}
+        )
+        cls.env.ref("sab_project.group_sab_warehouse").write(
+            {"user_ids": [Command.link(cls.env.user.id)]}
+        )
+        cls.env.ref("project.group_project_manager").write(
+            {"user_ids": [Command.link(cls.env.user.id)]}
+        )
+
+        if not cls.company_data["default_journal_purchase"]:
+            cls.company_data["default_journal_purchase"] = cls.env[
+                "account.journal"
+            ].sudo().create(
+                {
+                    "name": "SAB-P Test Eingangsrechnungen",
+                    "code": "SBPI",
+                    "type": "purchase",
+                    "company_id": cls.env.company.id,
+                }
+            )
+
+        payable_account = cls.company_data["default_account_payable"]
+        if not payable_account:
+            payable_account = cls.env["account.account"].sudo().create(
+                {
+                    "name": "SAB-P Test Verbindlichkeiten",
+                    "code": "SBP1600",
+                    "account_type": "liability_payable",
+                    "reconcile": True,
+                    "company_ids": [Command.set([cls.env.company.id])],
+                }
+            )
+            cls.company_data["default_account_payable"] = payable_account
+
+        receivable_account = cls.company_data["default_account_receivable"]
+        if not receivable_account:
+            receivable_account = cls.env["account.account"].sudo().create(
+                {
+                    "name": "SAB-P Test Forderungen",
+                    "code": "SBP1400",
+                    "account_type": "asset_receivable",
+                    "reconcile": True,
+                    "company_ids": [Command.set([cls.env.company.id])],
+                }
+            )
+            cls.company_data["default_account_receivable"] = receivable_account
+
+        cls.customer = cls.env["res.partner"].create(
+            {"name": "Kunde Standardbeschaffung"}
+        )
+        cls.supplier = cls.env["sab.supplier"].create(
+            {
+                "name": "Lieferant Standardbeschaffung",
+                "supplier_number": "L-STD-001",
+            }
+        )
+        cls.supplier.partner_id.write(
+            {
+                "email": "standardbeschaffung@example.invalid",
+                "property_account_payable_id": payable_account.id,
+                "property_account_receivable_id": receivable_account.id,
+            }
+        )
+        # AccountTestInvoicingCommon runs with an accounting test user whose
+        # project/sales ACLs are intentionally narrower in Odoo 19. Project and
+        # sales-order creation are fixture setup only; all procurement actions
+        # below still run with the test user's SAB-P roles.
+        cls.project = cls.env["project.project"].sudo().create(
+            {
+                "name": "Projekt Standardbeschaffung",
+                "partner_id": cls.customer.id,
+            }
+        )
+        cls.sale_order = cls.env["sale.order"].sudo().create(
+            {
+                "partner_id": cls.customer.id,
+                "sab_project_id": cls.project.id,
+                "sab_calculation_source": "schematic",
+            }
+        )
+        cls.product = cls.env["sab.product"].create(
+            {
+                "name": "Leistungsschalter Standardbeschaffung",
+                "manufacturer_article_number": "STD-100",
+            }
+        )
+        expense_account = cls.company_data["default_account_expense"]
+        if not expense_account:
+            expense_account = cls.env["account.account"].sudo().create(
+                {
+                    "name": "SAB-P Test Materialaufwand",
+                    "code": "SBP6000",
+                    "account_type": "expense",
+                    "company_ids": [Command.set([cls.env.company.id])],
+                }
+            )
+            cls.company_data["default_account_expense"] = expense_account
+        cls.env.company.sudo().write({"expense_account_id": expense_account.id})
+        product_template = cls.product.odoo_product_id.product_tmpl_id.with_company(
+            cls.env.company
+        ).sudo()
+        product_template.write(
+            {
+                "purchase_method": "receive",
+                "property_account_expense_id": expense_account.id,
+            }
+        )
+        product_template.categ_id.with_company(cls.env.company).sudo().write(
+            {"property_account_expense_categ_id": expense_account.id}
+        )
+        product_template.invalidate_recordset(
+            ["property_account_expense_id", "categ_id"]
+        )
+        if not product_template._get_product_accounts()["expense"]:
+            raise AssertionError(
+                "Der Testaufbau konnte kein Aufwandskonto für das Einkaufsprodukt auflösen."
+            )
+        cls.supplier_product = cls.env["sab.supplier.product"].create(
+            {
+                "supplier_id": cls.supplier.id,
+                "product_id": cls.product.id,
+                "supplier_article_number": "SUP-STD-100",
+                "purchase_price": 25.0,
+                "packaging_quantity": 1.0,
+                "minimum_order_quantity": 1.0,
+                "delivery_time_days": 7,
+                "preferred": True,
+            }
+        )
+
+    def _create_released_package(self, cabinet_released=False):
+        cabinet_heading = self.env["sab.offer.calculation.line"].create(
+            {
+                "order_id": self.sale_order.id,
+                "line_type": "cabinet",
+                "description": "UV-STD-01",
+                "sequence": 10,
+            }
+        )
+        line_values = {
+            "sequence": 10,
+            "product_id": self.product.id,
+            "odoo_product_id": self.product.odoo_product_id.id,
+            "quantity": 6.0,
+            "unit": "pcs",
+            "supplier_product_id": self.supplier_product.id,
+            "unit_purchase_price": 25.0,
+        }
+        cabinet_bom = self.env["sab.project.bom"].create(
+            {
+                "name": "STL Standardbeschaffung / UV-STD-01",
+                "order_id": self.sale_order.id,
+                "project_id": self.project.id,
+                "bom_scope": "cabinet",
+                "cabinet_line_id": cabinet_heading.id,
+                "line_ids": [(0, 0, line_values)],
+            }
+        )
+        if cabinet_released:
+            cabinet_bom.action_release()
+
+        total_bom = self.env["sab.project.bom"].create(
+            {
+                "name": "STL Standardbeschaffung / GESAMT",
+                "order_id": self.sale_order.id,
+                "project_id": self.project.id,
+                "bom_scope": "total",
+                "line_ids": [(0, 0, line_values)],
+            }
+        )
+        total_bom.action_release()
+        self.sale_order.write({"state": "sale"})
+
+        wizard = self.env["sab.procurement.package.wizard"].create(
+            {
+                "order_id": self.sale_order.id,
+                "cabinet_bom_ids": [Command.set([cabinet_bom.id])],
+                "require_individual_cabinet_release": False,
+            }
+        )
+        package_action = wizard.action_create_procurement_package()
+        package = self.env["sab.project.bom"].browse(package_action["res_id"])
+        package.action_release_for_purchase()
+        requirement = package.purchase_requirement_ids
+        self.assertEqual(len(requirement), 1)
+        requirement._sab_prepare_order_quantities(force=True)
+        return cabinet_bom, total_bom, package, requirement
+
+    def _create_standard_purchase_order(self):
+        cabinet_bom, total_bom, package, requirement = (
+            self._create_released_package(cabinet_released=False)
+        )
+        action = requirement.action_create_standard_purchase_orders()
+        order_ids = action["domain"][0][2]
+        purchase_order = self.env["purchase.order"].browse(order_ids)
+        self.assertEqual(len(purchase_order), 1)
+        return cabinet_bom, total_bom, package, requirement, purchase_order
+
+    def _confirm_standard_purchase_order(self):
+        cabinet, total, package, requirement, purchase_order = (
+            self._create_standard_purchase_order()
+        )
+        purchase_order.button_confirm()
+        if purchase_order.state == "to approve":
+            purchase_order.button_approve()
+        self.assertEqual(purchase_order.state, "purchase")
+        return cabinet, total, package, requirement, purchase_order
+
+    def _receive_full_purchase_order(self, purchase_order, delivery_note):
+        receipt = purchase_order.picking_ids.filtered(
+            lambda picking: picking.picking_type_id.code == "incoming"
+            and picking.state != "cancel"
+        )
+        self.assertEqual(len(receipt), 1)
+        receipt.write(
+            {
+                "sab_supplier_delivery_note_number": delivery_note,
+                "sab_supplier_delivery_note_date": fields.Date.today(),
+            }
+        )
+        receipt.move_ids.quantity = purchase_order.order_line.product_qty
+        receipt.button_validate()
+        self.assertEqual(receipt.state, "done")
+        return receipt
+
+    def test_total_bom_release_is_enough_for_procurement_handover(self):
+        cabinet_bom, total_bom, package, requirement = (
+            self._create_released_package(cabinet_released=False)
+        )
+        self.assertEqual(total_bom.state, "released")
+        self.assertEqual(cabinet_bom.state, "draft")
+        self.assertEqual(package.state, "released")
+        self.assertEqual(requirement.source_cabinet_bom_id, cabinet_bom)
+        self.assertEqual(
+            requirement.source_cabinet_line_id.bom_id,
+            cabinet_bom,
+        )
+
+    def test_unreleased_legacy_package_does_not_get_automatic_purchase_approval(self):
+        """A technical release alone must not forge purchasing release metadata.
+
+        Simulate an old procurement package missing the separate release. The
+        SQL mutation is test-only and does not bypass production CRUD guards.
+        """
+        _cabinet, _total, package, requirement = (
+            self._create_released_package(cabinet_released=False)
+        )
+        self.assertEqual(package.purchase_release_state, "released")
+
+        # Flush pending ORM writes before simulating a legacy row with SQL.
+        # Otherwise invalidate_recordset() may flush the old approval back.
+        package.flush_recordset(
+            ["purchase_release_state", "purchase_released_at", "purchase_released_by_id"]
+        )
+        self.env.cr.execute(
+            """
+            UPDATE sab_project_bom
+               SET purchase_release_state = %s,
+                   purchase_released_at = NULL,
+                   purchase_released_by_id = NULL
+             WHERE id = %s
+            """,
+            ("not_released", package.id),
+        )
+        package.invalidate_recordset(
+            ["purchase_release_state", "purchase_released_at", "purchase_released_by_id"]
+        )
+        self.assertEqual(package.state, "released")
+        self.assertEqual(package.purchase_release_state, "not_released")
+
+        # The real standard Odoo purchasing entry point must be blocked and
+        # must neither produce an order nor invent a release by the purchaser.
+        with self.assertRaisesRegex(ValidationError, "freigegeben"):
+            requirement.action_create_standard_purchase_orders()
+
+        package.invalidate_recordset(
+            ["purchase_release_state", "purchase_released_at", "purchase_released_by_id"]
+        )
+        self.assertEqual(package.purchase_release_state, "not_released")
+        self.assertFalse(package.purchase_released_at)
+        self.assertFalse(package.purchase_released_by_id)
+        self.assertFalse(requirement.odoo_purchase_order_id)
+
+    def test_requirement_creates_real_odoo_purchase_order(self):
+        _cabinet, _total, package, requirement, purchase_order = (
+            self._create_standard_purchase_order()
+        )
+        self.assertTrue(self.supplier.partner_id)
+        self.assertGreaterEqual(self.supplier.partner_id.supplier_rank, 1)
+        self.assertTrue(self.supplier_product.odoo_supplierinfo_id)
+        self.assertTrue(purchase_order.sab_is_suite_order)
+        self.assertEqual(purchase_order.sab_supplier_id, self.supplier)
+        self.assertIn(self.project, purchase_order.sab_project_ids)
+        self.assertIn(package, purchase_order.sab_procurement_bom_ids)
+        self.assertEqual(len(purchase_order.order_line), 1)
+        self.assertEqual(
+            purchase_order.order_line.sab_purchase_requirement_id,
+            requirement,
+        )
+        self.assertEqual(
+            purchase_order.order_line.sab_source_cabinet_bom_id,
+            requirement.source_cabinet_bom_id,
+        )
+        self.assertEqual(requirement.odoo_purchase_order_id, purchase_order)
+        self.assertEqual(purchase_order.order_line.product_qty, 6.0)
+        self.assertEqual(purchase_order.order_line.price_unit, 25.0)
+        line = purchase_order.order_line
+        self.assertNotIn("Zuordnung:", line.name)
+        self.assertNotIn(requirement.source_cabinet_bom_id.name, line.name)
+        self.assertIn("Lieferanten-Art.-Nr.: SUP-STD-100", line.name)
+        self.assertEqual(line.sab_supplier_article_number, "SUP-STD-100")
+        self.assertEqual(line.sab_supplier_product_id, self.supplier_product)
+        self.assertEqual(self.supplier_product.odoo_supplierinfo_id.product_code,
+                         "SUP-STD-100")
+
+        with self.assertRaises(ValidationError):
+            requirement.action_create_standard_purchase_orders()
+
+    def test_supplier_document_render_has_no_internal_allocations(self):
+        cabinet, _total, package, requirement = self._create_released_package()
+        order = self.env['sab.purchase.order'].create({
+            'supplier_id': self.supplier.id,
+            'line_ids': [Command.create({
+                'requirement_id': requirement.id,
+                'quantity_ordered': 6.0,
+                'unit_purchase_price': 25.0,
+            })],
+        })
+        before = (order.line_ids.ids, requirement.purchase_order_line_id.id,
+                  order.amount_total, order.state)
+        self.assertEqual(order.line_ids.requirement_id, requirement)
+        self.assertEqual(order.line_ids.source_cabinet_bom_id, cabinet)
+        self.assertEqual(order.line_ids.procurement_bom_id, package)
+        report_html, _ = self.env['ir.actions.report']._render_qweb_html(
+            'sab_project.action_report_sab_purchase_order', order.ids)
+        from lxml import html
+        document = html.fromstring(report_html)
+        table = document.xpath('//table[contains(concat(" ",normalize-space(@class)," ")," o_main_table ")]')[0]
+        visible = ' '.join(document.text_content().split())
+        self.assertIn('SUP-STD-100', visible)
+        self.assertIn('Voraussichtlicher Liefertermin', visible)
+        for internal in ('Projekte:', 'Materialanforderung:', 'Verteiler:',
+                         cabinet.name, package.name, self.project.name):
+            self.assertNotIn(internal, visible)
+        self.assertEqual(len(table.xpath('./thead/tr/th')), 8)
+        self.assertEqual(len(table.xpath('./tbody/tr/td')), 8)
+        unit_cell = table.xpath('./tbody/tr/td[@name="sab_order_uom"]')[0]
+        self.assertEqual(order.line_ids.unit, 'pcs')
+        unit_labels = dict(order.line_ids.fields_get(['unit'])['unit']['selection'])
+        self.assertTrue(unit_labels['pcs'])
+        self.assertEqual(' '.join(unit_cell.text_content().split()), unit_labels['pcs'])
+        self.assertEqual(table.xpath('./tfoot/tr/td[1]/@colspan'), ['7'])
+        self.assertEqual((order.line_ids.ids, requirement.purchase_order_line_id.id,
+                          order.amount_total, order.state), before)
+
+    def test_native_supplier_documents_render_without_cabinet_assignment(self):
+        from lxml import html
+        cabinet, _total, package, requirement, order = self._create_standard_purchase_order()
+        self.assertEqual(order.order_line.sab_purchase_requirement_id, requirement)
+        for report in ('purchase.report_purchaseorder', 'purchase.report_purchasequotation'):
+            with self.subTest(report=report):
+                rendered, _ = self.env['ir.actions.report']._render_qweb_html(report, order.ids)
+                visible = ' '.join(html.fromstring(rendered).text_content().split())
+                self.assertIn('SUP-STD-100', visible)
+                for internal in ('Zuordnung:', cabinet.name, package.name):
+                    self.assertNotIn(internal, visible)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.invoice_ids)
+
+    def test_supplier_confirmation_deviation_requires_approval(self):
+        _cabinet, _total, _package, _requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        line = purchase_order.order_line
+        original_date = fields.Date.to_date(line.date_planned)
+        confirmed_date = original_date + timedelta(days=5)
+
+        self.assertEqual(line.sab_ordered_quantity_snapshot, 6.0)
+        self.assertEqual(line.sab_ordered_price_snapshot, 25.0)
+        self.assertEqual(line.sab_ordered_delivery_date_snapshot, original_date)
+
+        purchase_order.write(
+            {
+                "sab_supplier_confirmation_number": "AB-4711",
+                "sab_supplier_confirmation_date": fields.Date.today(),
+            }
+        )
+        line.write(
+            {
+                "sab_supplier_confirmed_quantity": 8.0,
+                "sab_supplier_confirmed_price": 27.0,
+                "sab_supplier_confirmed_delivery_date": confirmed_date,
+            }
+        )
+        purchase_order.action_sab_record_supplier_confirmation()
+        purchase_order.invalidate_recordset()
+        line.invalidate_recordset()
+
+        self.assertEqual(purchase_order.sab_supplier_confirmation_state, "deviation")
+        self.assertTrue(purchase_order.sab_supplier_confirmation_has_deviation)
+        self.assertTrue(line.sab_supplier_quantity_deviation)
+        self.assertTrue(line.sab_supplier_price_deviation)
+        self.assertTrue(line.sab_supplier_delivery_deviation)
+        self.assertEqual(line.product_qty, 6.0)
+        self.assertEqual(line.price_unit, 25.0)
+        self.assertEqual(fields.Date.to_date(line.date_planned), original_date)
+
+        purchase_order.action_sab_accept_supplier_confirmation()
+        purchase_order.invalidate_recordset()
+        line.invalidate_recordset()
+        self.assertEqual(purchase_order.sab_supplier_confirmation_state, "accepted")
+        self.assertEqual(line.product_qty, 8.0)
+        self.assertEqual(line.price_unit, 27.0)
+        self.assertEqual(fields.Date.to_date(line.date_planned), confirmed_date)
+
+        receipt = purchase_order.picking_ids.filtered(
+            lambda picking: picking.picking_type_id.code == "incoming"
+            and picking.state != "cancel"
+        )
+        self.assertEqual(len(receipt), 1)
+        self.assertEqual(receipt.move_ids.product_uom_qty, 8.0)
+
+    def test_native_rfq_commitment_becomes_physical_receipt(self):
+        from ..models.sab_minimum_stock_native_rfqs import read_native_rfq_commitments
+        from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._create_standard_purchase_order()
+        )
+        line = purchase_order.order_line
+        warehouse = purchase_order.picking_type_id.warehouse_id
+        product = line.product_id
+        self.assertEqual(purchase_order.state, "draft")
+        rows = read_native_rfq_commitments(warehouse, product)
+        self.assertEqual([(r.line_id, r.requirement_id, r.quantity) for r in rows],
+                         [(line.id, requirement.id, 6)])
+        self.assertEqual(read_confirmed_native_receipts(warehouse, product), ())
+        purchase_order.button_confirm()
+        if purchase_order.state == "to approve":
+            purchase_order.button_approve()
+        self.assertEqual(purchase_order.state, "purchase")
+        self.assertEqual(read_native_rfq_commitments(warehouse, product), ())
+        self.assertEqual(sum(r.remaining for r in
+                             read_confirmed_native_receipts(warehouse, product)), 6)
+
+    def test_receipt_entry_preserves_project_requirement_on_partial_and_rest(self):
+        _cabinet, _total, _package, requirement, purchase_order = self._confirm_standard_purchase_order()
+        for quantity, note in ((2, 'SYN-WE-PROJECT-1'), (4, 'SYN-WE-PROJECT-2')):
+            wizard = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
+            wizard.delivery_note = note
+            wizard.line_ids.delivery_qty = quantity
+            wizard.action_book()
+            self.assertFalse(purchase_order.invoice_ids)
+            self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
+        self.assertEqual(purchase_order.order_line.qty_received, 6)
+        self.assertEqual(requirement.odoo_quantity_received, 6)
+        self.assertEqual(requirement.shortage_quantity, 0)
+        self.assertEqual(requirement.state, 'received')
+
+    def test_standard_purchase_partial_receipt_creates_backorder(self):
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        first_receipt = purchase_order.picking_ids.filtered(
+            lambda picking: picking.picking_type_id.code == "incoming"
+            and picking.state != "cancel"
+        )
+        self.assertEqual(len(first_receipt), 1)
+        from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
+        warehouse = purchase_order.picking_type_id.warehouse_id
+        product = purchase_order.order_line.product_id
+        initial = read_confirmed_native_receipts(warehouse, product)
+        self.assertEqual([(row.source_id, row.remaining) for row in initial],
+                         [(first_receipt.move_ids.id, 6)])
+        first_receipt.write(
+            {
+                "sab_supplier_delivery_note_number": "LS-TEIL-0001",
+                "sab_supplier_delivery_note_date": fields.Date.today(),
+            }
+        )
+        first_receipt.move_ids.quantity = 2.0
+        self.assertFalse(purchase_order.invoice_ids)
+        action = first_receipt.button_validate()
+        if isinstance(action, dict):
+            self.assertNotEqual(action.get("res_model"), "stock.backorder.confirmation")
+        self.assertFalse(purchase_order.invoice_ids)
+
+        first_receipt.invalidate_recordset()
+        purchase_order.order_line.invalidate_recordset()
+        requirement.invalidate_recordset()
+        self.assertEqual(first_receipt.state, "done")
+        self.assertEqual(purchase_order.order_line.qty_received, 2.0)
+        self.assertEqual(requirement.state, "ordered")
+        self.assertEqual(requirement.stock_status, "partial_received")
+
+        backorder = first_receipt.backorder_ids.filtered(
+            lambda picking: picking.state != "cancel"
+        )
+        self.assertEqual(len(backorder), 1)
+        self.assertTrue(backorder.sab_is_suite_receipt)
+        self.assertFalse(backorder.sab_supplier_delivery_note_number)
+        self.assertEqual(
+            backorder.move_ids.sab_purchase_requirement_id,
+            requirement,
+        )
+        self.assertEqual(backorder.move_ids.product_uom_qty, 4.0)
+        outstanding = read_confirmed_native_receipts(warehouse, product)
+        self.assertEqual([(row.source_id, row.remaining) for row in outstanding],
+                         [(backorder.move_ids.id, 4)])
+
+        backorder.write(
+            {
+                "sab_supplier_delivery_note_number": "LS-TEIL-0002",
+                "sab_supplier_delivery_note_date": fields.Date.today(),
+            }
+        )
+        backorder.move_ids.quantity = 4.0
+        backorder.button_validate()
+        self.assertFalse(purchase_order.invoice_ids)
+
+        purchase_order.order_line.invalidate_recordset()
+        requirement.invalidate_recordset()
+        self.assertEqual(purchase_order.order_line.qty_received, 6.0)
+        self.assertEqual(requirement.odoo_quantity_received, 6.0)
+        self.assertEqual(requirement.state, "received")
+        self.assertEqual(requirement.stock_status, "received")
+        self.assertEqual(requirement.shortage_quantity, 0.0)
+        self.assertEqual(read_confirmed_native_receipts(warehouse, product), ())
+
+    def test_deleted_receipt_row_is_kept_as_zero_for_the_next_receipt(self):
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        receipt = purchase_order.picking_ids.filtered(
+            lambda picking: picking.picking_type_id.code == "incoming"
+            and picking.state != "cancel"
+        )
+        move = receipt.move_ids
+        self.assertEqual(len(move), 1)
+        ordered_quantity = move.product_uom_qty
+
+        receipt.write({"move_ids": [Command.delete(move.id)]})
+
+        move.invalidate_recordset()
+        purchase_order.order_line.invalidate_recordset()
+        self.assertTrue(move.exists())
+        self.assertEqual(move.picking_id, receipt)
+        self.assertEqual(move.quantity, 0.0)
+        self.assertEqual(move.product_uom_qty, ordered_quantity)
+        self.assertEqual(purchase_order.order_line.product_qty, ordered_quantity)
+        self.assertEqual(purchase_order.order_line.qty_received, 0.0)
+        self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
+
+    def test_explicit_recovery_repairs_a_previously_deleted_open_receipt_move(self):
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        deleted_move = purchase_order.picking_ids.move_ids
+        ordered_quantity = purchase_order.order_line.product_qty
+        deleted_move.unlink()
+        self.assertFalse(deleted_move.exists())
+
+        purchase_order.invalidate_recordset()
+        self.assertTrue(purchase_order.sab_receipt_recovery_needed)
+        purchase_order.action_sab_recover_receipt()
+
+        purchase_order.invalidate_recordset()
+        repaired_moves = purchase_order.picking_ids.filtered(
+            lambda picking: picking.state not in ("done", "cancel")
+        ).move_ids.filtered(
+            lambda move: move.purchase_line_id == purchase_order.order_line
+        )
+        self.assertEqual(len(repaired_moves), 1)
+        self.assertEqual(repaired_moves.product_uom_qty, ordered_quantity)
+        self.assertEqual(repaired_moves.quantity, 0.0)
+        self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
+
+    def test_three_way_mismatch_requires_current_explicit_approval(self):
+        _cabinet, _total, _package, _requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        self._receive_full_purchase_order(purchase_order, "LS-3WAY-0001")
+        purchase_order.invalidate_recordset()
+        purchase_order.action_create_invoice()
+        bill = purchase_order.invoice_ids
+        self.assertEqual(len(bill), 1)
+        bill.invoice_date = fields.Date.today()
+        invoice_line = bill.invoice_line_ids.filtered("purchase_line_id")
+        self.assertEqual(len(invoice_line), 1)
+
+        invoice_line.write({"quantity": 7.0, "price_unit": 30.0})
+        bill.invalidate_recordset()
+        self.assertEqual(bill.sab_three_way_match_state, "mismatch")
+        self.assertTrue(bill.sab_three_way_quantity_mismatch)
+        self.assertTrue(bill.sab_three_way_price_mismatch)
+        with self.assertRaises(ValidationError):
+            bill.action_post()
+
+        bill.action_sab_approve_three_way_deviation()
+        approved_fingerprint = bill.sab_three_way_approved_fingerprint
+        self.assertTrue(bill.sab_three_way_override_approved)
+        self.assertTrue(approved_fingerprint)
+
+        invoice_line.price_unit = 31.0
+        bill.invalidate_recordset()
+        with self.assertRaises(ValidationError):
+            bill.action_post()
+
+        bill.action_sab_approve_three_way_deviation()
+        self.assertNotEqual(
+            bill.sab_three_way_approved_fingerprint,
+            approved_fingerprint,
+        )
+        bill.action_post()
+        self.assertEqual(bill.state, "posted")
+
+    def test_standard_purchase_receipt_and_vendor_bill_flow(self):
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        self.assertEqual(requirement.state, "ordered")
+
+        receipt = self._receive_full_purchase_order(
+            purchase_order,
+            "LS-STD-0001",
+        )
+        self.assertTrue(receipt.sab_is_suite_receipt)
+        self.assertIn(self.project, receipt.sab_project_ids)
+        self.assertIn(
+            requirement.source_cabinet_bom_id,
+            receipt.sab_source_cabinet_bom_ids,
+        )
+        self.assertEqual(
+            receipt.move_ids.sab_purchase_requirement_id,
+            requirement,
+        )
+
+        purchase_order.order_line.invalidate_recordset()
+        requirement.invalidate_recordset()
+        self.assertEqual(purchase_order.order_line.qty_received, 6.0)
+        self.assertEqual(requirement.odoo_quantity_received, 6.0)
+        self.assertEqual(requirement.state, "received")
+        self.assertEqual(requirement.stock_status, "received")
+        self.assertEqual(requirement.shortage_quantity, 0.0)
+
+        purchase_order.invalidate_recordset()
+        self.assertFalse(purchase_order.invoice_ids)
+        self.assertEqual(purchase_order.invoice_status, "to invoice")
+        purchase_order.action_create_invoice()
+        bill = purchase_order.invoice_ids
+        self.assertEqual(len(bill), 1)
+        bill.write(
+            {
+                "ref": "RE-STD-0001",
+                "invoice_date": fields.Date.today(),
+            }
+        )
+        self.assertEqual(bill.sab_three_way_match_state, "matched")
+        bill.action_post()
+
+        self.assertEqual(bill.state, "posted")
+        self.assertTrue(bill.sab_is_suite_vendor_bill)
+        self.assertIn(purchase_order, bill.sab_purchase_order_ids)
+        self.assertIn(self.project, bill.sab_project_ids)
+        linked_lines = bill.invoice_line_ids.filtered("purchase_line_id")
+        self.assertEqual(
+            linked_lines.sab_purchase_requirement_id,
+            requirement,
+        )
+        self.assertEqual(
+            linked_lines.sab_source_cabinet_bom_id,
+            requirement.source_cabinet_bom_id,
+        )
+
+    def test_explicit_requirement_scope_is_read_only(self):
+        from odoo.addons.sab_project.models.sab_minimum_stock_requirement_scope import (
+            resolve_unbound_requirement_scope,
+        )
+
+        _cabinet, _total, _package, requirement = self._create_released_package()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', requirement.order_id.company_id.id),
+            ('reception_steps', '=', 'one_step'),
+        ], limit=1)
+        self.assertTrue(warehouse)
+        self.assertFalse(requirement.stock_movement_ids)
+        before = (requirement.state, requirement.quantity_to_order,
+                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id)
+        candidate = resolve_unbound_requirement_scope(requirement, warehouse)
+        self.assertEqual(candidate.scope.company_id, requirement.order_id.company_id.id)
+        self.assertEqual(candidate.scope.warehouse_id, warehouse.id)
+        self.assertEqual(candidate.scope.product_id, requirement.odoo_product_id.id)
+        self.assertEqual(candidate.scope.uom_id, requirement.odoo_product_id.uom_id.id)
+        self.assertEqual(candidate.incoming_type_id, warehouse.in_type_id.id)
+        self.assertEqual(candidate.required, 6)
+        requirement.invalidate_recordset()
+        self.assertEqual(before, (requirement.state, requirement.quantity_to_order,
+                                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id))
+        requirement.action_create_standard_purchase_orders()
+        self.assertTrue(requirement.odoo_purchase_line_id)
+        with self.assertRaises(ValueError):
+            resolve_unbound_requirement_scope(requirement, warehouse)
+
+    def test_persistent_requirement_scope_candidate(self):
+        from odoo.exceptions import AccessError
+        from ..models.sab_minimum_stock_scope_current import read_current_requirement_scope
+
+        _cabinet, _total, _package, requirement = self._create_released_package()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', requirement.order_id.company_id.id),
+            ('reception_steps', '=', 'one_step'),
+        ], limit=1)
+        self.assertTrue(warehouse)
+        self.assertFalse(requirement.stock_movement_ids)
+        before = (requirement.state, requirement.quantity_to_order,
+                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id)
+        store = self.env['sab.minimum.stock.scope.binding']
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 0)
+        binding = store.sudo().browse(store._sab_capture_scope_candidate(requirement, warehouse))
+        current = read_current_requirement_scope(requirement, 0)
+        self.assertEqual((current.binding_id, current.revision, current.candidate.scope.warehouse_id),
+                         (binding.id, 0, warehouse.id))
+        self.assertEqual(binding.requirement_snapshot_id, requirement.id)
+        self.assertEqual(binding.company_snapshot_id, requirement.order_id.company_id.id)
+        self.assertEqual(binding.warehouse_snapshot_id, warehouse.id)
+        self.assertEqual(binding.location_snapshot_id, warehouse.lot_stock_id.id)
+        self.assertEqual(binding.product_snapshot_id, requirement.odoo_product_id.id)
+        self.assertEqual(binding.uom_snapshot_id, requirement.odoo_product_id.uom_id.id)
+        self.assertEqual(binding.incoming_type_snapshot_id, warehouse.in_type_id.id)
+        self.assertEqual(binding.captured_by_uid, self.env.uid)
+        self.assertEqual(binding.required_snapshot, '6')
+        self.assertTrue(binding.captured_at)
+        with self.assertRaises(ValidationError):
+            store._sab_capture_scope_candidate(requirement, warehouse)
+        with self.assertRaises(AccessError):
+            store.sudo().create({'requirement_snapshot_id': requirement.id})
+        with self.assertRaises(AccessError):
+            binding.write({'warehouse_snapshot_id': warehouse.id + 1})
+        with self.assertRaises(AccessError):
+            binding.unlink()
+        # Explicit second warehouse: fixture only; the private action uses caller rights.
+        other = self.env['stock.warehouse'].sudo().create({
+            'name': 'SAB Scope Revision Test',
+            'code': 'SR169',
+            'company_id': requirement.order_id.company_id.id,
+            'reception_steps': 'one_step',
+        }).with_env(self.env)
+        revisions = self.env['sab.minimum.stock.scope.revision']
+        with self.assertRaises(ValidationError):
+            revisions._sab_revise_scope_candidate(requirement, warehouse, 0, 'Unverändert')
+        with self.assertRaises(ValidationError):
+            revisions._sab_revise_scope_candidate(requirement, other, 0, ' ')
+        first = revisions.sudo().browse(
+            revisions._sab_revise_scope_candidate(requirement, other, 0, 'Lagerwechsel'))
+        self.assertEqual((first.binding_snapshot_id, first.revision_no, first.warehouse_snapshot_id),
+                         (binding.id, 1, other.id))
+        self.assertEqual(first.reason, 'Lagerwechsel')
+        self.assertEqual(first.captured_by_uid, self.env.uid)
+        self.assertEqual(read_current_requirement_scope(requirement, 1).candidate.scope.warehouse_id,
+                         other.id)
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 0)
+        with self.assertRaises(ValidationError):
+            revisions._sab_revise_scope_candidate(requirement, warehouse, 0, 'Veralteter Stand')
+        second = revisions.sudo().browse(
+            revisions._sab_revise_scope_candidate(requirement, warehouse, 1, 'Rückwechsel'))
+        self.assertEqual((second.revision_no, second.warehouse_snapshot_id), (2, warehouse.id))
+        self.assertEqual(read_current_requirement_scope(requirement, 2).candidate.scope.warehouse_id,
+                         warehouse.id)
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 0)
+        self.assertEqual(first.warehouse_snapshot_id, other.id)
+        self.assertEqual(binding.warehouse_snapshot_id, warehouse.id)
+        with self.assertRaises(AccessError):
+            revisions.sudo().create({'revision_no': 3})
+        with self.assertRaises(AccessError):
+            first.write({'reason': 'Manipulation'})
+        with self.assertRaises(AccessError):
+            second.unlink()
+        requirement.invalidate_recordset()
+        self.assertEqual(before, (requirement.state, requirement.quantity_to_order,
+                                  requirement.project_reserved_quantity, requirement.odoo_purchase_line_id.id))
+        requirement.action_create_standard_purchase_orders()
+        self.assertTrue(requirement.odoo_purchase_line_id)
+        with self.assertRaises(ValidationError):
+            read_current_requirement_scope(requirement, 2)
+
+    def test_native_quant_reservation_assignment_and_release(self):
+        """Use actual stock moves and quants, not synthetic reservation balances."""
+        from ..models.sab_minimum_stock_native_quants import read_native_quant_evidence
+        from ..models.sab_minimum_stock_reservation_audit import read_legacy_reservation_audit
+        from ..models.sab_minimum_stock_reservation_match import read_native_reservation_match
+
+        _cabinet, _total, _package, requirement, purchase_order = (
+            self._confirm_standard_purchase_order()
+        )
+        self._receive_full_purchase_order(purchase_order, "LS-RESERVATION-EVIDENCE")
+        # Stock manager fixture access, not a proof of purchaser record rules.
+        warehouse = purchase_order.picking_type_id.warehouse_id.sudo()
+        product = purchase_order.order_line.product_id.with_env(warehouse.env)
+        Move = warehouse.env['stock.move']
+        source = warehouse.lot_stock_id
+        destination = warehouse.env.ref('stock.stock_location_customers')
+        self.assertTrue(product.is_storable)
+        initial = read_native_quant_evidence(warehouse, product)
+        self.assertEqual((initial.on_hand, initial.native_reserved, initial.native_free), (6, 0, 6))
+        legacy_before = read_legacy_reservation_audit(product)
+
+        def make_move(req_id=False):
+            # Odoo 19 stock.move no longer accepts the legacy name field.
+            move = Move.create({
+                'product_id': product.id,
+                'product_uom_qty': 4.0,
+                'product_uom': product.uom_id.id,
+                'location_id': source.id,
+                'location_dest_id': destination.id,
+                'company_id': warehouse.company_id.id,
+                'sab_purchase_requirement_id': req_id,
+            })
+            move._action_confirm(merge=False)
+            move._action_assign()
+            return move
+
+        def check(reserved, free, owners, unrelated):
+            evidence = read_native_quant_evidence(warehouse, product)
+            match = read_native_reservation_match(warehouse, product)
+            self.assertEqual((evidence.on_hand, evidence.native_reserved, evidence.native_free),
+                             (6, reserved, free))
+            self.assertFalse(match.differences)
+            self.assertEqual(match.matched_requirements, owners)
+            self.assertEqual(match.unrelated, unrelated)
+            self.assertEqual(read_legacy_reservation_audit(product), legacy_before)
+
+        bound = make_move(requirement.id)
+        check(4, 2, ((requirement.id, 4),), 0)
+        unrelated = make_move()
+        self.assertEqual(unrelated.state, 'partially_available')
+        check(6, 0, ((requirement.id, 4),), 2)
+        bound._action_cancel()
+        check(2, 4, (), 2)
+        unrelated._action_assign()
+        check(4, 2, (), 4)
+        unrelated._action_cancel()
+        check(0, 6, (), 0)
+
+
+from odoo.tests import tagged
+
+
+@tagged('-standard', 'sab_purchase_aggregation_pending')
+class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
+    def test_pending_native_seven_to_three(self):
+        # Synthetic products and source lines only; never use P00130 itself.
+        products = {}
+        for code, price in (('1SL1920A00', 34.70), ('1SL1921A00', 68.50), ('1SL1931A00', 24.30)):
+            product = self.env['sab.product'].create({
+                'name': 'Synthetischer Aggregationsartikel ' + code,
+                'manufacturer_article_number': 'SYN-' + code,
+            })
+            supplier_product = self.env['sab.supplier.product'].create({
+                'supplier_id': self.supplier.id, 'product_id': product.id,
+                'supplier_article_number': 'SYN-' + code, 'purchase_price': price,
+                'packaging_quantity': 1.0, 'minimum_order_quantity': 1.0,
+                'delivery_time_days': 7, 'preferred': True,
+            })
+            products[code] = (product, supplier_product, price)
+        cabinets = self.env['sab.project.bom']
+        total_commands = []
+        for index, (label, codes) in enumerate((
+                ('UV1', ('1SL1920A00', '1SL1921A00', '1SL1931A00')),
+                ('UV3', ('1SL1920A00', '1SL1920A00', '1SL1920A00', '1SL1931A00')))):
+            heading = self.env['sab.offer.calculation.line'].create({
+                'order_id': self.sale_order.id, 'line_type': 'cabinet',
+                'description': label, 'sequence': (index + 1) * 10,
+            })
+            commands = []
+            for sequence, code in enumerate(codes, 1):
+                product, supplier_product, price = products[code]
+                vals = {'sequence': sequence * 10, 'product_id': product.id,
+                        'odoo_product_id': product.odoo_product_id.id, 'quantity': 1.0,
+                        'unit': 'pcs', 'supplier_product_id': supplier_product.id,
+                        'unit_purchase_price': price}
+                commands.append(Command.create(dict(vals)))
+                total_commands.append(Command.create(dict(vals)))
+            cabinets |= self.env['sab.project.bom'].create({
+                'name': 'SYN Aggregation / ' + label, 'order_id': self.sale_order.id,
+                'project_id': self.project.id, 'bom_scope': 'cabinet',
+                'cabinet_line_id': heading.id, 'line_ids': commands,
+            })
+        total = self.env['sab.project.bom'].create({
+            'name': 'SYN Aggregation / GESAMT', 'order_id': self.sale_order.id,
+            'project_id': self.project.id, 'bom_scope': 'total', 'line_ids': total_commands,
+        })
+        total.action_release()
+        self.sale_order.write({'state': 'sale'})
+        wizard = self.env['sab.procurement.package.wizard'].create({
+            'order_id': self.sale_order.id, 'cabinet_bom_ids': [Command.set(cabinets.ids)],
+            'require_individual_cabinet_release': False,
+        })
+        package = self.env['sab.project.bom'].browse(wizard.action_create_procurement_package()['res_id'])
+        package.action_release_for_purchase()
+        requirements = package.purchase_requirement_ids
+        self.assertEqual(len(requirements), 7)
+        requirements._sab_prepare_order_quantities(force=True)
+        self.assertEqual(requirements.mapped('quantity_to_order'), [1.0] * 7)
+        original = {r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
+                           r.unit_purchase_price, r.quantity) for r in requirements}
+        action = requirements.action_create_standard_purchase_orders()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(order), 1)
+        self.assertEqual(order.state, 'draft')
+        lines = order.order_line.filtered(lambda line: not line.display_type)
+        self.assertEqual(set(requirements.mapped('odoo_purchase_line_id').ids), set(lines.ids))
+        for line in lines:
+            linked = requirements.filtered(lambda r: r.odoo_purchase_line_id == line)
+            self.assertEqual(line.product_qty, sum(linked.mapped('quantity_to_order')))
+            self.assertTrue(all(r.odoo_product_id == line.product_id for r in linked))
+        for code, quantity in (('1SL1920A00', 4.0), ('1SL1921A00', 1.0), ('1SL1931A00', 2.0)):
+            product, supplier_product, price = products[code]
+            matching = lines.filtered(lambda l: l.product_id == product.odoo_product_id)
+            self.assertEqual(sum(matching.mapped('product_qty')), quantity)
+            self.assertTrue(all(l.price_unit == price for l in matching))
+            self.assertTrue(all(supplier_product.supplier_article_number in l.name for l in matching))
+        self.assertAlmostEqual(sum(lines.mapped('price_subtotal')), 255.90, places=2)
+        self.assertEqual({r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
+                               r.unit_purchase_price, r.quantity) for r in requirements}, original)
+        self.assertFalse(order.invoice_ids)
+        self.assertEqual(len(lines), 3, 'SAB_NATIVE_AGGREGATION: expected 3, observed %s' % len(lines))
