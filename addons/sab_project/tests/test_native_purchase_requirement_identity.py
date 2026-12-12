@@ -11,6 +11,8 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
     test_only_explicitly_selected_requirement_is_ordered = None
     test_multiple_suppliers_require_explicit_choice = None
     test_draft_purchase_proposal_accepts_manual_product_and_text_lines = None
+    test_native_creation_rechecks_selected_supplier_article = None
+    test_native_description_uses_selected_supplier_not_inherited_context = None
 
     def _order_and_requirements(self):
         first, second = self._create_released_requirements()

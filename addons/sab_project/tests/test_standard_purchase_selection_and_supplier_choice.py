@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from odoo import fields
+from odoo.exceptions import ValidationError
 from odoo.fields import Command
 from odoo.tests.common import TransactionCase
 
@@ -150,6 +153,9 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         self.assertEqual(order.partner_id, self.supplier_b.partner_id)
         self.assertEqual(order.order_line.price_unit, 9.0)
         self.assertEqual(requirement.supplier_product_id, self.supplier_b_product_a)
+        self.assertEqual(order.order_line.sab_supplier_article_number, "B-PA")
+        self.assertEqual(order.order_line.name.splitlines()[-1], "Lieferanten-Art.-Nr.: B-PA")
+        self.assertNotIn("A-PA", order.order_line.name)
 
     def test_draft_purchase_proposal_accepts_manual_product_and_text_lines(self):
         requirement = self._create_released_requirements()[1]
@@ -188,3 +194,56 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         self.assertIn(manual, order.order_line)
         self.assertFalse(manual.sab_purchase_requirement_id)
         self.assertEqual(manual.price_unit, 12.5)
+
+    def test_native_creation_rechecks_selected_supplier_article(self):
+        requirements = self._create_released_requirements()
+        article = self.supplier_a_product_b.with_context(skip_sab_supplierinfo_sync=True)
+        self.assertEqual(requirements[1].supplier_product_id, article)
+        today = fields.Date.today()
+        orders = self.env["purchase.order"]
+        domain = [("sab_is_suite_order", "=", True)]
+        count = orders.search_count(domain)
+        tracked = ["odoo_purchase_line_id", "quantity_to_order", "state"]
+        before = requirements.read(tracked)
+        cases = [
+            ("active", False, True, "inaktiv"),
+            ("valid_from", today + timedelta(days=1), False, "nicht aktuell gültig"),
+            ("valid_until", today - timedelta(days=1), False, "nicht aktuell gültig"),
+            ("odoo_product_id", self.product_a.odoo_product_id.id,
+             self.product_b.odoo_product_id.id, "gehört nicht"),
+        ]
+        for field, invalid, original, message in cases:
+            with self.subTest(field=field):
+                article.write({field: invalid})
+                try:
+                    with self.assertRaisesRegex(ValidationError, message), self.env.cr.savepoint():
+                        requirements.action_create_standard_purchase_orders()
+                    requirements.invalidate_recordset()
+                    self.assertEqual(requirements.read(tracked), before)
+                    self.assertEqual(orders.search_count(domain), count)
+                finally:
+                    article.write({field: original})
+        # Both selected lines can be ordered normally after correcting the source.
+        action = requirements.action_create_standard_purchase_orders()
+        order = orders.browse(action["domain"][0][2])
+        self.assertEqual(len(order), 1)
+        self.assertEqual(len(order.order_line), 2)
+        self.assertEqual(set(order.order_line.mapped("sab_supplier_article_number")),
+                         {"A-PA", "A-PB"})
+
+    def test_native_description_uses_selected_supplier_not_inherited_context(self):
+        requirement = self._create_released_requirements()[0]
+        foreign = self.supplier_b_product_a.odoo_supplierinfo_id
+        self.assertTrue(foreign)
+        action = requirement.with_context(
+            partner_id=self.supplier_b.partner_id.id, seller_id=foreign.id,
+        ).action_create_standard_purchase_orders()
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        self.assertEqual(order.partner_id, self.supplier_a.partner_id)
+        self.assertEqual(len(order.order_line), 1)
+        line = order.order_line
+        self.assertEqual(line.sab_supplier_product_id, self.supplier_a_product_a)
+        self.assertEqual(line.sab_supplier_article_number, "A-PA")
+        self.assertEqual(line.name.splitlines()[-1], "Lieferanten-Art.-Nr.: A-PA")
+        self.assertEqual(line.name.count("Lieferanten-Art.-Nr.:"), 1)
+        self.assertNotIn("B-PA", line.name)

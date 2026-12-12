@@ -294,16 +294,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
                 planned = now + timedelta(
                     days=max(supplier_product.delivery_time_days or 0, 0)
                 )
-                description = product.with_context(
-                    lang=partner.lang or self.env.user.lang
-                ).display_name
-                # Keep cabinet/project assignment in relational fields, not in
-                # the vendor-facing native purchase line description.
-                if supplier_product.supplier_article_number:
-                    description += (
-                        "\nLieferanten-Art.-Nr.: "
-                        + supplier_product.supplier_article_number
-                    )
+                description = requirement._sab_native_supplier_line_description(partner)
                 # The material editor explicitly accepts and audits zero EK.
                 # A truthiness fallback would silently replace that reviewed
                 # price while creating the order and break cost transparency.

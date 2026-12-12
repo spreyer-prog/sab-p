@@ -148,6 +148,39 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 )
         return True
 
+    def _sab_check_native_supplier_articles(self):
+        """Recheck the chosen supplier article immediately before ordering."""
+        today = fields.Date.today()
+        for requirement in self:
+            article = requirement.supplier_product_id
+            product = article.odoo_product_id or article.product_id.odoo_product_id
+            if not article.active or product != requirement.odoo_product_id:
+                raise ValidationError(_(
+                    "Der gewählte Lieferantenartikel ist inaktiv oder gehört nicht zum "
+                    "bestellten Produkt. Bitte Lieferant neu zuordnen: %s"
+                ) % requirement.name)
+            if ((article.valid_from and article.valid_from > today)
+                    or (article.valid_until and article.valid_until < today)):
+                raise ValidationError(_(
+                    "Der gewählte Lieferantenartikel ist nicht aktuell gültig. "
+                    "Bitte Lieferant neu zuordnen: %s"
+                ) % requirement.name)
+            if not (article.supplier_article_number or "").strip():
+                raise ValidationError(_(
+                    "Für den gewählten Lieferantenartikel fehlt die Lieferantenartikelnummer: %s"
+                ) % requirement.name)
+        return True
+
+    def _sab_native_supplier_line_description(self, partner):
+        self.ensure_one()
+        # Do not let an inherited partner/seller context pick another supplier's
+        # name or code. The chosen SAB-P article is the only supplier reference.
+        description = self.odoo_product_id.with_context(
+            lang=partner.lang or self.env.user.lang,
+            partner_id=False, seller_id=False, display_default_code=True,
+        ).display_name
+        return description + "\nLieferanten-Art.-Nr.: " + self.supplier_product_id.supplier_article_number
+
     def _sab_standard_purchase_requirements(self):
         requirements = self.exists().filtered(
             lambda requirement: requirement.state == "open"
@@ -205,6 +238,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 "Odoo-Kontakt: %s"
                 % ", ".join(without_supplier.mapped("name"))
             )
+        requirements._sab_check_native_supplier_articles()
         return requirements
 
     def action_create_standard_purchase_orders(self):
@@ -245,14 +279,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 planned = now + timedelta(
                     days=max(supplier_product.delivery_time_days or 0, 0)
                 )
-                description = product.with_context(
-                    lang=partner.lang or self.env.user.lang
-                ).display_name
-                if supplier_product.supplier_article_number:
-                    description += (
-                        "\nLieferanten-Art.-Nr.: "
-                        + supplier_product.supplier_article_number
-                    )
+                description = requirement._sab_native_supplier_line_description(partner)
                 line_commands.append(
                     Command.create(
                         {
