@@ -48,6 +48,13 @@ class Currency:
 
 
 class PurchaseLine(NS):
+    def check_access(self, mode):
+        if getattr(self, 'denied', False):
+            raise PermissionError()
+
+    def sudo(self):
+        return self
+
     def with_context(self, **kw):
         return self
 
@@ -67,7 +74,8 @@ def load_model():
                  and n.name == 'AccountMoveSabThreeWayMatch')
     methods = [n for n in klass.body if isinstance(n, ast.FunctionDef) and n.name in {
         '_sab_check_three_way_unit', '_sab_invoice_quantity_in_purchase_uom',
-        '_sab_invoice_net_unit_price_in_purchase_currency', '_sab_three_way_details'}]
+        '_sab_invoice_net_unit_price_in_purchase_currency', '_sab_three_way_details',
+        '_sab_three_way_other_invoiced_qty'}]
     klass.bases = []
     klass.body = methods
     exec(compile(ast.Module(body=[klass], type_ignores=[]), '<three way>', 'exec'), namespace)
@@ -87,6 +95,9 @@ class TestThreeWayNativeUnits(unittest.TestCase):
         self.bill.currency_id = self.currency
         self.bill.invoice_date = '2026-12-12'
         self.bill.company_id = 1
+        self.bill.id = 1
+        self.bill.move_type = 'in_invoice'
+        self.order.company_id = 1
         self.rows = []
         self.bill._sab_three_way_purchase_lines = lambda: self.rows
 
@@ -103,7 +114,7 @@ class TestThreeWayNativeUnits(unittest.TestCase):
                             product_qty=qty, qty_received_method='stock_moves',
                             qty_received=float(rounded((received-returned)/unit.factor, unit.rounding)),
                             order_id=self.order, price_unit=25*unit.factor/(1-discount/100),
-                            discount=discount, tax_ids=self.taxes, moves=moves)
+                            discount=discount, tax_ids=self.taxes, moves=moves, invoice_lines=[])
 
     def row(self, line, qty, price=25, *, unit=None, discount=0, product=None):
         result = NS(id=len(self.rows)+1, purchase_line_id=line,
@@ -181,6 +192,74 @@ class TestThreeWayNativeUnits(unittest.TestCase):
     def test_order_quantity_limit_remains_effective(self):
         self.row(self.purchase(qty=1, received=8), 7)
         self.assertTrue(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+
+    def history(self, line, qty, *, id=2, kind='in_invoice', state='posted',
+                unit=None, company=1, product=None, display='product'):
+        line.invoice_lines.append(NS(
+            move_id=NS(id=id, move_type=kind, state=state, company_id=company),
+            quantity=qty, product_id=product or self.product,
+            product_uom_id=unit or self.unit, display_type=display))
+
+    def test_cumulative_separate_bills(self):
+        line = self.purchase()
+        self.history(line, 4)
+        row = self.row(line, 4)
+        details = self.bill._sab_three_way_details()[0]
+        self.assertAlmostEqual(details['cumulative_invoiced_qty'], 8/6)
+        self.assertTrue(details['quantity_mismatch'])
+        row.quantity = 2
+        self.assertFalse(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+
+    def test_credit_reduces_posted_quantity(self):
+        line = self.purchase()
+        self.history(line, 6)
+        self.history(line, 2, id=3, kind='in_refund')
+        self.row(line, 2)
+        self.assertFalse(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+        self.rows[0].quantity = 3
+        self.assertTrue(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+
+    def test_correcting_credit_not_blocked_by_remaining_overbilling(self):
+        line = self.purchase()
+        self.history(line, 8)
+        self.bill.move_type = 'in_refund'
+        self.row(line, 1)
+        self.assertFalse(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+        self.rows[0].quantity = 9
+        self.assertTrue(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+
+    def test_batch_draft_only_if_selected_and_exclude_self(self):
+        line = self.purchase()
+        self.history(line, 4, state='draft')
+        self.history(line, 6, id=3, state='cancel')
+        self.history(line, 6, id=1)
+        self.row(line, 4)
+        self.assertFalse(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+        self.assertTrue(self.bill._sab_three_way_details(NS(ids=[2]))[0]['quantity_mismatch'])
+
+    def test_history_unit_conversion_and_identity_guard(self):
+        line = self.purchase()
+        self.history(line, .5, unit=self.pack)
+        self.row(line, 3)
+        self.assertFalse(self.bill._sab_three_way_details()[0]['quantity_mismatch'])
+        self.history(line, 1, id=3, company=2)
+        with self.assertRaises(ValidationError):
+            self.bill._sab_three_way_details()
+        line.invoice_lines.pop()
+        self.history(line, 1, id=4, product=NS(uom_id=self.unit, other=True))
+        with self.assertRaises(ValidationError):
+            self.bill._sab_three_way_details()
+
+    def test_history_access_and_nonfinite_guard(self):
+        line = self.purchase()
+        self.row(line, 1)
+        line.denied = True
+        with self.assertRaises(PermissionError):
+            self.bill._sab_three_way_details()
+        line.denied = False
+        self.history(line, float('nan'))
+        with self.assertRaises(ValidationError):
+            self.bill._sab_three_way_details()
 
 
 if __name__ == '__main__':

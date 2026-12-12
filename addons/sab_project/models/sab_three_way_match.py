@@ -6,6 +6,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.float_utils import float_compare
 
 from .sab_odoo_purchase_project_status import _native_line_quantities_in_uom
+from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
 
 
 class AccountMoveSabThreeWayMatch(models.Model):
@@ -114,7 +115,29 @@ class AccountMoveSabThreeWayMatch(models.Model):
             conversion_date,
         )
 
-    def _sab_three_way_details(self):
+    def _sab_three_way_other_invoiced_qty(self, purchase_line, pending_moves=None):
+        """Net quantity of other posted bills/credits and selected posting batch."""
+        self.ensure_one()
+        pending_ids = set(pending_moves.ids) if pending_moves is not None else set()
+        total = 0.0
+        purchase_line.check_access('read')
+        for line in purchase_line.sudo().invoice_lines:
+            move = line.move_id
+            if (move.id == self.id or line.display_type not in (False, 'product')
+                    or move.move_type not in ('in_invoice', 'in_refund')
+                    or (move.state != 'posted' and not (
+                        move.state == 'draft' and move.id in pending_ids))):
+                continue
+            if (move.company_id != purchase_line.order_id.company_id
+                    or line.product_id != purchase_line.product_id):
+                raise ValidationError(_('Rechnungshistorie passt nicht zur Bestellposition.'))
+            qty = self._sab_invoice_quantity_in_purchase_uom(line, purchase_line)
+            if not isfinite(qty):
+                raise ValidationError(_('Ungültige Menge in der Rechnungshistorie.'))
+            total += -qty if move.move_type == 'in_refund' else qty
+        return total
+
+    def _sab_three_way_details(self, pending_moves=None):
         self.ensure_one()
         invoice_lines = self._sab_three_way_purchase_lines()
         totals = {}
@@ -141,19 +164,26 @@ class AccountMoveSabThreeWayMatch(models.Model):
                     lambda unit: self._sab_check_three_way_unit(unit, target),
                     round_quantity=False,
                 )
-                total = purchase_uom._compute_quantity(totals[purchase_line.id], target, round=False)
+                other_qty = self._sab_three_way_other_invoiced_qty(purchase_line, pending_moves)
+                current_qty = totals[purchase_line.id]
+                cumulative = other_qty + (-current_qty if self.move_type == 'in_refund' else current_qty)
+                total = purchase_uom._compute_quantity(cumulative, target, round=False)
                 if not all(isfinite(qty) for qty in (ordered, received, total)):
                     raise ValidationError(_('Ungültige Bestell-, Empfangs- oder Rechnungsmenge.'))
                 mismatch = (
-                    float_compare(total, received, precision_rounding=target.rounding) > 0
-                    or float_compare(total, ordered, precision_rounding=target.rounding) > 0
+                    float_compare(total, 0.0, precision_rounding=target.rounding) < 0
+                    or (self.move_type != 'in_refund' and (
+                        float_compare(total, received, precision_rounding=target.rounding) > 0
+                        or float_compare(total, ordered, precision_rounding=target.rounding) > 0
+                    ))
                 )
                 progress[purchase_line.id] = (
                     target._compute_quantity(ordered, purchase_uom, round=False),
                     target._compute_quantity(received, purchase_uom, round=False),
                     mismatch,
+                    cumulative,
                 )
-            ordered_qty, received_qty, quantity_mismatch = progress[purchase_line.id]
+            ordered_qty, received_qty, quantity_mismatch, cumulative_qty = progress[purchase_line.id]
             purchase_net = (purchase_line.price_unit or 0.0) * (
                 1.0 - (purchase_line.discount or 0.0) / 100.0
             )
@@ -173,6 +203,7 @@ class AccountMoveSabThreeWayMatch(models.Model):
                 'purchase_line': purchase_line,
                 'invoiced_qty': quantities[invoice_line.id],
                 'total_invoiced_qty': totals[purchase_line.id],
+                'cumulative_invoiced_qty': cumulative_qty,
                 'received_qty': received_qty,
                 'ordered_qty': ordered_qty,
                 'invoice_net': invoice_net,
@@ -183,10 +214,10 @@ class AccountMoveSabThreeWayMatch(models.Model):
             })
         return details
 
-    def _sab_three_way_current_fingerprint(self):
+    def _sab_three_way_current_fingerprint(self, pending_moves=None):
         self.ensure_one()
         parts = []
-        for detail in self._sab_three_way_details():
+        for detail in self._sab_three_way_details(pending_moves):
             invoice_line = detail["invoice_line"]
             purchase_line = detail["purchase_line"]
             parts.append(
@@ -198,6 +229,8 @@ class AccountMoveSabThreeWayMatch(models.Model):
                         str(purchase_line.product_uom_id.id),
                         f"{detail['invoiced_qty']:.9f}",
                         f"{detail['total_invoiced_qty']:.9f}",
+                        self.move_type,
+                        f"{detail['cumulative_invoiced_qty']:.9f}",
                         f"{detail['received_qty']:.9f}",
                         f"{detail['ordered_qty']:.9f}",
                         f"{detail['invoice_net']:.9f}",
@@ -235,8 +268,13 @@ class AccountMoveSabThreeWayMatch(models.Model):
         "invoice_line_ids.purchase_line_id.discount",
         "invoice_line_ids.purchase_line_id.tax_ids",
         "invoice_line_ids.purchase_line_id.order_id.sab_is_suite_order",
+        "invoice_line_ids.purchase_line_id.invoice_lines.quantity",
+        "invoice_line_ids.purchase_line_id.invoice_lines.product_uom_id",
+        "invoice_line_ids.purchase_line_id.invoice_lines.product_id",
+        "invoice_line_ids.purchase_line_id.invoice_lines.move_id.state",
+        "invoice_line_ids.purchase_line_id.invoice_lines.move_id.move_type",
     )
-    def _compute_sab_three_way_match(self):
+    def _compute_sab_three_way_match(self, pending_moves=None):
         for move in self:
             move.sab_three_way_quantity_mismatch = False
             move.sab_three_way_price_mismatch = False
@@ -247,7 +285,7 @@ class AccountMoveSabThreeWayMatch(models.Model):
                 move.sab_three_way_match_state = "not_applicable"
                 continue
 
-            details = move._sab_three_way_details()
+            details = move._sab_three_way_details(pending_moves)
             if not details:
                 move.sab_three_way_match_state = "not_applicable"
                 continue
@@ -261,11 +299,11 @@ class AccountMoveSabThreeWayMatch(models.Model):
                     move.sab_three_way_quantity_mismatch = True
                     messages.append(
                         _(
-                            "%s: Rechnung gesamt je Bestellposition %.3f, Wareneingang %.3f, bestellt %.3f (Bestelleinheit)."
+                            "%s: Netto fakturiert inkl. dieses Belegs %.3f, Wareneingang %.3f, bestellt %.3f (Bestelleinheit)."
                         )
                         % (
                             label,
-                            detail["total_invoiced_qty"],
+                            detail["cumulative_invoiced_qty"],
                             detail["received_qty"],
                             detail["ordered_qty"],
                         )
@@ -332,18 +370,31 @@ class AccountMoveSabThreeWayMatch(models.Model):
         return True
 
     def action_post(self):
-        for move in self:
-            if move.sab_is_suite_vendor_bill and move.move_type in ("in_invoice", "in_refund"):
-                move._compute_sab_three_way_match()
-            if (
-                move.sab_is_suite_vendor_bill
-                and move.move_type in ("in_invoice", "in_refund")
-                and move.sab_three_way_match_state == "mismatch"
-            ):
+        # The existing company/product fence also protects cooperating
+        # incoming stock postings. No purchase/account history is rewritten.
+        pending = self.filtered(lambda move: move.state == 'draft'
+                                and move.sab_is_suite_vendor_bill
+                                and move.move_type in ('in_invoice', 'in_refund'))
+        if pending:
+            pending.check_access('write')
+            self.env.flush_all()
+            lines = pending.mapped('invoice_line_ids.purchase_line_id').filtered(
+                lambda line: not line.display_type and line.order_id.sab_is_suite_order)
+            lines.check_access('read')
+            keys = {(line.order_id.company_id.id, line.product_id.id) for line in lines}
+            if keys:
+                acquire_company_product_gates(self.env.cr, keys)
+            self.env.invalidate_all(flush=False)
+        for move in pending:
+            # Do not offset a bill against an as-yet unposted credit (or vice
+            # versa). Post the correcting credit first, then the new bill.
+            same_type = pending.filtered(lambda other: other.move_type == move.move_type)
+            move._compute_sab_three_way_match(same_type)
+            if move.sab_three_way_match_state == "mismatch":
                 fingerprint_ok = bool(
                     move.sab_three_way_override_approved
                     and move.sab_three_way_approved_fingerprint
-                    == move._sab_three_way_current_fingerprint()
+                    == move._sab_three_way_current_fingerprint(same_type)
                 )
                 if not fingerprint_ok:
                     raise ValidationError(

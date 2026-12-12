@@ -629,6 +629,60 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bill.action_post()
         self.assertEqual(bill.state, "posted")
 
+    def test_three_way_separate_bills_use_posted_history(self):
+        _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        self._receive_full_purchase_order(order, 'LS-3WAY-CUMULATIVE')
+        order.action_create_invoice()
+        first = order.invoice_ids
+        first.write({'invoice_date': fields.Date.today(), 'ref': 'RE-3WAY-CUM-1'})
+        first.invoice_line_ids.filtered('purchase_line_id').quantity = 4
+        first.action_post()
+        self.assertEqual(first.state, 'posted')
+
+        order.invalidate_recordset()
+        order.action_create_invoice()
+        second = order.invoice_ids - first
+        self.assertEqual(len(second), 1)
+        second.write({'invoice_date': fields.Date.today(), 'ref': 'RE-3WAY-CUM-2'})
+        line = second.invoice_line_ids.filtered('purchase_line_id')
+        self.assertEqual(len(line), 1)
+        line.quantity = 4
+        self.assertTrue(second.sab_three_way_quantity_mismatch)
+        self.assertAlmostEqual(second._sab_three_way_details()[0]['cumulative_invoiced_qty'], 8)
+        with self.assertRaises(ValidationError):
+            second.action_post()
+        self.assertEqual(second.state, 'draft')
+        line.quantity = 2
+        self.assertFalse(second.sab_three_way_quantity_mismatch)
+        second.action_post()
+        self.assertEqual(second.state, 'posted')
+        self.assertEqual(first.invoice_line_ids.filtered('purchase_line_id').quantity, 4)
+        self.assertEqual(order.order_line.qty_received, 6)
+
+    def test_three_way_selected_batch_cannot_overbill(self):
+        _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        self._receive_full_purchase_order(order, 'LS-3WAY-BATCH')
+        order.action_create_invoice()
+        first = order.invoice_ids
+        first.write({'invoice_date': fields.Date.today(), 'ref': 'RE-3WAY-BATCH-1'})
+        first.invoice_line_ids.filtered('purchase_line_id').quantity = 4
+        order.invalidate_recordset()
+        order.action_create_invoice()
+        second = order.invoice_ids - first
+        self.assertEqual(len(second), 1)
+        second.write({'invoice_date': fields.Date.today(), 'ref': 'RE-3WAY-BATCH-2'})
+        line = second.invoice_line_ids.filtered('purchase_line_id')
+        line.quantity = 4
+        self.assertFalse(first.sab_three_way_quantity_mismatch)
+        self.assertFalse(second.sab_three_way_quantity_mismatch)
+        with self.assertRaises(ValidationError):
+            (first | second).action_post()
+        self.assertEqual(set((first | second).mapped('state')), {'draft'})
+        line.quantity = 2
+        (first | second).action_post()
+        self.assertEqual(set((first | second).mapped('state')), {'posted'})
+        self.assertEqual(order.order_line.qty_received, 6)
+
     def test_three_way_split_invoice_quantity_is_checked_as_total(self):
         _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
         self._receive_full_purchase_order(order, 'LS-3WAY-SPLIT')
