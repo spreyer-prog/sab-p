@@ -585,3 +585,8 @@ Neuer operativer Dialog für freie Lagerartikel mit tatsächlicher nativer Beste
 ### 12.12.2026 – 19.0.5.178.56: roten Lagerzusatz-Dialog korrigieren
 
 Ausgang 178.55: Schnelltests success; Community 49019545565 rot (0 failures, 1 error von 338 Tests: Pflichtpreis beim Öffnen des neuen Lagerzusatzdialogs nicht gesetzt). Operative Korrektur der Wizard-Initialisierung und serverseitigen Preisübernahme bei Artikelwahl, bewusste Preiseingaben bleiben erhalten. Neun lokale isolierte Methodenausschnitt-Prüfungen erfolgreich, native End-to-End-Regression erweitert. Neue CI und Odoo.sh/GUI noch offen. Keine historische Änderung und keine vollständige Abnahme. [Nachweis](NATIVE_FREE_STOCK_WIZARD_PRICE_19.0.5.178.56.md).
+
+
+### 12.12.2026 – 19.0.5.178.57: Materialverwendung vor Bestellfreigabe
+
+Ausgang 178.56: Schnelltests 49024748441 und Community 49024748503 success; gelesene Logs: 866 Python-Tests (3 übersprungen), 338 native Odoo-Tests fehlerfrei, fünf PostgreSQL-Tests und beide Mindestbestandsproben erfolgreich. Separate native Aggregationsdiagnose weiterhin 7 statt 3. Im tatsächlichen SAB-P-Materialeinkauf wird eine ungeklärte oder widersprüchliche Artikelverwendung in der Bestellzeile sichtbar und blockiert die vorhandene serverseitige Freigabeprüfung. Projektbedarf und ausdrücklich klassifizierter freier Lagerbestand sind unterscheidbar, reine Textzeilen ausgenommen. Unklassifizierte Entwurfszeilen bleiben korrigierbar; keine rückwirkende Einstufung. Sieben isolierte Kandidatenprüfungen erfolgreich, bestehende native Lagerzusatz-Regression erweitert. Neue CI und GUI/Odoo.sh noch offen. Projektzusatzdialog/NTG und vollständige Pflichtklassifizierung außerhalb des Materialeinkaufs noch offen. [Nachweis](MATERIAL_USAGE_PREFLIGHT_19.0.5.178.57.md).

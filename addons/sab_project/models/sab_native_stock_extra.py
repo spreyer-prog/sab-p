@@ -52,8 +52,47 @@ def _stock_extra_price_values(env, vals):
     return dict(vals, price_unit=(article.net_purchase_price or 0.0) if article else 0.0)
 
 
+def _material_usage_scope(order):
+    """Only actual SAB-P material sourcing; leave unrelated native orders alone."""
+    return bool(order.sab_is_suite_order and (
+        order.sab_supplier_id or order.sab_project_ids or order.sab_procurement_bom_ids
+        or any(line.sab_purchase_requirement_id or line.sab_free_stock_article_id
+               for line in order.order_line)))
+
+
+def _material_usage_state(line):
+    if line.display_type or not line.product_id or not _material_usage_scope(line.order_id):
+        return False
+    if line.sab_purchase_requirement_id and line.sab_free_stock_article_id:
+        return 'unclassified'
+    if line.sab_purchase_requirement_id:
+        return 'project'
+    if line.sab_free_stock_article_id:
+        return 'stock'
+    return 'unclassified'
+
+
+def _check_material_usage(order):
+    if order.state not in ('draft', 'sent', 'to approve') or not _material_usage_scope(order):
+        return
+    missing = [line.product_id.display_name for line in order.order_line
+               if _material_usage_state(line) == 'unclassified']
+    if missing:
+        raise ValidationError(_(
+            "Materialverwendung ungeklärt: %s. Bitte zusätzliche Artikel über "
+            "die Materialanforderung oder den Dialog 'Lagerartikel ergänzen' zuordnen. "
+            "Ungeklärte Entwurfszeilen gegebenenfalls löschen und korrekt neu anlegen."
+        ) % ', '.join(missing))
+
+
 class PurchaseOrderSabFreeStock(models.Model):
     _inherit = "purchase.order"
+
+    def _sab_check_nonempty_purchase(self):
+        result = super()._sab_check_nonempty_purchase()
+        for order in self:
+            _check_material_usage(order)
+        return result
 
     def action_sab_add_free_stock(self):
         self.ensure_one()
@@ -78,6 +117,20 @@ class PurchaseOrderLineSabFreeStock(models.Model):
 
     sab_free_stock_article_id = fields.Many2one("sab.supplier.product", string="Lagerartikel (Lieferantenartikel)",
                                                copy=False, ondelete="restrict", readonly=True)
+
+    sab_material_usage_state = fields.Selection(
+        [('project', 'Projektmaterial'), ('stock', 'Freier Lagerbestand'),
+         ('unclassified', 'Ungeklärt')],
+        string="Materialverwendung", compute="_compute_sab_material_usage_state", readonly=True)
+
+    @api.depends("order_id.sab_is_suite_order", "order_id.sab_supplier_id",
+                 "order_id.sab_project_ids", "order_id.sab_procurement_bom_ids",
+                 "order_id.order_line.sab_purchase_requirement_id",
+                 "order_id.order_line.sab_free_stock_article_id",
+                 "display_type", "product_id", "sab_purchase_requirement_id", "sab_free_stock_article_id")
+    def _compute_sab_material_usage_state(self):
+        for line in self:
+            line.sab_material_usage_state = _material_usage_state(line)
 
     @api.constrains("sab_free_stock_article_id", "sab_purchase_requirement_id", "product_id", "product_uom_id", "display_type", "order_id")
     def _sab_check_free_stock_line(self):

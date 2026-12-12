@@ -466,6 +466,25 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         native_before = product.with_context(location=location.id).qty_available
         template = product.product_tmpl_id
         ledger_before = template.sab_stock_on_hand
+        self.assertEqual(purchase_order.order_line.sab_material_usage_state, "project")
+        manual = self.env["purchase.order.line"].create({
+            "order_id": purchase_order.id, "product_id": product.id,
+            "product_uom_id": product.uom_id.id, "product_qty": 2.0,
+            "price_unit": 25.0, "name": "SYN ungeklärte Zusatzposition",
+            "date_planned": fields.Datetime.now(),
+        })
+        self.assertEqual(manual.sab_material_usage_state, "unclassified")
+        with self.assertRaisesRegex(ValidationError, "Materialverwendung ungeklärt"), self.env.cr.savepoint():
+            purchase_order.button_approve()
+        self.assertEqual(purchase_order.state, "draft")
+        self.assertFalse(purchase_order.picking_ids)
+        manual.unlink()
+        section = self.env["purchase.order.line"].create({
+            "order_id": purchase_order.id, "display_type": "line_section",
+            "name": "SYN Zusatzmaterial",
+        })
+        self.assertFalse(section.sab_material_usage_state)
+        section.unlink()
         action = purchase_order.action_sab_add_free_stock()
         extra = self.env["sab.native.stock.extra"].browse(action["res_id"])
         self.assertEqual(extra.price_unit, 0.0)
@@ -483,6 +502,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(len(purchase_order.order_line), 2)
         self.assertFalse(free.sab_purchase_requirement_id)
         self.assertEqual(free.sab_free_stock_article_id, self.supplier_product)
+        self.assertEqual(free.sab_material_usage_state, "stock")
         self.assertEqual(free.product_qty, 5)
         purchase_order.button_approve()
         self.assertEqual(purchase_order.state, "purchase")

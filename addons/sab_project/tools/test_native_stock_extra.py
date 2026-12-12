@@ -173,5 +173,69 @@ class TestFreeStockExtra(unittest.TestCase):
         self.assertFalse(store.rows)
 
 
+class TestMaterialUsage(unittest.TestCase):
+    def order(self, **kw):
+        v = dict(sab_is_suite_order=True, sab_supplier_id=1, sab_project_ids=[],
+                 sab_procurement_bom_ids=[], order_line=[], state='draft')
+        v.update(kw)
+        return NS(**v)
+
+    def line(self, order, **kw):
+        v = dict(order_id=order, display_type=False, product_id=NS(display_name='SYN-A'),
+                 sab_purchase_requirement_id=False, sab_free_stock_article_id=False)
+        v.update(kw)
+        row = NS(**v)
+        order.order_line.append(row)
+        return row
+
+    def test_missing_blocks_each_pending_state(self):
+        for state in ('draft', 'sent', 'to approve'):
+            with self.subTest(state=state):
+                order = self.order(state=state)
+                row = self.line(order)
+                self.assertEqual(context['_material_usage_state'](row), 'unclassified')
+                with self.assertRaisesRegex(ValidationError, 'Materialverwendung ungeklärt'):
+                    context['_check_material_usage'](order)
+
+    def test_mixed_project_stock_and_text_pass(self):
+        order = self.order()
+        state = context['_material_usage_state']
+        self.assertEqual(state(self.line(order, sab_purchase_requirement_id=1)), 'project')
+        self.assertEqual(state(self.line(order, sab_free_stock_article_id=2)), 'stock')
+        self.assertFalse(state(self.line(order, display_type='line_note', product_id=False)))
+        context['_check_material_usage'](order)
+
+    def test_nonmaterial_legacy_and_regular_untouched(self):
+        for order in (self.order(sab_is_suite_order=False), self.order(sab_supplier_id=False)):
+            self.assertFalse(context['_material_usage_state'](self.line(order)))
+            context['_check_material_usage'](order)
+
+    def test_scope_by_requirement_even_without_supplier(self):
+        order = self.order(sab_supplier_id=False)
+        self.line(order, sab_purchase_requirement_id=1)
+        self.line(order)
+        with self.assertRaises(ValidationError):
+            context['_check_material_usage'](order)
+
+    def test_scope_by_project_or_package(self):
+        for key in ('sab_project_ids', 'sab_procurement_bom_ids'):
+            order = self.order(sab_supplier_id=False, **{key: [1]})
+            self.line(order)
+            with self.assertRaises(ValidationError):
+                context['_check_material_usage'](order)
+
+    def test_history_not_rechecked(self):
+        order = self.order(state='purchase')
+        self.line(order)
+        context['_check_material_usage'](order)
+
+    def test_conflicting_assignment_blocks(self):
+        order = self.order()
+        row = self.line(order, sab_purchase_requirement_id=1, sab_free_stock_article_id=2)
+        self.assertEqual(context['_material_usage_state'](row), 'unclassified')
+        with self.assertRaises(ValidationError):
+            context['_check_material_usage'](order)
+
+
 if __name__ == '__main__':
     unittest.main()
