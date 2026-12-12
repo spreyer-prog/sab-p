@@ -531,9 +531,69 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(rows.quantity_project, 6 - initial)
         self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
         self._assert_basis(cabinet, basis)
+        return cabinet, requirement, picking, reference, basis
 
     def test_receipt_assignment_with_partially_reserved_opening_stock(self):
         self._assert_receipt_with_existing_reservation(2)
 
     def test_receipt_assignment_with_fully_reserved_opening_stock(self):
         self._assert_receipt_with_existing_reservation(6)
+
+
+    def test_return_free_share_preserves_project_reservation_and_cost(self):
+        cabinet, requirement, receipt, reference, basis = (
+            self._assert_receipt_with_existing_reservation(6)
+        )
+        returned = self._return(receipt, 2, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.warehouse_available, 4)
+        self.assertFalse(self._events(requirement, "return_release"))
+        issue = self._events(requirement, "return_issue")
+        self.assertEqual(len(issue), 1)
+        self.assertAlmostEqual(issue.quantity, 2)
+        self.assertFalse(issue.project_id)
+        self.assertFalse(issue.purchase_requirement_id)
+        returned._sab_bridge_done_purchase_move(returned.move_ids)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertEqual(self._events(requirement, "return_issue"), issue)
+        self.assertFalse(self._events(requirement, "return_release"))
+        self._assert_basis(cabinet, basis)
+
+    def test_successive_mixed_receipt_returns_consume_free_share_once(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, ordered_quantity=8, use_reference_unit=True)
+        receipt = self._incoming(order)
+        self._receive(receipt, 8, reference)
+        assignment = receipt.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(assignment.quantity_project, 6)
+        self.assertAlmostEqual(assignment.quantity_free_stock, 2)
+        first = self._return(receipt, 1, reference)
+        requirement.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6)
+        self.assertAlmostEqual(requirement.warehouse_available, 1)
+        self.assertFalse(self._events(requirement, "return_release"))
+        second = self._return(receipt, 2, reference)
+        requirement.invalidate_recordset()
+        order.order_line.invalidate_recordset()
+        self.assertAlmostEqual(order.order_line.qty_received, 5)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 5)
+        self.assertAlmostEqual(requirement.warehouse_available, 0)
+        self.assertAlmostEqual(requirement.shortage_quantity, 1)
+        release = self._events(requirement, "return_release")
+        self.assertEqual(len(release), 1)
+        self.assertEqual(release.odoo_stock_move_id, second.move_ids)
+        self.assertAlmostEqual(release.quantity, 1)
+        issues = self._events(requirement, "return_issue")
+        self.assertEqual(len(issues), 2)
+        self.assertAlmostEqual(sum(issues.mapped("quantity")), 3)
+        self.assertFalse(issues.project_id)
+        first._sab_bridge_done_purchase_move(first.move_ids)
+        requirement.invalidate_recordset()
+        self.assertEqual(self._events(requirement, "return_release"), release)
+        self.assertEqual(self._events(requirement, "return_issue"), issues)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 5)
+        self.assertAlmostEqual(assignment.quantity_project, 6)
+        self.assertAlmostEqual(assignment.quantity_free_stock, 2)
+        self._assert_basis(cabinet, basis)
