@@ -179,7 +179,8 @@ class SabPurchaseRequirementOdooBridge(models.Model):
             lang=partner.lang or self.env.user.lang,
             partner_id=False, seller_id=False, display_default_code=True,
         ).display_name
-        return description + "\nLieferanten-Art.-Nr.: " + self.supplier_product_id.supplier_article_number
+        number = self.supplier_product_id.supplier_article_number
+        return description + "\nLieferanten-Art.-Nr.: " + number if number else description
 
     def _sab_standard_purchase_requirements(self):
         requirements = self.exists().filtered(

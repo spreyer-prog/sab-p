@@ -6,6 +6,7 @@ import unittest
 
 
 MODULE = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_bridge_runtime.py'
+BRIDGE = MODULE.with_name('sab_odoo_purchase_bridge.py')
 
 
 def description_code():
@@ -23,16 +24,32 @@ def description_code():
     return compile(ast.Module(body=loop.body[start:end], type_ignores=[]), str(MODULE), 'exec')
 
 
+def description_method():
+    tree = ast.parse(BRIDGE.read_text(encoding='utf-8'))
+    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == '_sab_native_supplier_line_description')
+    scope = {}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(BRIDGE), 'exec'), scope)
+    return scope[method.name]
+
+
 class TestSupplierOrderLineDescription(unittest.TestCase):
     def description(self, supplier_code):
         languages = []
         product = SimpleNamespace(with_context=lambda **ctx: (
             languages.append(ctx['lang']) or SimpleNamespace(display_name='[ART-100] Montageplatte')))
+        env = SimpleNamespace(user=SimpleNamespace(lang='en_US'))
+        supplier_product = SimpleNamespace(supplier_article_number=supplier_code)
+        requirement = SimpleNamespace(odoo_product_id=product, env=env,
+                                      supplier_product_id=supplier_product,
+                                      ensure_one=lambda: None,
+                                      project_id=SimpleNamespace(sab_project_reference='INTERN-P123'),
+                                      source_cabinet_bom_id=SimpleNamespace(name='INTERN-UV3'))
+        helper = description_method()
+        requirement._sab_native_supplier_line_description = lambda partner: helper(requirement, partner)
         context = dict(product=product, partner=SimpleNamespace(lang='de_DE'),
-                       self=SimpleNamespace(env=SimpleNamespace(user=SimpleNamespace(lang='en_US'))),
-                       supplier_product=SimpleNamespace(supplier_article_number=supplier_code),
-                       requirement=SimpleNamespace(project_id=SimpleNamespace(sab_project_reference='INTERN-P123'),
-                                                   source_cabinet_bom_id=SimpleNamespace(name='INTERN-UV3')))
+                       self=SimpleNamespace(env=env), supplier_product=supplier_product,
+                       requirement=requirement)
         exec(description_code(), context)
         self.assertEqual(languages, ['de_DE'])
         return context['description']
