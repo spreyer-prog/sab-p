@@ -475,3 +475,8 @@ Ausgang 178.52: beide GitHub-Workflows success; 830/833 Python-Tests (3 überspr
 ### 12.12.2026 – 19.0.5.178.54: Lieferantenidentität vor nativer Freigabe/Versand
 
 Ausgang 178.53: beide GitHub-Workflows success; 841/844 isolierte Python-Prüfungen, 335 native Odoo-Tests, fünf PostgreSQL-Tests und beide Mindestbestandsproben erfolgreich. Separate Aggregationsdiagnose weiterhin 7 statt 3. Offene native SAB-P-Bestellungen mit Materialzuordnung prüfen unmittelbar vor Freigabe und offenem Versand/Druck den aktuellen Lieferantenkontakt, den gewählten gültigen Lieferantenartikel und genau eine passende Lieferantenartikelnummer im nativen Bestelltext. Elf isolierte Kandidatenprüfungen bestanden; zwei native Regressionen ergänzt. Keine automatische Korrektur historischer Belege; neue native CI, GUI/Odoo.sh und Stammdatenparalleltest offen. Keine native Aggregation. [Nachweis](docs/NATIVE_PURCHASE_SOURCE_PREFLIGHT_19.0.5.178.54.md).
+
+
+### 12.12.2026 – 19.0.5.178.55: explizite Lagerartikel im nativen Bestellentwurf
+
+Neuer operativer Dialog für freie Lagerartikel mit tatsächlicher nativer Bestellung und Ledger-Spiegelung ausschließlich neuer gekennzeichneter direkter Zugänge/Retouren. 8 isolierte Kandidatenprüfungen erfolgreich, native End-to-End-Regression ergänzt; native CI und Odoo.sh/GUI noch offen. Keine vollständige Pflichtklassifizierung, keine Projektzusatz-/NTG- oder Aggregationsumsetzung. [Paketnachweis](docs/NATIVE_FREE_STOCK_EXTRA_19.0.5.178.55.md).

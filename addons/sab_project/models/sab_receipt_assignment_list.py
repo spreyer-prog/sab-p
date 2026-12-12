@@ -309,7 +309,8 @@ class StockPickingSabReceiptAssignment(models.Model):
                             ),
                             "product_id": move.product_id.id,
                             "supplier_article_number": (
-                                purchase_line.sab_supplier_article_number
+                                (purchase_line.sab_supplier_article_number
+                                 or purchase_line.sab_free_stock_article_id.supplier_article_number)
                                 if purchase_line
                                 else False
                             ),

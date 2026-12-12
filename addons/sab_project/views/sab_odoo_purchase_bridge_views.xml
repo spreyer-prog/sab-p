@@ -131,6 +131,9 @@
                 <field name="receipt_status" invisible="1"/>
             </xpath>
             <xpath expr="//header" position="inside">
+                <button name="action_sab_add_free_stock" type="object" string="Lagerartikel ergänzen"
+                        invisible="not sab_is_suite_order or state != 'draft'"
+                        groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
                         invisible="not sab_is_suite_order or state != 'purchase' or sab_receipt_recovery_needed or receipt_status == 'full'"
                         groups="sab_project.group_sab_purchasing"/>
@@ -173,6 +176,7 @@
                 <field name="sab_project_id" string="Projekt" readonly="1" optional="show"/>
                 <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show"/>
                 <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>
+                <field name="sab_free_stock_article_id" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
             </xpath>
         </field>
     </record>
@@ -502,6 +506,30 @@
                 <field name="product_id"/>
                 <filter name="only_open" string="Nur offene Mengen" domain="[('sab_receipt_line_status','in',('open','partial'))]"/>
             </search>
+        </field>
+    </record>
+    <record id="view_sab_native_stock_extra_form" model="ir.ui.view">
+        <field name="name">sab.native.stock.extra.form</field>
+        <field name="model">sab.native.stock.extra</field>
+        <field name="arch" type="xml">
+            <form string="Lagerartikel ergänzen">
+                <div class="alert alert-info" role="alert">Diese Menge ist ausschließlich für freien Lagerbestand vorgesehen. Keine Projektzuordnung und kein Nachtrag.</div>
+                <group>
+                    <field name="order_id" readonly="1"/>
+                    <field name="supplier_id" invisible="1"/>
+                    <field name="completed" invisible="1"/>
+                    <field name="article_id" required="1" domain="[('supplier_id','=',supplier_id),('active','=',True),('odoo_product_id','!=',False)]"
+                           options="{'no_create': True, 'no_open': True}" readonly="completed"/>
+                    <field name="product_id"/>
+                    <field name="uom_id"/>
+                    <field name="quantity" readonly="completed"/>
+                    <field name="price_unit" readonly="completed"/>
+                </group>
+                <footer>
+                    <button name="action_add" type="object" string="Als Lagerartikel übernehmen" class="btn-primary" invisible="completed"/>
+                    <button string="Schließen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
         </field>
     </record>
 </odoo>

@@ -1,0 +1,150 @@
+"""Isolated checks for the native free-stock addition (no Odoo runtime)."""
+import ast
+import datetime
+import math
+from pathlib import Path
+from types import SimpleNamespace as NS
+import unittest
+
+
+class ValidationError(Exception):
+    pass
+
+
+path = Path(__file__).with_name('sab_native_stock_extra.py')
+if not path.exists():
+    path = Path(__file__).resolve().parents[1] / 'models' / 'sab_native_stock_extra.py'
+tree = ast.parse(path.read_text(encoding='utf-8'))
+context = {'_': lambda value: value, 'ValidationError': ValidationError,
+           'isfinite': math.isfinite, 'fields': NS(Date=NS(today=lambda: datetime.date(2026, 12, 12)))}
+functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+functions += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
+              for node in cls.body if isinstance(node, ast.FunctionDef)
+              and node.name == '_sab_mirror_free_stock_move']
+exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), context)
+
+
+class Records(list):
+    def __getattr__(self, name):
+        if len(self) == 1:
+            return getattr(self[0], name)
+        raise AttributeError(name)
+
+    def mapped(self, name):
+        return [getattr(row, name) for row in self]
+
+
+class MovementStore:
+    def __init__(self):
+        self.rows = Records()
+
+    def sudo(self):
+        return self
+
+    def search(self, domain):
+        result = Records(self.rows)
+        for field, operator, value in domain:
+            assert operator == '='
+            if field == 'odoo_stock_move_id':
+                result = Records(r for r in result if r.odoo_stock_move_id == value)
+            elif field == 'odoo_stock_move_id.origin_returned_move_id':
+                result = Records(r for r in result if r.origin_id == value)
+            else:
+                result = Records(r for r in result if getattr(r, field) == value)
+        return result
+
+    def create(self, vals):
+        row = NS(**vals, origin_id=0, sab_receipt_allocation_known=False, sab_receipt_project_quantity=0)
+        def set_allocation(qty):
+            row.sab_receipt_allocation_known = True
+            row.sab_receipt_project_quantity = qty
+        row._sab_set_receipt_allocation = set_allocation
+        self.rows.append(row)
+        return row
+
+
+class TestFreeStockExtra(unittest.TestCase):
+    def setUp(self):
+        self.quantity = context['_exact_quantity']
+        self.source = context['_check_stock_source']
+        self.uom = NS(id=1)
+        self.company = NS(id=2, currency_id=3)
+        self.product = NS(id=4, active=True, purchase_ok=True, is_storable=True,
+                          company_id=False, uom_id=self.uom)
+        self.supplier = NS(id=5, partner_id=6)
+        self.warehouse = NS(lot_stock_id=7, company_id=self.company)
+        self.order = NS(sab_is_suite_order=True, picking_type_id=NS(warehouse_id=self.warehouse,
+                        code='incoming', default_location_dest_id=7), dest_address_id=False,
+                        company_id=self.company, currency_id=3, partner_id=6,
+                        sab_supplier_id=self.supplier, env=NS(ref=lambda xmlid: self.uom if xmlid.endswith('_unit') else None))
+        self.article = NS(active=True, odoo_product_id=self.product, supplier_id=self.supplier,
+                          supplier_article_number='SYN-A', valid_from=False, valid_until=False,
+                          _sab_odoo_uom=lambda: self.uom)
+
+    def test_exact_quantity_and_reject_invalid(self):
+        self.assertEqual(self.quantity(2.125), 2.125)
+        for qty in (0, -1, float('nan'), float('inf'), 1.0001):
+            with self.subTest(qty=qty), self.assertRaises(ValidationError):
+                self.quantity(qty)
+
+    def test_matching_source(self):
+        self.source(self.order, self.article, self.product)
+
+    def test_wrong_supplier(self):
+        self.order.partner_id = 88
+        with self.assertRaises(ValidationError):
+            self.source(self.order, self.article, self.product)
+
+    def test_expired_article(self):
+        self.article.valid_until = datetime.date(2026, 12, 11)
+        with self.assertRaises(ValidationError):
+            self.source(self.order, self.article, self.product)
+
+    def test_wrong_route_and_currency(self):
+        self.order.dest_address_id = 99
+        with self.assertRaises(ValidationError):
+            self.source(self.order, self.article, self.product)
+        self.order.dest_address_id = False
+        self.order.currency_id = 99
+        with self.assertRaises(ValidationError):
+            self.source(self.order, self.article, self.product)
+
+    def test_wrong_unit(self):
+        self.article._sab_odoo_uom = lambda: NS(id=99)
+        with self.assertRaises(ValidationError):
+            self.source(self.order, self.article, self.product)
+
+    def test_free_receipt_and_retry(self):
+        store = MovementStore()
+        receiver = NS(env={'sab.stock.movement': store}, _sab_validate_free_stock_move=lambda *_: 'pcs')
+        # ID-like objects also compare to the native scalar used by create.
+        class Id(int):
+            @property
+            def id(self):
+                return int(self)
+        move = NS(id=100, quantity=5, product_id=Id(4), origin_returned_move_id=False, picking_id=NS(name='SYN'))
+        line = NS(price_unit=20, discount=10)
+        mirror = context['_sab_mirror_free_stock_move']
+        mirror(receiver, move, line)
+        mirror(receiver, move, line)
+        self.assertEqual(len(store.rows), 1)
+        row = store.rows[0]
+        self.assertEqual((row.quantity, row.unit_cost, row.movement_type), (5, 18, 'receipt'))
+        self.assertFalse(row.project_id or row.purchase_requirement_id)
+        self.assertTrue(row.sab_receipt_allocation_known)
+        self.assertEqual(row.sab_receipt_project_quantity, 0)
+        move.quantity = 6
+        with self.assertRaises(ValidationError):
+            mirror(receiver, move, line)
+
+    def test_return_without_origin_evidence_rejected(self):
+        store = MovementStore()
+        receiver = NS(env={'sab.stock.movement': store}, _sab_validate_free_stock_move=lambda *_: 'pcs')
+        move = NS(id=101, quantity=2, product_id=NS(id=4), origin_returned_move_id=NS(id=100), picking_id=NS(name='SYN'))
+        with self.assertRaises(ValidationError):
+            context['_sab_mirror_free_stock_move'](receiver, move, NS())
+        self.assertFalse(store.rows)
+
+
+if __name__ == '__main__':
+    unittest.main()

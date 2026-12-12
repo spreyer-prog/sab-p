@@ -28,3 +28,4 @@ from .models import sab_purchase_signal_group_ui
 from .models import sab_purchase_line_assignment_guard
 from .models import sab_material_matrix_edit
 from .models import sab_native_purchase_material_validation
+from .models import sab_native_stock_extra

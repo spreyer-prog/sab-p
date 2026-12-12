@@ -447,15 +447,19 @@ class StockPickingSabCommissioningBridge(models.Model):
         from .sab_minimum_stock_transaction_gate import acquire_transaction_gates
 
         scopes = []
+        previously_done = set(self.move_ids.filtered(lambda move: move.state == "done").ids)
         for picking in self:
             warehouse = picking.picking_type_id.warehouse_id
-            if not warehouse:
-                continue
-            for move in picking.move_ids:
+            for move in picking.move_ids.filtered(lambda move: move.state not in ("done", "cancel")):
                 product = move.product_id
-                if (move.state not in ("done", "cancel")
-                        and (move.sab_purchase_requirement_id
-                             or product.product_tmpl_id.sab_minimum_stock_quantity > 0)):
+                free_line = picking._sab_free_stock_purchase_line(move)
+                if free_line:
+                    picking._sab_validate_free_stock_move(move, free_line)
+                    stock_warehouse = free_line.order_id.picking_type_id.warehouse_id
+                    scopes.append(Scope(move.company_id.id, stock_warehouse.id,
+                                        product.id, product.uom_id.id))
+                elif warehouse and (move.sab_purchase_requirement_id
+                             or product.product_tmpl_id.sab_minimum_stock_quantity > 0):
                     scopes.append(Scope(move.company_id.id, warehouse.id,
                                         product.id, product.uom_id.id))
         if scopes:
@@ -472,6 +476,13 @@ class StockPickingSabCommissioningBridge(models.Model):
             elif picking.sab_is_suite_receipt:
                 for move in done_moves.sorted("id"):
                     picking._sab_bridge_done_purchase_move(move)
+
+        for picking in self:
+            for move in picking.move_ids.filtered(
+                    lambda row: row.state == "done" and row.id not in previously_done and row.quantity > 0).sorted("id"):
+                free_line = picking._sab_free_stock_purchase_line(move)
+                if free_line:
+                    picking._sab_mirror_free_stock_move(move, free_line)
 
         requirements = self.move_ids.mapped("sab_purchase_requirement_id")
         if requirements:

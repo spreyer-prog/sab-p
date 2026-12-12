@@ -458,6 +458,65 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(sum(r.remaining for r in
                              read_confirmed_native_receipts(warehouse, product)), 6)
 
+    def test_explicit_free_stock_extra_native_receipt_and_return(self):
+        from odoo.tests import Form
+        _cabinet, _total, _package, requirement, purchase_order = self._create_standard_purchase_order()
+        product = requirement.odoo_product_id
+        location = purchase_order.picking_type_id.warehouse_id.lot_stock_id
+        native_before = product.with_context(location=location.id).qty_available
+        template = product.product_tmpl_id
+        ledger_before = template.sab_stock_on_hand
+        action = purchase_order.action_sab_add_free_stock()
+        extra = self.env["sab.native.stock.extra"].browse(action["res_id"])
+        extra.write({"article_id": self.supplier_product.id, "quantity": 5, "price_unit": 25})
+        extra.action_add()
+        extra.action_add()
+        free = extra.result_line_id
+        self.assertEqual(len(purchase_order.order_line), 2)
+        self.assertFalse(free.sab_purchase_requirement_id)
+        self.assertEqual(free.sab_free_stock_article_id, self.supplier_product)
+        self.assertEqual(free.product_qty, 5)
+        purchase_order.button_approve()
+        self.assertEqual(purchase_order.state, "purchase")
+        for project_qty, free_qty, note in ((2, 3, "SYN-FREE-1"), (4, 2, "SYN-FREE-2")):
+            entry = self.env["sab.receipt.entry"].browse(purchase_order.action_sab_receipt_entry()["res_id"])
+            entry.delivery_note = note
+            for row in entry.line_ids:
+                row.delivery_qty = free_qty if row.purchase_line_id == free else project_qty
+            entry.action_book()
+            self.assertFalse(purchase_order.invoice_ids)
+        requirement.invalidate_recordset()
+        product.invalidate_recordset()
+        template.invalidate_recordset()
+        self.assertEqual(requirement.project_reserved_quantity, 6)
+        self.assertEqual(free.qty_received, 5)
+        self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 11)
+        self.assertEqual(template.sab_stock_on_hand, ledger_before + 11)
+        assignments = purchase_order.picking_ids.mapped("sab_receipt_assignment_list_ids.line_ids")
+        free_assignments = assignments.filtered(lambda row: row.stock_move_id.purchase_line_id == free)
+        self.assertEqual(sum(free_assignments.mapped("quantity_free_stock")), 5)
+        self.assertFalse(free_assignments.mapped("project_id"))
+        origin = free.move_ids.filtered(lambda row: row.state == "done" and row.quantity == 3)
+        self.assertEqual(len(origin), 1)
+        receipt = origin.picking_id
+        returned = Form(self.env["stock.return.picking"].with_context(
+            active_ids=receipt.ids, active_id=receipt.id, active_model="stock.picking")).save()
+        for row in returned.product_return_moves:
+            row.write({"quantity": 1 if row.move_id == origin else 0, "to_refund": True})
+        picking = self.env["stock.picking"].browse(returned.action_create_returns()["res_id"])
+        picking.move_line_ids.write({"quantity": 1})
+        picking.move_ids.picked = True
+        picking.button_validate()
+        self.assertEqual(picking.state, "done")
+        requirement.invalidate_recordset()
+        product.invalidate_recordset()
+        template.invalidate_recordset()
+        self.assertEqual(requirement.project_reserved_quantity, 6)
+        self.assertEqual(free.qty_received, 4)
+        self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 10)
+        self.assertEqual(template.sab_stock_on_hand, ledger_before + 10)
+        self.assertFalse(purchase_order.invoice_ids)
+
     def test_receipt_entry_preserves_project_requirement_on_partial_and_rest(self):
         _cabinet, _total, _package, requirement, purchase_order = self._confirm_standard_purchase_order()
         for quantity, note in ((2, 'SYN-WE-PROJECT-1'), (4, 'SYN-WE-PROJECT-2')):
