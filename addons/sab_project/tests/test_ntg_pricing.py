@@ -111,3 +111,88 @@ class TestSabNtgPricing(TransactionCase):
             source.with_context(sab_offer_release_write=True).write({"sab_additional_order_factor": 1.5})
         self.assertEqual(original.unit_recommended_net_price, 80.56)
         self.assertEqual(ntg.unit_recommended_net_price, 96.67)
+
+    def test_old_pending_draft_ntg_preview_and_save_both_offer_types(self):
+        source = self.order()
+        original = self.line(source)
+        source.action_sab_release_offer()
+        Line = self.env["sab.offer.calculation.line"]
+        for offer_type in ("lv", "schematic"):
+            with self.subTest(offer_type=offer_type):
+                order = self.order(sab_calculation_source=offer_type)
+                if offer_type == "schematic":
+                    Line.create({"order_id": order.id, "line_type": "cabinet",
+                                 "description": "UV1", "sequence": 10})
+                    Line.create({"order_id": order.id, "line_type": "cabinet_end",
+                                 "sequence": 30})
+                target = self.line(order, lv_position=False, is_ntg=False,
+                                   sab_position_choice="pending", sab_ntg_factor_v1=False,
+                                   sequence=20)
+                self.assertFalse(target.lv_position)
+                self.assertFalse(target.sab_project_price_bound)
+                virtual = Line.new({
+                    "order_id": order.id, "line_type": "item",
+                    "calculation_item_id": self.item.id, "quantity": 3,
+                    "sab_ntg_factor_v1": False, "sab_position_choice": "pending",
+                }, origin=target)
+                virtual._onchange_sab_preview_calculation_item()
+                for flag, expected in ((True, 96.67), (False, 80.56), (True, 96.67)):
+                    virtual.is_ntg = flag
+                    virtual._onchange_sab_ntg_checkbox()
+                    virtual._compute_price()
+                    self.assertAlmostEqual(virtual.unit_recommended_net_price, expected, places=2)
+                self.assertFalse(target.sab_ntg_factor_v1)
+                target.write({"is_ntg": True, "lv_position": False,
+                              "sab_position_choice": "new_ntg"})
+                self.assertTrue(target.sab_ntg_factor_v1)
+                self.assertTrue(target.lv_position.startswith("NTG "))
+                self.assertEqual(target.unit_recommended_net_price, 96.67)
+                self.assertEqual(order.sab_recommended_net_price, 290.01)
+                self.assertEqual(order.sab_offer_subtotal, 290.01)
+                self.assertEqual(order.order_line.filtered(
+                    "sab_generated_from_calculation").filtered(
+                    lambda x: not x.display_type).price_unit, 96.67)
+                self.env.flush_all()
+                target.invalidate_recordset()
+                self.assertEqual(target.unit_recommended_net_price, 96.67)
+                self.assertEqual(original.unit_recommended_net_price, 80.56)
+                self.assertEqual(original.lv_position, "1.1.1")
+
+    def test_old_pending_legacy_rounding_ntg_is_explicit_new_calculation(self):
+        source = self.order(sab_price_rounding_version="legacy")
+        self.line(source)
+        source.action_sab_release_offer()
+        order = self.order()
+        target = self.line(order, lv_position=False, is_ntg=False,
+                           sab_position_choice="pending", sab_ntg_factor_v1=False)
+        self.assertFalse(target.lv_position)
+        target.write({"sab_position_choice": "new_ntg", "lv_position": False, "is_ntg": False})
+        self.assertTrue(target.sab_ntg_factor_v1)
+        self.assertTrue(target.is_ntg)
+        self.assertAlmostEqual(target.unit_recommended_net_price, 96.67, places=2)
+        self.assertAlmostEqual(order.sab_recommended_net_price, target.recommended_net_price, places=2)
+
+    def test_deleted_draft_ntg_number_and_price_are_not_reused(self):
+        source = self.order()
+        self.line(source)
+        source.action_sab_release_offer()
+        first = self.line(self.order(), lv_position=False, is_ntg=True,
+                          sab_position_choice="new_ntg")
+        self.assertEqual(first.lv_position, "NTG 1")
+        self.assertTrue(first.sab_project_price_bound)
+        registry = self.env["sab.project.position.price"].sudo().search([
+            ("project_id", "=", self.project.id), ("position_code", "=", "NTG 1"),
+        ])
+        self.assertEqual(len(registry), 1)
+        self.assertEqual(registry.unit_price, 96.67)
+        first.unlink()
+        self.assertTrue(registry.exists())
+        order = self.order(sab_additional_order_factor=1.35)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.line(order, lv_position="NTG 1", is_ntg=True,
+                      sab_position_choice="new_ntg")
+        second = self.line(order, lv_position=False, is_ntg=True,
+                           sab_position_choice="new_ntg")
+        self.assertEqual(second.lv_position, "NTG 2")
+        self.assertEqual(second.unit_recommended_net_price, 108.76)
+        self.assertEqual(registry.unit_price, 96.67)

@@ -269,7 +269,7 @@ class SabOfferProjectPriceBinding(models.Model):
 
     @api.depends(
         "sab_project_price_bound", "sab_project_unit_price", "sab_project_price_currency_id",
-        "lv_position", "is_ntg", "calculation_item_id", "odoo_product_id",
+        "lv_position", "is_ntg", "sab_position_choice", "calculation_item_id", "odoo_product_id",
         "parent_section_id", "order_id.sab_project_id", "order_id.partner_id",
         "quantity", "line_type", "currency_id", "order_id.sab_price_rounding_version",
     )
@@ -342,6 +342,35 @@ class SabOfferProjectPriceBinding(models.Model):
             raise ValidationError("Berechnete Verkaufspreise dürfen nicht direkt überschrieben werden.")
         # A process-local marker cannot be forged through RPC context.
         technical = _IN_PRICE_CREATE.get()
+        # An old unresolved draft has no commercial price identity yet.
+        # Promote only on the explicit choice of a new NTG, not on upgrade,
+        # opening a quotation, reuse of an old NTG, or any bound row.
+        new_ntg = (vals.get("sab_position_choice") == "new_ntg"
+                   or (vals.get("is_ntg") is True
+                       and not (vals.get("lv_position") or "").strip()
+                       and vals.get("sab_position_choice") != "new_lv"))
+        if not technical and new_ntg:
+            pending = self.filtered(lambda line: line._sab_can_enable_pending_ntg_factor())
+            if pending:
+                if len(self) != 1:
+                    raise ValidationError("Bitte ältere offene Nachtragspositionen einzeln zuordnen.")
+                if "sab_ntg_factor_v1" in vals:
+                    raise ValidationError("Die NTG-Rechenversion darf nicht direkt geändert werden.")
+                for name in ("order_id", "calculation_item_id", "odoo_product_id", "parent_section_id"):
+                    if name in vals and (vals[name] or False) != (self[name].id or False):
+                        raise ValidationError("Bitte zuerst den Artikel speichern, dann den neuen Nachtrag wählen.")
+                if "line_type" in vals and vals["line_type"] != self.line_type:
+                    raise ValidationError("Bitte zuerst den Positionstyp speichern.")
+                self.check_access("write")
+                with self.env.cr.savepoint():
+                    self._sab_lock_price_projects()
+                    if not self._sab_can_enable_pending_ntg_factor():
+                        raise ValidationError("Die Position wurde inzwischen geändert. Bitte neu laden.")
+                    models.Model.write(self, {"sab_ntg_factor_v1": True})
+                    # Run the existing numbering, release, price-binding and
+                    # customer-line synchronization pipeline. On any failure
+                    # the promotion is rolled back with the rest of the write.
+                    return self.write(vals)
         # Normalization during batch creation is not a completed commercial row.
         if not technical:
             self._sab_bind_project_prices()

@@ -74,10 +74,34 @@ class SabOfferCalculationLine(models.Model):
             raise ValidationError("Die NTG-Rechenversion einer gespeicherten Position ist festgeschrieben.")
         return super().write(vals)
 
+    def _sab_can_enable_pending_ntg_factor(self):
+        """Only a still unresolved, unsent draft may adopt the new calculation."""
+        self.ensure_one()
+        return bool(
+            self.order_id.state == "draft"
+            and self.order_id.sab_offer_release_state != "released"
+            and self.order_id.sab_project_id
+            and self.line_type == "item" and not self.parent_section_id
+            and (self.calculation_item_id or self.odoo_product_id)
+            and not self.sab_project_price_bound and not self.sab_ntg_factor_v1
+            and not self.lv_position and not self.is_ntg
+            and self.sab_position_choice in ("auto", "pending")
+        )
+
+    def _sab_ntg_factor_enabled(self):
+        self.ensure_one()
+        # Preview the explicit new NTG on an older unresolved draft without
+        # mutating the saved algorithm or any previously registered price.
+        return bool(self.sab_ntg_factor_v1 or (
+            self.is_ntg and not isinstance(self.id, int)
+            and self.sab_position_choice == "new_ntg" and self._origin
+            and self._origin._sab_can_enable_pending_ntg_factor()
+        ))
+
     def _sab_ntg_multiplier(self):
         self.ensure_one()
         try:
-            return ntg_multiplier(self.sab_ntg_factor_v1, self.is_ntg,
+            return ntg_multiplier(self._sab_ntg_factor_enabled(), self.is_ntg,
                                   self.order_id.sab_additional_order_factor)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
@@ -153,7 +177,7 @@ class SabOfferCalculationLine(models.Model):
                     else 0.0
                 )
 
-    @api.depends("line_type","material_purchase_total","auxiliary_purchase_total","total_hours","quantity","is_ntg","sab_ntg_factor_v1","order_id.sab_additional_order_factor","order_id.sab_material_factor","order_id.sab_aux_material_factor","order_id.sab_hourly_rate","order_id.sab_time_factor","order_id.sab_difficulty_factor","order_id.sab_packaging_factor","order_id.sab_skonto_factor","order_id.sab_margin_factor","order_id.sab_rebate_factor")
+    @api.depends("line_type","material_purchase_total","auxiliary_purchase_total","total_hours","quantity","is_ntg","sab_ntg_factor_v1","sab_position_choice","order_id.sab_additional_order_factor","order_id.sab_material_factor","order_id.sab_aux_material_factor","order_id.sab_hourly_rate","order_id.sab_time_factor","order_id.sab_difficulty_factor","order_id.sab_packaging_factor","order_id.sab_skonto_factor","order_id.sab_margin_factor","order_id.sab_rebate_factor")
     def _compute_price(self):
         for r in self:
             if r.line_type != "item": r.recommended_net_price=r.unit_recommended_net_price=0.0; continue

@@ -177,6 +177,8 @@ class SabOfferPositionDialog(models.Model):
                 return super()._sab_apply_project_position(vals, order)
             vals.update(lv_position=False, is_ntg=False)
             return vals
+        if mode == 'new_ntg' and code and has_article:
+            raise ValidationError('Eine neue NTG erhält beim Speichern eine neue Nummer. Bitte keine vorhandene Nummer übergeben.')
         if mode == 'new_ntg' and not code and has_article:
             if not (self._sab_has_prior_lv_offer(order) or self._sab_has_saved_lv_basis(order)):
                 raise ValidationError('Eine neue NTG benötigt ein vorheriges LV-Angebot mit Positionen.')

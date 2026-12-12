@@ -107,14 +107,15 @@ class SaleOrderUnitRounding(models.Model):
                  "sab_calculation_line_ids.recommended_net_price",
                  "sab_calculation_line_ids.line_type",
                  "sab_calculation_line_ids.is_ntg",
-                 "sab_calculation_line_ids.sab_ntg_factor_v1")
+                 "sab_calculation_line_ids.sab_ntg_factor_v1",
+                 "sab_calculation_line_ids.sab_position_choice")
     def _compute_sab_calculation_totals(self):
         super()._compute_sab_calculation_totals()
         for order in self:
             if (order.sab_price_rounding_version == "unit_v1"
                     or order.sab_calculation_line_ids.filtered(
                         lambda line: line.line_type == "item" and line.is_ntg
-                        and line.sab_ntg_factor_v1)):
+                        and line._sab_ntg_factor_enabled())):
                 # For current NTG rows the quote total must include the same
                 # surcharge as its lines. Untouched legacy offers keep their total.
                 order.sab_recommended_net_price = sum(
@@ -129,7 +130,7 @@ class SabOfferLineUnitRounding(models.Model):
 
     @api.depends("order_id.sab_price_rounding_version", "unit_material_purchase",
                  "unit_auxiliary_purchase", "unit_total_minutes", "currency_id",
-                 "currency_id.rounding", "is_ntg", "sab_ntg_factor_v1",
+                 "currency_id.rounding", "is_ntg", "sab_ntg_factor_v1", "sab_position_choice",
                  "order_id.sab_additional_order_factor")
     def _compute_price(self):
         legacy = self.filtered(lambda line: line.order_id.sab_price_rounding_version != "unit_v1")

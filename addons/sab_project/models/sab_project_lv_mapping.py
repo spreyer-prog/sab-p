@@ -98,6 +98,8 @@ class SabProjectLvMapping(models.Model):
 
     @api.model
     def next_ntg_number(self, project):
+        project.ensure_one()
+        project.check_access("read")
         last_mapping = self.search(
             [("project_id", "=", project.id), ("is_ntg", "=", True)],
             order="ntg_number desc",
@@ -119,6 +121,20 @@ class SabProjectLvMapping(models.Model):
         )
         for line in lines:
             code = (line.lv_position or "").strip().upper()
+            if not code.startswith("NTG"):
+                continue
+            try:
+                highest = max(highest, int(code.split()[-1]))
+            except (ValueError, IndexError):
+                continue
+        # A draft can be deleted or cancelled after its price was registered.
+        # The immutable registry still owns that code; never allocate it again.
+        # Only the number of an accessible project is returned, not price data.
+        registered = self.env["sab.project.position.price"].sudo().search([
+            ("project_id", "=", project.id), ("is_ntg", "=", True),
+        ])
+        for entry in registered:
+            code = (entry.position_code or "").strip().upper()
             if not code.startswith("NTG"):
                 continue
             try:
