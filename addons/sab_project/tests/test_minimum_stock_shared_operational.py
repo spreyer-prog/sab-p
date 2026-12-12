@@ -277,6 +277,55 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertEqual(returned.state, "done")
 
 
+    def test_shared_bound_partial_receipt_keeps_open_topup_once(self):
+        first, second = self._shared_requirements()
+        first.write({"include_minimum_stock_replenishment": True})
+        order_a = self._native_order(first, first)
+        self.assertEqual(self._ordered_by_requirement(order_a), {first.id: 11.0})
+        order_a.button_confirm()
+        if order_a.state == "to approve":
+            order_a.button_approve()
+        self.assertEqual(order_a.state, "purchase")
+        receipt = order_a.picking_ids
+        receipt.ensure_one()
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-MIN-PARTIAL",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        self._finish_ordinary_receipt(receipt, 3.0)
+        first.invalidate_recordset()
+        second.invalidate_recordset()
+        self.assertEqual(order_a.order_line.qty_received, 3.0)
+        self.assertEqual(first.project_reserved_quantity, 3.0)
+        self.assertEqual(first.shortage_quantity, 3.0)
+        self.assertEqual(second.project_reserved_quantity, 0.0)
+        self.assertEqual(first.warehouse_available, 0.0)
+        self.assertEqual(sum(order_a.order_line.move_ids.filtered(
+            lambda move: move.state not in ("done", "cancel")).mapped("product_uom_qty")), 8.0)
+        second.write({"include_minimum_stock_replenishment": True})
+        second._sab_prepare_order_quantities(force=True)
+        self.assertEqual(second.quantity_to_order, 9.0)
+        # An unmatched old ledger row must not become purchasing authority.
+        with self.assertRaisesRegex(ValidationError, "Lagerhistorie"), self.env.cr.savepoint():
+            self.env["sab.stock.movement"].create({
+                "product_id": self.product_b.id,
+                "odoo_product_id": first.odoo_product_id.id,
+                "movement_type": "receipt", "quantity": 1.0,
+                "unit": "pcs", "unit_cost": 20.0,
+                "note": "Unmatched synthetic receipt",
+            })
+            second.action_create_standard_purchase_orders_from_selection()
+        self.assertFalse(second.odoo_purchase_line_id)
+        order_b = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(order_b), {second.id: 4.0})
+        self.assertEqual(self._ordered_by_requirement(order_a), {first.id: 11.0})
+        self.assertEqual(order_a.order_line.qty_received, 3.0)
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(receipt.move_ids.quantity, 3.0)
+        self.assertFalse(order_a.invoice_ids)
+        self.assertFalse(order_b.invoice_ids)
+
+
 @tagged("-standard", "sab_minimum_stock_pending")
 class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     """Strict desired invariants; run separately as an explicit defect probe."""
@@ -288,6 +337,7 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     test_shared_cancelled_draft_does_not_cover_minimum = None
     test_shared_history_requires_reconciliation_manual_selection_works = None
     test_shared_unbound_full_return_requires_real_replacement = None
+    test_shared_bound_partial_receipt_keeps_open_topup_once = None
 
     def test_pending_shared_topup_batch(self):
         first, second = self._shared_requirements()

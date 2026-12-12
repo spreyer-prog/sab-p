@@ -115,5 +115,42 @@ class TestVerifiedOpenIncoming(unittest.TestCase):
             m._verified_open_incoming(self.scope, self.evidence((5, 5, 0, 5, 0, 0), (1, 9, 3, 4)), False)
 
 
+class TestReservedReceiptReconciliation(unittest.TestCase):
+    def test_exact_partial(self):
+        m._reconcile_reserved_receipts(
+            {(10, 1): Fraction(3)}, {1: Fraction(3), 2: Fraction(0)},
+            [(10, 'receipt', 1, 'receipt', Fraction(3)), (None, None, 1, 'reserve', Fraction(3))],
+            Fraction(3))
+
+    def test_empty(self):
+        m._reconcile_reserved_receipts({}, {1: Fraction(0)}, [], Fraction(0))
+
+    def test_split_reservation(self):
+        m._reconcile_reserved_receipts(
+            {(10, 1): Fraction(3), (11, 1): Fraction(2)}, {1: Fraction(5)},
+            [(10, 'receipt', 1, 'receipt', Fraction(3)), (11, 'receipt', 1, 'receipt', Fraction(2)),
+             (None, None, 1, 'reserve', Fraction(2)), (None, None, 1, 'reserve', Fraction(3))],
+            Fraction(5))
+
+    def test_wrong_owner(self):
+        with self.assertRaises(ValueError):
+            m._reconcile_reserved_receipts(
+                {(10, 1): Fraction(3)}, {1: Fraction(3), 2: Fraction(0)},
+                [(10, 'receipt', 1, 'receipt', Fraction(3)), (None, None, 2, 'reserve', Fraction(3))],
+                Fraction(3))
+
+    def test_duplicates_missing_and_mismatch(self):
+        good = [(10, 'receipt', 1, 'receipt', Fraction(3)), (None, None, 1, 'reserve', Fraction(3))]
+        for rows, stock in (
+            (good + good[:1], Fraction(3)), (good[1:], Fraction(3)),
+            (good[:1], Fraction(3)), (good, Fraction(4)),
+            (good + [(None, None, 1, 'release', Fraction(1))], Fraction(3)),
+            (good + [(None, None, 1, 'reserve', Fraction(1))], Fraction(3)),
+            (good + [(None, None, 1, 'receipt', Fraction(1))], Fraction(3)),
+        ):
+            with self.subTest(rows=rows, stock=stock), self.assertRaises(ValueError):
+                m._reconcile_reserved_receipts({(10, 1): Fraction(3)}, {1: Fraction(3)}, rows, stock)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

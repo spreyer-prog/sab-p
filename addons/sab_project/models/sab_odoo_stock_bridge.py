@@ -349,6 +349,25 @@ class StockPickingSabCommissioningBridge(models.Model):
         )
 
     def _action_done(self):
+        # Cooperate with native automatic replenishment before booking stock.
+        # The fence is per company/product, including all warehouses. Acquire
+        # all keys together; never commit or swallow serialization failures.
+        from .sab_minimum_stock_plan import Scope
+        from .sab_minimum_stock_transaction_gate import acquire_transaction_gates
+
+        scopes = []
+        for picking in self:
+            warehouse = picking.picking_type_id.warehouse_id
+            if not warehouse:
+                continue
+            for move in picking.move_ids:
+                product = move.product_id
+                if (move.state not in ("done", "cancel")
+                        and product.product_tmpl_id.sab_minimum_stock_quantity > 0):
+                    scopes.append(Scope(move.company_id.id, warehouse.id,
+                                        product.id, product.uom_id.id))
+        if scopes:
+            acquire_transaction_gates(self.env.cr, scopes)
         result = super()._action_done()
         for picking in self:
             done_moves = picking.move_ids.filtered(

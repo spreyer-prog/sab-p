@@ -1,9 +1,9 @@
-"""Operative shared top-up for a verified direct, empty stock scope.
+"""Operative shared top-up for a verified direct stock scope.
 
-This first integration supports existing RFQs and wholly outstanding direct
-receipts. Physical or legacy stock history and ambiguous warehouse routes
-must be reconciled before an automatic top-up; explicit quantities are not
-silently changed. A commitment is not physical stock or a reservation.
+Admit empty stock and exactly reconciled direct project receipts that are
+entirely reserved to their own requirements. Free physical stock, project
+returns, consumption, ambiguous routes and unmatched history remain blocked.
+Explicit quantities are not silently changed.
 """
 from fractions import Fraction
 
@@ -92,8 +92,33 @@ def _verified_open_incoming(scope, evidence, bound):
     return history.open_incoming
 
 
+def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journal, on_hand):
+    """Only admit physical stock already reserved to its verified receipt owner.
+
+    Journal tuples: (move ID or None, event or None, requirement ID,
+    movement kind, positive quantity). The caller validates product, unit,
+    project and scope. No free stock, issues or releases are admitted here.
+    """
+    remaining = dict(expected_receipts)
+    reserved = dict.fromkeys(expected_reservations, Fraction(0))
+    for move, event, owner, kind, quantity in journal:
+        if quantity <= 0 or owner not in reserved:
+            raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+        if kind == 'receipt' and event == 'receipt':
+            if remaining.pop((move, owner), None) != quantity:
+                raise ValueError('SAB-P-Lagerhistorie stimmt nicht mit dem nativen Zugang überein.')
+        elif kind == 'reserve' and not move and not event:
+            reserved[owner] += quantity
+        else:
+            raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+    if (remaining or reserved != expected_reservations
+            or sum(expected_receipts.values(), Fraction(0)) != on_hand
+            or sum(reserved.values(), Fraction(0)) != on_hand):
+        raise ValueError('SAB-P-Lagerhistorie und physische Reservierungen sind nicht abgeglichen.')
+
+
 def _fresh_scope(warehouse, product, selected):
-    """Establish a complete fresh scope; refuse unsupported history, not guesses."""
+    """Establish a complete direct scope; refuse unsupported history, not guesses."""
     from .sab_minimum_stock_native_quants import read_native_quant_evidence
     from .sab_minimum_stock_native_rfqs import OPEN_RFQ_STATES, read_native_rfq_commitments
     from .sab_minimum_stock_bound_receipt_adapter import read_bound_native_receipt_history
@@ -103,8 +128,7 @@ def _fresh_scope(warehouse, product, selected):
     scope = Scope(company.id, warehouse.id, product.id, product.uom_id.id)
     product_domain = ['|', ('odoo_product_id', '=', product.id),
                       ('product_id.odoo_product_id', '=', product.id)]
-    if env['sab.stock.movement'].sudo().search_count(product_domain, limit=1):
-        raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+    ledger = _complete(env['sab.stock.movement'], product_domain)
     if env['sab.purchase.order.line'].sudo().search_count(
             product_domain + [('order_id.state', '!=', 'cancel')], limit=1):
         raise ValueError('Bisherige SAB-P-Bestellungen müssen zuerst abgeglichen werden.')
@@ -117,27 +141,35 @@ def _fresh_scope(warehouse, product, selected):
         ], limit=1):
             raise ValueError('Abweichender Lagerplanungsnachweis muss zuerst abgeglichen werden.')
     quant = read_native_quant_evidence(warehouse, product)
-    if (quant.scope != scope or quant.on_hand or quant.native_reserved or env['stock.quant'].sudo().search_count([
-            ('product_id', '=', product.id), ('company_id', 'in', [False, company.id]),
-            ('location_id.usage', 'in', ['internal', 'transit']),
-            '|', ('quantity', '!=', 0), ('reserved_quantity', '!=', 0),
-    ], limit=1)):
+    nonempty_quants = _complete(env['stock.quant'], [
+        ('product_id', '=', product.id), ('company_id', 'in', [False, company.id]),
+        ('location_id.usage', 'in', ['internal', 'transit']),
+        '|', ('quantity', '!=', 0), ('reserved_quantity', '!=', 0),
+    ])
+    if (quant.scope != scope or quant.native_reserved or quant.on_hand < 0
+            or set(nonempty_quants.ids) - set(quant.quant_ids)
+            or any(q.quantity <= 0 or q.reserved_quantity for q in nonempty_quants)):
         raise ValueError('Physischer Bestand oder Reservierungen müssen zuerst abgeglichen werden.')
     demands = _complete(env['sab.purchase.requirement'].with_context(active_test=False), [
         ('odoo_product_id', '=', product.id), ('optional', '=', False),
         ('state', 'in', ['open', 'ordered']),
         '|', ('order_id.company_id', '=', company.id), ('order_id', '=', False),
     ])
-    needs, links = {}, {}
+    needs, links, reservations, owners = {}, {}, {}, {}
     for requirement in demands:
         if (not requirement.order_id or requirement.order_id.company_id != company
                 or requirement.unit not in ('pcs', 'm', 'kg')
                 or requirement._sab_expected_odoo_uom() != product.uom_id):
             raise ValueError('Bedarfsfirma oder Referenzeinheit ist nicht eindeutig.')
         quantity = _quantity(requirement.quantity)
-        if not quantity or _quantity(requirement.shortage_quantity) != quantity:
+        reserved = _quantity(requirement.project_reserved_quantity)
+        shortage = _quantity(requirement.shortage_quantity)
+        if (not quantity or _quantity(requirement.commissioned_quantity)
+                or reserved + shortage != quantity):
             raise ValueError('Bedarf und offene physische Menge sind nicht abgeglichen.')
-        needs[requirement.id] = quantity
+        needs[requirement.id] = shortage
+        reservations[requirement.id] = reserved
+        owners[requirement.id] = requirement
         linked = requirement.odoo_purchase_line_id
         if linked and linked.order_id.state != 'cancel':
             if linked.id in links:
@@ -151,7 +183,7 @@ def _fresh_scope(warehouse, product, selected):
     if set(links) - set(lines.ids):
         raise ValueError('Native Bedarfsverknüpfung liegt außerhalb des Planungsumfangs.')
     drafts = {row.line_id: row for row in read_native_rfq_commitments(warehouse, product)}
-    prior = []
+    prior, expected_receipts = [], {}
     for line in lines:
         owner = line.sab_purchase_requirement_id
         if owner:
@@ -165,10 +197,41 @@ def _fresh_scope(warehouse, product, selected):
             quantity = row.quantity
         else:
             evidence = read_bound_native_receipt_history(warehouse, line)
-            quantity = _verified_open_incoming(scope, evidence, bool(owner))
+            history = evidence.history
+            if owner and history.net_received:
+                if (evidence.scope != scope or history.returned or history.uncovered_order
+                        or history.excess_order or not history.open_incoming
+                        or history.net_received != reservations[owner.id]):
+                    raise ValueError('Bestell-/Wareneingangshistorie muss zuerst abgeglichen werden.')
+                for row in evidence.moves:
+                    if row.kind != 'receipt':
+                        continue
+                    move = env['stock.move'].browse(row.move_id)
+                    if (move.sab_purchase_requirement_id != owner
+                            or move.sab_project_id != owner.project_id
+                            or move.sab_procurement_bom_id != owner.bom_id
+                            or move.sab_source_cabinet_bom_id != owner.source_cabinet_bom_id):
+                        raise ValueError('Native Projektzuordnung der Lagerhistorie ist nicht eindeutig.')
+                    key = (row.move_id, owner.id)
+                    if key in expected_receipts:
+                        raise ValueError('Doppelter nativer Zugang.')
+                    expected_receipts[key] = row.quantity
+                quantity = history.open_incoming
+            else:
+                quantity = _verified_open_incoming(scope, evidence, bool(owner))
         prior.append((line.id, owner.id if owner else None, quantity))
     if drafts:
         raise ValueError('Widersprüchliche native Bestellnachweise.')
+    journal = []
+    for movement in ledger:
+        owner = owners.get(movement.purchase_requirement_id.id)
+        if (not owner or movement.odoo_product_id != product
+                or (movement.product_id and movement.product_id.odoo_product_id != product)
+                or movement.unit != owner.unit or movement.project_id != owner.project_id):
+            raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+        journal.append((movement.odoo_stock_move_id.id or None, movement.odoo_bridge_event or None,
+                        owner.id, movement.movement_type, _quantity(movement.quantity)))
+    _reconcile_reserved_receipts(expected_receipts, reservations, journal, quant.on_hand)
     return scope, needs, prior
 
 
@@ -176,7 +239,9 @@ def apply_native_shared_topup(requirements):
     """Recalculate at native order creation, including concurrent suite RFQs.
 
     The transaction fence coordinates calls to this native creation path. It
-    does not yet enroll unrelated order edits, stock writers or legacy writers.
+    also covers the normal picking completion path for configured products.
+    Unrelated order edits, direct stock/quant writes and legacy writers are not
+    yet fully enrolled.
     No history is updated. Return the verified picking type only for an
     automatic top-up, so the subsequent actual order uses exactly that scope.
     """
