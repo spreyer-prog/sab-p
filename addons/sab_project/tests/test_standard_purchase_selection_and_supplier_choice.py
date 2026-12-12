@@ -247,3 +247,49 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         self.assertEqual(line.name.splitlines()[-1], "Lieferanten-Art.-Nr.: A-PA")
         self.assertEqual(line.name.count("Lieferanten-Art.-Nr.:"), 1)
         self.assertNotIn("B-PA", line.name)
+
+    def test_pending_order_rejects_supplier_header_drift_before_dispatch_and_approval(self):
+        requirement = self._create_released_requirements()[1]
+        action = requirement.action_create_standard_purchase_orders_from_selection()
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        line = order.order_line
+        original_name = line.name
+        original_partner = order.partner_id
+        order.write({"partner_id": self.supplier_b.partner_id.id})
+        with self.assertRaisesRegex(ValidationError, "Lieferant der Bestellposition"), self.env.cr.savepoint():
+            order._sab_check_open_order_dispatch()
+        with self.assertRaisesRegex(ValidationError, "Lieferant der Bestellposition"), self.env.cr.savepoint():
+            order.button_approve()
+        self.assertEqual(order.state, "draft")
+        self.assertFalse(order.picking_ids)
+        self.assertEqual(requirement.odoo_purchase_line_id, line)
+        order.write({"partner_id": original_partner.id})
+        line.write({"name": original_name})
+        order._sab_check_open_order_dispatch()
+        order.button_approve()
+        self.assertEqual(order.state, "purchase")
+
+    def test_pending_order_rejects_wrong_or_changed_supplier_code(self):
+        requirement = self._create_released_requirements()[1]
+        action = requirement.action_create_standard_purchase_orders_from_selection()
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        line = order.order_line
+        original_name = line.name
+        line.write({"name": original_name.replace("A-PB", "1")})
+        with self.assertRaisesRegex(ValidationError, "Lieferantenartikelnummer im Bestelltext"), self.env.cr.savepoint():
+            order._sab_check_open_order_dispatch()
+        with self.assertRaisesRegex(ValidationError, "Lieferantenartikelnummer im Bestelltext"), self.env.cr.savepoint():
+            order.button_confirm()
+        self.assertEqual(order.state, "draft")
+        self.assertFalse(order.picking_ids)
+        line.write({"name": original_name})
+        article = self.supplier_a_product_b.with_context(skip_sab_supplierinfo_sync=True)
+        article.write({"supplier_article_number": "A-PB-NEW"})
+        with self.assertRaisesRegex(ValidationError, "Lieferantenartikelnummer im Bestelltext"), self.env.cr.savepoint():
+            order.button_approve()
+        self.assertEqual(line.name, original_name)
+        self.assertEqual(order.state, "draft")
+        article.write({"supplier_article_number": "A-PB"})
+        order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        self.assertEqual(requirement.odoo_purchase_line_id, line)

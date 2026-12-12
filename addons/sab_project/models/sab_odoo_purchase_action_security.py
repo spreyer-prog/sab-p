@@ -32,6 +32,7 @@ class PurchaseOrderSabActionSecurity(models.Model):
             pending.check_access("read")
             pending._sab_check_purchase_action_user()
             pending._sab_assert_signal_group_approvals()
+            pending._sab_check_bound_purchase_sources()
 
     def action_rfq_send(self):
         self._sab_check_purchase_action_user()

@@ -18,6 +18,35 @@ def _assert_bound_material_line(line):
     requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
 
 
+def _assert_bound_supplier_line(line):
+    """Recheck live sourcing before approval/dispatch, never on historical reads."""
+    requirement = line.sab_purchase_requirement_id
+    if not requirement:
+        return
+    _assert_bound_material_line(line)
+    requirement._sab_check_native_supplier_articles()
+    article = requirement.supplier_product_id
+    supplier = article.supplier_id
+    order = line.order_id
+    if (not supplier or not supplier.partner_id or order.partner_id != supplier.partner_id
+            or (order.sab_supplier_id and order.sab_supplier_id != supplier)):
+        raise ValidationError(_(
+            "Der Lieferant der Bestellposition stimmt nicht mit dem gewählten "
+            "Lieferantenartikel überein. Bitte die Materialzuordnung prüfen: %s"
+        ) % requirement.name)
+    # The supplier code in the actual native document must not drift from
+    # the selected article. Do not silently rewrite an already sent RFQ.
+    prefix = "Lieferanten-Art.-Nr.:"
+    codes = [part.strip()[len(prefix):].strip() for part in (line.name or "").splitlines()
+             if part.strip().startswith(prefix)]
+    if codes != [(article.supplier_article_number or "").strip()]:
+        raise ValidationError(_(
+            "Die Lieferantenartikelnummer im Bestelltext stimmt nicht mit "
+            "dem gewählten Lieferantenartikel überein. Bitte Bestelltext "
+            "prüfen: %s"
+        ) % requirement.name)
+
+
 def _requirement_display_quantities(requirement):
     line = requirement.odoo_purchase_line_id
     if not line or line.order_id.state == 'cancel':
@@ -46,10 +75,21 @@ class PurchaseOrderLineSabMaterialValidation(models.Model):
 class PurchaseOrderSabMaterialValidation(models.Model):
     _inherit = 'purchase.order'
 
+    def _sab_check_bound_purchase_sources(self):
+        """Check only pending SAB-P orders, not already posted history."""
+        pending = self.filtered(
+            lambda order: order.sab_is_suite_order
+            and order.state in ('draft', 'sent', 'to approve'))
+        for order in pending:
+            for line in order.order_line:
+                _assert_bound_supplier_line(line)
+        return True
+
     def _sab_check_nonempty_purchase(self):
         result = super()._sab_check_nonempty_purchase()
         for order in self:
             order.order_line._sab_check_bound_material_line()
+        self._sab_check_bound_purchase_sources()
         return result
 
 
