@@ -1,8 +1,8 @@
 """Operative shared top-up for a verified direct stock scope.
 
-Admit empty stock and exactly reconciled direct project receipts that are
-entirely reserved to their own requirements. Free physical stock, project
-returns, consumption, ambiguous routes and unmatched history remain blocked.
+Admit empty stock and exactly reconciled direct project receipts, including
+completed deliveries and their verified free surplus. Project returns,
+consumption, ambiguous routes and unmatched history remain blocked.
 Explicit quantities are not silently changed.
 """
 from fractions import Fraction
@@ -11,7 +11,7 @@ from .sab_minimum_stock_plan import Balance, Demand, Incoming, Scope, _id, _quan
 from .sab_minimum_stock_transaction_gate import acquire_transaction_gates
 
 
-def allocate_shared_topup(scope, minimum, needs, prior, selected):
+def allocate_shared_topup(scope, minimum, needs, prior, selected, free_stock=0):
     """Return corrected automatic quantities; retain all manual commitments.
 
     Prior tuples: (native line ID, requirement ID or None, outstanding qty).
@@ -23,6 +23,7 @@ def allocate_shared_topup(scope, minimum, needs, prior, selected):
     """
     needs = {_id(identity): _quantity(qty) for identity, qty in needs.items()}
     residual = dict(needs)
+    free_stock = _quantity(free_stock)
     owners, line_ids, automatic = set(), set(), set()
     surplus = Fraction(0)
     general = []
@@ -58,8 +59,14 @@ def allocate_shared_topup(scope, minimum, needs, prior, selected):
             automatic.add(identity)
         dedicate(identity, needs[identity] if auto else entered[identity])
 
+    # A free physical balance is only safe for the minimum-stock budget if
+    # all remaining demands are already covered by explicit commitments.
+    # Otherwise allocating it would require a separate reservation decision.
+    if free_stock and sum(residual.values(), Fraction(0)) > sum(
+            (row.remaining for row in general), Fraction(0)):
+        raise ValueError('Freier Bestand und ungedeckter Projektbedarf müssen zuerst zugeordnet werden.')
     plan = plan_minimum_stock(
-        [Balance(scope, surplus, minimum)],
+        [Balance(scope, surplus + free_stock, minimum)],
         [Demand(scope, identity, qty) for identity, qty in residual.items()],
         general, sorted(automatic),
     )[scope]
@@ -92,12 +99,25 @@ def _verified_open_incoming(scope, evidence, bound):
     return history.open_incoming
 
 
+def _verified_bound_incoming(scope, evidence, state, shortage):
+    """Use only outstanding moves; a completed receipt is not incoming supply."""
+    history = evidence.history
+    if (evidence.scope != scope or not history.net_received or history.returned
+            or history.uncovered_order or history.excess_order
+            or state not in ('ordered', 'received')
+            or (state == 'ordered' and not history.open_incoming)
+            or (state == 'received' and (history.open_incoming or shortage))):
+        raise ValueError('Bestell-/Wareneingangshistorie muss zuerst abgeglichen werden.')
+    return history.open_incoming
+
+
 def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journal, on_hand):
-    """Only admit physical stock already reserved to its verified receipt owner.
+    """Return verified free stock after matching all native receipts and reserves.
 
     Journal tuples: (move ID or None, event or None, requirement ID,
     movement kind, positive quantity). The caller validates product, unit,
-    project and scope. No free stock, issues or releases are admitted here.
+    project and scope. Reservations may use the common physical pool, but
+    issues, releases and other unmatched history remain unsupported.
     """
     remaining = dict(expected_receipts)
     reserved = dict.fromkeys(expected_reservations, Fraction(0))
@@ -111,10 +131,12 @@ def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journ
             reserved[owner] += quantity
         else:
             raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+    total_reserved = sum(reserved.values(), Fraction(0))
     if (remaining or reserved != expected_reservations
             or sum(expected_receipts.values(), Fraction(0)) != on_hand
-            or sum(reserved.values(), Fraction(0)) != on_hand):
+            or total_reserved > on_hand):
         raise ValueError('SAB-P-Lagerhistorie und physische Reservierungen sind nicht abgeglichen.')
+    return on_hand - total_reserved
 
 
 def _fresh_scope(warehouse, product, selected):
@@ -152,7 +174,7 @@ def _fresh_scope(warehouse, product, selected):
         raise ValueError('Physischer Bestand oder Reservierungen müssen zuerst abgeglichen werden.')
     demands = _complete(env['sab.purchase.requirement'].with_context(active_test=False), [
         ('odoo_product_id', '=', product.id), ('optional', '=', False),
-        ('state', 'in', ['open', 'ordered']),
+        ('state', 'in', ['open', 'ordered', 'received']),
         '|', ('order_id.company_id', '=', company.id), ('order_id', '=', False),
     ])
     needs, links, reservations, owners = {}, {}, {}, {}
@@ -171,6 +193,9 @@ def _fresh_scope(warehouse, product, selected):
         reservations[requirement.id] = reserved
         owners[requirement.id] = requirement
         linked = requirement.odoo_purchase_line_id
+        if requirement.state == 'received' and (shortage or not linked
+                or linked.order_id.state not in ('purchase', 'done')):
+            raise ValueError('Gelieferter Bedarf ist nicht vollständig abgeglichen.')
         if linked and linked.order_id.state != 'cancel':
             if linked.id in links:
                 raise ValueError('Mehrfach verknüpfte native Bestellposition.')
@@ -199,10 +224,8 @@ def _fresh_scope(warehouse, product, selected):
             evidence = read_bound_native_receipt_history(warehouse, line)
             history = evidence.history
             if owner and history.net_received:
-                if (evidence.scope != scope or history.returned or history.uncovered_order
-                        or history.excess_order or not history.open_incoming
-                        or history.net_received != reservations[owner.id]):
-                    raise ValueError('Bestell-/Wareneingangshistorie muss zuerst abgeglichen werden.')
+                quantity = _verified_bound_incoming(
+                    scope, evidence, owner.state, needs[owner.id])
                 for row in evidence.moves:
                     if row.kind != 'receipt':
                         continue
@@ -216,8 +239,9 @@ def _fresh_scope(warehouse, product, selected):
                     if key in expected_receipts:
                         raise ValueError('Doppelter nativer Zugang.')
                     expected_receipts[key] = row.quantity
-                quantity = history.open_incoming
             else:
+                if owner and owner.state == 'received':
+                    raise ValueError('Gelieferter Bedarf hat keinen bestätigten Nettozugang.')
                 quantity = _verified_open_incoming(scope, evidence, bool(owner))
         prior.append((line.id, owner.id if owner else None, quantity))
     if drafts:
@@ -231,8 +255,11 @@ def _fresh_scope(warehouse, product, selected):
             raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
         journal.append((movement.odoo_stock_move_id.id or None, movement.odoo_bridge_event or None,
                         owner.id, movement.movement_type, _quantity(movement.quantity)))
-    _reconcile_reserved_receipts(expected_receipts, reservations, journal, quant.on_hand)
-    return scope, needs, prior
+    free_stock = _reconcile_reserved_receipts(expected_receipts, reservations, journal, quant.on_hand)
+    if any(_quantity(owner.warehouse_available) != free_stock
+           for owner in owners.values()):
+        raise ValueError('SAB-P-Verfügbarkeit und physischer freier Bestand sind nicht abgeglichen.')
+    return scope, needs, prior, free_stock
 
 
 def apply_native_shared_topup(requirements):
@@ -280,10 +307,11 @@ def apply_native_shared_topup(requirements):
         updates = {}
         for product in automatic.odoo_product_id:
             group = requirements.filtered(lambda r: r.odoo_product_id == product)
-            scope, needs, prior = _fresh_scope(warehouse, product, group)
+            scope, needs, prior, free_stock = _fresh_scope(warehouse, product, group)
             quantities = allocate_shared_topup(
                 scope, product.product_tmpl_id.sab_minimum_stock_quantity, needs, prior,
                 [(r.id, r.quantity_to_order, r.id in automatic.ids) for r in group],
+                free_stock=free_stock,
             )
             for identity, qty in quantities.items():
                 if _quantity(round(float(qty), 3)) != qty:

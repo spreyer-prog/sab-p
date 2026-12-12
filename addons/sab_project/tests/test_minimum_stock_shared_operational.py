@@ -326,6 +326,81 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertFalse(order_b.invoice_ids)
 
 
+    def _shared_first_receipt(self, first, quantity, delivered, auto):
+        if auto:
+            first.write({"include_minimum_stock_replenishment": True})
+        else:
+            first.write({"quantity_to_order": quantity})
+        order = self._native_order(first, first)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: quantity})
+        order.button_confirm()
+        if order.state == "to approve":
+            order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        receipt = order.picking_ids
+        receipt.ensure_one()
+        receipt.write({
+            "sab_supplier_delivery_note_number": "LS-MIN-VERIFIED-FREE",
+            "sab_supplier_delivery_note_date": fields.Date.today(),
+        })
+        self._finish_ordinary_receipt(receipt, delivered)
+        self.env.invalidate_all()
+        self.assertEqual(order.order_line.qty_received, delivered)
+        return order, receipt
+
+    def _check_shared_verified_free_case(self, ordered, delivered, expected):
+        first, second = self._shared_requirements()
+        order_a, receipt = self._shared_first_receipt(
+            first, ordered, delivered, auto=(ordered == 11.0))
+        self.assertEqual(first.state, "received" if ordered == delivered else "ordered")
+        self.assertEqual(first.project_reserved_quantity, 6.0)
+        self.assertEqual(first.shortage_quantity, 0.0)
+        self.assertEqual(second.project_reserved_quantity, 0.0)
+        self.assertEqual(second.warehouse_available, delivered - 6.0)
+        second.write({"include_minimum_stock_replenishment": True})
+        second._sab_prepare_order_quantities(force=True)
+        order_b = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(order_b), {second.id: expected})
+        self.assertEqual(self._ordered_by_requirement(order_a), {first.id: ordered})
+        self.assertEqual(order_a.order_line.qty_received, delivered)
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(receipt.move_ids.quantity, delivered)
+        self.assertFalse(order_a.invoice_ids)
+        self.assertFalse(order_b.invoice_ids)
+
+    def test_shared_completed_receipt_fully_reserved(self):
+        self._check_shared_verified_free_case(6.0, 6.0, 9.0)
+
+    def test_shared_completed_receipt_with_verified_free_stock(self):
+        self._check_shared_verified_free_case(11.0, 11.0, 4.0)
+
+    def test_shared_partial_receipt_with_free_stock_and_open_surplus(self):
+        self._check_shared_verified_free_case(11.0, 8.0, 4.0)
+
+    def test_shared_stale_minimum_only_proposal_does_not_create_zero_order(self):
+        first, second = self._shared_requirements()
+        order_a, receipt = self._shared_first_receipt(first, 15.0, 15.0, auto=False)
+        second._reserve_available_stock()
+        self.env.invalidate_all()
+        self.assertEqual(second.project_reserved_quantity, 4.0)
+        self.assertEqual(second.shortage_quantity, 0.0)
+        self.assertEqual(second.warehouse_available, 5.0)
+        second.write({"include_minimum_stock_replenishment": True})
+        # Deliberately model a stale displayed minimum-only proposal, not a
+        # manual quantity. The real order action must recompute under its gate.
+        second.with_context(sab_prepare_order_quantity=True).write({
+            "quantity_to_order": 5.0, "quantity_to_order_manual": False,
+        })
+        self.assertFalse(second.quantity_to_order_manual)
+        self.assertEqual(second.quantity_to_order, 5.0)
+        with self.assertRaisesRegex(ValidationError, "Mindestbestand ist bereits gedeckt"), self.env.cr.savepoint():
+            second.action_create_standard_purchase_orders_from_selection()
+        self.assertFalse(second.odoo_purchase_line_id)
+        self.assertEqual(self._ordered_by_requirement(order_a), {first.id: 15.0})
+        self.assertEqual(order_a.order_line.qty_received, 15.0)
+        self.assertEqual(receipt.state, "done")
+
+
 @tagged("-standard", "sab_minimum_stock_pending")
 class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     """Strict desired invariants; run separately as an explicit defect probe."""
@@ -338,6 +413,10 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     test_shared_history_requires_reconciliation_manual_selection_works = None
     test_shared_unbound_full_return_requires_real_replacement = None
     test_shared_bound_partial_receipt_keeps_open_topup_once = None
+    test_shared_completed_receipt_fully_reserved = None
+    test_shared_completed_receipt_with_verified_free_stock = None
+    test_shared_partial_receipt_with_free_stock_and_open_surplus = None
+    test_shared_stale_minimum_only_proposal_does_not_create_zero_order = None
 
     def test_pending_shared_topup_batch(self):
         first, second = self._shared_requirements()

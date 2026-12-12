@@ -152,5 +152,94 @@ class TestReservedReceiptReconciliation(unittest.TestCase):
                 m._reconcile_reserved_receipts({(10, 1): Fraction(3)}, {1: Fraction(3)}, rows, stock)
 
 
+
+class TestVerifiedPhysicalFreeStock(unittest.TestCase):
+    scope = m.Scope(1, 2, 3, 4)
+
+    def test_completed_and_partial_receipt_use_only_remaining_moves(self):
+        for state, values, shortage, expected in (
+            ('received', (11, 0, 11, 0, 0, 0), 0, 0),
+            ('received', (6, 0, 6, 0, 0, 0), 0, 0),
+            ('ordered', (8, 0, 8, 3, 0, 0), 0, 3),
+            ('ordered', (3, 0, 3, 8, 0, 0), 3, 8),
+        ):
+            with self.subTest(state=state, values=values):
+                evidence = Evidence(self.scope, History(*map(Fraction, values)))
+                self.assertEqual(m._verified_bound_incoming(
+                    self.scope, evidence, state, Fraction(shortage)), Fraction(expected))
+
+    def test_reject_incomplete_closed_returned_and_stale_state(self):
+        for state, values, shortage in (
+            ('received', (6, 0, 6, 0, 0, 0), 1),
+            ('received', (6, 0, 6, 5, 0, 0), 0),
+            ('received', (6, 0, 6, 0, 5, 0), 0),
+            ('received', (7, 0, 7, 0, 0, 1), 0),
+            ('received', (6, 1, 5, 0, 0, 0), 0),
+            ('ordered', (6, 0, 6, 0, 0, 0), 0),
+            ('open', (3, 0, 3, 8, 0, 0), 3),
+        ):
+            with self.subTest(state=state, values=values), self.assertRaises(ValueError):
+                evidence = Evidence(self.scope, History(*map(Fraction, values)))
+                m._verified_bound_incoming(self.scope, evidence, state, Fraction(shortage))
+
+    def test_full_and_partial_stock_count_once(self):
+        for received, reserved, open_qty, expected in (
+                (6, 6, 0, 9), (11, 6, 0, 4), (8, 6, 3, 4), (3, 3, 8, 4)):
+            with self.subTest(received=received):
+                free = m._reconcile_reserved_receipts(
+                    {(10, 1): Fraction(received)}, {1: Fraction(reserved), 2: Fraction(0)},
+                    [(10, 'receipt', 1, 'receipt', Fraction(received)),
+                     (None, None, 1, 'reserve', Fraction(reserved))], Fraction(received))
+                self.assertEqual(free, Fraction(received - reserved))
+                self.assertEqual(m.allocate_shared_topup(
+                    self.scope, 5, {1: 6 - reserved, 2: 4}, [(50, 1, open_qty)],
+                    [(2, 9, True)], free_stock=free), {2: Fraction(expected)})
+
+    def test_free_stock_reserved_for_another_project_is_not_free_twice(self):
+        free = m._reconcile_reserved_receipts(
+            {(10, 1): Fraction(11)}, {1: Fraction(6), 2: Fraction(4)},
+            [(10, 'receipt', 1, 'receipt', Fraction(11)),
+             (None, None, 1, 'reserve', Fraction(6)),
+             (None, None, 2, 'reserve', Fraction(4))], Fraction(11))
+        self.assertEqual(free, 1)
+        self.assertEqual(m.allocate_shared_topup(
+            self.scope, 5, {1: 0, 2: 0}, [(50, 1, 0)], [(2, 5, True)],
+            free_stock=free), {2: Fraction(4)})
+
+    def test_free_stock_with_uncovered_demand_requires_assignment(self):
+        with self.assertRaisesRegex(ValueError, 'ungedeckter Projektbedarf'):
+            m.allocate_shared_topup(self.scope, 5, {1: 0, 2: 4, 3: 2},
+                                    [(50, 1, 0)], [(2, 9, True)], free_stock=5)
+
+    def test_covered_general_commitment_can_use_verified_free_stock(self):
+        self.assertEqual(m.allocate_shared_topup(
+            self.scope, 5, {1: 0, 2: 4, 3: 2}, [(50, 1, 0), (51, None, 2)],
+            [(2, 9, True)], free_stock=5), {2: Fraction(4)})
+
+    def test_stale_topup_can_recalculate_to_zero(self):
+        self.assertEqual(m.allocate_shared_topup(
+            self.scope, 5, {1: 0, 2: 0}, [(50, 1, 0)], [(2, 5, True)],
+            free_stock=5), {2: Fraction(0)})
+
+    def test_reject_unmatched_ledger_and_excess_reservation(self):
+        good = [(10, 'receipt', 1, 'receipt', Fraction(6)),
+                (None, None, 1, 'reserve', Fraction(6))]
+        for journal, on_hand, reservations in (
+                (good, Fraction(7), {1: Fraction(6)}),
+                (good + good[:1], Fraction(6), {1: Fraction(6)}),
+                (good + [(None, None, 1, 'reserve', Fraction(1))], Fraction(6), {1: Fraction(7)}),
+                (good + [(None, None, 1, 'release', Fraction(1))], Fraction(6), {1: Fraction(6)})):
+            with self.subTest(journal=journal), self.assertRaises(ValueError):
+                m._reconcile_reserved_receipts({(10, 1): Fraction(6)}, reservations, journal, on_hand)
+
+    def test_unchanged_previous_batch_and_sequential(self):
+        self.assertEqual(m.allocate_shared_topup(
+            self.scope, 5, {1: 6, 2: 4}, [], [(1, 11, True), (2, 9, True)]),
+            {1: Fraction(11), 2: Fraction(4)})
+        self.assertEqual(m.allocate_shared_topup(
+            self.scope, 5, {1: 6, 2: 4}, [(50, 1, 11)], [(2, 9, True)]),
+            {2: Fraction(4)})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -240,6 +240,12 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
         self._sab_check_standard_purchase_user()
         requirements = self._sab_standard_purchase_requirements()
         picking_type_id = apply_native_shared_topup(requirements)
+        # Shared planning may reduce a stale minimum-only proposal to zero.
+        # Do not create a zero-quantity line, supplier order or allocation.
+        if picking_type_id:
+            requirements = requirements.filtered(lambda r: r.quantity_to_order > 0)
+            if not requirements:
+                raise ValidationError(_("Der Mindestbestand ist bereits gedeckt. Keine Bestellmenge offen; bitte Vorschläge aktualisieren."))
 
         grouped = defaultdict(lambda: self.env["sab.purchase.requirement"])
         for requirement in requirements:
