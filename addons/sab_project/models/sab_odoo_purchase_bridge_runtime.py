@@ -5,6 +5,8 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
+from .sab_minimum_stock_native_ordering import apply_native_shared_topup
+
 
 class SabSupplierOdooPurchaseBridge(models.Model):
     _inherit = "sab.supplier"
@@ -237,6 +239,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
     def action_create_standard_purchase_orders(self):
         self._sab_check_standard_purchase_user()
         requirements = self._sab_standard_purchase_requirements()
+        picking_type_id = apply_native_shared_topup(requirements)
 
         grouped = defaultdict(lambda: self.env["sab.purchase.requirement"])
         for requirement in requirements:
@@ -327,6 +330,8 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
             order = self.env["purchase.order"].create(
                 {
                     "company_id": self.env.company.id,
+                    **({"picking_type_id": picking_type_id, "dest_address_id": False}
+                       if picking_type_id else {}),
                     "partner_id": partner.id,
                     "origin": ", ".join(project_refs),
                     "user_id": self.env.user.id,

@@ -152,6 +152,62 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
             ("sab_purchase_requirement_id", "=", first.id),
         ]), 1)
 
+    def test_shared_manual_topup_not_repeated_or_changed(self):
+        first, second = self._shared_requirements()
+        first.write({"include_minimum_stock_replenishment": True, "quantity_to_order": 11.0})
+        self.assertTrue(first.quantity_to_order_manual)
+        second.write({"include_minimum_stock_replenishment": True})
+        order = self._native_order(first | second, first | second)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 11.0, second.id: 4.0})
+        self.assertTrue(first.quantity_to_order_manual)
+        self.assertEqual(first.quantity_to_order, 11.0)
+
+    def test_shared_confirmed_unreceived_topup_not_repeated(self):
+        first, second = self._shared_requirements()
+        first.write({"include_minimum_stock_replenishment": True})
+        order_a = self._native_order(first, first)
+        order_a.button_confirm()
+        if order_a.state == "to approve":
+            order_a.button_approve()
+        self.assertEqual(order_a.state, "purchase")
+        self.assertEqual(order_a.order_line.qty_received, 0.0)
+        second.invalidate_recordset()
+        second.write({"include_minimum_stock_replenishment": True})
+        second._sab_prepare_order_quantities(force=True)
+        order_b = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(order_a), {first.id: 11.0})
+        self.assertEqual(self._ordered_by_requirement(order_b), {second.id: 4.0})
+
+    def test_shared_cancelled_draft_does_not_cover_minimum(self):
+        first, second = self._shared_requirements()
+        first.write({"include_minimum_stock_replenishment": True})
+        order_a = self._native_order(first, first)
+        order_a.button_cancel()
+        self.assertEqual(order_a.state, "cancel")
+        second.invalidate_recordset()
+        second.write({"include_minimum_stock_replenishment": True})
+        second._sab_prepare_order_quantities(force=True)
+        order_b = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(order_b), {second.id: 9.0})
+
+    def test_shared_history_requires_reconciliation_manual_selection_works(self):
+        first, second = self._shared_requirements()
+        self.env["sab.stock.movement"].create({
+            "product_id": self.product_b.id,
+            "odoo_product_id": self.product_b.odoo_product_id.id,
+            "movement_type": "receipt", "quantity": 1.0, "unit": "pcs", "unit_cost": 20.0,
+            "note": "Synthetischer nicht abgeglichener Lagerzugang",
+        })
+        first.invalidate_recordset()
+        first.write({"include_minimum_stock_replenishment": True})
+        with self.assertRaisesRegex(ValidationError, "Lagerhistorie"), self.env.cr.savepoint():
+            first.action_create_standard_purchase_orders_from_selection()
+        self.assertFalse(first.odoo_purchase_line_id)
+        first.write({"quantity_to_order": 6.0})
+        order = self._native_order(first, first)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0})
+        self.assertFalse(second.odoo_purchase_line_id)
+
 
 @tagged("-standard", "sab_minimum_stock_pending")
 class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
@@ -159,6 +215,10 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     test_shared_product_default_only_project_shortages = None
     test_shared_product_single_explicit_topup_keeps_project_links = None
     test_shared_product_manual_and_zero_selection_no_duplicate = None
+    test_shared_manual_topup_not_repeated_or_changed = None
+    test_shared_confirmed_unreceived_topup_not_repeated = None
+    test_shared_cancelled_draft_does_not_cover_minimum = None
+    test_shared_history_requires_reconciliation_manual_selection_works = None
 
     def test_pending_shared_topup_batch(self):
         first, second = self._shared_requirements()

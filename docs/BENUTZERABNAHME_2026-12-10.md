@@ -318,3 +318,8 @@ Punkte 4/11/13: Neue Projektzuordnungslisten berücksichtigen gebuchte, eindeuti
 
 ### NTG 19.0.5.178.34
 Vorhandener Angebotsfaktor jetzt für neue Zeilen in beiden Rundungswegen und Vorschau berücksichtigt; alte Preise bleiben geschützt. Gebundene Entwurfszeilen können noch nicht per Haken umklassifiziert werden. Keine vollständige Abnahme. [Nachweis](NTG_PRICE_FACTOR_19.0.5.178.34.md).
+
+
+### 12.12.2026 – 19.0.5.178.35: Operative native Mindestbestandsauffüllung (Teilumfang)
+
+Gemeinsamer Auffüllrest beim nativen Bestellvorschlag im belegten direkten Ein-Lager-Fall ohne Lagerhistorie. Offene RFQs und vollständig offene direkte Zugänge berücksichtigt, manuelle Mengen unverändert. Bestehende Historie und mehrdeutige Lagerwege für automatische Auffüllung gesperrt. 10 isolierte Tests erfolgreich; native CI, Teilwareneingang/Retouren, volle Transaktionsabdeckung, GUI und Gesamtfreigabe offen. Details: [docs/MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md](MINIMUM_STOCK_NATIVE_ORDERING_19.0.5.178.35.md).
