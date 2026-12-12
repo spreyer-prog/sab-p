@@ -1,4 +1,48 @@
 from odoo import api, models, _
+from odoo.exceptions import ValidationError
+
+
+def _native_requirement_quantities(requirement, line):
+    """Commercial purchase progress in the requirement unit, not stock balance.
+
+    For a packaging RFQ, count the same completed moves as native Odoo, but
+    convert directly to the requirement unit before rounding. Converting the
+    rounded purchase quantity (e.g. 0.67 pack) back gives a wrong 4.02 pieces.
+    No elevated access, stock writes or invoice changes are involved.
+    """
+    if line.product_id != requirement.odoo_product_id:
+        raise ValidationError(_("Die Bestellposition gehört nicht zum Artikel des Materialbedarfs."))
+    target = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+    ordered = line.product_uom_id._compute_quantity(
+        line.product_qty or 0.0, target, rounding_method="HALF-UP",
+    )
+    if line.qty_received_method != "stock_moves" or line.product_uom_id == target:
+        received = line.product_uom_id._compute_quantity(
+            line.qty_received or 0.0, target, rounding_method="HALF-UP",
+        )
+        return ordered, received
+
+    received = 0.0
+    for move in line.with_context(accrual_entry_date=False)._get_po_line_moves():
+        if move.state != "done":
+            continue
+        origin = move.origin_returned_move_id
+        if move._is_purchase_return():
+            if origin and not move.to_refund:
+                continue
+            sign = -1
+        elif origin and origin._is_dropshipped() and not move._is_dropshipped_returned():
+            continue
+        elif (origin and origin._is_purchase_return() and not move.to_refund
+              or not move._should_count_for_quantity_received()):
+            continue
+        else:
+            sign = 1
+        requirement._sab_check_stock_uoms(move.product_uom)
+        received += sign * move.product_uom._compute_quantity(
+            move.quantity, target, rounding_method="HALF-UP",
+        )
+    return ordered, received
 
 
 class ProjectProjectSabOdooProcurementStatus(models.Model):
@@ -14,6 +58,21 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         "sab_purchase_requirement_ids.project_reserved_quantity",
         "sab_purchase_requirement_ids.commissioned_quantity",
         "sab_purchase_requirement_ids.state",
+        "sab_purchase_requirement_ids.unit",
+        "sab_purchase_requirement_ids.optional",
+        "sab_purchase_requirement_ids.odoo_product_id",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.product_id",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.product_uom_id",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.product_uom_id.factor",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.qty_received_method",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.state",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.quantity",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.product_uom",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.product_uom.factor",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.to_refund",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.origin_returned_move_id",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.location_id.usage",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.move_ids.location_dest_id.usage",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.product_qty",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.qty_received",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.qty_invoiced",
@@ -70,14 +129,13 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 standard_received = 0.0
                 if standard_line and standard_line.order_id.state != "cancel":
                     standard_orders |= standard_line.order_id
-                    standard_received = min(
-                        max(standard_line.qty_received or 0.0, 0.0),
-                        required,
+                    ordered_in_requirement, received_in_requirement = (
+                        _native_requirement_quantities(requirement, standard_line)
                     )
+                    standard_received = min(max(received_in_requirement, 0.0), required)
                     if standard_line.order_id.state == "purchase":
                         standard_ordered_open = max(
-                            (standard_line.product_qty or 0.0)
-                            - (standard_line.qty_received or 0.0),
+                            ordered_in_requirement - max(received_in_requirement, 0.0),
                             0.0,
                         )
 
@@ -170,13 +228,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
             )
             if requirements and project.sab_material_available_percent >= 99.999:
                 state = "complete"
-            elif any(
-                requirement.odoo_purchase_line_id.qty_received > 1e-9
-                for requirement in requirements
-            ) or any(
-                requirement.purchase_order_line_id.quantity_received > 1e-9
-                for requirement in requirements
-            ):
+            elif received_quantity > 1e-9:
                 state = "partial"
             elif any(order.state == "purchase" for order in standard_orders) or any(
                 order.state in ("sent", "partial", "done")

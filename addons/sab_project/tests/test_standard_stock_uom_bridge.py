@@ -168,6 +168,42 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(order.order_line.product_uom_id, reference)
         self._assert_basis(cabinet, basis)
 
+    def _assert_project_purchase_progress(self, requirement, *, ordered, received, available, price):
+        project = requirement.project_id
+        self.assertEqual(project.sab_material_requirement_count, 1)
+        self.assertAlmostEqual(project.sab_material_required_quantity, requirement.quantity)
+        self.assertAlmostEqual(project.sab_material_ordered_quantity, ordered)
+        self.assertAlmostEqual(project.sab_material_received_quantity, received)
+        self.assertAlmostEqual(project.sab_material_reserved_quantity, available)
+        self.assertAlmostEqual(project.sab_material_received_value, received * price)
+        self.assertAlmostEqual(project.sab_material_available_value, available * price)
+        self.assertAlmostEqual(project.sab_material_procured_value, requirement.quantity * price)
+
+    def test_project_overview_pack_partial_and_return_in_requirement_units(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
+        self._assert_project_purchase_progress(requirement, ordered=6, received=0, available=0, price=25)
+        first = self._incoming(order)
+        self._receive(first, 2, reference, backorder=True)
+        self._assert_project_purchase_progress(requirement, ordered=4, received=2, available=2, price=25)
+        self._receive(self._incoming(order), 4, reference)
+        self._assert_project_purchase_progress(requirement, ordered=0, received=6, available=6, price=25)
+        self._return(first, 2, reference)
+        self.assertAlmostEqual(order.order_line.qty_received, 0.67)
+        self._assert_project_purchase_progress(requirement, ordered=2, received=4, available=4, price=25)
+        self._assert_basis(cabinet, basis)
+
+    def test_project_overview_meter_roll_partial_and_return(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            unit="m", quantity=20, unit_price=3.5, pack_size=10)
+        self._assert_project_purchase_progress(requirement, ordered=20, received=0, available=0, price=3.5)
+        first = self._incoming(order)
+        self._receive(first, 12.5, reference, backorder=True)
+        self._assert_project_purchase_progress(requirement, ordered=7.5, received=12.5, available=12.5, price=3.5)
+        self._receive(self._incoming(order), 7.5, reference)
+        self._return(first, 2.5, reference)
+        self._assert_project_purchase_progress(requirement, ordered=2.5, received=17.5, available=17.5, price=3.5)
+        self._assert_basis(cabinet, basis)
+
     def test_pack_partial_receipts_preserve_requirement_units_and_value(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
         self.assertAlmostEqual(order.order_line.price_unit, 187.5)
