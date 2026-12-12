@@ -90,6 +90,22 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
             detail['suppliers'] = [supplier.name] if supplier else ['Nicht zugeordnet']
         except AccessError:
             pass
+        # The article rule does not depend on access to purchasing demands.
+        # Read the live product directly, without writing or elevating rights.
+        try:
+            signal_product = line.odoo_product_id or line.product_id.odoo_product_id
+            if signal_product:
+                signal_product.check_access('read')
+                template = signal_product.product_tmpl_id
+                template.check_access('read')
+                signal = template.sab_purchase_signal
+                detail['signal_rule'] = (
+                    signal,
+                    template.sab_purchase_max_quantity if signal == 'yellow' else None,
+                    template.uom_id.name if signal == 'yellow' else '',
+                )
+        except AccessError:
+            pass
         if not accessible:
             continue
         allocations = by_source.get(line.id, [])

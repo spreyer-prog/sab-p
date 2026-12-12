@@ -1250,6 +1250,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(before['Artikelnummer'], 'MATRIX-A')
         self.assertEqual(before['Fehlmenge'], 'Nicht erfasst')
         self.assertEqual(before['Bestellung'], '–')
+        self.assertEqual(before['Artikel-Ampel'], 'Grün')
         self.assertEqual(before['Lieferant'], '; '.join(sorted([first.supplier_id.name, other_supplier.name])))
 
         package = self.package(order, cabinets)
@@ -1258,6 +1259,20 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(reqs), 2)
         for markup in (order.sab_material_matrix_html, package.sab_material_summary):
             self.assertEqual(matrix_row(markup)['Fehlmenge'], '12')
+        # The current rule changes must invalidate both matrices immediately,
+        # without modifying the frozen offer or first technical reference.
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        template = self.product.odoo_product_id.product_tmpl_id
+        for signal, maximum, expected in (
+                ('yellow', 5, 'Gelb – Bestellgrenze 5 ' + template.uom_id.name),
+                ('yellow', 7, 'Gelb – Bestellgrenze 7 ' + template.uom_id.name),
+                ('red', 7, 'Rot'), ('green', 7, 'Grün')):
+            template.write({'sab_purchase_signal': signal, 'sab_purchase_max_quantity': maximum})
+            for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+                self.assertEqual(matrix_row(markup)['Artikel-Ampel'], expected)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
 
         # Two eligible supplier articles intentionally open the existing choice
         # wizard. Complete that real workflow before checking live order links.
@@ -1321,6 +1336,12 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(row['Technik-EK'], 150)
             self.assertEqual(row['Δ Technik'], 0)
             self.assertEqual(row['Fehlmenge'], 'Nicht erfasst')
+            self.assertEqual(row['Artikel-Ampel'], 'Grün')
+            self.assertEqual(row['Angebotsmenge'], 12)
+            self.assertEqual(row['Ø Angebots-EK/Einheit'], 10)
+            self.assertEqual(row['Ø aktueller EK/Einheit'], 10)
+            self.assertEqual(row['Technikmenge'], 15)
+            self.assertEqual(row['Ø Technik-EK/Einheit'], 10)
             with self.assertRaises(AccessError):
                 record.with_user(self.env.ref('base.public_user'))._sab_matrix_export_content()
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)

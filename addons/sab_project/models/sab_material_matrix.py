@@ -5,6 +5,7 @@ from markupsafe import Markup
 
 from .sab_material_logic import material_key, number, row_cost
 from .sab_material_matrix_procurement import procurement_cells
+from .sab_material_matrix_columns import matrix_signal_cell, reference_unit_cost
 
 
 def matrix_data(columns, current, offer=None, technical=None):
@@ -32,9 +33,11 @@ def matrix_data(columns, current, offer=None, technical=None):
                 "unit": row.get("unit", "pcs"), "optional": bool(row.get("optional")),
                 "quantities": dict.fromkeys(ids, Decimal(0)), "unassigned": Decimal(0),
                 "costs": [Decimal(0), Decimal(0), Decimal(0)],
+                "stage_quantities": [Decimal(0), Decimal(0), Decimal(0)],
                 "missing": [False, False, False], "lv": set(), "notes": set(), "current_ids": [],
             })
             bucket["costs"][stage] += cost
+            bucket["stage_quantities"][stage] += qty
             if qty > 0 and not number(row.get("unit_purchase_price")):
                 bucket["missing"][stage] = True
             if stage == 0:
@@ -50,6 +53,8 @@ def matrix_data(columns, current, offer=None, technical=None):
                     bucket["notes"].add(row["note"])
     for bucket in buckets.values():
         bucket["quantity"] = sum(bucket["quantities"].values(), bucket["unassigned"])
+        bucket["stage_quantities"] = [None if unknown[i] else value
+                                      for i, value in enumerate(bucket["stage_quantities"])]
         bucket["costs"] = [None if unknown[i] or bucket["missing"][i] else cost
                            for i, cost in enumerate(bucket["costs"])]
     return list(buckets.values())
@@ -63,7 +68,9 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                "Gesamtmenge", "Angebots-EK", "Aktueller EK", "Δ Angebot",
                "Technik-EK", "Δ Technik", "Bemerkung"]
     if procurement is not None:
-        headers += ["Artikelnummer", "Lieferant", "Voraussichtlicher Liefertermin", "Fehlmenge", "Bestellung"]
+        headers += ["Artikelnummer", "Lieferant", "Voraussichtlicher Liefertermin", "Fehlmenge", "Bestellung",
+                    "Artikel-Ampel", "Angebotsmenge", "Ø Angebots-EK/Einheit",
+                    "Ø aktueller EK/Einheit", "Technikmenge", "Ø Technik-EK/Einheit"]
     headers += [name if labels[name] == 1 else "%s (#%s)" % (name, cid)
                 for cid, name in columns]
     has_unassigned = any(row["unassigned"] for row in rows)
@@ -101,6 +108,16 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                  "; ".join(sorted(row["notes"]))]
         if procurement is not None:
             cells += procurement_cells(row["current_ids"], procurement, row["optional"])
+            signal, color = matrix_signal_cell(row["current_ids"], procurement)
+            current_qty, offer_qty, tech_qty = row["stage_quantities"]
+            cells += [
+                Markup('<span class="%s">%s</span>') % (color, signal) if color else signal,
+                qty(offer_qty) if offer_qty is not None else "Nicht erfasst",
+                reference_unit_cost(offer_qty, base, currency),
+                reference_unit_cost(current_qty, now, currency),
+                qty(tech_qty) if tech_qty is not None else "Nicht erfasst",
+                reference_unit_cost(tech_qty, tech, currency),
+            ]
         if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:

@@ -27,14 +27,49 @@ class MatrixProcurementTests(unittest.TestCase):
         tree = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], rows,
                                                   rows, rows, procurement=details)))
         headers = tree.xpath('//th/text()')
-        self.assertEqual(headers[-8:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
-                                       'Fehlmenge', 'Bestellung', 'UV1', 'UV2', 'Nicht zugeordnet'])
+        self.assertEqual(headers[-14:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
+                                        'Fehlmenge', 'Bestellung', 'Artikel-Ampel', 'Angebotsmenge',
+                                        'Ø Angebots-EK/Einheit', 'Ø aktueller EK/Einheit', 'Technikmenge',
+                                        'Ø Technik-EK/Einheit', 'UV1', 'UV2', 'Nicht zugeordnet'])
         cells = [td.text_content() for td in tree.xpath('//tbody/tr[1]/td')]
-        self.assertEqual(cells[-8:], ['A', '<script>x</script>; L',
-                                      'P001: 2026-12-11; P002: 2026-12-12',
-                                      '3', 'P001; P002', '2', '3', '0'])
+        self.assertEqual(cells[-14:], ['A', '<script>x</script>; L',
+                                       'P001: 2026-12-11; P002: 2026-12-12',
+                                       '3', 'P001; P002', 'Nicht erfasst', '5', '10.0000 EUR',
+                                       '10.0000 EUR', '5', '10.0000 EUR', '2', '3', '0'])
         self.assertFalse(tree.xpath('//script'))
         self.assertTrue(all(len(r.xpath('td')) == len(headers) for r in tree.xpath('//tbody/tr')))
+
+    def test_live_rule_and_weighted_unit_cost_in_rendered_columns(self):
+        current = [dict(id=1, cabinet_id=1, odoo_product_id=11, product='Material',
+                        quantity=1, unit_purchase_price=10),
+                   dict(id=2, cabinet_id=2, odoo_product_id=11, product='Material',
+                        quantity=3, unit_purchase_price=20)]
+        offer = [dict(current[0], quantity=2), dict(current[1], quantity=2)]
+        technical = [dict(current[0], quantity=2), dict(current[1], quantity=1, unit_purchase_price=0)]
+        rule = ('yellow', 5, '<Pack>')
+        details = {1: {'signal_rule': rule}, 2: {'signal_rule': rule}}
+        tree = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], current,
+                                                 offer, technical, procurement=details)))
+        headers = tree.xpath('//th/text()')
+        cells = [td.text_content() for td in tree.xpath('//tbody/tr[1]/td')]
+        row = dict(zip(headers, cells))
+        self.assertEqual(row['Artikel-Ampel'], 'Gelb – Bestellgrenze 5 <Pack>')
+        self.assertEqual(row['Gesamtmenge'], '4')
+        self.assertEqual(row['Angebotsmenge'], '4')
+        self.assertEqual(row['Ø Angebots-EK/Einheit'], '15.0000 EUR')
+        self.assertEqual(row['Ø aktueller EK/Einheit'], '17.5000 EUR')
+        self.assertEqual(row['Technikmenge'], '3')
+        self.assertEqual(row['Ø Technik-EK/Einheit'], 'Nicht erfasst')
+        self.assertEqual(row['UV1'], '1')
+        self.assertEqual(row['UV2'], '3')
+        self.assertTrue(tree.xpath('//span[@class="text-warning"]'))
+        self.assertFalse(tree.xpath('//pack'))
+        unknown = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], current,
+                                                    None, None, procurement=details)))
+        unknown_row = dict(zip(unknown.xpath('//th/text()'),
+                               [td.text_content() for td in unknown.xpath('//tbody/tr[1]/td')]))
+        self.assertEqual(unknown_row['Angebotsmenge'], 'Nicht erfasst')
+        self.assertEqual(unknown_row['Technikmenge'], 'Nicht erfasst')
 
     def test_multiple_allocations_keep_all_order_date_pairs(self):
         details = {

@@ -9,7 +9,9 @@ import xlsxwriter
 ARTICLE_HEADER = ('Pos.', 'Artikel', 'LV / NTG', 'Optional', 'Einheit',
                   'Gesamtmenge', 'Angebots-EK', 'Aktueller EK', 'Δ Angebot',
                   'Technik-EK', 'Δ Technik', 'Bemerkung', 'Artikelnummer',
-                  'Lieferant', 'Voraussichtlicher Liefertermin', 'Fehlmenge', 'Bestellung')
+                  'Lieferant', 'Voraussichtlicher Liefertermin', 'Fehlmenge', 'Bestellung',
+                  'Artikel-Ampel', 'Angebotsmenge', 'Ø Angebots-EK/Einheit',
+                  'Ø aktueller EK/Einheit', 'Technikmenge', 'Ø Technik-EK/Einheit')
 COST_HEADER = ('Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK',
                'Δ Angebot', 'Technik-EK', 'Δ Technik')
 
@@ -68,6 +70,7 @@ def matrix_workbook(markup, currency):
         text = book.add_format({'text_wrap': True, 'valign': 'top'})
         qty = book.add_format({'num_format': '0.###############', 'valign': 'top'})
         money = book.add_format({'num_format': '0.00 "' + currency + '"', 'valign': 'top'})
+        unit_money = book.add_format({'num_format': '0.0000 "' + currency + '"', 'valign': 'top'})
         positive = book.add_format({'font_color': '#B91C1C'})
         negative = book.add_format({'font_color': '#15803D'})
         for index, (headers, rows) in enumerate(tables):
@@ -85,25 +88,27 @@ def matrix_workbook(markup, currency):
                 sheet.set_column(0, 0, 8)
                 sheet.set_column(11, 11, 35)
                 sheet.set_column(13, 14, 35)
-                sheet.set_column(16, 16, 25)
+                sheet.set_column(16, 17, 25)
             else:
                 sheet.set_column(0, 0, 35)
             sheet.set_row(0, 34)
             sheet.write_row(0, 0, headers, header)
             money_cols = set(range(6, 11)) if index == 0 else set(range(2, 7))
-            qty_cols = ({0, 5, 15} | set(range(len(ARTICLE_HEADER), len(headers)))) if index == 0 else set()
+            unit_money_cols = {19, 20, 22} if index == 0 else set()
+            qty_cols = ({0, 5, 15, 18, 21} | set(range(len(ARTICLE_HEADER), len(headers)))) if index == 0 else set()
             delta_cols = (8, 10) if index == 0 else (4, 6)
             for row_idx, values in enumerate(rows, 1):
                 for col, value in enumerate(values):
                     if len(value) > 32767:
                         raise ValueError('Materialmatrix enthält einen zu langen Excel-Zelltext.')
                     amount = None
-                    if col in money_cols and value.endswith(' ' + currency):
+                    if col in money_cols | unit_money_cols and value.endswith(' ' + currency):
                         amount = _number(value[:-(len(currency) + 1)])
                     elif col in qty_cols:
                         amount = _number(value)
                     if amount is not None:
-                        sheet.write_number(row_idx, col, amount, money if col in money_cols else qty)
+                        cell_format = unit_money if col in unit_money_cols else money if col in money_cols else qty
+                        sheet.write_number(row_idx, col, amount, cell_format)
                     else:
                         sheet.write_string(row_idx, col, value, text)
             sheet.autofilter(0, 0, len(rows), len(headers) - 1)
