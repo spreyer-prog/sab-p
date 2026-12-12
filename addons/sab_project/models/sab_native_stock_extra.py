@@ -45,6 +45,13 @@ def _check_stock_source(order, article, product):
         raise ValidationError(_("Lagerzusatz: Lieferanten- und Lagereinheit stimmen nicht überein."))
 
 
+def _stock_extra_price_values(env, vals):
+    if "article_id" not in vals or "price_unit" in vals:
+        return vals
+    article = env["sab.supplier.product"].browse(vals["article_id"]) if vals["article_id"] else False
+    return dict(vals, price_unit=(article.net_purchase_price or 0.0) if article else 0.0)
+
+
 class PurchaseOrderSabFreeStock(models.Model):
     _inherit = "purchase.order"
 
@@ -54,7 +61,7 @@ class PurchaseOrderSabFreeStock(models.Model):
         self._sab_check_purchase_action_user()
         if not self.sab_is_suite_order or self.state != "draft":
             raise ValidationError(_("Lagerartikel können nur einem unversendeten SAB-P-Bestellentwurf hinzugefügt werden."))
-        wizard = self.env["sab.native.stock.extra"].create({"order_id": self.id})
+        wizard = self.env["sab.native.stock.extra"].create({"order_id": self.id, "price_unit": 0.0})
         return {"type": "ir.actions.act_window", "name": _("Lagerartikel ergänzen"),
                 "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new"}
 
@@ -121,7 +128,7 @@ class SabNativeStockExtra(models.TransientModel):
     product_id = fields.Many2one(related="article_id.odoo_product_id", readonly=True)
     uom_id = fields.Many2one(related="product_id.uom_id", readonly=True)
     quantity = fields.Float(string="Menge für freien Lagerbestand", required=True, default=1, digits=(16, 3))
-    price_unit = fields.Float(string="Netto-EK je Einheit", required=True, digits="Product Price")
+    price_unit = fields.Float(string="Netto-EK je Einheit", required=True, default=0.0, digits="Product Price")
     result_line_id = fields.Many2one("purchase.order.line", readonly=True, copy=False, ondelete="set null")
     completed = fields.Boolean(readonly=True, copy=False)
 
@@ -133,12 +140,12 @@ class SabNativeStockExtra(models.TransientModel):
     def create(self, vals_list):
         if any({"result_line_id", "completed"}.intersection(vals) for vals in vals_list) or any("default_" + name in self.env.context for name in ("result_line_id", "completed")):
             raise ValidationError(_("Das Ergebnis wird ausschließlich bei der Übernahme gesetzt."))
-        return super().create(vals_list)
+        return super().create([_stock_extra_price_values(self.env, vals) for vals in vals_list])
 
     def write(self, vals):
         if {"result_line_id", "completed", "order_id"}.intersection(vals):
             raise ValidationError(_("Bestellbezug und Ergebnis dürfen nicht verändert werden."))
-        return super().write(vals)
+        return super().write(_stock_extra_price_values(self.env, vals))
 
     def action_add(self):
         self.ensure_one()

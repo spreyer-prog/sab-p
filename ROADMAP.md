@@ -480,3 +480,8 @@ Ausgang 178.53: beide GitHub-Workflows success; 841/844 isolierte Python-Prüfun
 ### 12.12.2026 – 19.0.5.178.55: explizite Lagerartikel im nativen Bestellentwurf
 
 Neuer operativer Dialog für freie Lagerartikel mit tatsächlicher nativer Bestellung und Ledger-Spiegelung ausschließlich neuer gekennzeichneter direkter Zugänge/Retouren. 8 isolierte Kandidatenprüfungen erfolgreich, native End-to-End-Regression ergänzt; native CI und Odoo.sh/GUI noch offen. Keine vollständige Pflichtklassifizierung, keine Projektzusatz-/NTG- oder Aggregationsumsetzung. [Paketnachweis](docs/NATIVE_FREE_STOCK_EXTRA_19.0.5.178.55.md).
+
+
+### 12.12.2026 – 19.0.5.178.56: roten Lagerzusatz-Dialog korrigieren
+
+Ausgang 178.55: Schnelltests success; Community 49019545565 rot (0 failures, 1 error von 338 Tests: Pflichtpreis beim Öffnen des neuen Lagerzusatzdialogs nicht gesetzt). Operative Korrektur der Wizard-Initialisierung und serverseitigen Preisübernahme bei Artikelwahl, bewusste Preiseingaben bleiben erhalten. Neun lokale isolierte Methodenausschnitt-Prüfungen erfolgreich, native End-to-End-Regression erweitert. Neue CI und Odoo.sh/GUI noch offen. Keine historische Änderung und keine vollständige Abnahme. [Nachweis](docs/NATIVE_FREE_STOCK_WIZARD_PRICE_19.0.5.178.56.md).

@@ -20,7 +20,7 @@ context = {'_': lambda value: value, 'ValidationError': ValidationError,
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
 functions += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
               for node in cls.body if isinstance(node, ast.FunctionDef)
-              and node.name == '_sab_mirror_free_stock_move']
+              and node.name in ('_sab_mirror_free_stock_move', 'action_sab_add_free_stock')]
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), context)
 
 
@@ -80,6 +80,33 @@ class TestFreeStockExtra(unittest.TestCase):
         self.article = NS(active=True, odoo_product_id=self.product, supplier_id=self.supplier,
                           supplier_article_number='SYN-A', valid_from=False, valid_until=False,
                           _sab_odoo_uom=lambda: self.uom)
+
+    def test_open_wizard_supplies_required_price(self):
+        class Store:
+            def create(self, vals):
+                if 'price_unit' not in vals:
+                    raise RuntimeError('simulated required price')
+                self.vals = vals
+                return NS(id=7, _name='sab.native.stock.extra')
+        store = Store()
+        order = NS(id=3, state='draft', sab_is_suite_order=True,
+                   ensure_one=lambda: None, check_access=lambda mode: None,
+                   _sab_check_purchase_action_user=lambda: None,
+                   env={'sab.native.stock.extra': store})
+        action = context['action_sab_add_free_stock'](order)
+        self.assertEqual(store.vals, {'order_id': 3, 'price_unit': 0.0})
+        self.assertEqual(action['res_id'], 7)
+
+    def test_price_defaults_follow_selected_article_not_previous_price(self):
+        derive = context['_stock_extra_price_values']
+        env = {'sab.supplier.product': NS(browse=lambda i: NS(net_purchase_price={1: 25.5, 2: 14}[i]))}
+        original = {'article_id': 1}
+        self.assertEqual(derive(env, original), {'article_id': 1, 'price_unit': 25.5})
+        self.assertEqual(original, {'article_id': 1})
+        self.assertEqual(derive(env, {'article_id': 2})['price_unit'], 14)
+        self.assertEqual(derive(env, {'article_id': False})['price_unit'], 0.0)
+        self.assertEqual(derive(env, {'article_id': 1, 'price_unit': 12})['price_unit'], 12)
+        self.assertEqual(derive(env, {'quantity': 3}), {'quantity': 3})
 
     def test_exact_quantity_and_reject_invalid(self):
         self.assertEqual(self.quantity(2.125), 2.125)

@@ -468,7 +468,15 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         ledger_before = template.sab_stock_on_hand
         action = purchase_order.action_sab_add_free_stock()
         extra = self.env["sab.native.stock.extra"].browse(action["res_id"])
-        extra.write({"article_id": self.supplier_product.id, "quantity": 5, "price_unit": 25})
+        self.assertEqual(extra.price_unit, 0.0)
+        self.assertFalse(extra.article_id)
+        self.assertEqual(len(purchase_order.order_line), 1)
+        with self.assertRaises(ValidationError):
+            extra.action_add()
+        self.assertEqual(len(purchase_order.order_line), 1)
+        extra.write({"article_id": self.supplier_product.id, "quantity": 5})
+        self.assertEqual(extra.price_unit, self.supplier_product.net_purchase_price)
+        extra.write({"price_unit": 25})
         extra.action_add()
         extra.action_add()
         free = extra.result_line_id
