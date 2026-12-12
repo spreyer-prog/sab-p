@@ -326,3 +326,7 @@ Ausgang 178.49 (e8a3f19c74c1514143753d7863048d1b6e0367ac): GitHub-Schnelltests e
 ### 12.12.2026 – 19.0.5.178.51: Kumulativer Drei-Wege-Abgleich
 
 Ausgang 178.50: 328 native Odoo-Tests, 5 PostgreSQL-Tests, beide Mindestbestandsproben erfolgreich; Aggregation weiterhin 7 statt 3. Operativer manueller Buchungsweg berücksichtigt andere gebuchte Rechnungen/Gutschriften je Bestellposition und gleichartige ausgewählte Entwürfe im Buchungsstapel, mit bestehendem Firma/Produkt-Transaktionszaun und erweitertem Freigabefingerprint. 11 isolierte Historienprüfungen und sechs Mengenentscheidungsfälle lokal erfolgreich, kombinierte CI- und native Regressionen ergänzt. Neue CI, alternative Buchungspfade, Paralleltest und GUI/Odoo.sh noch offen. Keine historische Änderung und keine native Aggregation. [Nachweis](THREE_WAY_CUMULATIVE_19.0.5.178.51.md).
+
+### 12.12.2026 – 19.0.5.178.52: Nativer Rechnungsbuchungseinstieg
+
+Ausgang 178.51: 330 native Odoo-Tests, 5 PostgreSQL-Tests und beide Mindestbestandsproben erfolgreich, separate Aggregationsdiagnose weiterhin 7 statt 3. Der vorhandene kumulative Drei-Wege-Abgleich läuft am nativen _post-Einstieg einschließlich fälliger automatischer Belege; Freigabemetadaten sind nicht direkt schreibbar. Zehn isolierte Kandidatenprüfungen erfolgreich, zwei native Regressionen ergänzt. Neue CI, Odoo.sh/GUI sowie Storno-/Entwurfsrücksetzpfade noch offen; keine historische Änderung und keine native Aggregation. [Nachweis](THREE_WAY_NATIVE_POST_19.0.5.178.52.md).

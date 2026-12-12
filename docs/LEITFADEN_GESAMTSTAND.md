@@ -334,3 +334,7 @@ lokalen Modulupgrade geprüft. Er stellt noch keine gemeinsame operative
 Mindestbestandsplanung dar: aktuelle Bedarfs-/Reservierungszuordnung und
 gemeinsamer Transaktionsschutz müssen vor Aktivierung verbunden werden.
 Siehe [Nativer Bestellpositionsabgleich](MINIMUM_STOCK_BOUND_RECEIPT_ADAPTER_19.0.5.177.0.md).
+
+### 12.12.2026 – 19.0.5.178.52: Nativer Rechnungsbuchungseinstieg
+
+Ausgang 178.51: 330 native Odoo-Tests, 5 PostgreSQL-Tests und beide Mindestbestandsproben erfolgreich, separate Aggregationsdiagnose weiterhin 7 statt 3. Der vorhandene kumulative Drei-Wege-Abgleich läuft am nativen _post-Einstieg einschließlich fälliger automatischer Belege; Freigabemetadaten sind nicht direkt schreibbar. Zehn isolierte Kandidatenprüfungen erfolgreich, zwei native Regressionen ergänzt. Neue CI, Odoo.sh/GUI sowie Storno-/Entwurfsrücksetzpfade noch offen; keine historische Änderung und keine native Aggregation. [Nachweis](THREE_WAY_NATIVE_POST_19.0.5.178.52.md).

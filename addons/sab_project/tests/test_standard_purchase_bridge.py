@@ -629,6 +629,61 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bill.action_post()
         self.assertEqual(bill.state, "posted")
 
+    def test_three_way_native_post_and_approval_metadata_protection(self):
+        _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        self._receive_full_purchase_order(order, "LS-3WAY-NATIVE-POST")
+        order.action_create_invoice()
+        bill = order.invoice_ids
+        bill.write({"invoice_date": fields.Date.today(), "ref": "RE-3WAY-NATIVE-POST"})
+        line = bill.invoice_line_ids.filtered("purchase_line_id")
+        line.quantity = 7
+        self.assertTrue(bill.sab_three_way_quantity_mismatch)
+        # Native posting, not the public form action, used to bypass this check.
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bill._post(soft=False)
+        self.assertEqual(bill.state, "draft")
+        for field in ("sab_three_way_override_approved", "sab_three_way_override_by_id",
+                      "sab_three_way_override_at", "sab_three_way_approved_fingerprint"):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                bill.write({field: False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env["account.move"].with_context(
+                default_sab_three_way_override_approved=True).create({})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env["account.move"].create({"sab_three_way_override_approved": True})
+        self.assertFalse(bill.sab_three_way_override_approved)
+        bill.action_sab_approve_three_way_deviation()
+        self.assertTrue(bill.sab_three_way_override_approved)
+        bill._post(soft=False)
+        self.assertEqual(bill.state, "posted")
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bill.action_sab_approve_three_way_deviation()
+        self.assertEqual(order.order_line.qty_received, 6)
+
+    def test_three_way_soft_post_checks_only_due_bills(self):
+        _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        self._receive_full_purchase_order(order, "LS-3WAY-AUTO-POST")
+        order.action_create_invoice()
+        bill = order.invoice_ids
+        today = fields.Date.context_today(bill)
+        bill.write({"invoice_date": today, "ref": "RE-3WAY-AUTO-POST",
+                    "date": today + timedelta(days=2)})
+        self.assertGreater(bill.date, today)
+        bill.invoice_line_ids.filtered("purchase_line_id").quantity = 7
+        self.assertTrue(bill.sab_three_way_quantity_mismatch)
+        self.assertFalse(bill._post(soft=True))
+        self.assertEqual(bill.state, "draft")
+        self.assertEqual(bill.auto_post, "at_date")
+        # Simulate the due accounting date using only this synthetic draft.
+        bill.write({"date": today})
+        self.assertLessEqual(bill.date, today)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bill._post(soft=True)
+        self.assertEqual(bill.state, "draft")
+        bill.invoice_line_ids.filtered("purchase_line_id").quantity = 6
+        bill._post(soft=True)
+        self.assertEqual(bill.state, "posted")
+
     def test_three_way_separate_bills_use_posted_history(self):
         _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
         self._receive_full_purchase_order(order, 'LS-3WAY-CUMULATIVE')

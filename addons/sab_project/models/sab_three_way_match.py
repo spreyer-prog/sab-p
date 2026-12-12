@@ -8,6 +8,12 @@ from odoo.tools.float_utils import float_compare
 from .sab_odoo_purchase_project_status import _native_line_quantities_in_uom
 from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
 
+ 
+_APPROVAL_FIELDS = frozenset({
+    'sab_three_way_override_approved', 'sab_three_way_override_by_id',
+    'sab_three_way_override_at', 'sab_three_way_approved_fingerprint',
+})
+
 
 class AccountMoveSabThreeWayMatch(models.Model):
     _inherit = "account.move"
@@ -59,6 +65,18 @@ class AccountMoveSabThreeWayMatch(models.Model):
         readonly=True,
         copy=False,
     )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if (any(_APPROVAL_FIELDS.intersection(vals) for vals in vals_list)
+                or any('default_' + name in self.env.context for name in _APPROVAL_FIELDS)):
+            raise ValidationError(_('Drei-Wege-Freigaben werden ausschließlich über die Freigabeaktion erteilt.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if _APPROVAL_FIELDS.intersection(vals):
+            raise ValidationError(_('Drei-Wege-Freigaben werden ausschließlich über die Freigabeaktion erteilt.'))
+        return super().write(vals)
 
     def _sab_three_way_purchase_lines(self):
         self.ensure_one()
@@ -347,13 +365,17 @@ class AccountMoveSabThreeWayMatch(models.Model):
                 "Abweichungen zwischen Bestellung, Wareneingang und Rechnung dürfen "
                 "nur durch Bestellfreigabe oder Buchhaltungsleitung freigegeben werden."
             )
+        self.check_access("write")
+        if any(move.state != "draft" for move in self):
+            raise ValidationError(_("Eine Abweichung kann nur für eine Rechnung im Entwurf freigegeben werden."))
         for move in self:
             move._compute_sab_three_way_match()
             if move.sab_three_way_match_state != "mismatch":
                 raise ValidationError(
                     "Für diese Eingangsrechnung liegt keine freizugebende Abweichung vor."
                 )
-            move.write(
+            # Private, role-checked path. No RPC context can unlock the public writer.
+            super(AccountMoveSabThreeWayMatch, move).write(
                 {
                     "sab_three_way_override_approved": True,
                     "sab_three_way_override_by_id": self.env.user.id,
@@ -369,12 +391,15 @@ class AccountMoveSabThreeWayMatch(models.Model):
             )
         return True
 
-    def action_post(self):
-        # The existing company/product fence also protects cooperating
-        # incoming stock postings. No purchase/account history is rewritten.
+    def _post(self, soft=True):
+        # Native account.move.action_post, the confirmation wizard and auto-post
+        # all enter here. For soft posting Odoo schedules future entries instead
+        # of posting them; they are checked when actually due, not in this batch.
+        today = fields.Date.context_today(self)
         pending = self.filtered(lambda move: move.state == 'draft'
                                 and move.sab_is_suite_vendor_bill
-                                and move.move_type in ('in_invoice', 'in_refund'))
+                                and move.move_type in ('in_invoice', 'in_refund')
+                                and (not soft or move.date <= today))
         if pending:
             pending.check_access('write')
             self.env.flush_all()
@@ -403,4 +428,4 @@ class AccountMoveSabThreeWayMatch(models.Model):
                         "freigeben, bevor die Rechnung gebucht wird.\n\n%s"
                         % (move.sab_three_way_message or "")
                     )
-        return super().action_post()
+        return super()._post(soft=soft)
