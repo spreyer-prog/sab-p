@@ -427,3 +427,8 @@ Native Bestellpositionen mit Materialzuordnung prüfen Artikel und kompatible Ei
 ### 12.12.2026 – 19.0.5.178.43: Direkte Freigabe markierter Bestellungen
 
 Der verbliebene native RPC-Einstieg action_sab_direct_order hat bisher zuerst Bestellköpfe zusammengeführt und dann den überholten Vorlageschritt ausgeführt. Er nutzt jetzt den bestehenden direkten Freigabeweg für die gesamte Auswahl ohne Zusammenführung, mit Kopf-/Mitgliedschaftssperre, Rechte-/Ampelprüfung, vollständiger Vorprüfung und idempotenter Buchung. Die Listenaktion ist für Bestellfreigeber und Administratoren sichtbar. Keine automatische E-Mail. Zwei native Regressionen ergänzt; CI/GUI/Odoo.sh des Kandidaten noch nicht nachgewiesen. Keine Aggregation oder historische Datenänderung. [Nachweis](docs/DIRECT_BULK_APPROVAL_19.0.5.178.43.md).
+
+
+### 12.12.2026 – 19.0.5.178.44: Projektübersicht bei ausgeblendeter Statusspalte
+
+Ausgang 178.43: 317 reguläre native Odoo-Tests, 5 PostgreSQL-Tests und beide Mindestbestandsproben erfolgreich; separate Aggregation weiterhin 7 statt 3. Tatsächlicher Chromium-Fehler bei ausgeblendeter optionaler Statusspalte reproduziert (1600/900 px); Layoutselektoren an obligatorische Projektidentitäten gebunden. Beschaffungs-Dashboard: Projekt-Nr./Name vor MA-Nr., redundanter Paketname optional. 2 lokale Browser-Testmethoden mit Kandidat erfolgreich; native View-Regression ergänzt. Keine Geschäftslogikänderung, kein Odoo.sh-/GUI-Abnahmenachweis, neue CI offen. [Nachweis](docs/OVERVIEW_OPTIONAL_COLUMNS_19.0.5.178.44.md).

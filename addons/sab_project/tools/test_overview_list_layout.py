@@ -60,3 +60,38 @@ class TestOverviewBrowser(unittest.TestCase):
                             page.close()
             finally:
                 browser.close()
+
+    def test_project_optional_status_column_and_scope(self):
+        """Hiding an optional status must not disable scrolling or sticky ID."""
+        fields = ['sab_project_reference', 'name', 'partner_id', 'sab_status',
+                  'sab_procurement_state', 'sab_material_missing_percent',
+                  'sab_commission', 'user_id', 'sab_offer_amount', 'sab_switchboard_count']
+        with __import__('playwright.sync_api', fromlist=['sync_playwright']).sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=CHROMIUM, args=['--no-sandbox'])
+            try:
+                for width in (1600, 900):
+                    with self.subTest(width=width):
+                        page = browser.new_page(viewport={'width': width, 'height': 800})
+                        header = ''.join(f'<th data-name="{f}" style="width:45px">{f}</th>' for f in fields)
+                        row = ''.join(f'<td name="{f}"><span class="badge">Langer Materialstatus und Projektname</span></td>' for f in fields)
+                        page.set_content(f'<style>body{{margin:0}} .o_list_renderer{{width:100%;overflow:hidden}} .o_list_table{{width:100%;table-layout:fixed}} td,th{{padding:4px}} .badge{{white-space:nowrap}}</style><div class="o_list_renderer"><table class="o_list_table"><thead><tr>{header}<th></th></tr></thead><tbody><tr>{row}<td class="o_list_button"><button>Bearbeiten</button></td></tr><tr>{row}<td class="o_list_button"><button>Bearbeiten</button></td></tr></tbody></table></div>')
+                        page.add_style_tag(content=CSS)
+                        table = page.locator('.o_list_table')
+                        renderer = page.locator('.o_list_renderer')
+                        self.assertEqual(table.evaluate('el => getComputedStyle(el).tableLayout'), 'auto')
+                        page.locator('th[data-name="sab_status"], td[name="sab_status"]').evaluate_all('els => els.forEach(e => e.remove())')
+                        self.assertEqual(table.evaluate('el => getComputedStyle(el).tableLayout'), 'auto')
+                        self.assertEqual(renderer.evaluate('el => getComputedStyle(el).overflowX'), 'auto')
+                        self.assertTrue(page.locator('td .badge').evaluate_all('els => els.every(e => e.getBoundingClientRect().right <= e.closest("td").getBoundingClientRect().right + 1)'))
+                        if width == 900:
+                            self.assertTrue(renderer.evaluate('el => el.scrollWidth > el.clientWidth'))
+                            renderer.evaluate('el => el.scrollLeft = 400')
+                            ref = page.locator('tbody td[name="sab_project_reference"]').first
+                            self.assertAlmostEqual(ref.bounding_box()['x'], 0, delta=3)
+                        # An ordinary list without the SAB-P identity is unaffected.
+                        page.locator('th[data-name="sab_project_reference"], td[name="sab_project_reference"]').evaluate_all('els => els.forEach(e => e.remove())')
+                        self.assertEqual(table.evaluate('el => getComputedStyle(el).tableLayout'), 'fixed')
+                        self.assertEqual(renderer.evaluate('el => getComputedStyle(el).overflowX'), 'hidden')
+                        page.close()
+            finally:
+                browser.close()

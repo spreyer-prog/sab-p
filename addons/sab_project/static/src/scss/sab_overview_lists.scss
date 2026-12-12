@@ -1,48 +1,48 @@
 /* SAB-P overview lists only: preserve the user's columns instead of crushing them. */
-.o_list_renderer:has(> .o_list_table > thead th[data-name="sab_project_reference"]):has(> .o_list_table > thead th[data-name="sab_status"]),
+.o_list_renderer:has(> .o_list_table > thead th[data-name="sab_project_reference"]):has(> .o_list_table > thead th[data-name="name"]):has(> .o_list_table > thead th[data-name="partner_id"]),
 .o_list_renderer:has(> .o_list_table > thead th[data-name="procurement_reference"]):has(> .o_list_table > thead th[data-name="purchase_release_state"]) {
     min-width: 0;
     overflow-x: auto;
 }
-.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]),
+.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]),
 .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"]) {
     width: max-content !important;
     min-width: 100%;
     table-layout: auto !important;
 }
-:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]) {
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]) {
     min-width: 105px;
     max-width: 320px;
     white-space: normal;
     overflow-wrap: anywhere;
 }
-:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]):is([data-name="name"], [name="name"], [data-name="project_id"], [name="project_id"], [data-name="partner_id"], [name="partner_id"]) {
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]):is([data-name="name"], [name="name"], [data-name="project_id"], [name="project_id"], [data-name="partner_id"], [name="partner_id"]) {
     min-width: 210px;
 }
-:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]):is([data-name="sab_material_available_percent"], [name="sab_material_available_percent"], [data-name="sab_material_procured_percent"], [name="sab_material_procured_percent"], [data-name="sab_material_missing_percent"], [name="sab_material_missing_percent"], [data-name="purchase_release_state"], [name="purchase_release_state"], [data-name="sab_procurement_state"], [name="sab_procurement_state"]) {
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(th[data-name], td[data-name], td[name]):is([data-name="sab_material_available_percent"], [name="sab_material_available_percent"], [data-name="sab_material_procured_percent"], [name="sab_material_procured_percent"], [data-name="sab_material_missing_percent"], [name="sab_material_missing_percent"], [data-name="purchase_release_state"], [name="purchase_release_state"], [data-name="sab_procurement_state"], [name="sab_procurement_state"]) {
     min-width: 160px;
 }
-:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(.badge, .o_field_widget, .o_progressbar) {
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) :is(.badge, .o_field_widget, .o_progressbar) {
     max-width: 100%;
     min-width: 0;
 }
-:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) .badge {
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) .badge {
     white-space: normal;
     overflow-wrap: anywhere;
 }
-:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) .o_list_button {
+:is(.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]), .o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"])) .o_list_button {
     white-space: nowrap;
     min-width: max-content;
 }
 
 /* Keep the reference visible without changing the table or action ordering. */
-.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]) :is(th[data-name="sab_project_reference"], td[data-name="sab_project_reference"], td[name="sab_project_reference"]) {
+.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]) :is(th[data-name="sab_project_reference"], td[data-name="sab_project_reference"], td[name="sab_project_reference"]) {
     position: sticky;
     left: 0;
     z-index: 2;
     background-color: var(--bs-body-bg, white);
 }
-.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="sab_status"]) th[data-name="sab_project_reference"] {
+.o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]) th[data-name="sab_project_reference"] {
     z-index: 3;
 }
 

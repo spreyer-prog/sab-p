@@ -311,6 +311,30 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertTrue(arch.xpath("//header/button[@name='action_combine_released_cabinets']"))
         self.assertIn('released', arch.get('decoration-success'))
 
+    def test_dashboard_list_preserves_package_columns_and_project_identity(self):
+        dashboard = etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_procurement_dashboard_list').id,
+            view_type='list')['arch'].encode())
+        columns = dashboard.xpath('./field/@name')
+        self.assertLess(columns.index('project_id'), columns.index('procurement_reference'))
+        for field in ('project_id', 'procurement_reference', 'source_cabinet_count',
+                      'purchase_requirement_count', 'picking_user_id', 'purchase_release_state',
+                      'sab_material_available_percent', 'sab_material_missing_percent'):
+            self.assertEqual(columns.count(field), 1, field)
+        self.assertEqual(dashboard.xpath('./field[@name="name"]/@optional'), ['hide'])
+        self.assertTrue(dashboard.xpath('./button[@name="action_open_procurement_workspace"]'))
+        for name in ('action_sab_procurement_dashboard', 'action_sab_procurement_new_boms'):
+            action = self.env.ref('sab_project.' + name)
+            self.assertEqual(action.view_mode, 'list,form')
+            self.assertIn('procurement', action.domain)
+        projects = etree.fromstring(self.env['project.project'].get_view(
+            view_id=self.env.ref('sab_project.sab_project_overview_list').id,
+            view_type='list')['arch'].encode())
+        for field in ('sab_project_reference', 'name', 'partner_id'):
+            self.assertTrue(projects.xpath('./field[@name="%s"]' % field))
+            self.assertFalse(projects.xpath('./field[@name="%s"]/@optional' % field))
+        self.assertEqual(projects.xpath('./field[@name="sab_status"]/@optional'), ['show'])
+
     def test_purchasing_workspace_waits_for_explicit_handover(self):
         order = self.order(); boms = self.cabinets(order); boms.action_release()
         package = self.package(order, boms)
