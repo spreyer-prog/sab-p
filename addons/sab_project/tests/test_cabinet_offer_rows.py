@@ -143,8 +143,11 @@ class TestSabCabinetOfferRows(TransactionCase):
         scope = {
             "parent_section_id": False, "lv_position_locked": False,
             "sab_project_price_bound": False,
+            "sab_purchase_ntg_origin_line_id": False,
+            "sab_purchase_ntg_material_line_id": False,
             "parent": SimpleNamespace(sab_calculation_source="schematic", state="draft",
-                                      sab_offer_release_state="draft"),
+                                      sab_offer_release_state="draft",
+                                      sab_purchase_ntg_review=False),
         }
         for kind, expected in (("cabinet", {"lv_position", "description"}), ("cabinet_end", set())):
             scope["line_type"] = kind
@@ -160,3 +163,47 @@ class TestSabCabinetOfferRows(TransactionCase):
         self.assertTrue(safe_eval(field.get("readonly"), {
             "state": "draft", "sab_offer_release_state": "released",
         }))
+
+    def test_purchase_ntg_review_view_preserves_controlled_fields(self):
+        view = self.env["sale.order"].get_view(
+            view_id=self.env.ref("sale.view_order_form").id, view_type="form"
+        )
+        arch = etree.fromstring(view["arch"].encode())
+        self.assertTrue(arch.xpath("//field[@name='sab_purchase_ntg_review']"))
+        field = arch.xpath("//page[@name='sab_calculation']//field[@name='sab_calculation_line_ids']")[0]
+        columns = {column.get("name"): column for column in field.xpath("list/field")}
+        scope = {
+            "parent_section_id": False, "line_type": "item",
+            "lv_position_locked": False, "sab_project_price_bound": False,
+            "sab_purchase_ntg_origin_line_id": False,
+            "sab_purchase_ntg_material_line_id": False,
+            "parent": SimpleNamespace(sab_calculation_source="schematic", state="draft",
+                                      sab_offer_release_state="draft", sab_purchase_ntg_review=False),
+        }
+
+        def evaluate(name, modifier):
+            return bool(safe_eval(columns[name].get(modifier, "False"), scope))
+
+        links = ("sab_purchase_ntg_origin_line_id", "sab_purchase_ntg_material_line_id")
+        protected = ("calculation_item_id", "odoo_product_id", "quantity", "lv_position", "is_ntg")
+        for name in links:
+            self.assertTrue(evaluate(name, "column_invisible"))
+        for name in protected:
+            self.assertFalse(evaluate(name, "readonly"))
+        scope["parent"].sab_purchase_ntg_review = True
+        for name in links:
+            self.assertFalse(evaluate(name, "column_invisible"))
+            self.assertTrue(evaluate(name, "readonly"))
+        scope["sab_purchase_ntg_material_line_id"] = 123
+        for name in protected:
+            self.assertTrue(evaluate(name, "readonly"))
+        scope.update(sab_purchase_ntg_material_line_id=False, line_type="cabinet",
+                     sab_purchase_ntg_origin_line_id=12)
+        self.assertTrue(evaluate("description", "readonly"))
+        scope["sab_purchase_ntg_origin_line_id"] = False
+        self.assertFalse(evaluate("description", "readonly"))
+        scope.update(line_type="item", lv_position_locked=True)
+        self.assertTrue(evaluate("lv_position", "readonly"))
+        self.assertTrue(evaluate("is_ntg", "readonly"))
+        scope.update(lv_position_locked=False, sab_project_price_bound=True)
+        self.assertTrue(evaluate("is_ntg", "readonly"))

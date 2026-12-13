@@ -37,6 +37,7 @@
                 <attribute name="invisible">line_type in ('section_end', 'cabinet_end')</attribute>
                 <attribute name="string">Text / Schaltschrankname</attribute>
                 <attribute name="required">line_type == 'cabinet'</attribute>
+                <attribute name="readonly">line_type == 'cabinet' and sab_purchase_ntg_origin_line_id</attribute>
                 <attribute name="optional"/>
                 <attribute name="width">240px</attribute>
             </xpath>

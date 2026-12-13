@@ -13,7 +13,7 @@
                 <field name="sab_project_price_reference" column_invisible="1" readonly="1"/>
             </xpath>
             <xpath expr="//field[@name='sab_calculation_line_ids']/list/field[@name='is_ntg']" position="attributes">
-                <attribute name="readonly">lv_position_locked or sab_project_price_bound</attribute>
+                <attribute name="readonly">lv_position_locked or sab_project_price_bound or sab_purchase_ntg_material_line_id</attribute>
             </xpath>
             <xpath expr="//field[@name='sab_calculation_line_ids']/list/field[@name='recommended_net_price']" position="after">
                 <field name="sab_project_price_label" string="Preisbindung" optional="hide" readonly="1"/>
