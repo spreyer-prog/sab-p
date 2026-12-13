@@ -290,6 +290,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(final.invoice_line_ids.filtered('sale_line_ids').quantity, 6)
         (first | final).invoice_date = fields.Date.today()
         self.assertEqual((first | final).journal_id, journal)
+        self.assertTrue(order.sab_purchase_ntg_posted_available)
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 0)
         # Both drafts together would close the contract: reject the entire batch.
         with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
             (first | final)._post(soft=False)
@@ -298,6 +300,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         # An unrelated draft is not counted against an actual partial posting.
         first.action_post()
         self.assertEqual(first.state, 'posted')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 400)
+        self.assertEqual(order.sab_purchase_ntg_posted_excluded, 0)
         with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
             final._post(soft=False)
         with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
@@ -311,6 +315,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertFalse(order.sab_purchase_ntg_pending_billing)
         final.action_post()
         self.assertEqual(final.state, 'posted')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)
+        self.assertEqual(order.sab_purchase_ntg_posted_excluded, 0)
 
     def test_total_bom_release_is_enough_for_procurement_handover(self):
         cabinet_bom, total_bom, package, requirement = (
