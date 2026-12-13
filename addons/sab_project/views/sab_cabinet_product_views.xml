@@ -68,13 +68,13 @@
         <field name="arch" type="xml">
             <xpath expr="//page[@name='sab_calculation']//field[@name='odoo_product_id']" position="attributes">
                 <attribute name="invisible">line_type != 'item'</attribute>
-                <attribute name="readonly">line_type in ('cabinet', 'cabinet_end')</attribute>
+                <attribute name="readonly">line_type in ('cabinet', 'cabinet_end') or sab_purchase_ntg_material_line_id</attribute>
                 <attribute name="domain">[('product_tmpl_id.sab_is_cabinet_product', '=', True)] if line_type == 'cabinet' else []</attribute>
                 <attribute name="string">Produkt</attribute>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='quantity']" position="attributes">
                 <attribute name="invisible">line_type not in ('item', 'section')</attribute>
-                <attribute name="readonly">line_type in ('cabinet', 'cabinet_end')</attribute>
+                <attribute name="readonly">line_type in ('cabinet', 'cabinet_end') or sab_purchase_ntg_material_line_id</attribute>
             </xpath>
         </field>
     </record>

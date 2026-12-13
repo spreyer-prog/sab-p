@@ -66,6 +66,8 @@ class SabOfferPositionDialog(models.Model):
             target.check_access('read')
             if target.parent_section_id or target.line_type != 'item':
                 raise ValidationError('Bauteil-Unterpositionen erhalten keine eigene LV-/NTG-Auswahl.')
+            if target.sab_purchase_ntg_material_line_id:
+                return {'positions': [], 'can_new_lv': False, 'can_new_ntg': False}
             editable = editable and not target.sab_project_price_bound and not target.lv_position_locked
         scope = [('order_id.sab_project_id', '=', project.id),
                  ('order_id.company_id', '=', company.id), ('order_id.state', '!=', 'cancel')]
@@ -137,6 +139,7 @@ class SabOfferPositionDialog(models.Model):
     def _onchange_sab_ntg_checkbox(self):
         for line in self:
             if (line.line_type != 'item' or line.parent_section_id
+                    or line.sab_purchase_ntg_material_line_id
                     or line.sab_project_price_bound or not line._sab_preview_is_editable()):
                 continue
             code = (line.lv_position or '').strip()

@@ -174,4 +174,33 @@ await test(async () => {
     await field.m2oProps.update({ id: 7, display_name: 'Selected' });
     assert.equal(r.data.sab_position_choice, 'pending'); assert.equal(r.data.lv_position, false);
 });
+check(() => {
+    for (const link of [123, [123, 'Material'], { id: 123 }]) {
+        assert.equal(canChoose(row({ sab_purchase_ntg_material_line_id: link }), order), false);
+    }
+});
+await test(async () => {
+    const r = row({ sab_purchase_ntg_material_line_id: { id: 123 } });
+    const c = component(r, payload);
+    c.orm.call = async () => { throw new Error('Linked NTG must not request options'); };
+    await ui.openPositionDialog(c);
+    assert.equal(c.dialog.opened, undefined);
+    const field = new ui.SabPositionArticleField();
+    Object.assign(field, c); field.props = { record: r, name: 'calculation_item_id' };
+    await field.m2oProps.update({ id: 8 });
+    assert.equal(r.data.calculation_item_id.id, 7);
+});
+await test(async () => {
+    const r = row(); const c = component(r, payload);
+    c.orm.call = async () => { r.data.sab_purchase_ntg_material_line_id = { id: 123 }; return payload; };
+    await ui.openPositionDialog(c, true);
+    assert.equal(c.dialog.opened, undefined);
+});
+await test(async () => {
+    const r = row(); const c = component(r, payload);
+    await ui.openPositionDialog(c);
+    r.data.sab_purchase_ntg_material_line_id = { id: 123 };
+    await assert.rejects(() => c.dialog.opened.props.select(choiceValues('new_ntg')));
+    assert.equal(r.data.lv_position, false);
+});
 console.log(`${count} isolated frontend checks passed (framework/services mocked; no live Odoo browser).`);

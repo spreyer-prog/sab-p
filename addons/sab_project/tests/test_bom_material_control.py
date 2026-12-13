@@ -793,6 +793,13 @@ class TestMaterialControl(TransactionCase):
             candidate.action_sab_select_purchase_ntg_candidate()
             self.assertEqual(material.sab_purchase_ntg_calculation_ids, line)
             selected_rows |= line
+            options = line.sab_position_dialog_options({
+                'order_id': revision.id, 'line_id': line.id,
+                'calculation_item_id': line.calculation_item_id.id,
+            })
+            self.assertFalse(options['positions'] or options['can_new_lv'] or options['can_new_ntg'])
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                line.write({'sab_position_choice': 'new_ntg'})
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 line.write({'quantity': 99})
             with self.assertRaises(AccessError), self.env.cr.savepoint():

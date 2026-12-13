@@ -185,7 +185,8 @@ class TestSabCabinetOfferRows(TransactionCase):
             return bool(safe_eval(columns[name].get(modifier, "False"), scope))
 
         links = ("sab_purchase_ntg_origin_line_id", "sab_purchase_ntg_material_line_id")
-        protected = ("calculation_item_id", "odoo_product_id", "quantity", "lv_position", "is_ntg")
+        protected = ("calculation_item_id", "odoo_product_id", "quantity", "lv_position", "is_ntg",
+                     "sab_position_choice")
         for name in links:
             self.assertTrue(evaluate(name, "column_invisible"))
         for name in protected:
@@ -196,10 +197,12 @@ class TestSabCabinetOfferRows(TransactionCase):
             self.assertTrue(evaluate(name, "readonly"))
         scope["sab_purchase_ntg_material_line_id"] = 123
         for name in protected:
-            self.assertTrue(evaluate(name, "readonly"))
+            self.assertTrue(evaluate(name, "readonly"), f"{name}: {columns[name].get('readonly')}")
         scope.update(sab_purchase_ntg_material_line_id=False, line_type="cabinet",
                      sab_purchase_ntg_origin_line_id=12)
         self.assertTrue(evaluate("description", "readonly"))
+        for name in ("odoo_product_id", "quantity"):
+            self.assertTrue(evaluate(name, "readonly"))
         scope["sab_purchase_ntg_origin_line_id"] = False
         self.assertFalse(evaluate("description", "readonly"))
         scope.update(line_type="item", lv_position_locked=True)

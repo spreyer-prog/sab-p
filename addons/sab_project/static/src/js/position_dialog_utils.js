@@ -32,6 +32,7 @@ export function canChoose(row, order) {
         && !["sale", "done", "cancel"].includes(order.data.state)
         && order.data.sab_offer_release_state !== "released"
         && (!row.data.line_type || row.data.line_type === "item")
+        && !relationId(row.data.sab_purchase_ntg_material_line_id)
         && !row.data.sab_project_price_bound && (!relationId(row.resId) || !row.data.lv_position_locked)
         && !inComponent(row, order);
 }

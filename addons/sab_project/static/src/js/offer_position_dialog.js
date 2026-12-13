@@ -49,7 +49,7 @@ function setupPicker(component) {
 export async function openPositionDialog(component, automatic = false) {
     const row = component.props.record;
     const order = orderRecord(row);
-    if (!canChoose(row, order)) return;
+    if (component.props.readonly || !canChoose(row, order)) return;
     const key = articleKey(row);
     const generation = ++component._positionRequest;
     const payload = await component.orm.call("sab.offer.calculation.line", "sab_position_dialog_options", [{
@@ -59,7 +59,8 @@ export async function openPositionDialog(component, automatic = false) {
         calculation_item_id: relationId(row.data.calculation_item_id),
         odoo_product_id: relationId(row.data.odoo_product_id),
     }]);
-    if (component._positionDestroyed || generation !== component._positionRequest || key !== articleKey(row)) return;
+    if (component._positionDestroyed || generation !== component._positionRequest || key !== articleKey(row)
+        || component.props.readonly || !canChoose(row, order)) return;
     if (automatic && !payload.positions.length) {
         // No previous identity exists: keep the established first-LV / new-NTG
         // save behaviour. Do not allocate a number during autocomplete.
@@ -69,7 +70,7 @@ export async function openPositionDialog(component, automatic = false) {
     component.dialog.add(SabPositionDialog, {
         payload,
         select: async (values) => {
-            if (key !== articleKey(row) || !canChoose(row, order)) {
+            if (component._positionDestroyed || component.props.readonly || key !== articleKey(row) || !canChoose(row, order)) {
                 throw new Error("Die Zeile wurde inzwischen geändert. Bitte die Auswahl erneut öffnen.");
             }
             const rows = order.data.sab_calculation_line_ids?.records;
@@ -89,6 +90,7 @@ export class SabPositionArticleField extends Many2OneField {
         const props = super.m2oProps;
         return { ...props, update: async (value, options = {}) => {
             const row = this.props.record;
+            if (this.props.readonly || relationId(row.data.sab_purchase_ntg_material_line_id)) return;
             const before = relationId(row.data[this.props.name]);
             const after = relationId(value);
             const order = orderRecord(row);
