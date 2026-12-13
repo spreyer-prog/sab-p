@@ -40,6 +40,41 @@ class MatrixExportTests(unittest.TestCase):
         self.assertEqual(sheet.print_title_rows, '$1:$1')
         self.assertEqual(book['Verteiler-EK']['E2'].value, 2)
 
+    def test_technical_bulk_action_is_not_article_text(self):
+        article = ['1', 'Material', '001.1', '', 'pcs', '4', '10.00 EUR',
+                   'Nicht erfasst', 'Nicht erfasst', '9.00 EUR', 'Nicht erfasst',
+                   'Technik: alle bearbeitbaren Zuordnungen', '000123', 'L',
+                   'P01: 2026-12-11', '2', 'P01', 'Grün', '4', '2.5000 EUR',
+                   'Nicht erfasst', '3', '3.0000 EUR', '1', '3']
+        action = ('<a href="#sab-matrix/purchase/0/odoo:11:pcs:0">Material</a><br/>'
+                  '<a href="#sab-matrix/technical-all/0/odoo:11:pcs:0">'
+                  'Technik: alle bearbeitbaren Zuordnungen</a>')
+        source = markup(ARTICLE_HEADER + ('UV1', 'UV3'), [article]).replace(
+            '<td>Material</td>', '<td>' + action + '</td>', 1) + markup(COST_HEADER, [])
+        sheet = load_workbook(BytesIO(matrix_workbook(source, 'EUR')))['Material']
+        self.assertEqual(sheet['B2'].value, 'Material')
+        self.assertEqual(sheet['L2'].value, 'Technik: alle bearbeitbaren Zuordnungen')
+        self.assertEqual(sheet['M2'].value, '000123')
+        self.assertEqual((sheet['X2'].value, sheet['Y2'].value), (1, 3))
+        self.assertIsNone(sheet['B2'].hyperlink)
+
+    def test_wide_matrix_prints_at_readable_scale_with_repeated_identity(self):
+        columns = tuple('UV%s' % i for i in range(1, 41))
+        row = ['1', 'Material'] + [''] * (len(ARTICLE_HEADER) - 2) + ['1'] * len(columns)
+        book = load_workbook(BytesIO(matrix_workbook(
+            markup(ARTICLE_HEADER + columns, [row]) + markup(COST_HEADER, []), 'EUR')))
+        sheet = book['Material']
+        self.assertEqual(sheet.page_setup.scale or 100, 100)
+        self.assertFalse(sheet.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual(sheet.page_setup.pageOrder, 'overThenDown')
+        self.assertEqual(sheet.print_title_rows, '$1:$1')
+        self.assertEqual(sheet.print_title_cols, '$A:$B')
+        self.assertEqual(sheet.cell(1, len(ARTICLE_HEADER) + len(columns)).value, 'UV40')
+        self.assertEqual(sheet.cell(2, len(ARTICLE_HEADER) + len(columns)).value, 1)
+        cost = book['Verteiler-EK']
+        self.assertTrue(cost.sheet_properties.pageSetUpPr.fitToPage)
+        self.assertEqual(cost.page_setup.fitToWidth or 1, 1)
+
     def test_invalid_or_legacy_matrix_fails(self):
         for source in ('', '<p>Warnung</p>', markup(('Produkt',), [('X',)]), markup(ARTICLE_HEADER, [('bad',)]) + markup(COST_HEADER, [])):
             with self.subTest(source=source), self.assertRaises(ValueError):

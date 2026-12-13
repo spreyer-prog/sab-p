@@ -25,8 +25,14 @@ def _matrix_tables(markup):
     if len(tables) != 2:
         raise ValueError('Keine vollständige Materialmatrix vorhanden.')
     result = []
-    for table in tables:
+    for index, table in enumerate(tables):
         headers = tuple(cell.text_content() for cell in table.xpath('./thead/tr/th'))
+        if index == 0:
+            # The supplementary bulk-edit link is a UI command, not the
+            # article description. Keep the actual product/supplier/quantity
+            # link text and all business data, including identical note text.
+            for action in table.xpath("./tbody/tr/td[2]/a[starts-with(@href, '#sab-matrix/technical-all/0/')]"):
+                action.drop_tree()
         rows = [tuple(cell.text_content() for cell in tr.xpath('./td'))
                 for tr in table.xpath('./tbody/tr')]
         if any(len(row) != len(headers) for row in rows):
@@ -78,7 +84,14 @@ def matrix_workbook(markup, currency):
             sheet.freeze_panes(1, 2)
             sheet.set_landscape()
             sheet.set_paper(9)
-            sheet.fit_to_pages(1, 0)
+            if index == 0:
+                # Cabinet count is dynamic. Do not shrink every article and
+                # cabinet onto a single A4 page; repeat identity columns on
+                # horizontal pages at normal scale, then continue downwards.
+                sheet.set_print_scale(100)
+                sheet.print_across()
+            else:
+                sheet.fit_to_pages(1, 0)
             sheet.repeat_rows(0)
             sheet.repeat_columns(0, 1)
             sheet.set_footer('&LMaterialmatrix – interner Arbeitsstand&RSeite &P / &N')
