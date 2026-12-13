@@ -189,6 +189,7 @@ class SaleOrderPurchaseNtgBilling(models.Model):
                     or not origin or origin.state not in ('sale', 'done')
                     or origin.sab_offer_release_state != 'released' or not origin.sab_project_id
                     or self.state not in ('draft', 'cancel') or self.sab_offer_release_state != 'draft'
+                    or self.sab_purchase_ntg_approved_at
                     or self.company_id != origin.company_id or self.company_id != self.env.company
                     or self.sab_project_id != origin.sab_project_id or self.partner_id != origin.partner_id
                     or self.currency_id != origin.currency_id or self.sab_bom_ids or self.invoice_ids):

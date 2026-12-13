@@ -999,6 +999,63 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(revision.state, 'draft')
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
 
+        # Explicit customer evidence, protected delta only; no billing or procurement side effects.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision.action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.write({'sab_purchase_ntg_approved_snapshot': {'forged': True}})
+        manager = self.env['res.users'].create({
+            'name': 'SYN NTG approval manager', 'login': 'sab-ntg-approval-manager',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sales_team.group_sale_manager').id,
+                                       self.env.ref('project.group_project_manager').id])]})
+        commercial = revision.with_user(manager)
+        commercial.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenbestellung 001'})
+        commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_approved_by_id, manager)
+        self.assertEqual(revision.sab_purchase_ntg_approved_net, line.recommended_net_price)
+        snapshot = revision.sab_purchase_ntg_approved_snapshot
+        self.assertEqual(snapshot['origin_id'], order.id)
+        self.assertEqual(len(snapshot['lines']), 1)
+        self.assertEqual(snapshot['lines'][0]['calculation_line_id'], line.id)
+        self.assertEqual(snapshot['lines'][0]['material_quantity'], 2)
+        self.assertEqual(snapshot['lines'][0]['net'], line.recommended_net_price)
+        stamp = revision.sab_purchase_ntg_approved_at
+        commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_approved_at, stamp)
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.write({'sab_purchase_ntg_approval_reference': 'SYN overwrite'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.write({'description': 'SYN overwrite'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.component_snapshot_ids.write({'unit_purchase_price': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_no_bill()
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision._create_invoices()
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(revision.invoice_ids or revision.sab_bom_ids)
+        later = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        later.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
+                     'article_id': article.id, 'quantity': 1, 'price_unit': 19,
+                     'reason': 'SYN späterer Nachtrag'})
+        later.action_add()
+        next_review = order.sab_purchase_ntg_open_review_id
+        self.assertNotEqual(next_review, revision)
+        self.assertFalse(next_review.sab_purchase_ntg_approved_at)
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        self.assertEqual(len(revision.sab_purchase_ntg_source_ids), 1)
+        next_review.with_user(manager).write({'sab_purchase_ntg_approval_reference': 'SYN ohne Kalkulation'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            next_review.with_user(manager).action_sab_purchase_ntg_approve_customer()
+
     def test_41_removed_material_releases_stock_and_cancels_requirement(self):
         self.receive(self.product, 10)
         order = self.order(names=('UV1',))

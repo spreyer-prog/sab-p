@@ -136,6 +136,7 @@ def _check_purchase_ntg_origin(source, cabinet, purchase):
 
 def _check_purchase_ntg_review(source, revision):
     if (revision.sab_revision_of_id != source or revision.state != 'draft'
+            or revision.sab_purchase_ntg_approved_at
             or revision.sab_offer_release_state != 'draft'
             or revision.sab_project_id != source.sab_project_id
             or revision.company_id != source.company_id
@@ -442,7 +443,7 @@ class SabNativeStockExtra(models.TransientModel):
         _check_purchase_ntg_origin(source, cabinet.sudo(), order)
         source.invalidate_recordset(['sab_purchase_ntg_open_review_id'])
         revision = source.sab_purchase_ntg_open_review_id
-        if revision and revision.state != 'cancel':
+        if revision and revision.state != 'cancel' and not revision.sab_purchase_ntg_approved_at:
             if not revision.sab_purchase_ntg_review:
                 raise ValidationError(_('Der technische Nachtragsverweis ist nicht eindeutig.'))
             _check_purchase_ntg_review(source, revision)
@@ -450,7 +451,8 @@ class SabNativeStockExtra(models.TransientModel):
         # The source pointer is an actual versioned write under the existing
         # source-order lock, not a check-then-insert on a stale read snapshot.
         other = source.search([('sab_revision_of_id', '=', source.id),
-                               ('sab_purchase_ntg_review', '=', True), ('state', '=', 'draft')])
+                               ('sab_purchase_ntg_review', '=', True), ('state', '=', 'draft'),
+                               ('sab_purchase_ntg_approved_at', '=', False)])
         if other:
             raise ValidationError(_('Es besteht ein nicht eindeutig zugeordneter technischer Nachtragsentwurf.'))
         action = source.action_create_sab_revision()

@@ -323,7 +323,8 @@ class TestPurchaseNtgReview(unittest.TestCase):
         self.purchase = NS(company_id=Id(1))
         self.review = NS(sab_revision_of_id=self.source, state='draft', sab_offer_release_state='draft',
                          sab_project_id=Id(3), company_id=Id(1), partner_id=Id(2), currency_id=Id(4),
-                         pricelist_id=Id(5), sab_bom_ids=[], invoice_ids=[], sab_purchase_ntg_review=True)
+                         pricelist_id=Id(5), sab_bom_ids=[], invoice_ids=[], sab_purchase_ntg_review=True,
+                         sab_purchase_ntg_approved_at=False)
 
     def test_origin(self):
         context['_check_purchase_ntg_origin'](self.source, self.cabinet, self.purchase)
@@ -350,7 +351,8 @@ class TestPurchaseNtgReview(unittest.TestCase):
         for field, value in [('state', 'sent'), ('sab_offer_release_state', 'released'),
                              ('partner_id', self.Id(9)), ('company_id', self.Id(9)),
                              ('currency_id', self.Id(9)), ('sab_project_id', self.Id(9)),
-                             ('invoice_ids', [1]), ('sab_bom_ids', [1]), ('sab_revision_of_id', NS())]:
+                             ('invoice_ids', [1]), ('sab_bom_ids', [1]), ('sab_revision_of_id', NS()),
+                             ('sab_purchase_ntg_approved_at', '2026-12-13 08:00:00')]:
             with self.subTest(field=field):
                 old = getattr(self.review, field)
                 setattr(self.review, field, value)
