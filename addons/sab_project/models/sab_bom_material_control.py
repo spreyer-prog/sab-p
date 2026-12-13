@@ -473,8 +473,10 @@ class MaterialBomLine(models.Model):
     sab_source_calculation_line_id = fields.Many2one('sab.offer.calculation.line',
         string='Ursprüngliche Kalkulationsposition', readonly=True, copy=True, ondelete='restrict')
     sab_material_removed = fields.Boolean(string='Durch Revision entfallen', readonly=True, copy=False)
-    sab_extra_material_usage = fields.Selection([('internal', 'Interne Mehrkosten')],
+    sab_extra_material_usage = fields.Selection([('internal', 'Interne Mehrkosten'), ('ntg', 'Kundenabrechenbarer Nachtrag')],
         string='Zusätzliche Materialverwendung', readonly=True, copy=False)
+    sab_purchase_ntg_revision_id = fields.Many2one('sale.order', string='Technischer Nachtragsentwurf',
+        readonly=True, copy=False, index=True, ondelete='restrict')
     sab_cabinet_label = fields.Char(string='Verteiler / Schrank', compute='_compute_material_cabinet')
 
     @api.depends('bom_id.cabinet_line_id.description', 'source_cabinet_bom_id.cabinet_line_id.description')
@@ -516,7 +518,8 @@ class MaterialBomLine(models.Model):
         prepared = []
         for incoming in vals_list:
             vals = dict(incoming)
-            if 'sab_extra_material_usage' in vals or 'default_sab_extra_material_usage' in self.env.context:
+            if any(name in vals or 'default_' + name in self.env.context
+                   for name in ('sab_extra_material_usage', 'sab_purchase_ntg_revision_id')):
                 raise AccessError(_('Die zusätzliche Materialverwendung wird ausschließlich im freigegebenen Einkaufsdialog gesetzt.'))
             if vals.get('sab_material_removed') and not _SERVICE.get():
                 raise ValidationError(_('Entfallene Positionen werden nur über den Änderungsdialog gekennzeichnet.'))
@@ -527,8 +530,8 @@ class MaterialBomLine(models.Model):
         return super().create(prepared)
 
     def write(self, vals):
-        if 'sab_extra_material_usage' in vals:
-            raise AccessError(_('Die zusätzliche Materialverwendung ist festgeschrieben.'))
+        if {'sab_extra_material_usage', 'sab_purchase_ntg_revision_id'}.intersection(vals):
+            raise AccessError(_('Die zusätzliche Materialverwendung und Nachtragsverknüpfung sind festgeschrieben.'))
         if 'sab_material_removed' in vals and not _SERVICE.get():
             raise ValidationError(_('Bitte Positionen über den Materialänderungsdialog entfernen.'))
         if 'sab_source_calculation_line_id' in vals:
@@ -539,6 +542,8 @@ class MaterialBomLine(models.Model):
         """Only called after role, allocation, history and concurrency validation."""
         if not _SERVICE.get():
             raise AccessError(_('Kein freigegebener Materialänderungsvorgang.'))
+        if self.filtered(lambda line: line.sab_extra_material_usage == 'ntg'):
+            raise ValidationError(_('Nachtragsmaterial muss vor einer Mengen-/Artikeländerung mit dem Nachtragsentwurf abgestimmt werden.'))
         allowed = {'product_id', 'odoo_product_id', 'quantity', 'unit', 'optional',
                    'unit_purchase_price', 'supplier_product_id', 'note', 'sab_material_removed'}
         if set(values) - allowed:
@@ -557,10 +562,30 @@ class MaterialBomLine(models.Model):
         allowed = {'bom_id', 'sequence', 'product_id', 'odoo_product_id', 'quantity', 'unit',
                    'optional', 'unit_purchase_price', 'supplier_product_id', 'note',
                    'source_cabinet_bom_id', 'source_cabinet_line_id', 'sab_lv_position',
-                   'sab_extra_material_usage'}
+                   'sab_extra_material_usage', 'sab_purchase_ntg_revision_id'}
         if set(values) - allowed:
             raise ValidationError(_('Unzulässiges Materialfeld.'))
         return super(SabProjectBomLine, self).create(values)
+
+    def action_sab_find_purchase_ntg_calculation_items(self):
+        self.ensure_one()
+        self.check_access('read')
+        revision = self.sab_purchase_ntg_revision_id
+        if not revision or self.sab_extra_material_usage != 'ntg':
+            raise ValidationError(_('Die Position gehört zu keinem technischen Nachtragsentwurf.'))
+        revision.check_access('read')
+        product = self.odoo_product_id or self.product_id.odoo_product_id
+        if not product:
+            raise ValidationError(_('Die Materialposition besitzt kein eindeutiges Produkt.'))
+        # Exact native variant, or legacy relation only when no native
+        # component product exists. Do not select or reuse an LV price.
+        return {'type': 'ir.actions.act_window', 'name': _('Kalkulationsartikel mit genau diesem Material'),
+                'res_model': 'sab.calculation.item.line', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.sab_purchase_ntg_candidate_list').id, 'list')],
+                'domain': [('calculation_item_id.active', '=', True), ('position_type', '=', 'normal'),
+                           ('quantity', '>', 0), '|', ('odoo_product_id', '=', product.id),
+                           '&', ('odoo_product_id', '=', False), ('product_id.odoo_product_id', '=', product.id)],
+                'target': 'new', 'context': {'create': False, 'edit': False, 'delete': False}}
 
 
 class MaterialGroup(models.Model):

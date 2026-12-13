@@ -421,3 +421,8 @@ Ausgang 178.56: Schnelltests 49024748441 und Community 49024748503 success; gele
 ### 12.12.2026 – 19.0.5.178.58: Interne Projektzusätze aus dem nativen Bestellentwurf
 
 Neue explizite Materialverwendung im Dialog Artikel ergänzen; interne Mehrkosten erzeugen über die bestehende kontrollierte Materialrevision eine zugeordnete Einzel-/Gesamtstücklistenposition, Materialanforderung und native Bestellposition im vorhandenen Entwurf. Keine Änderung der Angebots-/Technikbasis, keine automatische Nachtrags- oder Vertragsänderung. 11 isolierte Prüfungen erfolgreich; neue native Regression und CI-/Odoo.sh-/GUI-Nachweis noch offen. NTG-Auswahl ausdrücklich gesperrt bis zur Nachtragsintegration, nur exakt offene Zusatzfehlmenge und bereits zugeordnete moderne Pakete. Keine vollständige Aggregation. [Nachweis](NATIVE_INTERNAL_PROJECT_EXTRA_19.0.5.178.58.md).
+
+
+### 13.12.2026 – 19.0.5.178.59: technischer Nachtragsentwurf aus Zusatzbestellung
+
+Ausgang 178.58: beide GitHub-Workflows success; 339 native Tests, 5 PostgreSQL-Paralleltests, beide Mindestbestandsproben erfolgreich. Expliziter kundenabrechenbarer Projektzusatz erzeugt dieselbe zugeordnete Materialrevision und einen eindeutig verknüpften, gesperrten technischen Angebotsentwurf über die bestehende Kopierlogik. Original mit Revisionsverweis; exakte Kalkulationskomponentensuche im Entwurf. 11 isolierte Prüfungen der neuen Grenzfunktionen lokal erfolgreich; neue native Regression und CI-/Odoo.sh-/GUI-Nachweise offen. Keine kommerzielle Freigabe, keine Kalkulationsübernahme/Abrechnungsgrundlage, keine Aggregation. [Nachweis](NATIVE_PURCHASE_NTG_REVIEW_19.0.5.178.59.md).

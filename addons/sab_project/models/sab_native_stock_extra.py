@@ -1,9 +1,10 @@
 """Explicit material usage for additional native SAB-P purchase draft lines."""
+from contextvars import ContextVar
 from datetime import timedelta
 from math import isfinite
 
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
 from .sab_bom_material_control import _service
@@ -93,11 +94,9 @@ def _check_extra_usage(usage, package, cabinet):
     if usage == 'stock':
         if package or cabinet:
             raise ValidationError(_('Freier Lagerbestand darf keine Projektzuordnung besitzen.'))
-    elif usage == 'project_internal':
+    elif usage in ('project_internal', 'project_ntg'):
         if not package or not cabinet:
             raise ValidationError(_('Bitte Beschaffungspaket und Verteiler ausdrücklich auswählen.'))
-    elif usage == 'project_ntg':
-        raise ValidationError(_('Abrechenbare Nachträge benötigen den noch nicht integrierten Nachtragsworkflow. Keine Position angelegt.'))
     else:
         raise ValidationError(_('Bitte die Materialverwendung ausdrücklich auswählen.'))
 
@@ -118,6 +117,123 @@ def _check_project_extra_target(order, package, cabinet):
 def _check_project_extra_shortage(requirement, quantity):
     if abs(requirement.shortage_quantity - quantity) > 1e-8:
         raise ValidationError(_('Für das Zusatzmaterial ist bereits Lagerbestand verfügbar. Bitte den Bedarf über die Gesamtstückliste erfassen, statt die Menge zusätzlich zu bestellen.'))
+
+
+_NTG_METADATA_WRITE = ContextVar('sab_purchase_ntg_metadata_write', default=False)
+_NTG_METADATA_FIELDS = {'sab_purchase_ntg_review', 'sab_purchase_ntg_open_review_id',
+                        'sab_purchase_ntg_review_ids', 'sab_purchase_ntg_source_ids'}
+
+
+def _check_purchase_ntg_origin(source, cabinet, purchase):
+    if (not source or source.state not in ('sale', 'done')
+            or source.sab_offer_release_state != 'released'
+            or not source.sab_project_id or source.company_id != purchase.company_id
+            or cabinet.order_id != source or cabinet.project_id != source.sab_project_id
+            or not cabinet.cabinet_line_id or cabinet.cabinet_line_id.order_id != source
+            or cabinet.cabinet_line_id.line_type != 'cabinet'):
+        raise ValidationError(_('Der Nachtrag benötigt den eindeutig beauftragten Ursprung und seinen Verteiler.'))
+
+
+def _check_purchase_ntg_review(source, revision):
+    if (revision.sab_revision_of_id != source or revision.state != 'draft'
+            or revision.sab_offer_release_state != 'draft'
+            or revision.sab_project_id != source.sab_project_id
+            or revision.company_id != source.company_id
+            or revision.partner_id != source.partner_id
+            or revision.currency_id != source.currency_id
+            or revision.sab_bom_ids or revision.invoice_ids):
+        raise ValidationError(_('Die Nachtragsrevision ist nicht eindeutig ein interner Entwurf des beauftragten Angebots.'))
+
+
+def _check_purchase_ntg_review_write(review, vals):
+    if not review.sab_purchase_ntg_review:
+        return
+    if vals.get('state', review.state) not in ('draft', 'cancel') or vals.get('sab_offer_release_state', review.sab_offer_release_state) != 'draft':
+        raise ValidationError(_('Nachtragsentwurf: Erst Nachtragskalkulation und verbindliche Abrechnungsgrundlage prüfen.'))
+    if review.state == 'cancel' and vals.get('state', 'cancel') != 'cancel':
+        raise ValidationError(_('Stornierte Nachtragsentwürfe dürfen nicht ungeprüft wieder geöffnet werden.'))
+    for key in ('sab_revision_of_id', 'sab_project_id', 'company_id', 'partner_id', 'currency_id', 'pricelist_id'):
+        if key in vals and (vals[key] or False) != (getattr(review, key).id or False):
+            raise ValidationError(_('Die Herkunft eines technischen Nachtragsentwurfs ist festgeschrieben.'))
+
+
+class SaleOrderPurchaseNtgReview(models.Model):
+    _inherit = 'sale.order'
+
+    sab_purchase_ntg_review = fields.Boolean(string='Technischer Nachtragsentwurf – Kalkulation offen',
+        readonly=True, copy=False, index=True)
+    sab_purchase_ntg_open_review_id = fields.Many2one('sale.order',
+        string='Letzter technischer Nachtragsentwurf', readonly=True, copy=False, ondelete='restrict')
+    sab_purchase_ntg_review_ids = fields.One2many('sale.order', 'sab_revision_of_id',
+        string='Technische Nachtragsentwürfe', domain=[('sab_purchase_ntg_review', '=', True)],
+        readonly=True, copy=False)
+    sab_purchase_ntg_source_ids = fields.One2many('sab.project.bom.line', 'sab_purchase_ntg_revision_id',
+        string='Zusatzmaterial zur Nachtragskalkulation', readonly=True, copy=False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if (any(any(vals.get(key) for key in _NTG_METADATA_FIELDS) for vals in vals_list)
+                or any(self.env.context.get('default_' + key) for key in _NTG_METADATA_FIELDS)):
+            raise AccessError(_('Technische Nachtragsverweise werden ausschließlich durch den Einkaufsworkflow erzeugt.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if _NTG_METADATA_FIELDS.intersection(vals) and not _NTG_METADATA_WRITE.get():
+            raise AccessError(_('Die technischen Nachtragsverweise sind festgeschrieben.'))
+        for review in self:
+            _check_purchase_ntg_review_write(review, vals)
+        return super().write(vals)
+
+    def _sab_write_purchase_ntg_metadata(self, vals):
+        self.ensure_one()
+        if not self.env.is_superuser() or set(vals) - {'sab_purchase_ntg_review', 'sab_purchase_ntg_open_review_id'}:
+            raise AccessError(_('Unzulässige Nachtragsmetadaten.'))
+        token = _NTG_METADATA_WRITE.set(True)
+        try:
+            return self.write(vals)
+        finally:
+            _NTG_METADATA_WRITE.reset(token)
+
+    def _sab_require_purchase_ntg_review_complete(self):
+        if self.filtered('sab_purchase_ntg_review'):
+            raise ValidationError(_('Technischer Nachtragsentwurf: Kalkulation und Abrechnungsfreigabe sind noch offen. Versand, Auftrag und Abrechnung sind gesperrt.'))
+
+    def action_sab_release_offer(self):
+        self._sab_require_purchase_ntg_review_complete()
+        return super().action_sab_release_offer()
+
+    def _sab_check_offer_released(self):
+        self._sab_require_purchase_ntg_review_complete()
+        return super()._sab_check_offer_released()
+
+    def _sab_check_offer_output_release(self):
+        self._sab_require_purchase_ntg_review_complete()
+        return super()._sab_check_offer_output_release()
+
+    def action_quotation_send(self, *args, **kwargs):
+        self._sab_require_purchase_ntg_review_complete()
+        return super().action_quotation_send(*args, **kwargs)
+
+    def _create_invoices(self, *args, **kwargs):
+        self._sab_require_purchase_ntg_review_complete()
+        return super()._create_invoices(*args, **kwargs)
+
+    def copy_data(self, default=None):
+        self._sab_require_purchase_ntg_review_complete()
+        return super().copy_data(default)
+
+    def unlink(self):
+        if self.filtered('sab_purchase_ntg_review'):
+            raise ValidationError(_('Technische Nachtragsentwürfe bleiben nachvollziehbar. Bitte stornieren statt löschen.'))
+        return super().unlink()
+
+    def action_sab_open_purchase_ntg_reviews(self):
+        self.ensure_one()
+        self.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Technische Überarbeitung / Nachtragsangebot vorhanden'),
+                'res_model': 'sale.order', 'view_mode': 'list,form', 'target': 'current',
+                'domain': [('id', 'in', self.sab_purchase_ntg_review_ids.ids)],
+                'context': {'create': False}}
 
 
 class PurchaseOrderSabFreeStock(models.Model):
@@ -165,6 +281,8 @@ class PurchaseOrderLineSabFreeStock(models.Model):
 
     sab_extra_material_usage = fields.Selection(related="sab_purchase_requirement_id.bom_line_id.sab_extra_material_usage",
         string="Zusatzmaterial", readonly=True)
+    sab_purchase_ntg_revision_id = fields.Many2one(related="sab_purchase_requirement_id.bom_line_id.sab_purchase_ntg_revision_id",
+        string="NTG-Entwurf (Kalkulation offen)", readonly=True)
 
     sab_material_usage_state = fields.Selection(
         [('project', 'Projektmaterial'), ('stock', 'Freier Lagerbestand'),
@@ -230,7 +348,7 @@ class SabNativeStockExtra(models.TransientModel):
     uom_id = fields.Many2one(related="product_id.uom_id", readonly=True)
     usage = fields.Selection([('stock', 'Freier Lagerbestand'),
         ('project_internal', 'Projektposition – interne Mehrkosten'),
-        ('project_ntg', 'Projektposition – abrechenbarer Nachtrag (noch nicht verfügbar)')],
+        ('project_ntg', 'Projektposition – kundenabrechenbarer Nachtrag')],
         string="Materialverwendung")
     available_package_ids = fields.Many2many(related="order_id.sab_procurement_bom_ids", readonly=True)
     package_id = fields.Many2one("sab.project.bom", string="Beschaffungspaket", ondelete="cascade")
@@ -282,7 +400,7 @@ class SabNativeStockExtra(models.TransientModel):
         if self.completed:
             return {"type": "ir.actions.act_window_close"}
         _check_extra_usage(self.usage, self.package_id, self.cabinet_id)
-        if self.usage == "project_internal":
+        if self.usage in ("project_internal", "project_ntg"):
             _check_project_extra_target(order, self.package_id, self.cabinet_id)
             self.package_id._sab_lock_material_edit()
         order._sab_lock_membership_heads()
@@ -296,9 +414,9 @@ class SabNativeStockExtra(models.TransientModel):
             raise ValidationError(_("Ungültiger Einkaufspreis für Lagerzusatz."))
         # Cooperate with shared minimum-stock planning and native receipt writers.
         acquire_company_product_gates(self.env.cr, [(order.company_id.id, product.id)])
-        if self.usage == "project_internal":
+        if self.usage in ("project_internal", "project_ntg"):
             with self.env.cr.savepoint():
-                line = self._sab_add_internal_purchase_extra(self.package_id, self.cabinet_id, order, article, product, quantity)
+                line = self._sab_add_project_purchase_extra(self.package_id, self.cabinet_id, order, article, product, quantity)
                 super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
             return {"type": "ir.actions.act_window_close"}
         description = product.with_context(lang=order.partner_id.lang or self.env.user.lang,
@@ -314,18 +432,50 @@ class SabNativeStockExtra(models.TransientModel):
         return {"type": "ir.actions.act_window_close"}
 
 
-    def _sab_add_internal_purchase_extra(self, package, cabinet, order, article, product, quantity):
+    def _sab_purchase_ntg_review_for_extra(self, package, cabinet, order):
+        # Caller already checked purchasing role, exact package/cabinet and
+        # acquired the existing source-order/BOM locks. Never accept a sale
+        # order id from the client or grant general sales rights.
+        source = package._sab_purchase_workflow_order().sudo().with_context(
+            {}, allowed_company_ids=[order.company_id.id], tracking_disable=True,
+            mail_create_nosubscribe=True, mail_create_nolog=True, mail_notrack=True)
+        _check_purchase_ntg_origin(source, cabinet.sudo(), order)
+        source.invalidate_recordset(['sab_purchase_ntg_open_review_id'])
+        revision = source.sab_purchase_ntg_open_review_id
+        if revision and revision.state != 'cancel':
+            if not revision.sab_purchase_ntg_review:
+                raise ValidationError(_('Der technische Nachtragsverweis ist nicht eindeutig.'))
+            _check_purchase_ntg_review(source, revision)
+            return revision
+        # The source pointer is an actual versioned write under the existing
+        # source-order lock, not a check-then-insert on a stale read snapshot.
+        other = source.search([('sab_revision_of_id', '=', source.id),
+                               ('sab_purchase_ntg_review', '=', True), ('state', '=', 'draft')])
+        if other:
+            raise ValidationError(_('Es besteht ein nicht eindeutig zugeordneter technischer Nachtragsentwurf.'))
+        action = source.action_create_sab_revision()
+        revision = source.browse(action['res_id']).exists()
+        revision.ensure_one()
+        _check_purchase_ntg_review(source, revision)
+        revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
+        revision.write({'sab_revision_reason': _('Technisch veranlasster Nachtrag aus Einkauf – Kalkulation offen')})
+        source._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
+        return revision
+
+    def _sab_add_project_purchase_extra(self, package, cabinet, order, article, product, quantity):
         _check_project_extra_target(order, package, cabinet)
         package._sab_check_material_production(cabinet)
         reason = (self.reason or '').strip()
         if not reason:
-            raise ValidationError(_('Für interne Mehrkosten ist eine Begründung erforderlich.'))
+            raise ValidationError(_('Für Zusatzmaterial ist eine Begründung erforderlich.'))
+        is_ntg = self.usage == 'project_ntg'
+        revision = self._sab_purchase_ntg_review_for_extra(package, cabinet, order) if is_ntg else False
         unit = _ledger_unit(self.env, product.uom_id)
         values = {'product_id': False, 'odoo_product_id': product.id,
                   'quantity': quantity, 'unit': unit, 'optional': False,
                   'unit_purchase_price': self.price_unit, 'supplier_product_id': article.id,
-                  'note': _('Interne Mehrkosten: %s') % reason,
-                  'sab_extra_material_usage': 'internal'}
+                  'note': (_('Kundenabrechenbarer Nachtrag – Kalkulation offen: %s') if is_ntg else _('Interne Mehrkosten: %s')) % reason,
+                  'sab_extra_material_usage': 'ntg' if is_ntg else 'internal'}
         before_rows = package._sab_material_rows()
         before_ek = package.sab_material_current_ek
         Line = self.env['sab.project.bom.line'].sudo()
@@ -334,7 +484,8 @@ class SabNativeStockExtra(models.TransientModel):
                 bom_id=cabinet.id, sequence=max(cabinet.line_ids.mapped('sequence') or [0]) + 10))
             new_line = Line._sab_create_controlled_values(dict(values,
                 bom_id=package.id, sequence=max(package.line_ids.mapped('sequence') or [0]) + 10,
-                source_cabinet_bom_id=cabinet.id, source_cabinet_line_id=source.id))
+                source_cabinet_bom_id=cabinet.id, source_cabinet_line_id=source.id,
+                sab_purchase_ntg_revision_id=revision.id if revision else False))
             cabinet._sab_check_technical_content()
             for bom in package | cabinet:
                 bom._sab_material_metadata({'sab_material_revision': bom.sab_material_revision + 1})
@@ -351,7 +502,7 @@ class SabNativeStockExtra(models.TransientModel):
                 'changed_by_id': self.env.user.id, 'cabinet_ids': [Command.set(cabinet.ids)],
                 'before_ek': before_ek, 'after_ek': package.sab_material_current_ek})
             for bom in package | cabinet:
-                bom.message_post(body=_('Zusätzliches Projektmaterial als interne Mehrkosten erfasst. Angebots- und Technikbasis bleiben unverändert.'))
+                bom.message_post(body=(_('Zusätzliches Projektmaterial als kundenabrechenbarer Nachtrag zur Kalkulation vorgemerkt. Angebots- und Technikbasis bleiben unverändert.') if is_ntg else _('Zusätzliches Projektmaterial als interne Mehrkosten erfasst. Angebots- und Technikbasis bleiben unverändert.')))
         return self.env['purchase.order.line'].create({
             'order_id': order.id, 'product_id': product.id, 'product_uom_id': product.uom_id.id,
             'product_qty': quantity, 'price_unit': self.price_unit, 'discount': 0.0,
@@ -359,6 +510,15 @@ class SabNativeStockExtra(models.TransientModel):
             'date_planned': fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
             'sab_purchase_requirement_id': requirement.id,
         })
+
+
+class CalculationItemLinePurchaseNtgCandidate(models.Model):
+    _inherit = 'sab.calculation.item.line'
+
+    sab_ntg_candidate_material_ek = fields.Float(related='calculation_item_id.purchase_total',
+        string='Kalkulationsartikel Material-EK', readonly=True)
+    sab_ntg_candidate_time_minutes = fields.Float(related='calculation_item_id.total_time_minutes',
+        string='Kalkulationsartikel Zeit (min)', readonly=True)
 
 
 class StockPickingSabFreeStock(models.Model):

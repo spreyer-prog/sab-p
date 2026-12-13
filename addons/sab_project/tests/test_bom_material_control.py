@@ -659,13 +659,10 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(wizard.usage)
         with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
             wizard.action_add()
-        wizard.write({'usage': 'project_ntg', 'package_id': package.id,
+        wizard.write({'usage': 'project_internal', 'package_id': package.id,
                       'cabinet_id': cabinets[1].id, 'article_id': supplier_product.id,
                       'quantity': 2, 'reason': 'SYN interner Mehrbedarf'})
-        with self.assertRaisesRegex(ValidationError, 'Nachtragsworkflow'), self.env.cr.savepoint():
-            wizard.action_add()
         self.assertEqual(package.purchase_requirement_ids, original)
-        wizard.usage = 'project_internal'
         wizard.action_add()
         wizard.action_add()
         req = package.purchase_requirement_ids - original
@@ -700,6 +697,70 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(package.sab_material_current_ek, current + 20)
         self.assertEqual(len(package.sab_material_change_ids), old_audit + 1)
         self.assertFalse(retry.completed)
+
+    def test_native_purchase_extra_ntg_review_workflow(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        original_calculation = [(r.id, r.quantity, r.unit_recommended_net_price)
+                                for r in order.sab_calculation_line_ids]
+        original_order_lines = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        current = package.sab_material_current_ek
+        original[:1].action_create_standard_purchase_orders()
+        purchase = original[:1].odoo_purchase_order_id
+        other = self.env['sab.calculation.item'].create({
+            'name': 'SYN zweiter Kalkulationstreffer', 'quotation_text': 'SYN Material',
+            'product_line_ids': [Command.create({'product_id': self.product.id, 'quantity': 1, 'unit': 'pcs'})]})
+        for cabinet in cabinets:
+            wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+            wizard.write({'usage': 'project_ntg', 'package_id': package.id,
+                          'cabinet_id': cabinet.id, 'article_id': supplier_product.id,
+                          'quantity': 2, 'reason': 'SYN technisch veranlasster Zusatzbedarf'})
+            wizard.action_add()
+            wizard.action_add()
+            self.assertTrue(wizard.result_line_id.sab_purchase_ntg_revision_id)
+            self.assertEqual(wizard.result_line_id.sab_extra_material_usage, 'ntg')
+        revision = order.sab_purchase_ntg_open_review_id
+        self.assertTrue(revision.sab_purchase_ntg_review)
+        self.assertEqual(order.sab_purchase_ntg_review_ids, revision)
+        self.assertEqual(revision.sab_revision_of_id, order)
+        self.assertEqual(revision.state, 'draft')
+        self.assertEqual(revision.sab_offer_release_state, 'draft')
+        self.assertFalse(revision.sab_bom_ids or revision.invoice_ids)
+        additions = package.purchase_requirement_ids - original
+        self.assertEqual(len(additions), 2)
+        self.assertEqual(additions.bom_line_id, revision.sab_purchase_ntg_source_ids)
+        self.assertEqual(additions.source_cabinet_bom_id, cabinets)
+        self.assertEqual(len(purchase.order_line), 3)
+        self.assertEqual(package.sab_material_current_ek, current + 40)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
+                         original_calculation)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertEqual(order.state, 'sale')
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids)
+        action = additions.bom_line_id[:1].action_sab_find_purchase_ntg_calculation_items()
+        found = self.env['sab.calculation.item.line'].search(action['domain']).mapped('calculation_item_id')
+        self.assertIn(self.item, found)
+        self.assertIn(other, found)
+        for operation in (revision.action_sab_release_offer, revision.action_confirm,
+                          revision.action_quotation_send, revision._create_invoices,
+                          revision.copy, revision.unlink):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision.with_context(sab_offer_release_write=True).write({'state': 'sale'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.write({'sab_purchase_ntg_review': False})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            additions.bom_line_id.write({'sab_purchase_ntg_revision_id': False})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            order.write({'sab_purchase_ntg_open_review_id': False})
 
     def test_41_removed_material_releases_stock_and_cancels_requirement(self):
         self.receive(self.product, 10)

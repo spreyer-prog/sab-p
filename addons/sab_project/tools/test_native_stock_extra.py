@@ -259,10 +259,11 @@ class TestProjectExtra(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 context['_check_extra_usage']('project_internal', package, cabinet)
 
-    def test_unimplemented_ntg_and_empty_blocked(self):
-        for usage in (False, 'project_ntg', 'other'):
+    def test_explicit_ntg_requires_exact_scope(self):
+        context['_check_extra_usage']('project_ntg', self.package, self.cabinet)
+        for usage, package, cabinet in [(False, self.package, self.cabinet), ('other', self.package, self.cabinet), ('project_ntg', False, self.cabinet), ('project_ntg', self.package, False)]:
             with self.assertRaises(ValidationError):
-                context['_check_extra_usage'](usage, self.package, self.cabinet)
+                context['_check_extra_usage'](usage, package, cabinet)
 
     def test_valid_target(self):
         context['_check_project_extra_target'](self.order, self.package, self.cabinet)
@@ -306,6 +307,79 @@ class TestProjectExtra(unittest.TestCase):
         for shortage in (0, 1, 3):
             with self.assertRaises(ValidationError):
                 context['_check_project_extra_shortage'](NS(shortage_quantity=shortage), 2)
+
+ 
+class TestPurchaseNtgReview(unittest.TestCase):
+    def setUp(self):
+        class Id(int):
+            @property
+            def id(self):
+                return int(self)
+        self.Id = Id
+        self.source = NS(state='sale', sab_offer_release_state='released', sab_project_id=Id(3),
+                         company_id=Id(1), partner_id=Id(2), currency_id=Id(4))
+        self.cabinet = NS(order_id=self.source, project_id=Id(3),
+                          cabinet_line_id=NS(order_id=self.source, line_type='cabinet'))
+        self.purchase = NS(company_id=Id(1))
+        self.review = NS(sab_revision_of_id=self.source, state='draft', sab_offer_release_state='draft',
+                         sab_project_id=Id(3), company_id=Id(1), partner_id=Id(2), currency_id=Id(4),
+                         pricelist_id=Id(5), sab_bom_ids=[], invoice_ids=[], sab_purchase_ntg_review=True)
+
+    def test_origin(self):
+        context['_check_purchase_ntg_origin'](self.source, self.cabinet, self.purchase)
+
+    def test_wrong_state(self):
+        self.source.state = 'draft'
+        with self.assertRaises(ValidationError):
+            context['_check_purchase_ntg_origin'](self.source, self.cabinet, self.purchase)
+
+    def test_wrong_cabinet(self):
+        self.cabinet.cabinet_line_id.order_id = NS()
+        with self.assertRaises(ValidationError):
+            context['_check_purchase_ntg_origin'](self.source, self.cabinet, self.purchase)
+
+    def test_wrong_company(self):
+        self.purchase.company_id = self.Id(9)
+        with self.assertRaises(ValidationError):
+            context['_check_purchase_ntg_origin'](self.source, self.cabinet, self.purchase)
+
+    def test_valid_review(self):
+        context['_check_purchase_ntg_review'](self.source, self.review)
+
+    def test_stale_review(self):
+        for field, value in [('state', 'sent'), ('sab_offer_release_state', 'released'),
+                             ('partner_id', self.Id(9)), ('company_id', self.Id(9)),
+                             ('currency_id', self.Id(9)), ('sab_project_id', self.Id(9)),
+                             ('invoice_ids', [1]), ('sab_bom_ids', [1]), ('sab_revision_of_id', NS())]:
+            with self.subTest(field=field):
+                old = getattr(self.review, field)
+                setattr(self.review, field, value)
+                with self.assertRaises(ValidationError):
+                    context['_check_purchase_ntg_review'](self.source, self.review)
+                setattr(self.review, field, old)
+
+    def test_released_and_confirmed_write_blocked(self):
+        for vals in [{'state': 'sale'}, {'state': 'sent'}, {'sab_offer_release_state': 'released'}]:
+            with self.assertRaises(ValidationError):
+                context['_check_purchase_ntg_review_write'](self.review, vals)
+
+    def test_origin_change_blocked(self):
+        for key in ('sab_project_id', 'company_id', 'partner_id', 'currency_id', 'pricelist_id'):
+            with self.assertRaises(ValidationError):
+                context['_check_purchase_ntg_review_write'](self.review, {key: 99})
+
+    def test_normal_edit_and_cancel(self):
+        for vals in [{'note': 'review'}, {'state': 'cancel'}, {'partner_id': 2}]:
+            context['_check_purchase_ntg_review_write'](self.review, vals)
+
+    def test_cancelled_review_cannot_reopen(self):
+        self.review.state = 'cancel'
+        with self.assertRaises(ValidationError):
+            context['_check_purchase_ntg_review_write'](self.review, {'state': 'draft'})
+
+    def test_non_review_untouched(self):
+        self.review.sab_purchase_ntg_review = False
+        context['_check_purchase_ntg_review_write'](self.review, {'state': 'sale'})
 
 
 if __name__ == '__main__':

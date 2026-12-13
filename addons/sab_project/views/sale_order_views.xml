@@ -16,12 +16,13 @@
                         type="object"
                         string="Angebot zum Verschicken freigeben"
                         class="btn-primary"
-                        invisible="not sab_project_id or sab_offer_release_state == 'released' or state not in ('draft', 'sent')"/>
+                        invisible="sab_purchase_ntg_review or not sab_project_id or sab_offer_release_state == 'released' or state not in ('draft', 'sent')"/>
                 <button name="action_create_sab_revision"
                         type="object"
                         string="Neue Revision"
                         class="btn-secondary"
-                        invisible="not sab_project_id"/>
+                        invisible="not sab_project_id or sab_purchase_ntg_review"/>
+                <button name="action_sab_open_purchase_ntg_reviews" type="object" string="Technische Überarbeitung / Nachtragsangebot vorhanden" class="btn-secondary" invisible="not sab_purchase_ntg_review_ids"/>
                 <button name="action_generate_sab_bom"
                         type="object"
                         string="Stückliste erzeugen"
@@ -36,6 +37,8 @@
                 <field name="sab_offer_release_state" readonly="1" widget="badge" invisible="not sab_project_id"/>
                 <field name="sab_offer_released_at" readonly="1" invisible="not sab_offer_released_at"/>
                 <field name="sab_offer_released_by_id" readonly="1" invisible="not sab_offer_released_by_id"/>
+                <field name="sab_purchase_ntg_review" readonly="1" invisible="not sab_purchase_ntg_review"/>
+                <field name="sab_purchase_ntg_open_review_id" readonly="1" invisible="not sab_purchase_ntg_open_review_id"/>
                 <field name="sab_revision_of_id" readonly="1" invisible="not sab_revision_of_id"/>
                 <field name="sab_revision_reason"
                        invisible="not sab_revision_of_id"
@@ -50,6 +53,20 @@
                 <attribute name="delete">1</attribute>
             </xpath>
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
+                <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Kalkulationsauswahl, kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
+                    <field name="sab_purchase_ntg_review_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review_ids">
+                        <list create="0" edit="0" delete="0">
+                            <field name="name"/><field name="state"/><field name="sab_revision_reason"/><field name="create_date"/><field name="create_uid"/>
+                        </list>
+                    </field>
+                    <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
+                        <list create="0" edit="0" delete="0">
+                            <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
+                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen"/>
+                        </list>
+                    </field>
+                </page>
                 <page string="SAB-P Kalkulation" name="sab_calculation">
                     <separator string="Kalkulationspositionen" name="sab_calculation_heading"/>
                     <field name="sab_calculation_line_ids"
@@ -166,6 +183,17 @@
                     </group>
                 </page>
             </xpath>
+        </field>
+    </record>
+    <record id="sab_purchase_ntg_candidate_list" model="ir.ui.view">
+        <field name="name">sab.purchase.ntg.candidate.list</field>
+        <field name="model">sab.calculation.item.line</field>
+        <field name="arch" type="xml">
+            <list string="Materialtreffer zur Nachkalkulation" create="0" edit="0" delete="0">
+                <field name="calculation_item_id"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/>
+                <field name="fixed_quantity"/><field name="optional"/><field name="unit_purchase_price"/><field name="purchase_total"/>
+                <field name="sab_ntg_candidate_material_ek"/><field name="sab_ntg_candidate_time_minutes"/><field name="note"/>
+            </list>
         </field>
     </record>
 </odoo>
