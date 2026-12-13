@@ -60,10 +60,26 @@
             </xpath>
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
                 <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
-                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Eindeutige Kalkulationsartikel können in den zugeordneten Verteiler übernommen werden. Kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
+                    <field name="sab_purchase_ntg_no_bill_current" invisible="1"/>
+                    <field name="sab_purchase_ntg_no_bill_at" invisible="1"/>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_no_bill_current">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Eindeutige Kalkulationsartikel können in den zugeordneten Verteiler übernommen werden. Kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
+                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_no_bill_current">Kaufmännisch entschieden: Dieser konkrete Materialstand wird nicht zusätzlich abgerechnet. Der ursprüngliche Auftrag bleibt die Vertragsgrundlage. Material- und Einkaufsdaten bleiben unverändert.</div>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current">Der entschiedene Materialstand stimmt nicht mehr überein. Eine neue dokumentierte Klärung ist erforderlich; die Entscheidung hebt die Abrechnungssperre nicht auf.</div>
+                    <group string="Kaufmännische Entscheidung – Nichtabrechnung" invisible="not sab_purchase_ntg_review" groups="sales_team.group_sale_manager,base.group_system">
+                        <field name="sab_purchase_ntg_no_bill_reason" readonly="sab_purchase_ntg_no_bill_at"/>
+                        <field name="sab_purchase_ntg_no_bill_at" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
+                        <field name="sab_purchase_ntg_no_bill_by_id" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
+                        <button name="action_sab_purchase_ntg_no_bill" type="object" string="Nachtrag nicht abrechnen" class="btn-secondary"
+                                invisible="sab_purchase_ntg_no_bill_at or state not in ('draft', 'cancel')"
+                                confirm="Diesen konkreten Zusatzmaterialstand nicht zusätzlich abrechnen? Der interne Nachtragsentwurf wird storniert. Bestellungen, Material und der bisherige Auftrag bleiben unverändert."/>
+                    </group>
                     <field name="sab_purchase_ntg_review_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review_ids">
                         <list create="0" edit="0" delete="0">
                             <field name="name"/><field name="state"/><field name="sab_revision_reason"/><field name="create_date"/><field name="create_uid"/>
+                            <field name="sab_purchase_ntg_no_bill_current"/>
+                            <field name="sab_purchase_ntg_no_bill_reason" optional="hide"/>
+                            <field name="sab_purchase_ntg_no_bill_at" optional="show"/>
+                            <field name="sab_purchase_ntg_no_bill_by_id" optional="show"/>
                         </list>
                     </field>
                     <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
@@ -71,7 +87,7 @@
                             <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
                             <field name="sab_purchase_ntg_selected_line_id"/>
                             <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
-                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen" invisible="sab_purchase_ntg_selected_line_id"/>
+                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen" invisible="parent.state != 'draft' or sab_purchase_ntg_selected_line_id"/>
                         </list>
                     </field>
                 </page>

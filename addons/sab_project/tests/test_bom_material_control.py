@@ -841,6 +841,64 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
         self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
 
+        # Cancellation alone has not resolved this real two-cabinet material scope.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).action_sab_purchase_ntg_no_bill()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).write({'sab_purchase_ntg_no_bill_reason': 'SYN unauthorized'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.write({'sab_purchase_ntg_no_bill_snapshot': [[1]]})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision.action_sab_purchase_ntg_no_bill()
+        manager = self.env['res.users'].create({
+            'name': 'SYN NTG sales manager', 'login': 'sab-ntg-sales-manager',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sales_team.group_sale_manager').id,
+                                       self.env.ref('project.group_project_manager').id])]})
+        commercial = revision.with_user(manager)
+        commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN intern entschieden: nicht abrechnen'})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        commercial.action_sab_purchase_ntg_no_bill()
+        self.assertEqual(revision.state, 'cancel')
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual(revision.sab_purchase_ntg_no_bill_by_id, manager)
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_at)
+        self.assertEqual(len(revision.sab_purchase_ntg_no_bill_snapshot), 2)
+        decision = (revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot)
+        commercial.action_sab_purchase_ntg_no_bill()
+        self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN overwrite'})
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual(package.sab_material_current_ek, current + 52)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(revision.invoice_ids or revision.sab_bom_ids)
+        # A later extra creates a separate review, never inherits the decision.
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets[0].id,
+                      'article_id': supplier_product.id, 'quantity': 1, 'price_unit': 13,
+                      'reason': 'SYN neuer technischer Zusatzbedarf'})
+        wizard.action_add()
+        next_review = order.sab_purchase_ntg_open_review_id
+        self.assertNotEqual(next_review, revision)
+        self.assertEqual(next_review.state, 'draft')
+        self.assertFalse(next_review.sab_purchase_ntg_no_bill_at)
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        next_review.with_user(manager).write({'sab_purchase_ntg_no_bill_reason': 'SYN neuer Nachtrag nicht abrechnen'})
+        next_review.with_user(manager).action_sab_purchase_ntg_no_bill()
+        self.assertTrue(next_review.sab_purchase_ntg_no_bill_current)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
+        self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
+                         original_calculation)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids or next_review.invoice_ids)
+
     def test_41_removed_material_releases_stock_and_cancels_requirement(self):
         self.receive(self.product, 10)
         order = self.order(names=('UV1',))

@@ -444,3 +444,8 @@ Ausgang 178.62: beide GitHub-Workflows success, 341 native Odoo-Tests und 5 Post
 ### 13.12.2026 – 19.0.5.178.64: Native NTG-Abrechnungsregression mit Buchhaltungsfixture
 
 Ausgang 178.63: Schnelltests success; Community 49064176488 rot (0 failures, 1 error von 342 Tests), fehlendes Verkaufsjournal im aktiven Testunternehmen. Native synthetische Journal-/Kontenfixture ergänzt, Regression zusätzlich auf gemeinsame Buchung zweier Entwürfe 4+6, anschließende zulässige Teilrechnung und gesperrte Schlussrechnung erweitert. Syntax der neuen Testmethode lokal geprüft; native Kandidaten-CI und Odoo.sh/GUI noch offen. Keine Änderung der Laufzeit-/Buchungslogik, keine neue kaufmännische Freigabe oder Aggregation. [Nachweis](NATIVE_PURCHASE_NTG_BILLING_FIXTURE_19.0.5.178.64.md).
+
+
+### 13.12.2026 – 19.0.5.178.65: Dokumentierte Entscheidung zur Nichtabrechnung technischer Einkaufs-NTG
+
+Ausgang 178.64: beide GitHub-Workflows success; 342 native Tests, fünf PostgreSQL-Paralleltests und beide Mindestbestandsproben erfolgreich. Separate Aggregationsdiagnose weiterhin 7 statt 3. Vertriebsleitung kann einen konkret zugeordneten Nachtrag mit Begründung ausdrücklich nicht zur Abrechnung vorsehen. Festgeschriebener Materialstand, Bearbeiter und Datum; der ursprüngliche Auftrag bleibt unverändert. Eine unveränderte Entscheidung ist idempotent, ein späterer Zusatzbedarf bleibt separat ungeklärt. Zehn isolierte Kandidatenprüfungen erfolgreich, native E2E-Regression erweitert. Neue CI/Odoo.sh/GUI noch offen; keine genehmigte Revisionsabrechnung, keine historische oder produktive Änderung. [Nachweis](NATIVE_PURCHASE_NTG_NO_BILL_19.0.5.178.65.md).

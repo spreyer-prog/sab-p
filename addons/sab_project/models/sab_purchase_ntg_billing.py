@@ -1,15 +1,49 @@
 """Guard customer invoice posting while purchasing NTG reviews are unresolved."""
+from contextvars import ContextVar
+
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import float_compare
 
 
+_NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
+_NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
+_NO_BILL_FIELDS = {'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
+                   'sab_purchase_ntg_no_bill_by_id', 'sab_purchase_ntg_no_bill_current'}
+_SOURCE_FIELDS = ('bom_id', 'source_cabinet_bom_id', 'source_cabinet_line_id',
+                  'odoo_product_id', 'product_id', 'supplier_product_id')
+_SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
+                  'sab_extra_material_usage')
+_SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES
+_DECISION_DEPENDS = ('state', 'sab_purchase_ntg_review', _NO_BILL_REASON,
+                     'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
+                     'sab_purchase_ntg_no_bill_by_id')
+
+
+def _purchase_ntg_source_snapshot(review):
+    """JSON-compatible, exact active material scope; no current catalogue prices."""
+    return [[row.id, *[getattr(row, key).id or False for key in _SOURCE_FIELDS],
+             *[getattr(row, key) for key in _SOURCE_VALUES]]
+            for row in sorted(review.sab_purchase_ntg_source_ids, key=lambda row: row.id)
+            if not row.sab_material_removed]
+
+
+def _no_bill_current(review):
+    return bool(review.sab_purchase_ntg_review and review.state == 'cancel'
+                and review.sab_purchase_ntg_no_bill_at and review.sab_purchase_ntg_no_bill_by_id
+                and (review.sab_purchase_ntg_no_bill_reason or '').strip()
+                and review.sab_purchase_ntg_no_bill_snapshot
+                and review.sab_purchase_ntg_no_bill_snapshot == _purchase_ntg_source_snapshot(review))
+
+
 def _pending_purchase_ntg(order):
     # Cancelling a technical draft is not a documented commercial disposition
-    # of material which is still assigned to the project.
+    # of material which is still assigned to the project. A deliberate decision
+    # applies only to its exact, recorded source scope.
     return any(review.sab_purchase_ntg_review and (
-        review.state != 'cancel' or any(not row.sab_material_removed
-                                       for row in review.sab_purchase_ntg_source_ids))
+        review.state != 'cancel' or (any(not row.sab_material_removed
+                                       for row in review.sab_purchase_ntg_source_ids)
+                                    and not _no_bill_current(review)))
         for review in order.sab_purchase_ntg_review_ids)
 
 
@@ -62,6 +96,13 @@ def _acquire_billing_gates(cr, order_ids):
                       DO UPDATE SET flip = NOT sab_purchase_ntg_billing_gate.flip''', [order_id])
 
 
+def _lock_ntg_source_rows(rows):
+    if rows:
+        rows.env.cr.execute('SELECT id FROM sab_project_bom_line WHERE id IN %s ORDER BY id FOR UPDATE',
+                            [tuple(sorted(rows.ids))])
+        rows.invalidate_recordset()
+
+
 class PurchaseNtgBillingGate(models.Model):
     _name = 'sab.purchase.ntg.billing.gate'
     _description = 'SAB-P Nachtragsabrechnung – interne Transaktionssperre'
@@ -88,13 +129,94 @@ class SaleOrderPurchaseNtgBilling(models.Model):
 
     sab_purchase_ntg_pending_billing = fields.Boolean(
         string='Nachtragsabrechnung offen', compute='_compute_purchase_ntg_pending_billing', compute_sudo=True)
+    sab_purchase_ntg_no_bill_reason = fields.Text(string='Begründung Nichtabrechnung', copy=False)
+    sab_purchase_ntg_no_bill_at = fields.Datetime(string='Nichtabrechnung entschieden am', readonly=True, copy=False)
+    sab_purchase_ntg_no_bill_by_id = fields.Many2one('res.users', string='Entschieden durch', readonly=True, copy=False, ondelete='restrict')
+    sab_purchase_ntg_no_bill_snapshot = fields.Json(string='Entschiedener Materialstand', readonly=True, copy=False)
+    sab_purchase_ntg_no_bill_current = fields.Boolean(string='Nichtabrechnung entschieden',
+        compute='_compute_purchase_ntg_no_bill_current', compute_sudo=True)
 
-    @api.depends('sab_purchase_ntg_review_ids.sab_purchase_ntg_review',
-                 'sab_purchase_ntg_review_ids.state',
-                 'sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids.sab_material_removed')
+    @api.depends(*_DECISION_DEPENDS, 'sab_purchase_ntg_source_ids',
+                 *('sab_purchase_ntg_source_ids.' + key for key in _SOURCE_DEPENDS))
+    def _compute_purchase_ntg_no_bill_current(self):
+        for review in self:
+            review.sab_purchase_ntg_no_bill_current = _no_bill_current(review)
+
+    @api.depends('sab_purchase_ntg_review_ids',
+                 *('sab_purchase_ntg_review_ids.' + key for key in _DECISION_DEPENDS),
+                 'sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids',
+                 *('sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids.' + key for key in _SOURCE_DEPENDS))
     def _compute_purchase_ntg_pending_billing(self):
         for order in self:
             order.sab_purchase_ntg_pending_billing = _pending_purchase_ntg(order)
+
+    def _sab_check_no_bill_user(self):
+        if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sales_team.group_sale_manager')):
+            raise AccessError(_('Die kaufmännische Entscheidung benötigt Vertriebsleitungsrechte.'))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        protected = _NO_BILL_FIELDS | {_NO_BILL_REASON}
+        if (any(any(vals.get(key) for key in protected) for vals in vals_list)
+                or any(self.env.context.get('default_' + key) for key in protected)):
+            raise AccessError(_('Nachtragsentscheidungen können nur an einem vorhandenen technischen Entwurf erfasst werden.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if not _NO_BILL_WRITE.get():
+            if _NO_BILL_FIELDS.intersection(vals):
+                raise AccessError(_('Die dokumentierte Nachtragsentscheidung ist festgeschrieben.'))
+            if _NO_BILL_REASON in vals:
+                self._sab_check_no_bill_user()
+                if any(not row.sab_purchase_ntg_review or row.sab_purchase_ntg_no_bill_at for row in self):
+                    raise ValidationError(_('Die Begründung darf nur vor der Entscheidung am technischen Nachtragsentwurf erfasst werden.'))
+        return super().write(vals)
+
+    def action_sab_purchase_ntg_no_bill(self):
+        """Explicit internal non-billing decision, not a customer order/release."""
+        self.ensure_one()
+        self._sab_check_no_bill_user()
+        self.check_access('write')
+        origin = self.sab_revision_of_id
+        origin.check_access('read')
+        with self.env.cr.savepoint():
+            self.env.flush_all()
+            (origin | self)._sab_lock_bom_order()
+            _acquire_billing_gates(self.env.cr, origin.ids)
+            self.env.invalidate_all(flush=False)
+            if (not self.sab_purchase_ntg_review or self.sab_revision_of_id != origin
+                    or not origin or origin.state not in ('sale', 'done')
+                    or origin.sab_offer_release_state != 'released' or not origin.sab_project_id
+                    or self.state not in ('draft', 'cancel') or self.sab_offer_release_state != 'draft'
+                    or self.company_id != origin.company_id or self.company_id != self.env.company
+                    or self.sab_project_id != origin.sab_project_id or self.partner_id != origin.partner_id
+                    or self.currency_id != origin.currency_id or self.sab_bom_ids or self.invoice_ids):
+                raise ValidationError(_('Nur ein eindeutig zugeordneter technischer Nachtragsentwurf kann kaufmännisch entschieden werden.'))
+            rows = self.sudo().sab_purchase_ntg_source_ids
+            _lock_ntg_source_rows(rows)
+            active = rows.filtered(lambda row: not row.sab_material_removed)
+            if not active or any(row.sab_extra_material_usage != 'ntg' or row.bom_id.order_id != origin
+                    or not row.source_cabinet_bom_id or row.source_cabinet_bom_id.order_id != origin
+                    or not row.source_cabinet_line_id or row.source_cabinet_line_id.bom_id != row.source_cabinet_bom_id
+                    for row in active):
+                raise ValidationError(_('Die Entscheidung benötigt eindeutig zugeordnetes, aktives Zusatzmaterial.'))
+            if self.sab_purchase_ntg_no_bill_at:
+                if _no_bill_current(self.sudo()):
+                    return True
+                raise ValidationError(_('Der entschiedene Materialstand wurde verändert. Eine neue dokumentierte Klärung ist erforderlich.'))
+            reason = (self.sab_purchase_ntg_no_bill_reason or '').strip()
+            if not reason:
+                raise ValidationError(_('Bitte die Entscheidung, den Nachtrag nicht abzurechnen, begründen.'))
+            token = _NO_BILL_WRITE.set(True)
+            try:
+                self.write({'state': 'cancel', _NO_BILL_REASON: reason,
+                            'sab_purchase_ntg_no_bill_snapshot': _purchase_ntg_source_snapshot(self.sudo()),
+                            'sab_purchase_ntg_no_bill_at': fields.Datetime.now(),
+                            'sab_purchase_ntg_no_bill_by_id': self.env.user.id})
+            finally:
+                _NO_BILL_WRITE.reset(token)
+        return True
 
 
 class SaleAdvancePaymentPurchaseNtg(models.TransientModel):
@@ -125,6 +247,7 @@ class AccountMovePurchaseNtgBilling(models.Model):
                 orders._sab_lock_bom_order()
                 _acquire_billing_gates(self.env.cr, orders.ids)
                 self.env.invalidate_all(flush=False)
+                _lock_ntg_source_rows(orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids)
                 orders._sab_require_purchase_ntg_review_complete()
                 for order in orders:
                     if (_pending_purchase_ntg(order)

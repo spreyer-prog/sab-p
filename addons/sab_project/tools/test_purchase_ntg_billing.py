@@ -83,7 +83,8 @@ class TestPurchaseNtgBilling(unittest.TestCase):
 
     def test_pending_and_cancelled_review(self):
         source = NS(sab_material_removed=False)
-        review = NS(sab_purchase_ntg_review=True, state='draft', sab_purchase_ntg_source_ids=[source])
+        review = NS(sab_purchase_ntg_review=True, state='draft', sab_purchase_ntg_source_ids=[source],
+                    sab_purchase_ntg_no_bill_at=False)
         order = NS(sab_purchase_ntg_review_ids=[review])
         pending = context['_pending_purchase_ntg']
         self.assertTrue(pending(order))
