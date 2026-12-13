@@ -650,6 +650,59 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(requirement.shortage_quantity, 0)
         self.assertEqual(requirement.state, 'received')
 
+    def test_receipt_entry_two_native_moves_one_requirement(self):
+        _cabinet, _total, _package, requirement, order = self._confirm_standard_purchase_order()
+        line = order.order_line
+        picking = order.picking_ids
+        move = picking.move_ids
+        self.assertEqual(move.product_uom_qty, 6)
+        # Split only the unbooked synthetic demand. Do not edit done moves.
+        move.write({'product_uom_qty': 2, 'quantity': 0, 'picked': False})
+        split = self.env['stock.move'].create(
+            line._prepare_stock_move_vals(picking, move.price_unit, 4, move.product_uom)
+        )
+        split._action_confirm(merge=False)
+        split.write({'quantity': 0, 'picked': False})
+        self.assertEqual(len(line.move_ids), 2)
+        self.assertEqual(line.move_ids.mapped('sab_purchase_requirement_id'), requirement)
+
+        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(entry.line_ids), 1)
+        self.assertEqual(entry.line_ids.open_qty, 6)
+        entry.delivery_note = 'SYN-WE-MULTI-1'
+        entry.line_ids.write({'delivery_qty': 7, 'confirm_overdelivery': True})
+        with self.assertRaisesRegex(ValidationError, 'Überlieferung bei mehreren'):
+            entry.action_book()
+        self.assertEqual(line.qty_received, 0)
+        self.assertFalse(order.invoice_ids)
+        entry.line_ids.delivery_qty = 3
+        entry.action_book_partial()
+        self.assertEqual(line.qty_received, 3)
+        self.assertEqual(picking.state, 'done')
+        self.assertFalse(order.invoice_ids)
+        assigned = picking.sab_receipt_assignment_list_ids.line_ids
+        self.assertEqual(sum(assigned.mapped('quantity_received')), 3)
+        self.assertEqual(sum(assigned.mapped('quantity_project')), 3)
+        self.assertEqual(assigned.mapped('purchase_requirement_id'), requirement)
+        rest = order.picking_ids.filtered(lambda p: p.state not in ('done', 'cancel'))
+        self.assertEqual(len(rest), 1)
+        self.assertEqual(sum(rest.move_ids.mapped('product_uom_qty')), 3)
+        self.assertEqual(rest.move_ids.mapped('sab_purchase_requirement_id'), requirement)
+        second = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual((second.line_ids.received_qty, second.line_ids.open_qty), (3, 3))
+        second.delivery_note = 'SYN-WE-MULTI-2'
+        second.action_book_full()
+        self.assertEqual(line.qty_received, 6)
+        self.assertEqual(requirement.odoo_quantity_received, 6)
+        self.assertEqual(requirement.shortage_quantity, 0)
+        self.assertEqual(requirement.state, 'received')
+        self.assertEqual(line.product_qty, 6)
+        self.assertFalse(order.invoice_ids)
+        assigned = order.picking_ids.sab_receipt_assignment_list_ids.line_ids
+        self.assertEqual(sum(assigned.mapped('quantity_received')), 6)
+        self.assertEqual(sum(assigned.mapped('quantity_project')), 6)
+        self.assertEqual(assigned.mapped('purchase_requirement_id'), requirement)
+
     def test_standard_purchase_partial_receipt_creates_backorder(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()

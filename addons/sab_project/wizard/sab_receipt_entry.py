@@ -8,6 +8,7 @@ from odoo.exceptions import ValidationError
 from odoo.tools.float_utils import float_round
 from ..models.sab_purchase_signal_locking import lock_rows
 from ..models.sab_odoo_purchase_project_status import _native_line_quantities_in_uom
+from .sab_receipt_move_distribution import _entry_move_distribution
 
 
 def _entry_stock_quantities(line):
@@ -125,40 +126,57 @@ class PurchaseOrderReceiptEntry(models.Model):
             line.move_ids.check_access('read')
             uom, ordered_qty, received_qty = _entry_stock_quantities(line)
             open_qty = max(float_round(ordered_qty - received_qty, precision_rounding=uom.rounding), 0.0)
-            moves = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+            moves = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel')).sorted('id')
             if uom.compare(open_qty, 0) > 0:
-                if len(moves) != 1:
-                    raise ValidationError('Fehlende oder mehrdeutige Restbewegung: bitte zunächst native Eingänge prüfen.')
-                move = moves
-                _check_entry_unit(move.product_uom, uom)
-                demand = _entry_rounded_quantity(
-                    move.product_uom._compute_quantity(move.product_uom_qty, uom, round=False), uom,
-                )
-                if (move.picking_id != picking or move.company_id != self.company_id
-                        or move.product_id != line.product_id
-                        or move.location_id != source or move.location_dest_id != dest
-                        or move.origin_returned_move_id or move.move_orig_ids or move.move_dest_ids
-                        or move.picked or move.product_id.tracking != 'none'
-                        or uom.compare(demand, open_qty) != 0
-                        or any(ml.picked or ml.lot_id or ml.lot_name or ml.package_id
-                               or ml.result_package_id or ml.owner_id for ml in move.move_line_ids)):
-                    raise ValidationError('Abweichende Einheit, erfasste Mengen, Seriennummern oder komplexer Lagerweg: bitte nativen Wareneingang verwenden.')
-                move.check_access('write')
-                active_moves |= move
+                if not moves:
+                    raise ValidationError('Fehlende Restbewegung: bitte zunächst native Eingänge prüfen.')
+                demands = []
+                for move in moves:
+                    _check_entry_unit(move.product_uom, uom)
+                    demand = _entry_rounded_quantity(
+                        move.product_uom._compute_quantity(move.product_uom_qty, uom, round=False), uom,
+                    )
+                    if (move.picking_id != picking or move.company_id != self.company_id
+                            or move.product_id != line.product_id
+                            or move.location_id != source or move.location_dest_id != dest
+                            or move.origin_returned_move_id or move.move_orig_ids or move.move_dest_ids
+                            or move.picked or move.product_id.tracking != 'none'
+                            or any(ml.picked or ml.lot_id or ml.lot_name or ml.package_id
+                                   or ml.result_package_id or ml.owner_id for ml in move.move_line_ids)):
+                        raise ValidationError('Abweichende Einheit, erfasste Mengen, Seriennummern oder komplexer Lagerweg: bitte nativen Wareneingang verwenden.')
+                    move.check_access('write')
+                    demands.append((move.id, demand))
+                if len(moves) > 1:
+                    # Multiple existing moves are safe only for one verified
+                    # allocation. Cross-requirement aggregation needs its own
+                    # persistent allocation model; never guess project ownership.
+                    req = line.sab_purchase_requirement_id
+                    expected = (req.id, req.project_id.id, req.bom_id.id, req.source_cabinet_bom_id.id) if req else (False,) * 4
+                    if any((m.sab_purchase_requirement_id.id, m.sab_project_id.id,
+                            m.sab_procurement_bom_id.id, m.sab_source_cabinet_bom_id.id) != expected
+                           for m in moves):
+                        raise ValidationError('Mehrere unterschiedliche Materialzuordnungen: bitte nativen Wareneingang verwenden.')
+                try:
+                    _entry_move_distribution(demands, 0, open_qty, uom.rounding)
+                except ValueError as exc:
+                    raise ValidationError(str(exc)) from exc
+                active_moves |= moves
             else:
                 if moves:
                     raise ValidationError('Vollständig gelieferte Position besitzt noch offene Bewegungen. Bitte nativ prüfen.')
                 open_qty = 0.0
-                move = self.env['stock.move']
-            rows.append((line, move, open_qty, uom, ordered_qty, received_qty))
+                moves = self.env['stock.move']
+            rows.append((line, moves, open_qty, uom, ordered_qty, received_qty))
             snapshot.append([line.id, line.product_id.id, uom.id, uom.rounding, uom.factor,
                              line.product_uom_id.id, line.product_uom_id.factor,
                              line.product_qty, line.qty_received, ordered_qty, received_qty, open_qty,
-                             move.id or 0, move.state if move else '',
-                             move.product_uom.id if move else 0,
-                             move.product_uom.factor if move else 0.0,
-                             move.quantity if move else 0.0,
-                             [[ml.id, ml.quantity, ml.picked] for ml in move.move_line_ids.sorted('id')],
+                             line.sab_purchase_requirement_id.id,
+                             [[m.id, m.state, m.product_uom.id, m.product_uom.factor,
+                               m.product_uom_qty, m.quantity,
+                               m.sab_purchase_requirement_id.id, m.sab_project_id.id,
+                               m.sab_procurement_bom_id.id, m.sab_source_cabinet_bom_id.id,
+                               [[ml.id, ml.quantity, ml.picked] for ml in m.move_line_ids.sorted('id')]]
+                              for m in moves],
                              [[m.id, m.state, m.quantity, m.product_uom.id, m.product_uom.factor,
                                m.origin_returned_move_id.id, m.to_refund]
                               for m in line.move_ids.sorted('id')]])
@@ -318,9 +336,25 @@ class SabReceiptEntry(models.TransientModel):
                 excess = [(line, quantities[line.id], open_qty, uom)
                           for line, move, open_qty, uom, ordered_qty, received_qty in rows
                           if uom.compare(quantities[line.id], open_qty) > 0]
-                for line, move, open_qty, uom, ordered_qty, received_qty in rows:
-                    if move:
-                        move.quantity = uom._compute_quantity(quantities[line.id], move.product_uom, round=False)
+                move_deliveries = []
+                for line, moves, open_qty, uom, ordered_qty, received_qty in rows:
+                    if not moves:
+                        continue
+                    demands = [
+                        (move.id, _entry_rounded_quantity(
+                            move.product_uom._compute_quantity(move.product_uom_qty, uom, round=False), uom,
+                        )) for move in moves
+                    ]
+                    distribution = _entry_move_distribution(
+                        demands, quantities[line.id], open_qty, uom.rounding,
+                    )
+                    for move in moves:
+                        move_deliveries.append((move, uom._compute_quantity(
+                            distribution[move.id], move.product_uom, round=False,
+                        )))
+                # All rows must validate before touching any native movement.
+                for move, delivery in move_deliveries:
+                    move.quantity = delivery
                 current.write({'sab_supplier_delivery_note_number': self.delivery_note.strip(),
                                'sab_supplier_delivery_note_date': self.delivery_date})
                 current.button_validate()
