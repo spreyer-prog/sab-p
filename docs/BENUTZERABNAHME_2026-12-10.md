@@ -439,3 +439,8 @@ Ausgang 178.61: Schnelltests success; Community 49052879555 rot, 1 failure von 3
 ### 13.12.2026 – 19.0.5.178.63: NTG-Schlussrechnungsschutz und nativer Abschlagsassistent
 
 Ausgang 178.62: beide GitHub-Workflows success, 341 native Odoo-Tests und 5 PostgreSQL-Tests erfolgreich, beide Mindestbestandsproben PASS, native Aggregationsdiagnose weiter 7 statt 3. Technische Entwürfe werden auch am nativen Abschlagsassistenten gesperrt; im Original sichtbarer Hinweis und tatsächlicher _post-Schutz bei Abschluss sämtlicher positiver Vertragsmengen mit ungeklärtem Einkaufs-NTG. Echte Teilentwürfe weiterhin möglich, keine zusätzliche Abschlags-/Gutschriftensperre durch die Mengenprüfung. 10 lokale isolierte Prüfungen bestanden; native Kandidaten-CI, Betrags-/Abschlagsworkflow, Parallel-/Rollen-/GUI-Nachweis und verbindliche Revisionsabrechnung offen. [Nachweis](NATIVE_PURCHASE_NTG_BILLING_GUARD_19.0.5.178.63.md).
+
+
+### 13.12.2026 – 19.0.5.178.64: Native NTG-Abrechnungsregression mit Buchhaltungsfixture
+
+Ausgang 178.63: Schnelltests success; Community 49064176488 rot (0 failures, 1 error von 342 Tests), fehlendes Verkaufsjournal im aktiven Testunternehmen. Native synthetische Journal-/Kontenfixture ergänzt, Regression zusätzlich auf gemeinsame Buchung zweier Entwürfe 4+6, anschließende zulässige Teilrechnung und gesperrte Schlussrechnung erweitert. Syntax der neuen Testmethode lokal geprüft; native Kandidaten-CI und Odoo.sh/GUI noch offen. Keine Änderung der Laufzeit-/Buchungslogik, keine neue kaufmännische Freigabe oder Aggregation. [Nachweis](NATIVE_PURCHASE_NTG_BILLING_FIXTURE_19.0.5.178.64.md).

@@ -240,12 +240,40 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         return receipt
 
     def test_purchase_ntg_pending_blocks_native_final_post(self):
-        # Actual accounting fixture, isolated test order and native invoice links.
-        Sale = self.env['sale.order'].sudo()
-        product = self.product_a.sudo()
-        product.product_tmpl_id.invoice_policy = 'order'
+        # The Community installation may have no chart/journal for the active
+        # company. Explicitly provision only synthetic accounts for this test.
+        company = self.env.company
+        Account = self.env['account.account'].sudo().with_company(company)
+        income = Account.search([
+            ('company_ids', 'in', company.ids), ('account_type', '=', 'income'),
+        ], limit=1) or Account.create({
+            'name': 'SAB-P Test NTG Erlöse', 'code': 'SBP8400',
+            'account_type': 'income', 'company_ids': [Command.set(company.ids)],
+        })
+        receivable = Account.search([
+            ('company_ids', 'in', company.ids), ('account_type', '=', 'asset_receivable'),
+        ], limit=1) or Account.create({
+            'name': 'SAB-P Test NTG Forderungen', 'code': 'SBP1410',
+            'account_type': 'asset_receivable', 'reconcile': True,
+            'company_ids': [Command.set(company.ids)],
+        })
+        Journal = self.env['account.journal'].sudo().with_company(company)
+        journal = Journal.search([
+            ('company_id', '=', company.id), ('type', '=', 'sale'),
+        ], limit=1) or Journal.create({
+            'name': 'SAB-P Test Ausgangsrechnungen NTG', 'code': 'SBNTG',
+            'type': 'sale', 'company_id': company.id, 'default_account_id': income.id,
+        })
+        partner = self.customer.sudo().with_company(company)
+        partner.property_account_receivable_id = receivable
+        Sale = self.env['sale.order'].sudo().with_company(company)
+        product = self.product_a.sudo().with_company(company)
+        product.product_tmpl_id.write({
+            'invoice_policy': 'order', 'property_account_income_id': income.id,
+        })
         order = Sale.create({
-            'partner_id': self.partner_a.id, 'sab_project_id': self.project.id,
+            'partner_id': partner.id, 'company_id': company.id,
+            'sab_project_id': self.project.id,
             'order_line': [Command.create({'product_id': product.id,
                 'product_uom_qty': 10, 'price_unit': 100, 'tax_ids': [Command.clear()]})],
         })
@@ -256,12 +284,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         order._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
-        first = order._create_invoices()
+        first = order.with_context(default_journal_id=journal.id)._create_invoices()
         first.invoice_line_ids.filtered('sale_line_ids').quantity = 4
+        final = order.with_context(default_journal_id=journal.id)._create_invoices()
+        self.assertEqual(final.invoice_line_ids.filtered('sale_line_ids').quantity, 6)
+        (first | final).invoice_date = fields.Date.today()
+        self.assertEqual((first | final).journal_id, journal)
+        # Both drafts together would close the contract: reject the entire batch.
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            (first | final)._post(soft=False)
+        self.assertEqual(first.state, 'draft')
+        self.assertEqual(final.state, 'draft')
+        # An unrelated draft is not counted against an actual partial posting.
         first.action_post()
         self.assertEqual(first.state, 'posted')
-        final = order._create_invoices()
-        self.assertEqual(final.invoice_line_ids.filtered('sale_line_ids').quantity, 6)
         with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
             final._post(soft=False)
         with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
