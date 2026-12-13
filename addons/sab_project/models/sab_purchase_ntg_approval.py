@@ -15,6 +15,18 @@ _APPROVAL_FIELDS = {'sab_purchase_ntg_approved_at', 'sab_purchase_ntg_approved_b
                     'sab_purchase_ntg_approved_snapshot', 'sab_purchase_ntg_approved_net'}
 
 
+def _purchase_ntg_requirement_matches(source, product):
+    """Same active procurement identity, quantity, unit and EK as the NTG scope."""
+    requirements = source.bom_id.purchase_requirement_ids.filtered(
+        lambda row: row.bom_line_id == source and row.state != 'cancel')
+    return bool(len(requirements) == 1 and not requirements.optional
+                and requirements.bom_id == source.bom_id
+                and requirements.odoo_product_id == product
+                and requirements.quantity == source.quantity
+                and requirements.unit == source.unit
+                and requirements.unit_purchase_price == source.unit_purchase_price)
+
+
 def _approved_delta_row(source, line, component):
     """Use stored calculation snapshots, never a current catalogue price."""
     product = source.odoo_product_id or source.product_id.odoo_product_id
@@ -98,6 +110,12 @@ class SaleOrderPurchaseNtgApproval(models.Model):
             _acquire_billing_gates(self.env.cr, origin.ids)
             self.env.invalidate_all(flush=False)
             if self.sab_purchase_ntg_approved_at:
+                # A repeat is idempotent only while the documented scope remains current.
+                from .sab_purchase_ntg_overview import _documented_approval_matches
+                rows = self.sudo().sab_purchase_ntg_source_ids
+                _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+                if not _documented_approval_matches(self.sudo(), origin.sudo()):
+                    raise ValidationError(_('Der dokumentierte Nachtragsstand weicht ab. Kaufmännische Klärung erforderlich.'))
                 return True
             _check_purchase_ntg_review(origin, self)
             if (not self.sab_purchase_ntg_review or not origin or origin.state not in ('sale', 'done')
@@ -134,11 +152,7 @@ class SaleOrderPurchaseNtgApproval(models.Model):
                         or len(line) != 1 or line.order_id != review or len(line.component_snapshot_ids) != 1):
                     raise ValidationError(_('Jedes aktive Zusatzmaterial benötigt genau eine vollständige Nachtragskalkulation.'))
                 product = source.odoo_product_id or source.product_id.odoo_product_id
-                requirement = self.env['sab.purchase.requirement'].sudo().search([
-                    ('bom_line_id', '=', source.id), ('state', '!=', 'cancel')])
-                if (len(requirement) != 1 or requirement.quantity != source.quantity
-                        or requirement.unit != source.unit or requirement.odoo_product_id != product
-                        or requirement.unit_purchase_price != source.unit_purchase_price):
+                if not _purchase_ntg_requirement_matches(source, product):
                     raise ValidationError(_('Materialbedarf und Einkaufspreis zuerst abstimmen.'))
                 entries.append(_approved_delta_row(source, line, line.component_snapshot_ids))
                 selected |= line

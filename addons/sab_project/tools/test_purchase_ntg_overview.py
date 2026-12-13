@@ -10,7 +10,8 @@ path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_overvi
 ctx = {'isfinite': isfinite, 'ValidationError': ValueError,
        '_purchase_ntg_source_snapshot': lambda review: review.current_source,
        '_no_bill_current': lambda review: review.no_bill_current,
-       '_approved_delta_row': lambda source, line, component: source.current_entry}
+       '_approved_delta_row': lambda source, line, component: source.current_entry,
+       '_purchase_ntg_requirement_matches': lambda source, product: source.requirement_matches}
 names = {'_documented_approval_matches', '_review_overview_status', '_overview_totals', '_linked_posted_net'}
 nodes = [n for n in ast.parse(path.read_text(encoding='utf-8')).body
          if isinstance(n, ast.FunctionDef) and n.name in names]
@@ -43,7 +44,8 @@ class Overview(unittest.TestCase):
         entry = {'material_id': 11, 'calculation_line_id': 12, 'lv_position': 'NTG 1', 'net': 84.30}
         self.source = Record(id=11, sab_material_removed=False, source_cabinet_bom_id=cabinet,
             bom_id=Record(order_id=self.order, bom_scope='procurement', source_cabinet_bom_ids=[cabinet]),
-            sab_purchase_ntg_calculation_ids=self.line, current_entry=entry)
+            sab_purchase_ntg_calculation_ids=self.line, current_entry=entry,
+            odoo_product_id=Record(id=1), requirement_matches=True)
         self.review.sab_purchase_ntg_source_ids = [self.source]
         self.review.sab_calculation_line_ids = [Record(id=99, sab_purchase_ntg_origin_line_id=True), self.line]
         self.review.sab_purchase_ntg_approved_snapshot = {'origin_id': 7, 'currency_id': 1,
@@ -55,6 +57,11 @@ class Overview(unittest.TestCase):
 
     def test_material_scope_changed(self):
         self.review.current_source[0][1] = 3
+        net, counts = ctx['_overview_totals']([self.review], self.order)
+        self.assertEqual((net, counts['stale']), (0, 1))
+
+    def test_requirement_changed(self):
+        self.source.requirement_matches = False
         net, counts = ctx['_overview_totals']([self.review], self.order)
         self.assertEqual((net, counts['stale']), (0, 1))
 

@@ -468,3 +468,8 @@ Ausgang 178.67: beide GitHub-Workflows success (49084429621 / 49084429615); ausg
 ### 13.12.2026 – 19.0.5.178.69: Nachtrags- und Abrechnungsübersicht am Ursprungsauftrag
 
 Ausgang 178.68: beide GitHub-Workflows success; gelesenes Community-Joblog 151002149861: 343 native Odoo-Tests, fünf PostgreSQL-Paralleltests und beide Mindestbestandsproben erfolgreich. Separate Aggregationsdiagnose weiterhin 7 statt 3. Neue operative lesende Übersicht in Technische Nachträge: dokumentierte Zusatzwerte ohne kopierte Altpositionen, Material-/Kalkulationsabweichung, offene Nachträge, eindeutig verknüpfte sichtbare gebuchte Netto-Rechnungszeilen inkl. Gutschriften/Abschlagsverrechnung. Keine Aktivierung der Abrechnung; keine Änderung historischer Belege. 12 isolierte Helper-Prüfungen erfolgreich, bestehende native E2E-Regressionen erweitert, neue CI/Odoo.sh/GUI noch offen. [Nachweis](docs/NATIVE_PURCHASE_NTG_OVERVIEW_19.0.5.178.69.md).
+
+
+### 13.12.2026 – 19.0.5.178.70: Dokumentierter NTG mit aktuellem Einkaufsbedarf abgleichen
+
+Ausgang 178.69: 343 native Tests ohne Fehler, 956/959 Python (3 übersprungen), fünf PostgreSQL-Paralleltests und beide Mindestbestandsproben erfolgreich. Separate Aggregation weiterhin 7 statt 3. Gemeinsamer Bedarfsabgleich vor kaufmännischer Entscheidung, im aktuellen Nachtragsstatus und bei Wiederholung; Abweichung zeigt Warnung, schließt Wert aus der aktuellen Summe aus und verhindert scheinbar erfolgreiche Wiederholungsentscheidung. Sieben isolierte Kandidatenprüfungen erfolgreich, native Regression ergänzt; neue CI, Odoo.sh/GUI noch offen. Keine Aktivierung der revisionsübergreifenden Abrechnung. [Nachweis](NATIVE_PURCHASE_NTG_REQUIREMENT_ALIGNMENT_19.0.5.178.70.md).

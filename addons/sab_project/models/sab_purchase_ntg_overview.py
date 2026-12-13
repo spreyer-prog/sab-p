@@ -4,7 +4,7 @@ from math import isfinite
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
-from .sab_purchase_ntg_approval import _approved_delta_row
+from .sab_purchase_ntg_approval import _approved_delta_row, _purchase_ntg_requirement_matches
 from .sab_purchase_ntg_billing import _no_bill_current, _purchase_ntg_source_snapshot, _SOURCE_DEPENDS
 
 
@@ -34,6 +34,9 @@ def _documented_approval_matches(review, origin):
                     or source.bom_id.bom_scope != 'procurement'
                     or cabinet not in source.bom_id.source_cabinet_bom_ids
                     or len(line) != 1 or line.order_id != review or len(line.component_snapshot_ids) != 1):
+                return False
+            product = source.odoo_product_id or source.product_id.odoo_product_id
+            if not _purchase_ntg_requirement_matches(source, product):
                 return False
             entries.append(_approved_delta_row(source, line, line.component_snapshot_ids))
     except ValidationError:
@@ -113,6 +116,9 @@ _REVIEW_DEPENDS = (_REVIEW_FIELDS + ('sab_purchase_ntg_source_ids', 'sab_calcula
     _SOURCE + 'bom_id.order_id', _SOURCE + 'bom_id.bom_scope', _SOURCE + 'bom_id.source_cabinet_bom_ids',
     _SOURCE + 'source_cabinet_bom_id.order_id', _SOURCE + 'source_cabinet_bom_id.cabinet_line_id',
     _SOURCE + 'product_id.odoo_product_id', _SOURCE + 'sab_purchase_ntg_calculation_ids')
+    + tuple(_SOURCE + 'bom_id.purchase_requirement_ids.' + key for key in (
+        'bom_line_id', 'bom_id', 'state', 'optional', 'odoo_product_id', 'quantity', 'unit', 'unit_purchase_price'))
+    + (_SOURCE + 'bom_id.purchase_requirement_ids',)
     + tuple(_SOURCE + key for key in _SOURCE_DEPENDS)
     + tuple(_SOURCE + 'source_cabinet_line_id.' + key for key in (
         'bom_id', 'optional', 'sab_material_removed', 'sab_extra_material_usage', 'odoo_product_id',

@@ -1038,6 +1038,17 @@ class TestMaterialControl(TransactionCase):
         commercial.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(revision.sab_purchase_ntg_approved_at, stamp)
         self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        requirement = package.purchase_requirement_ids.filtered(lambda req: req.bom_line_id == source)
+        self.assertEqual(len(requirement), 1)
+        # Inject a discrepancy only in the synthetic test transaction, then roll back.
+        with self.assertRaisesRegex(ValidationError, 'dokumentierte Nachtragsstand weicht ab'), self.env.cr.savepoint():
+            requirement.write({'state': 'cancel'})
+            self.assertEqual(revision.sab_purchase_ntg_overview_status, 'stale')
+            self.assertEqual(order.sab_purchase_ntg_stale_count, 1)
+            self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             commercial.write({'sab_purchase_ntg_approval_reference': 'SYN overwrite'})
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
