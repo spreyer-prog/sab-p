@@ -828,6 +828,18 @@ class TestMaterialControl(TransactionCase):
             additions.bom_line_id.write({'sab_purchase_ntg_revision_id': False})
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             order.write({'sab_purchase_ntg_open_review_id': False})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        for method in ('delivered', 'percentage', 'fixed'):
+            wizard = self.env['sale.advance.payment.inv'].create({
+                'sale_order_ids': [Command.set(revision.ids)],
+                'advance_payment_method': method, 'amount': 10, 'fixed_amount': 10,
+            })
+            with self.assertRaisesRegex(ValidationError, 'Technischer Nachtragsentwurf'), self.env.cr.savepoint():
+                wizard._create_invoices(revision)
+        self.assertFalse(revision.invoice_ids or revision.order_line.filtered('is_downpayment'))
+        revision.write({'state': 'cancel'})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
 
     def test_41_removed_material_releases_stock_and_cancels_requirement(self):
         self.receive(self.product, 10)

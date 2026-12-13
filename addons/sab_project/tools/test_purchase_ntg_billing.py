@@ -1,0 +1,107 @@
+"""Isolated checks of the actual billing guard helpers, not an Odoo runtime."""
+import ast
+from pathlib import Path
+from types import SimpleNamespace as NS
+from decimal import Decimal, ROUND_HALF_UP
+import unittest
+
+path = Path(__file__).with_name('sab_purchase_ntg_billing.py')
+if not path.exists():
+    path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_billing.py'
+
+def compare(a, b, precision_rounding):
+    def units(q):
+        return (Decimal(str(q)) / Decimal(str(precision_rounding))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+    return (units(a) > units(b)) - (units(a) < units(b))
+
+context = {'float_compare': compare}
+funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
+exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
+
+class TestPurchaseNtgBilling(unittest.TestCase):
+    def setUp(self):
+        self.uom = NS(rounding=0.01, _compute_quantity=lambda qty, target, round=False: qty)
+        self.pending = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=1)
+        self.posted = NS(move_type='out_invoice', state='posted', payment_state='not_paid', id=2)
+        self.refund = NS(move_type='out_refund', state='posted', payment_state='not_paid', id=3)
+        self.draft = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=4)
+        self.line = NS(display_type=False, is_downpayment=False, product_uom_qty=10,
+                       product_uom_id=self.uom, invoice_lines=[])
+
+    def add(self, move, qty, uom=None):
+        self.line.invoice_lines.append(NS(move_id=move, quantity=qty, product_uom_id=uom or self.uom))
+
+    def closes(self, *others, pending=None):
+        return context['_closes_original_quantities']([self.line, *others], pending or [self.pending])
+
+    def test_partial_then_final(self):
+        self.add(self.pending, 4)
+        self.assertFalse(self.closes())
+        self.add(self.posted, 6)
+        self.assertTrue(self.closes())
+
+    def test_unrelated_draft_does_not_count(self):
+        self.add(self.pending, 4)
+        self.add(self.draft, 6)
+        self.assertFalse(self.closes())
+        self.assertTrue(self.closes(pending=[self.pending, self.draft]))
+
+    def test_posted_credit_reopens_quantity(self):
+        self.add(self.pending, 4)
+        self.add(self.posted, 6)
+        self.add(self.refund, 1)
+        self.assertFalse(self.closes())
+
+    def test_pending_credit_does_not_offset_new_invoice(self):
+        credit = NS(move_type='out_refund', state='draft', payment_state='not_paid', id=5)
+        self.add(self.pending, 10)
+        self.add(credit, 1)
+        self.assertTrue(self.closes(pending=[self.pending, credit]))
+
+    def test_native_uom_conversion(self):
+        pack = NS(_compute_quantity=lambda qty, target, round=False: qty * 5)
+        self.add(self.pending, 2, pack)
+        self.assertTrue(self.closes())
+
+    def test_other_contract_line_still_open(self):
+        self.add(self.pending, 10)
+        other = NS(**vars(self.line))
+        other.invoice_lines = []
+        self.assertFalse(self.closes(other))
+
+    def test_down_payment_and_sections_excluded(self):
+        self.add(self.pending, 10)
+        for field in ('is_downpayment', 'display_type'):
+            setattr(self.line, field, True)
+            self.assertFalse(self.closes())
+            setattr(self.line, field, False)
+        self.assertTrue(self.closes())
+
+    def test_no_new_positive_quantity(self):
+        self.add(self.posted, 10)
+        self.assertFalse(self.closes())
+
+    def test_pending_and_cancelled_review(self):
+        source = NS(sab_material_removed=False)
+        review = NS(sab_purchase_ntg_review=True, state='draft', sab_purchase_ntg_source_ids=[source])
+        order = NS(sab_purchase_ntg_review_ids=[review])
+        pending = context['_pending_purchase_ntg']
+        self.assertTrue(pending(order))
+        review.state = 'cancel'
+        self.assertTrue(pending(order))
+        source.sab_material_removed = True
+        self.assertFalse(pending(order))
+        review.state = 'draft'
+        self.assertTrue(pending(order))
+        review.sab_purchase_ntg_review = False
+        self.assertFalse(pending(order))
+
+    def test_fence_canonical_and_versioned(self):
+        calls = []
+        cr = NS(execute=lambda sql, params: calls.append((sql, params)))
+        context['_acquire_billing_gates'](cr, [3, 1, 3, 2])
+        self.assertEqual([p for sql, p in calls], [[1], [2], [3]])
+        self.assertTrue(all('DO UPDATE SET flip = NOT' in sql for sql, p in calls))
+
+if __name__ == '__main__':
+    unittest.main()

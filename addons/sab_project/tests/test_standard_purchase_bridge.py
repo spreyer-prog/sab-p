@@ -239,6 +239,43 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(receipt.state, "done")
         return receipt
 
+    def test_purchase_ntg_pending_blocks_native_final_post(self):
+        # Actual accounting fixture, isolated test order and native invoice links.
+        Sale = self.env['sale.order'].sudo()
+        product = self.product_a.sudo()
+        product.product_tmpl_id.invoice_policy = 'order'
+        order = Sale.create({
+            'partner_id': self.partner_a.id, 'sab_project_id': self.project.id,
+            'order_line': [Command.create({'product_id': product.id,
+                'product_uom_qty': 10, 'price_unit': 100, 'tax_ids': [Command.clear()]})],
+        })
+        order.with_context(sab_offer_release_write=True).write({
+            'state': 'sale', 'sab_offer_release_state': 'released',
+        })
+        revision = Sale.browse(order.action_create_sab_revision()['res_id'])
+        revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
+        order._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        first = order._create_invoices()
+        first.invoice_line_ids.filtered('sale_line_ids').quantity = 4
+        first.action_post()
+        self.assertEqual(first.state, 'posted')
+        final = order._create_invoices()
+        self.assertEqual(final.invoice_line_ids.filtered('sale_line_ids').quantity, 6)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            final._post(soft=False)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            final.action_post()
+        self.assertEqual(final.state, 'draft')
+        self.assertEqual(first.invoice_line_ids.filtered('sale_line_ids').quantity, 4)
+        self.assertEqual(order.order_line.filtered(lambda row: not row.display_type).product_uom_qty, 10)
+        # This synthetic empty review has no live extra material; cancelling it
+        # must not create a replacement contract or keep blocking native billing.
+        revision.write({'state': 'cancel'})
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        final.action_post()
+        self.assertEqual(final.state, 'posted')
+
     def test_total_bom_release_is_enough_for_procurement_handover(self):
         cabinet_bom, total_bom, package, requirement = (
             self._create_released_package(cabinet_released=False)

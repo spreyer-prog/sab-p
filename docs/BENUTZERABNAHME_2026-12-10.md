@@ -434,3 +434,8 @@ Ausgang 178.59: beide GitHub-Workflows success; 340 native Odoo-Tests, fünf Pos
 ### 13.12.2026 – 19.0.5.178.62: Wirksame Einkaufs-NTG-Feldsperren
 
 Ausgang 178.61: Schnelltests success; Community 49052879555 rot, 1 failure von 341 Tests. Spätere Schrankprodukt-View überschreibt NTG-readonly von Produkt/Menge; bestehende Schrankregel und NTG-Sperre kombiniert. LV/NTG-Picker, asynchroner Auswahlpfad und lesender RPC sind für verknüpfte Einkaufs-NTG gesperrt; native Regressionen und JS-Prüfungen erweitert. Fünf isolierte Python-Ausdruckstests und fünf JS-Assertions lokal bestanden. Neue CI/Odoo.sh/GUI noch offen. Keine historische oder produktive Änderung, keine neue Abrechnungsfreigabe oder Aggregation. [Nachweis](NATIVE_PURCHASE_NTG_EFFECTIVE_LOCK_19.0.5.178.62.md).
+
+
+### 13.12.2026 – 19.0.5.178.63: NTG-Schlussrechnungsschutz und nativer Abschlagsassistent
+
+Ausgang 178.62: beide GitHub-Workflows success, 341 native Odoo-Tests und 5 PostgreSQL-Tests erfolgreich, beide Mindestbestandsproben PASS, native Aggregationsdiagnose weiter 7 statt 3. Technische Entwürfe werden auch am nativen Abschlagsassistenten gesperrt; im Original sichtbarer Hinweis und tatsächlicher _post-Schutz bei Abschluss sämtlicher positiver Vertragsmengen mit ungeklärtem Einkaufs-NTG. Echte Teilentwürfe weiterhin möglich, keine zusätzliche Abschlags-/Gutschriftensperre durch die Mengenprüfung. 10 lokale isolierte Prüfungen bestanden; native Kandidaten-CI, Betrags-/Abschlagsworkflow, Parallel-/Rollen-/GUI-Nachweis und verbindliche Revisionsabrechnung offen. [Nachweis](NATIVE_PURCHASE_NTG_BILLING_GUARD_19.0.5.178.63.md).

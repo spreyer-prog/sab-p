@@ -52,6 +52,12 @@
             <xpath expr="//field[@name='order_line']/list" position="attributes">
                 <attribute name="delete">1</attribute>
             </xpath>
+            <xpath expr="//notebook[page[@name='order_lines']]" position="before">
+                <field name="sab_purchase_ntg_pending_billing" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_pending_billing">
+                    Technische Nachträge sind noch nicht kaufmännisch geklärt. Eine mengenmäßig abschließende Kundenrechnung auf der bisherigen Vertragsgrundlage ist gesperrt. Bitte Nachtragsabrechnung prüfen.
+                </div>
+            </xpath>
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
                 <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
                     <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Eindeutige Kalkulationsartikel können in den zugeordneten Verteiler übernommen werden. Kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>

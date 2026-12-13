@@ -30,3 +30,5 @@ from .models import sab_material_matrix_edit
 from .models import sab_native_purchase_material_validation
 from .models import sab_native_stock_extra
 from .models import sab_purchase_ntg_calculation
+
+from .models import sab_purchase_ntg_billing
