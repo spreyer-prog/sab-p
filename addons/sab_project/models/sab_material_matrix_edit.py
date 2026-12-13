@@ -99,6 +99,20 @@ class MatrixTechnicalEdit(models.Model):
         if kind in ("purchase", "supplier"):
             return self._sab_matrix_purchase_action(kind, cabinet_id, key)
         cabinets = self._sab_matrix_editable_cabinets()
+        if kind == "technical-all":
+            if type(cabinet_id) is not int or cabinet_id != 0 or not isinstance(key, str):
+                raise ValidationError(_("Ungültige technische Sammelaktion."))
+            lines = cabinets.line_ids
+            lines.check_access("read")
+            lines = lines.filtered(lambda row: not row.sab_material_removed and row.quantity > 0
+                                   and material_key(row._sab_material_row()) == key)
+            if len(lines.bom_id) < 2:
+                raise ValidationError(_("Weniger als zwei bearbeitbare Verteiler betroffen. Bitte Matrix neu laden."))
+            action = self._sab_matrix_technical_action(lines.bom_id, lines)
+            action.update(name=_("Technik: alle bearbeitbaren Zuordnungen dieses Artikels"),
+                          views=[(self.env.ref("sab_project.sab_matrix_technical_bulk_list").id, "list"),
+                                 (self.env.ref("sab_project.sab_matrix_technical_line_form").id, "form")])
+            return action
         if kind not in ("technical", "technical-add") or type(cabinet_id) is not int or not isinstance(key, str):
             raise ValidationError(_("Ungültige Materialmatrix-Aktion."))
         cabinet = cabinets.filtered(lambda b: b.id == cabinet_id)

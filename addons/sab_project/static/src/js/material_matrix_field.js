@@ -7,7 +7,7 @@ import { standardFieldProps } from "@web/views/fields/standard_field_props";
 import { _t } from "@web/core/l10n/translation";
 
 export function parseMatrixLink(href) {
-    const match = /^#sab-matrix\/(technical|technical-add|purchase|supplier)\/(0|[1-9]\d*)\/((?:odoo|sab):[1-9]\d*:(?:pcs|m|kg|min|h|flat):[01])$/.exec(href || "");
+    const match = /^#sab-matrix\/(technical|technical-add|technical-all|purchase|supplier)\/(0|[1-9]\d*)\/((?:odoo|sab):[1-9]\d*:(?:pcs|m|kg|min|h|flat):[01])$/.exec(href || "");
     if (!match) {
         return null;
     }

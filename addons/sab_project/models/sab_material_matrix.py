@@ -122,6 +122,11 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:
                 cells[13] = link("supplier", 0, row["key"], cells[13])
+        editable_scopes = [cid for cid, _ in columns
+                           if cid in edit_cabinets and row["quantities"][cid] > 0]
+        if len(editable_scopes) > 1:
+            cells[1] = Markup('%s<br/>%s') % (
+                cells[1], link("technical-all", 0, row["key"], "Technik: alle bearbeitbaren Zuordnungen"))
         cells += [
             link("technical", cid, row["key"], qty(row["quantities"][cid]))
             if cid in edit_cabinets and row["quantities"][cid] > 0

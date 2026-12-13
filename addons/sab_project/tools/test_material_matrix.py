@@ -103,6 +103,20 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual([x.text_content() for x in tree.xpath('//td')],
                          [x.text_content() for x in plain.xpath('//td')])
 
+    def test_technical_bulk_link_requires_multiple_editable_cabinets(self):
+        rows = [row(1, id=1), row(2, id=2), row(3, id=3), row(1, id=4)]
+        tree = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=(1, 3))))
+        href = '#sab-matrix/technical-all/0/odoo:11:pcs:0'
+        self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=href),
+                         ['Technik: alle bearbeitbaren Zuordnungen'])
+        self.assertEqual(tree.xpath('//tbody/tr/td[6]/text()'), ['4'])
+        for scope in ((), (1,), (2,)):
+            plain = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=scope)))
+            self.assertFalse(plain.xpath('//a[@href=$href]', href=href))
+        historical = html.fromstring(str(render_matrix(
+            self.columns, [], rows, edit_cabinets=(1, 3))))
+        self.assertFalse(historical.xpath('//a[@href=$href]', href=href))
+
     def test_duplicate_column_ids_rejected(self):
         with self.assertRaises(ValueError):
             matrix_data([(1, 'UV1'), (1, 'UV2')], [row()])

@@ -1883,11 +1883,16 @@ class TestMaterialControl(TransactionCase):
         })
         with self.assertRaises(AccessError):
             order.with_user(user).action_sab_matrix_cell('technical', cabinets[2].id, key)
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-all', 0, key)
         package = self.package(order, cabinets)
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_cell('technical', cabinets[2].id, key)
         self.assertNotIn('#sab-matrix/technical/', str(order.sab_material_matrix_html))
         self.assertNotIn('#sab-matrix/technical-add/', str(order.sab_material_matrix_html))
+        self.assertNotIn('#sab-matrix/technical-all/', str(order.sab_material_matrix_html))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-all', 0, key)
         group = package.sab_material_group_ids.filtered(lambda g: g.material_key == key)
         self.assertEqual(len(group), 1)
         self.assertIn('#sab-matrix/purchase/0/' + key, str(package.sab_material_summary))
@@ -1919,3 +1924,45 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             package.action_sab_matrix_cell('purchase', cabinets[2].id, key)
 
+
+    def test_matrix_technical_bulk_quantity_and_price_keep_exact_scope(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        original = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets.line_ids.write({'unit_purchase_price': 10})
+        cabinets[1].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        selected = (cabinets[0] | cabinets[2]).line_ids
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        href = '#sab-matrix/technical-all/0/' + key
+        self.assertTrue(etree.HTML(str(order.sab_material_matrix_html)).xpath('//a[@href=$href]', href=href))
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        self.assertEqual(action['domain'], [('id', 'in', selected.ids)])
+        self.assertEqual(action['context']['sab_matrix_cabinet_ids'], sorted((cabinets[0] | cabinets[2]).ids))
+        self.assertEqual(action['views'][0], (self.env.ref('sab_project.sab_matrix_technical_bulk_list').id, 'list'))
+        self.assertIn('multi_edit="1"', self.env.ref('sab_project.sab_matrix_technical_bulk_list').arch_db)
+        self.assertFalse(action['context']['create'])
+        other_values = (cabinets[1].line_ids.quantity, cabinets[1].line_ids.unit_purchase_price)
+        before_revision = {b.id: b.sab_material_revision for b in cabinets}
+        before = {b.id: len(b.sab_material_change_ids) for b in cabinets}
+        # Native multi-record write, not a second material store.
+        selected.write({'quantity': 8, 'unit_purchase_price': 12})
+        self.assertEqual(selected.mapped('quantity'), [8, 8])
+        self.assertEqual(selected.mapped('unit_purchase_price'), [12, 12])
+        self.assertEqual((cabinets[1].line_ids.quantity, cabinets[1].line_ids.unit_purchase_price), other_values)
+        for cabinet in (cabinets[0] | cabinets[2]):
+            self.assertEqual(cabinet.sab_material_revision, before_revision[cabinet.id] + 1)
+            self.assertEqual(len(cabinet.sab_material_change_ids), before[cabinet.id] + 1)
+        self.assertEqual(cabinets[1].sab_material_revision, before_revision[cabinets[1].id])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        for cabinet in (cabinets[0] | cabinets[2]):
+            self.assertEqual(tree.xpath('//a[@href=$href]/text()',
+                href='#sab-matrix/technical/%s/%s' % (cabinet.id, key)), ['8'])
+        for bad in (False, cabinets[0].id):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell('technical-all', bad, key)
+        cabinets[2].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-all', 0, key)
