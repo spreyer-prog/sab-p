@@ -21,9 +21,9 @@ class TestMaterialControl(TransactionCase):
         cls.item = cls.env['sab.calculation.item'].create({'name': 'Material calculation', 'quotation_text': 'Material',
             'product_line_ids': [Command.create({'product_id': cls.product.id, 'quantity': 2, 'unit': 'pcs'})]})
 
-    def order(self, names=('UV1', 'UV2')):
-        order = self.env['sale.order'].create({'partner_id': self.partner.id, 'sab_project_id': self.project.id,
-            'sab_calculation_source': 'schematic'})
+    def order(self, names=('UV1', 'UV2'), **values):
+        order = self.env['sale.order'].create(dict({'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_calculation_source': 'schematic'}, **values))
         Line = self.env['sab.offer.calculation.line']
         for i, name in enumerate(names):
             Line.create({'order_id': order.id, 'line_type': 'cabinet', 'description': name, 'sequence': i*100+10})
@@ -699,7 +699,7 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(retry.completed)
 
     def test_native_purchase_extra_ntg_review_workflow(self):
-        order = self.order(names=('UV1', 'UV2'))
+        order = self.order(names=('UV1', 'UV2'), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
         supplier_product = self.supplier_product(self.product)
         cabinets.line_ids.write({'supplier_product_id': supplier_product.id, 'unit_purchase_price': 10})
@@ -720,7 +720,7 @@ class TestMaterialControl(TransactionCase):
             wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
             wizard.write({'usage': 'project_ntg', 'package_id': package.id,
                           'cabinet_id': cabinet.id, 'article_id': supplier_product.id,
-                          'quantity': 2, 'reason': 'SYN technisch veranlasster Zusatzbedarf'})
+                          'quantity': 2, 'price_unit': 13, 'reason': 'SYN technisch veranlasster Zusatzbedarf'})
             wizard.action_add()
             wizard.action_add()
             self.assertTrue(wizard.result_line_id.sab_purchase_ntg_revision_id)
@@ -737,7 +737,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(additions.bom_line_id, revision.sab_purchase_ntg_source_ids)
         self.assertEqual(additions.source_cabinet_bom_id, cabinets)
         self.assertEqual(len(purchase.order_line), 3)
-        self.assertEqual(package.sab_material_current_ek, current + 40)
+        self.assertEqual(package.sab_material_current_ek, current + 52)
         self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
         self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
                          original_calculation)
@@ -748,6 +748,66 @@ class TestMaterialControl(TransactionCase):
         found = self.env['sab.calculation.item.line'].search(action['domain']).mapped('calculation_item_id')
         self.assertIn(self.item, found)
         self.assertIn(other, found)
+        self.assertEqual(set(revision.sab_calculation_line_ids.sab_purchase_ntg_origin_line_id.ids),
+                         set(order.sab_calculation_line_ids.ids))
+        before_purchase_ids = purchase.order_line.ids
+        before_requirement_ids = package.purchase_requirement_ids.ids
+        source_rows = additions.bom_line_id.sorted(lambda row: row.source_cabinet_bom_id.id)
+        wrong = self.env['sab.calculation.item'].create({
+            'name': 'SYN weiterer Materialbedarf', 'quotation_text': 'SYN komplex',
+            'product_line_ids': [Command.create({'product_id': self.product.id, 'quantity': 1, 'unit': 'pcs'}),
+                                 Command.create({'product_id': self.replacement.id, 'quantity': 1, 'unit': 'pcs'})]})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wrong.product_line_ids[:1].with_context(sab_ntg_source_id=source_rows[0].id).action_sab_select_purchase_ntg_candidate()
+        purchaser = self.env['res.users'].create({
+            'name': 'SYN NTG only purchaser', 'login': 'sab-ntg-only-purchaser',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sab_project.group_sab_purchasing').id])]})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.item.product_line_ids.with_user(purchaser).with_context(
+                sab_ntg_source_id=source_rows[0].id).action_sab_select_purchase_ntg_candidate()
+        selected_rows = self.env['sab.offer.calculation.line']
+        for material, candidate in zip(source_rows, (self.item.product_line_ids, other.product_line_ids), strict=True):
+            candidate = candidate.with_context(sab_ntg_source_id=material.id)
+            self.assertEqual(candidate.action_sab_select_purchase_ntg_candidate()['res_id'], revision.id)
+            line = material.sab_purchase_ntg_selected_line_id
+            self.assertTrue(line)
+            self.assertEqual(line.parent_cabinet_id.sab_purchase_ntg_origin_line_id,
+                             material.source_cabinet_bom_id.cabinet_line_id)
+            self.assertFalse(line.parent_section_id)
+            self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
+            self.assertEqual(line.quantity, material.quantity / candidate.quantity)
+            self.assertEqual(line.unit_material_purchase, 13 * candidate.quantity)
+            self.assertEqual(line.material_purchase_total, 26)
+            self.assertEqual(line.unit_total_minutes, candidate.calculation_item_id.total_time_minutes)
+            self.assertEqual(line.component_snapshot_ids.unit_purchase_price, 13)
+            currency = revision.currency_id
+            base = currency.round((line.unit_material_purchase * revision.sab_material_factor
+                + line.unit_auxiliary_purchase * revision.sab_material_factor * revision.sab_aux_material_factor
+                + line.unit_total_minutes / 60 * revision.sab_hourly_rate * revision.sab_time_factor
+                * revision.sab_difficulty_factor) * revision.sab_packaging_factor * revision.sab_skonto_factor
+                * revision.sab_margin_factor * revision.sab_rebate_factor)
+            self.assertEqual(line.unit_recommended_net_price, currency.round(base * 1.2))
+            self.assertEqual(line.recommended_net_price, currency.round(line.unit_recommended_net_price * line.quantity))
+            candidate.action_sab_select_purchase_ntg_candidate()
+            self.assertEqual(material.sab_purchase_ntg_calculation_ids, line)
+            selected_rows |= line
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                line.write({'quantity': 99})
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                line.write({'sab_purchase_ntg_material_line_id': False})
+        self.assertEqual(len(set(selected_rows.mapped('lv_position'))), 2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            other.product_line_ids.with_context(sab_ntg_source_id=source_rows[0].id).action_sab_select_purchase_ntg_candidate()
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual(package.sab_material_current_ek, current + 52)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
+                         original_calculation)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(revision.sab_bom_ids or revision.invoice_ids)
         for operation in (revision.action_sab_release_offer, revision.action_confirm,
                           revision.action_quotation_send, revision._create_invoices,
                           revision.copy, revision.unlink):

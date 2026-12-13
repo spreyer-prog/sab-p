@@ -54,7 +54,7 @@
             </xpath>
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
                 <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
-                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Kalkulationsauswahl, kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Eindeutige Kalkulationsartikel können in den zugeordneten Verteiler übernommen werden. Kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
                     <field name="sab_purchase_ntg_review_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review_ids">
                         <list create="0" edit="0" delete="0">
                             <field name="name"/><field name="state"/><field name="sab_revision_reason"/><field name="create_date"/><field name="create_uid"/>
@@ -63,7 +63,9 @@
                     <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
                         <list create="0" edit="0" delete="0">
                             <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
-                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen"/>
+                            <field name="sab_purchase_ntg_selected_line_id"/>
+                            <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
+                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen" invisible="sab_purchase_ntg_selected_line_id"/>
                         </list>
                     </field>
                 </page>
@@ -94,6 +96,8 @@
                             <field name="calculation_item_id" string="Kalkulationsartikel" invisible="line_type != 'item'" optional="show"/>
                             <field name="odoo_product_id" string="Produkt" invisible="line_type != 'item'" optional="show"/>
                             <field name="quantity" string="Menge" invisible="line_type not in ('item', 'section')"/>
+                            <field name="sab_purchase_ntg_origin_line_id" readonly="1" column_invisible="not parent.sab_purchase_ntg_review"/>
+                            <field name="sab_purchase_ntg_material_line_id" readonly="1" column_invisible="not parent.sab_purchase_ntg_review"/>
                             <field name="description" string="Angebotstext / Bauteil" optional="show" invisible="line_type == 'section_end'"/>
                             <field name="unit_recommended_net_price" string="VK je Einheit" readonly="1" invisible="line_type != 'item'"/>
                             <field name="recommended_net_price" string="VK gesamt" readonly="1" invisible="line_type != 'item'"/>
@@ -193,6 +197,7 @@
                 <field name="calculation_item_id"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/>
                 <field name="fixed_quantity"/><field name="optional"/><field name="unit_purchase_price"/><field name="purchase_total"/>
                 <field name="sab_ntg_candidate_material_ek"/><field name="sab_ntg_candidate_time_minutes"/><field name="note"/>
+                <button name="action_sab_select_purchase_ntg_candidate" type="object" string="Als NTG übernehmen" groups="sales_team.group_sale_salesman,base.group_system"/>
             </list>
         </field>
     </record>

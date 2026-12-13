@@ -180,7 +180,12 @@ class SabOfferPositionDialog(models.Model):
         if mode == 'new_ntg' and code and has_article:
             raise ValidationError('Eine neue NTG erhält beim Speichern eine neue Nummer. Bitte keine vorhandene Nummer übergeben.')
         if mode == 'new_ntg' and not code and has_article:
-            if not (self._sab_has_prior_lv_offer(order) or self._sab_has_saved_lv_basis(order)):
+            # The protected material-source field is only creatable by the
+            # controlled purchase-NTG action, never by an RPC context/default.
+            purchase_review = bool(vals.get('sab_purchase_ntg_material_line_id')
+                and order.sab_purchase_ntg_review and order.sab_revision_of_id.state in ('sale', 'done')
+                and order.sab_revision_of_id.sab_offer_release_state == 'released')
+            if not (self._sab_has_prior_lv_offer(order) or self._sab_has_saved_lv_basis(order) or purchase_review):
                 raise ValidationError('Eine neue NTG benötigt ein vorheriges LV-Angebot mit Positionen.')
             number = self.env['sab.project.lv.mapping'].next_ntg_number(order.sab_project_id)
             vals.update(lv_position='NTG %s' % number, is_ntg=True, sab_position_choice='existing')
