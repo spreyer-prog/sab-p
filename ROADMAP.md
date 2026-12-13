@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 11.12.2026: `19.0.5.178.17`.** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 13.12.2026: `19.0.5.178.66` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -527,3 +527,7 @@ Ausgang 178.63: Schnelltests success; Community 49064176488 rot (0 failures, 1 e
 ### 13.12.2026 – 19.0.5.178.65: Dokumentierte Entscheidung zur Nichtabrechnung technischer Einkaufs-NTG
 
 Ausgang 178.64: beide GitHub-Workflows success; 342 native Tests, fünf PostgreSQL-Paralleltests und beide Mindestbestandsproben erfolgreich. Separate Aggregationsdiagnose weiterhin 7 statt 3. Vertriebsleitung kann einen konkret zugeordneten Nachtrag mit Begründung ausdrücklich nicht zur Abrechnung vorsehen. Festgeschriebener Materialstand, Bearbeiter und Datum; der ursprüngliche Auftrag bleibt unverändert. Eine unveränderte Entscheidung ist idempotent, ein späterer Zusatzbedarf bleibt separat ungeklärt. Zehn isolierte Kandidatenprüfungen erfolgreich, native E2E-Regression erweitert. Neue CI/Odoo.sh/GUI noch offen; keine genehmigte Revisionsabrechnung, keine historische oder produktive Änderung. [Nachweis](docs/NATIVE_PURCHASE_NTG_NO_BILL_19.0.5.178.65.md).
+
+### 13.12.2026 – 19.0.5.178.66: Manuelle Nachtragskalkulation ohne eindeutigen Stammdatentreffer
+
+Ausgang 178.65: beide GitHub-Workflows success (49074102204 / 49074102220); gelesenes Joblog 150954061866: 342 native Odoo-Tests ohne Fehler, fünf PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS, separate Aggregationsdiagnose weiterhin KNOWN_FAIL 7 statt 3. Neuer manueller Dialog im zugeordneten technischen Einkaufs-NTG für einen eindeutigen einzelnen Materialartikel: tatsächliche Menge und EK, ausdrücklich festgelegte Gesamtarbeitszeit je Einheit, neuer Kalkulationsartikel nur bei Bestätigung, Übernahme über bestehende NTG-Preis-/Nummerierungslogik. Sieben isolierte Kandidatenprüfungen erfolgreich, native End-to-End-Regression ergänzt; native CI, Odoo.sh und GUI noch separat nachweisen. Keine kaufmännische Genehmigung oder Abrechnung, keine Änderung historischer Buchungen. [Nachweis](docs/NATIVE_PURCHASE_NTG_MANUAL_19.0.5.178.66.md).

@@ -88,6 +88,10 @@
                             <field name="sab_purchase_ntg_selected_line_id"/>
                             <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
                             <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen" invisible="parent.state != 'draft' or sab_purchase_ntg_selected_line_id"/>
+                            <field name="sab_material_removed" column_invisible="1"/>
+                            <field name="optional" column_invisible="1"/>
+                            <field name="sab_extra_material_usage" column_invisible="1"/>
+                            <button name="action_sab_manual_purchase_ntg" type="object" string="Manuell nachkalkulieren" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
                         </list>
                     </field>
                 </page>
@@ -221,6 +225,30 @@
                 <field name="sab_ntg_candidate_material_ek"/><field name="sab_ntg_candidate_time_minutes"/><field name="note"/>
                 <button name="action_sab_select_purchase_ntg_candidate" type="object" string="Als NTG übernehmen" groups="sales_team.group_sale_salesman,base.group_system"/>
             </list>
+        </field>
+    </record>
+    <record id="view_sab_purchase_ntg_manual_form" model="ir.ui.view">
+        <field name="name">sab.purchase.ntg.manual.form</field>
+        <field name="model">sab.purchase.ntg.manual</field>
+        <field name="arch" type="xml">
+            <form string="Manuelle Nachtragskalkulation">
+                <div class="alert alert-info" role="alert">Ein neuer Kalkulationsartikel wird ausdrücklich angelegt und als NTG in den zugeordneten Verteiler des internen Angebotsentwurfs übernommen. Die manuell eingegebene Gesamtzeit ersetzt die Standard-Produktzeiten. Keine zusätzliche Bestellung, kein Versand und keine Abrechnung.</div>
+                <group>
+                    <field name="source_id" invisible="1"/>
+                    <field name="cabinet_id" readonly="1"/>
+                    <field name="product_id" readonly="1"/>
+                    <field name="quantity" readonly="1"/>
+                    <field name="unit" readonly="1"/>
+                    <field name="unit_ek" string="Tatsächlicher Netto-EK je Einheit" readonly="1"/>
+                    <field name="description"/>
+                    <field name="work_minutes"/>
+                    <field name="confirm_time"/>
+                </group>
+                <footer>
+                    <button name="action_apply" type="object" string="Neuen Kalkulationsartikel erstellen und übernehmen" class="btn-primary" invisible="not confirm_time"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
         </field>
     </record>
 </odoo>
