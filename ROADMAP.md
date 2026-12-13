@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 13.12.2026: `19.0.5.178.81` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 14.12.2026: `19.0.5.178.82` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -604,3 +604,8 @@ Ausgang 178.79: 348 native Tests, 1017 Python-Tests (3 übersprungen), PostgreSQ
 ### 13.12.2026 – 19.0.5.178.81: Keine stille Lagerhistorienkorrektur bei Modulupgrade
 
 Ausgang 178.80 (2c62d29fb69edf7dc04d71f7feffb5c179b1cd0a): Schnelltests 49168696404 und Community 49168697092 success; gelesene Logs 1025/1028 Python (3 übersprungen), 349 native Tests, fünf PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS. Aggregation weiterhin 7 statt 3. Der tatsächlich vorhandene stock.move.init-Hook schrieb bei Registry-Initialisierung fehlende Zuordnungen aus dem heutigen Bestellbedarf ohne Status-/Firmengrenze nach. Dieser automatische Schreibpfad entfällt. Neue Bewegungen behalten ihre vorhandenen Vorbereitungs-/Split-Hooks; unklare Altdaten werden nicht automatisch repariert. Zwei isolierte lokale Methodenausschnitt-Prüfungen (Ausgangs-SQL und Kandidat ohne SQL) erfolgreich; echte synthetische Odoo-Regression für abgeschlossene und offene Restbewegung ergänzt, Kandidaten-CI noch offen. Keine historische oder produktive Datenänderung durch diesen Lauf. Siehe [Nachweis](docs/STOCK_MOVE_UPGRADE_HISTORY_GUARD_19.0.5.178.81.md).
+
+
+### 14.12.2026 – 19.0.5.178.82: Lieferantenretoure an nachgewiesenen Wareneingang binden
+
+Ausgang 178.81 (12a270a28aa589a1a4faa6f36b7dc87cbd55e063): Schnelltests 49174286511 und Community 49174286499 success; Logs 1026/1029 Python (3 übersprungen), 350 native Tests, fünf PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS. Separate Aggregationsprobe weiterhin 7 statt 3. Der native Retourenassistent leitete eine fehlende historische Materialzuordnung aus dem heutigen Bestellpositionslink ab; der native Buchungseinstieg prüfte die vier Zuordnungsfelder nicht vollständig. Beide operativen Pfade prüfen jetzt die belegte direkte Herkunft und sperren widersprüchliche Zuordnungen. 12 isolierte Prüfungen bestanden; zwei Verhaltensregressionen scheitern auf dem Ausgangscode. Bestehende native Retouren-/Restlieferungsregression mit synthetischer Fehler-Injektion erweitert. Kandidaten-CI und Odoo.sh/GUI noch offen; keine historische oder produktive Datenänderung, keine native Aggregation. [Nachweis](docs/NATIVE_SUPPLIER_RETURN_ORIGIN_19.0.5.178.82.md).

@@ -1,4 +1,47 @@
 from odoo import models
+from odoo.exceptions import ValidationError
+
+from .sab_direct_receipt_assignment import check_direct_receipt_assignment
+
+
+_ASSIGNMENT_FIELDS = (
+    'sab_purchase_requirement_id', 'sab_project_id',
+    'sab_procurement_bom_id', 'sab_source_cabinet_bom_id',
+)
+
+
+def _supplier_return(move):
+    return move.location_dest_id.usage == 'supplier' or move._is_purchase_return()
+
+
+def _project_return_assignment(move, *, check_existing=False):
+    """For a new project supplier return, prove the exact booked origin."""
+    if not _supplier_return(move):
+        return None
+    source = move.origin_returned_move_id
+    line = move.purchase_line_id
+    source_line = source.purchase_line_id if source else False
+    actual = tuple(move[name] for name in _ASSIGNMENT_FIELDS)
+    original = tuple(source[name] for name in _ASSIGNMENT_FIELDS) if source else ()
+    if not (any(actual) or any(original)
+            or (line and line.sab_purchase_requirement_id)
+            or (source_line and source_line.sab_purchase_requirement_id)):
+        return None  # ordinary purchase or explicitly free stock
+    error = 'Retourenzuordnung nicht eindeutig. Bitte ursprünglichen Wareneingang und Materialzuordnung prüfen.'
+    if (not source or not source_line or source.state != 'done'
+            or source.origin_returned_move_id or source.location_id.usage != 'supplier'
+            or source.location_dest_id != move.location_id
+            or source.company_id != move.company_id or source.product_id != move.product_id
+            or (line and line != source_line) or not source.sab_purchase_requirement_id):
+        raise ValidationError(error)
+    try:
+        check_direct_receipt_assignment(source)
+    except ValueError as exc:
+        raise ValidationError(error) from exc
+    if check_existing and actual != original:
+        raise ValidationError(error)
+    return {name: value.id if value else False
+            for name, value in zip(_ASSIGNMENT_FIELDS, original)}
 
 
 class StockReturnPickingSabSupplierReturnAssignment(models.TransientModel):
@@ -12,6 +55,15 @@ class StockReturnPickingSabSupplierReturnAssignment(models.TransientModel):
 
         return_picking = self.env["stock.picking"].browse(return_picking_id).exists()
         for move in return_picking.move_ids:
+            if _supplier_return(move):
+                values = _project_return_assignment(move)
+                if values is not None:
+                    if move.state in ('done', 'cancel'):
+                        raise ValidationError('Retourenzuordnung darf nur an einem neuen offenen Vorgang gesetzt werden.')
+                    move.check_access('write')
+                    move.sudo().write(values)
+                continue
+            # Retain the existing assignment behavior for other native returns.
             source_move = move.origin_returned_move_id
             requirement = (
                 source_move.sab_purchase_requirement_id
@@ -37,6 +89,10 @@ class StockPickingSabSupplierReturnFinalize(models.Model):
     _inherit = "stock.picking"
 
     def _action_done(self):
+        # Recheck at the actual native booking entry, not only in the wizard.
+        for picking in self:
+            for move in picking.move_ids.filtered(lambda row: row.state not in ('done', 'cancel')):
+                _project_return_assignment(move, check_existing=True)
         result = super()._action_done()
 
         for picking in self:

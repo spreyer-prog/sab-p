@@ -47,6 +47,21 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
                 "to_refund": True,
             }
         )
+        # Synthetic fault injection: the originating completed receipt no
+        # longer has its original requirement. The wizard must not infer it
+        # from the current purchase line, and the savepoint restores the test.
+        original_move = receipt.move_ids
+        before_pickings = purchase_order.picking_ids
+        before_events = self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', original_move.id)])
+        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung'), self.env.cr.savepoint():
+            original_move.write({'sab_purchase_requirement_id': False})
+            return_wizard.action_create_returns()
+        self.assertEqual(original_move.sab_purchase_requirement_id, requirement)
+        self.assertEqual(purchase_order.picking_ids, before_pickings)
+        self.assertEqual(self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', original_move.id)]), before_events)
+
         action = return_wizard.action_create_returns()
         return_picking = self.env["stock.picking"].browse(action["res_id"])
         self.assertEqual(len(return_picking.move_ids), 1)
@@ -69,6 +84,16 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
 
         return_picking.move_line_ids.write({"quantity": 2.0})
         return_picking.move_ids.picked = True
+        # A direct booking entry must independently enforce the original
+        # allocation, even after the wizard has correctly prepared the return.
+        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung'), self.env.cr.savepoint():
+            return_move.write({'sab_project_id': False})
+            return_picking.button_validate()
+        self.assertNotEqual(return_picking.state, 'done')
+        self.assertEqual(purchase_order.order_line.qty_received, 6.0)
+        self.assertFalse(self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', return_move.id)]))
+        self.assertEqual(return_move.sab_project_id, requirement.project_id)
         return_picking.button_validate()
 
         purchase_order.order_line.invalidate_recordset()
