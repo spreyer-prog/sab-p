@@ -190,7 +190,40 @@ class ReceiptEntryStockUnits(unittest.TestCase):
                          (meter, 20, 12.5))
 
     def test_same_unit(self):
-        self.check([], 6, 2, (6, 2), unit=self.unit)
+        self.check([Move(self.unit, 2)], 6, 2, (6, 2), unit=self.unit)
+
+    def test_same_unit_missing_history_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.convert(Line(self.product, self.unit, 6, 2))
+
+    def test_same_unit_stale_display_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.convert(Line(self.product, self.unit, 6, 2, [Move(self.unit, 1)]))
+
+    def test_same_unit_foreign_move_is_rejected(self):
+        move = Move(self.unit, 2)
+        move.product_id = SimpleNamespace(uom_id=Unit(1))
+        with self.assertRaises(ValidationError):
+            self.convert(Line(self.product, self.unit, 6, 2, [move]))
+
+    def test_same_unit_alternate_move_unit(self):
+        self.check([Move(self.pack, .5)], 6, 3, (6, 3), unit=self.unit)
+
+    def test_same_unit_return_and_replacement(self):
+        receipt = Move(self.unit, 4)
+        returned = Move(self.unit, 1, returned=True, origin=receipt)
+        self.check([receipt, returned], 6, 3, (6, 3), unit=self.unit)
+        self.check([receipt, returned, Move(self.unit, 1, origin=returned)],
+                   6, 4, (6, 4), unit=self.unit)
+
+    def test_same_unit_unbooked_move_does_not_count(self):
+        self.check([Move(self.unit, 3, state='assigned')], 6, 0, (6, 0), unit=self.unit)
+
+    def test_same_unit_invalid_move_quantity(self):
+        for quantity in (-1, float('nan'), float('inf')):
+            with self.subTest(quantity=quantity), self.assertRaises(ValidationError):
+                self.convert(Line(self.product, self.unit, 6, 2,
+                                  [Move(self.unit, quantity)]))
 
     def test_incompatible_unit_and_invalid_rounding(self):
         with self.assertRaises(ValidationError):

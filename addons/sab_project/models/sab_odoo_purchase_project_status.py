@@ -1,3 +1,5 @@
+from math import isfinite
+
 from odoo import api, models, _
 from odoo.exceptions import ValidationError
 
@@ -9,7 +11,10 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
     ordered = line.product_uom_id._compute_quantity(
         line.product_qty or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
     )
-    if line.qty_received_method != "stock_moves" or line.product_uom_id == target:
+    # The operational entry needs an independent stock history check even
+    # when the purchase and stock units are identical.
+    if (line.qty_received_method != "stock_moves"
+            or (round_quantity and line.product_uom_id == target)):
         received = line.product_uom_id._compute_quantity(
             line.qty_received or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
         )
@@ -34,9 +39,16 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
         if move.product_id != line.product_id:
             raise ValidationError("Lagerbewegung gehört zu einem anderen Artikel.")
         check_unit(move.product_uom)
-        received += sign * move.product_uom._compute_quantity(
+        if not isfinite(move.quantity) or move.quantity < 0:
+            raise ValidationError("Ungültige gebuchte Bewegungsmenge.")
+        converted = float(move.product_uom._compute_quantity(
             move.quantity, target, rounding_method="HALF-UP", round=round_quantity,
-        )
+        ))
+        if not isfinite(converted) or converted < 0:
+            raise ValidationError("Ungültige umgerechnete Bewegungsmenge.")
+        received += sign * converted
+        if not isfinite(received):
+            raise ValidationError("Ungültige kumulierte Empfangsmenge.")
     return ordered, received
 
 

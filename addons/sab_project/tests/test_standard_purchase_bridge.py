@@ -633,6 +633,18 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             wizard.action_book()
             self.assertFalse(purchase_order.invoice_ids)
             self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
+            if quantity == 2:
+                # A real native partial receipt must reconcile its movements.
+                # Fault injection into the read-only resolver: no posted move
+                # is changed, deleted or rewritten to simulate missing history.
+                from unittest.mock import patch
+                line = purchase_order.order_line
+                self.assertEqual(line.product_uom_id, line.product_id.uom_id)
+                self.assertEqual(line.qty_received, 2)
+                with patch.object(type(line), '_get_po_line_moves',
+                                  return_value=self.env['stock.move']):
+                    with self.assertRaisesRegex(ValidationError, 'Bestell- und Lagerhistorie'):
+                        purchase_order.action_sab_receipt_entry()
         self.assertEqual(purchase_order.order_line.qty_received, 6)
         self.assertEqual(requirement.odoo_quantity_received, 6)
         self.assertEqual(requirement.shortage_quantity, 0)
