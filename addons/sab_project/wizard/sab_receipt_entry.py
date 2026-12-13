@@ -145,17 +145,10 @@ class PurchaseOrderReceiptEntry(models.Model):
                                    or ml.result_package_id or ml.owner_id for ml in move.move_line_ids)):
                         raise ValidationError('Abweichende Einheit, erfasste Mengen, Seriennummern oder komplexer Lagerweg: bitte nativen Wareneingang verwenden.')
                     move.check_access('write')
+                    # The same rule applies to one move and to every split.
+                    # A missing allocation must never become free stock.
+                    move._sab_check_direct_purchase_assignment()
                     demands.append((move.id, demand))
-                if len(moves) > 1:
-                    # Multiple existing moves are safe only for one verified
-                    # allocation. Cross-requirement aggregation needs its own
-                    # persistent allocation model; never guess project ownership.
-                    req = line.sab_purchase_requirement_id
-                    expected = (req.id, req.project_id.id, req.bom_id.id, req.source_cabinet_bom_id.id) if req else (False,) * 4
-                    if any((m.sab_purchase_requirement_id.id, m.sab_project_id.id,
-                            m.sab_procurement_bom_id.id, m.sab_source_cabinet_bom_id.id) != expected
-                           for m in moves):
-                        raise ValidationError('Mehrere unterschiedliche Materialzuordnungen: bitte nativen Wareneingang verwenden.')
                 try:
                     _entry_move_distribution(demands, 0, open_qty, uom.rounding)
                 except ValueError as exc:

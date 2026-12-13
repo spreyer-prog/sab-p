@@ -3,6 +3,7 @@ import math
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from .sab_direct_receipt_assignment import check_direct_receipt_assignment
 
 
 class SabStockMovementOdooBridge(models.Model):
@@ -113,6 +114,13 @@ class StockMoveSabAssignmentBridge(models.Model):
         ondelete="set null",
         index=True,
     )
+
+    def _sab_check_direct_purchase_assignment(self):
+        for move in self:
+            try:
+                check_direct_receipt_assignment(move)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
 
     @api.model
     def _prepare_merge_moves_distinct_fields(self):
@@ -452,6 +460,10 @@ class StockPickingSabCommissioningBridge(models.Model):
             warehouse = picking.picking_type_id.warehouse_id
             for move in picking.move_ids.filtered(lambda move: move.state not in ("done", "cancel")):
                 product = move.product_id
+                if (picking.sab_is_suite_receipt and picking.picking_type_id.code == "incoming"
+                        and not picking.return_id and not move.origin_returned_move_id
+                        and move.location_id.usage == "supplier"):
+                    move._sab_check_direct_purchase_assignment()
                 free_line = picking._sab_free_stock_purchase_line(move)
                 if free_line:
                     picking._sab_validate_free_stock_move(move, free_line)
@@ -466,6 +478,15 @@ class StockPickingSabCommissioningBridge(models.Model):
             acquire_transaction_gates(self.env.cr, scopes)
         result = super()._action_done()
         for picking in self:
+            # Check newly booked direct receipts again before ledger mirroring.
+            # Do not validate/rewrite historical moves or apply this single-
+            # requirement rule to supplier returns or internal transfers.
+            if (picking.sab_is_suite_receipt and picking.picking_type_id.code == "incoming"
+                    and not picking.return_id):
+                picking.move_ids.filtered(
+                    lambda move: move.state == "done" and move.id not in previously_done
+                    and not move.origin_returned_move_id and move.location_id.usage == "supplier"
+                )._sab_check_direct_purchase_assignment()
             done_moves = picking.move_ids.filtered(
                 lambda move: move.state == "done"
                 and move.sab_purchase_requirement_id

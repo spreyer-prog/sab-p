@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 13.12.2026: `19.0.5.178.76` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 13.12.2026: `19.0.5.178.80` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -595,3 +595,7 @@ Ausgang 178.77 (d488a27af56d5a37bcae4ef18042dd29758f9403): beide GitHub-Workflow
 ### 13.12.2026 – 19.0.5.178.79: Wareneingang mehrerer direkter Restbewegungen derselben Materialzuordnung
 
 Ausgang 178.78 (98d086ee11d22efac678af0258c00608096ddd87): Schnelltests 49156268803 und Community 49156268799 success; 1003/1006 isolierte Python-Prüfungen, 347 native Tests, fünf PostgreSQL-Paralleltests, beide Mindestbestandsproben PASS; getrennte native Aggregation weiterhin 7 statt 3. Operativer Sammeldialog verarbeitet mehrere eindeutig zugeordnete offene native Bewegungen einer Bestellposition, ohne mehrere Eingabezeilen oder historische Buchungsänderung. Mengenverteilung in Lagereinheit, Snapshot und bestehende Transaktionsprüfungen; 11 lokale Helper-Regressionen, zusätzliche native Regression, Kandidaten-CI und GUI/Odoo.sh noch offen. Unterschiedliche Materialzuordnungen und Überlieferung über mehrere Bewegungen bleiben nativ separat zu prüfen. [Nachweis](docs/NATIVE_RECEIPT_MULTIPLE_MOVES_19.0.5.178.79.md).
+
+### 19.0.5.178.80 – Direkte Wareneingangszuordnung absichern
+
+Ausgang 178.79: 348 native Tests, 1017 Python-Tests (3 übersprungen), PostgreSQL 5 Tests und beide Mindestbestandsproben erfolgreich. Separate Aggregationsprobe weiterhin 7 statt 3. Gemeinsamer Validator am operativen Wareneingangsdialog und nativen direkten Buchungspunkt prüft auch Einzelbewegungen auf vollständige Übereinstimmung von Bestellposition und Materialzuordnung. Kein historischer Eingriff; 11 lokale isolierte Prüfungen bestanden, neue native Regression ergänzt. Kandidaten-CI, Odoo.sh/GUI und Mehrfachallokation offen. [Nachweis](docs/NATIVE_DIRECT_RECEIPT_ASSIGNMENT_19.0.5.178.80.md).

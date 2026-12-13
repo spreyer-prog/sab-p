@@ -703,6 +703,52 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(sum(assigned.mapped('quantity_project')), 6)
         self.assertEqual(assigned.mapped('purchase_requirement_id'), requirement)
 
+    def test_direct_receipt_rejects_lost_single_move_assignment(self):
+        _cabinet, _total, _package, requirement, order = self._confirm_standard_purchase_order()
+        line = order.order_line
+        picking = order.picking_ids
+        move = picking.move_ids
+        self.assertEqual(len(move), 1)
+        self.assertEqual(move.sab_purchase_requirement_id, requirement)
+        self.assertTrue(move.sab_source_cabinet_bom_id)
+        wizard = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        wizard.delivery_note = 'SYN-WE-ALLOCATION-GUARD'
+        ledger = self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', move.id)])
+        before = line.product_id.with_context(location=picking.location_dest_id.id).qty_available
+
+        # Fault injection into the unbooked synthetic move only.
+        move.write({'sab_purchase_requirement_id': False})
+        with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():
+            order.action_sab_receipt_entry()
+        with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():
+            wizard.action_book_full()
+        with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():
+            picking.write({'sab_supplier_delivery_note_number': 'SYN-WE-ALLOCATION-GUARD',
+                           'sab_supplier_delivery_note_date': fields.Date.today()})
+            move.quantity = 6
+            picking.button_validate()
+        self.assertNotEqual(picking.state, 'done')
+        self.assertEqual(line.qty_received, 0)
+        self.assertEqual(self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', move.id)]), ledger)
+        self.assertEqual(line.product_id.with_context(location=picking.location_dest_id.id).qty_available, before)
+        self.assertFalse(order.invoice_ids)
+
+        move.write({'sab_purchase_requirement_id': requirement.id,
+                    'sab_source_cabinet_bom_id': False})
+        with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():
+            order.action_sab_receipt_entry()
+        move.write({'sab_source_cabinet_bom_id': requirement.source_cabinet_bom_id.id})
+        # The same synthetic original movement is now correct, no new order
+        # or historical repair was necessary.
+        self._receive_full_purchase_order(order, 'SYN-WE-ALLOCATION-GUARD-OK')
+        self.assertEqual(line.qty_received, 6)
+        self.assertEqual(requirement.odoo_quantity_received, 6)
+        self.assertEqual(requirement.project_reserved_quantity, 6)
+        self.assertEqual(picking.sab_receipt_assignment_list_ids.line_ids.purchase_requirement_id, requirement)
+        self.assertFalse(order.invoice_ids)
+
     def test_standard_purchase_partial_receipt_creates_backorder(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()
