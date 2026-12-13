@@ -1970,3 +1970,66 @@ class TestMaterialControl(TransactionCase):
         cabinets[2].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_cell('technical-all', 0, key)
+
+    def test_matrix_selected_technical_replacement_preserves_scope_and_basis(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = (cabinets[0] | cabinets[2]).line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        supplier = self.supplier_product(self.product)
+        lines.write({'supplier_product_id': supplier.id, 'unit_purchase_price': 10})
+        unchanged = cabinets[1].line_ids._sab_material_row()
+        key = material_key(lines[0]._sab_material_row())
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        view = self.env['ir.ui.view'].browse(action['views'][0][0])
+        self.assertIn('action_sab_matrix_replace_selected', view.arch_db)
+
+        def open_wizard():
+            result = lines.action_sab_matrix_replace_selected()
+            self.assertEqual(result['res_model'], 'sab.matrix.technical.replace')
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            wizard.write({'product_id': self.replacement.odoo_product_id.id,
+                          'unit_purchase_price': 17, 'reason': 'Geprüfter Ersatz'})
+            return wizard
+
+        stale = open_wizard()
+        lines[0].note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        self.assertTrue(all(line.supplier_product_id == supplier for line in lines))
+        wizard = open_wizard()
+        with self.assertRaises(ValidationError):
+            wizard.write({'line_ids': [Command.clear()]})
+        wizard.unit_purchase_price = 0
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.unit_purchase_price = 17
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.action_apply()
+        self.assertEqual(lines.mapped('odoo_product_id'), self.replacement.odoo_product_id)
+        self.assertFalse(lines.mapped('product_id'))
+        self.assertFalse(lines.mapped('supplier_product_id'))
+        self.assertEqual(lines.mapped('quantity'), [6, 6])
+        self.assertEqual(lines.mapped('unit_purchase_price'), [17, 17])
+        self.assertEqual(cabinets[1].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for bom in cabinets[0] | cabinets[2]:
+            self.assertEqual(bom.sab_material_revision, before[bom.id] + 1)
+            self.assertEqual(bom.sab_material_current_ek, 102)
+            self.assertIn('Geprüfter Ersatz', bom.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertEqual(cabinets[1].sab_material_revision, before[cabinets[1].id])
+        self.assertEqual(sum(cabinets.mapped('sab_material_current_ek')), 264)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix replacement without roles', 'login': 'sab-matrix-replace-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            lines.with_user(user).action_sab_matrix_replace_selected()
+        cabinets[0].action_release()
+        with self.assertRaises(ValidationError):
+            lines.action_sab_matrix_replace_selected()

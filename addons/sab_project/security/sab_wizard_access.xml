@@ -63,4 +63,22 @@
         <field name="perm_create" eval="True"/>
         <field name="perm_unlink" eval="True"/>
     </record>
+    <record id="access_sab_matrix_technical_replace_manager" model="ir.model.access">
+        <field name="name">sab.matrix.technical.replace manager</field>
+        <field name="model_id" ref="model_sab_matrix_technical_replace"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_matrix_technical_replace_system" model="ir.model.access">
+        <field name="name">sab.matrix.technical.replace system</field>
+        <field name="model_id" ref="model_sab_matrix_technical_replace"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
 </odoo>

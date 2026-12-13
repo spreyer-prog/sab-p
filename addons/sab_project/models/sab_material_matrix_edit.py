@@ -1,8 +1,12 @@
 """Direct matrix navigation to existing audited technical and purchasing edits."""
-from odoo import models, _
+import math
+
+from odoo import api, fields, models, _
+from odoo.fields import Command
 from odoo.exceptions import ValidationError
 
 from .sab_bom_material_control import _engineer, _purchaser
+from .sab_bom_material_technical_audit import _technical_edit
 from .sab_material_logic import material_key
 
 
@@ -164,6 +168,102 @@ class MatrixTechnicalLine(models.Model):
         # Existing CRUD locks, draft protection and audit remain authoritative.
         self.unlink()
         return {"type": "ir.actions.act_window_close"}
+
+
+    def _sab_matrix_replacement_snapshot(self):
+        """Lock and re-read the exact selected engineering allocations."""
+        _engineer(self.env)
+        if not self or self.exists() != self:
+            raise ValidationError(_("Keine gültige Materialauswahl. Bitte Matrix neu laden."))
+        self.check_access("write")
+        cabinets = self.bom_id
+        cabinets._sab_lock_technical_boms()
+        self.invalidate_recordset()
+        if self.exists() != self or self.bom_id != cabinets:
+            raise ValidationError(_("Materialzuordnung wurde geändert. Bitte Matrix neu laden."))
+        order = cabinets.order_id
+        if len(order) != 1 or cabinets - order._sab_matrix_editable_cabinets():
+            raise ValidationError(_("Nur bearbeitbare Verteiler desselben Auftrags auswählen."))
+        rows = [line._sab_material_row() for line in self.sorted('id')]
+        if (any(row['removed'] or row['quantity'] <= 0 or not row['odoo_product_id'] for row in rows)
+                or len({material_key(row) for row in rows}) != 1):
+            raise ValidationError(_("Bitte aktuelle Zuordnungen desselben Materialartikels auswählen."))
+        return rows
+
+    def action_sab_matrix_replace_selected(self):
+        wizard = self.env['sab.matrix.technical.replace'].create({
+            'line_ids': [Command.set(self.ids)],
+        })
+        return {'type': 'ir.actions.act_window', 'name': _("Ausgewählte Artikel austauschen"),
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.sab_matrix_technical_replace_form').id, 'form')],
+                'target': 'new'}
+
+
+class MatrixTechnicalReplace(models.TransientModel):
+    _name = 'sab.matrix.technical.replace'
+    _description = 'Technischer Artikelaustausch ausgewählter Materialzuordnungen'
+
+    line_ids = fields.Many2many('sab.project.bom.line', string='Ausgewählte Zuordnungen', readonly=True)
+    source_fingerprint = fields.Json(readonly=True)
+    product_id = fields.Many2one('product.product', string='Neuer Artikel', required=False)
+    unit_purchase_price = fields.Float(string='Neuer Netto-EK je Einheit', digits=(16, 4))
+    reason = fields.Char(string='Änderungsgrund')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        _engineer(self.env)
+        if any('source_fingerprint' in vals for vals in vals_list):
+            raise ValidationError(_("Die Ausgangsauswahl wird serverseitig festgeschrieben."))
+        records = super().create(vals_list)
+        for wizard in records:
+            snapshot = wizard.line_ids._sab_matrix_replacement_snapshot()
+            super(MatrixTechnicalReplace, wizard).write({'source_fingerprint': snapshot})
+        return records
+
+    def write(self, vals):
+        if {'line_ids', 'source_fingerprint'}.intersection(vals):
+            raise ValidationError(_("Die Ausgangsauswahl darf nicht geändert werden."))
+        return super().write(vals)
+
+    @api.onchange('product_id')
+    def _onchange_replacement_product(self):
+        for wizard in self:
+            company = wizard.line_ids.bom_id.order_id.company_id
+            wizard.unit_purchase_price = (
+                wizard.product_id.with_company(company).standard_price
+                if wizard.product_id and len(company) == 1 else 0.0)
+
+    def action_apply(self):
+        self.ensure_one()
+        _engineer(self.env)
+        self.check_access('write')
+        lines = self.line_ids
+        snapshot = lines._sab_matrix_replacement_snapshot()
+        if snapshot != self.source_fingerprint:
+            raise ValidationError(_("Die Materialauswahl wurde zwischenzeitlich geändert. Bitte Matrix neu laden."))
+        product = self.product_id.exists()
+        if not product:
+            raise ValidationError(_("Bitte einen neuen Materialartikel auswählen."))
+        product.check_access('read')
+        source = self.env['product.product'].browse(snapshot[0]['odoo_product_id']).exists()
+        source.check_access('read')
+        company = lines.bom_id.order_id.company_id
+        if (not source or product == source or not product.active or product.type == 'service'
+                or product.sab_is_montage_time or product.company_id and product.company_id != company):
+            raise ValidationError(_("Bitte einen anderen aktiven Materialartikel dieses Unternehmens auswählen."))
+        if product.uom_id != source.uom_id:
+            raise ValidationError(_("Bei anderer Mengeneinheit bitte den Einzelpositionseditor verwenden."))
+        price = self.unit_purchase_price
+        reason = (self.reason or '').strip()
+        if not math.isfinite(price) or price <= 0 or not reason:
+            raise ValidationError(_("Bitte einen positiven geprüften Netto-EK und einen Änderungsgrund angeben."))
+        # Ordinary guarded CRUD and the existing per-cabinet audit are authoritative.
+        # The old supplier and legacy article must not survive the substitution.
+        with _technical_edit(self.env, lines.bom_id, _("Technik: Sammelaustausch") + ': ' + reason):
+            lines.write({'odoo_product_id': product.id, 'product_id': False,
+                         'supplier_product_id': False, 'unit_purchase_price': price})
+        return {'type': 'ir.actions.act_window_close'}
 
 
 class MatrixPurchasingEdit(models.Model):
