@@ -1810,6 +1810,13 @@ class TestMaterialControl(TransactionCase):
         wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
         self.assertEqual(wizard.state, 'assign')
         self.assertEqual(set(wizard.group_ids.ids), set(groups.ids))
+        for cabinet, package in zip(cabinets, (package_a, package_b)):
+            action = order.action_sab_matrix_cell('purchase-cabinet', cabinet.id, key)
+            scoped = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(scoped.bom_id, package)
+            self.assertEqual(scoped.scope_cabinet_id, cabinet)
+            self.assertEqual(scoped.available_cabinet_ids, cabinet)
+            self.assertEqual(scoped.line_ids.cabinet_bom_id, cabinet)
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
 
     def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
@@ -1919,6 +1926,47 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(cabinets[2].line_ids.quantity, 8)
         self.assertEqual(cabinets[1].line_ids.quantity, 6)
         self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        href = '#sab-matrix/purchase-cabinet/%s/%s' % (cabinets[1].id, key)
+        for record, field in ((order, 'sab_material_matrix_html'), (package, 'sab_material_summary')):
+            self.assertEqual(etree.HTML(str(record[field])).xpath('//a[@href=$href]/text()', href=href), ['6'])
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('purchase-cabinet', cabinets[1].id, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('purchase-cabinet', foreign.id, key)
+        scoped_action = package.action_sab_matrix_cell('purchase-cabinet', cabinets[1].id, key)
+        scoped = self.env[scoped_action['res_model']].browse(scoped_action['res_id'])
+        self.assertEqual(scoped.available_cabinet_ids, cabinets[1])
+        self.assertEqual(scoped.line_ids.cabinet_bom_id, cabinets[1])
+        with self.assertRaises(ValidationError):
+            scoped.write({'scope_cabinet_id': cabinets[2].id})
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        scoped.reason = 'Matrix: nur UV2'
+        scoped.line_ids.quantity = 7
+        self.assertTrue(scoped.preview_valid)
+        self.assertAlmostEqual(scoped.preview_total_ek,
+                               scoped.current_total_ek + scoped.line_ids.unit_purchase_price)
+        self.assertAlmostEqual(scoped.offer_delta_ek, scoped.preview_total_ek - scoped.base_ek)
+        self.assertAlmostEqual(scoped.technical_delta_ek, scoped.preview_total_ek - scoped.technical_ek)
+        self.apply(scoped)
+        self.assertEqual(cabinets[1].line_ids.quantity, 7)
+        self.assertEqual(cabinets[2].line_ids.quantity, 8)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+        forged_action = order.action_sab_matrix_cell('purchase-cabinet', cabinets[1].id, key)
+        forged = self.env[forged_action['res_model']].browse(forged_action['res_id'])
+        forged.reason = 'Scope darf nicht erweitert werden'
+        forged.line_ids.cabinet_bom_id = cabinets[2]
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.apply(forged)
+        forged.line_ids.cabinet_bom_id = cabinets[1]
+        forged.write({'line_ids': [Command.create({
+            'cabinet_bom_id': cabinets[2].id, 'odoo_product_id': self.product.odoo_product_id.id,
+            'quantity': 1, 'unit': 'pcs', 'unit_purchase_price': 10})]})
+        self.assertFalse(forged.preview_valid)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.apply(forged)
+        self.assertEqual(cabinets[1].line_ids.quantity, 7)
+        self.assertEqual(cabinets[2].line_ids.quantity, 8)
         with self.assertRaises(AccessError):
             package.with_user(user).action_sab_matrix_cell('purchase', 0, key)
         with self.assertRaises(ValidationError):

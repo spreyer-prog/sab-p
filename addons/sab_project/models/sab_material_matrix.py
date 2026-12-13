@@ -61,7 +61,7 @@ def matrix_data(columns, current, offer=None, technical=None):
 
 
 def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None,
-                  edit_cabinets=(), purchase_edit=False, purchase_keys=()):
+                  edit_cabinets=(), purchase_edit=False, purchase_keys=(), purchase_scopes=()):
     rows = matrix_data(columns, current, offer, technical)
     labels = Counter(name for _, name in columns)
     headers = ["Pos.", "Artikel", "LV / NTG", "Optional", "Einheit",
@@ -132,6 +132,8 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             if cid in edit_cabinets and row["quantities"][cid] > 0
             else link("technical-add", cid, row["key"], qty(row["quantities"][cid]))
             if cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0
+            else link("purchase-cabinet", cid, row["key"], qty(row["quantities"][cid]))
+            if row["quantities"][cid] > 0 and (purchase_edit or (cid, row["key"]) in purchase_scopes)
             else qty(row["quantities"][cid])
             for cid, _ in columns
         ]

@@ -40,6 +40,8 @@ test("strict typed selectors", () => {
         ["#sab-matrix/supplier/0/odoo:1:kg:0", true],
         ["#sab-matrix/technical/0/odoo:1:kg:0", false],
         ["#sab-matrix/purchase/3/odoo:1:kg:0", false],
+        ["#sab-matrix/purchase-cabinet/3/odoo:1:kg:0", true],
+        ["#sab-matrix/purchase-cabinet/0/odoo:1:kg:0", false],
         ["javascript:alert(1)", false],
         ["#sab-matrix/technical/9007199254740992/odoo:1:kg:0", false],
         ["#sab-matrix/technical/1/odoo:1:x:0", false],
@@ -89,5 +91,13 @@ test("technical bulk action uses exact order and no implicit cabinet", async () 
     await widget.onClick(event("#sab-matrix/technical-all/0/odoo:11:pcs:0"));
     assert.equal(JSON.stringify(calls[0]), JSON.stringify([
         "sale.order", "action_sab_matrix_cell", [[7], "technical-all", 0, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+});
+
+test("purchasing cabinet cell sends only the selected cabinet", async () => {
+    const { widget, calls } = fixture();
+    await widget.onClick(event("#sab-matrix/purchase-cabinet/3/odoo:11:pcs:0"));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "purchase-cabinet", 3, "odoo:11:pcs:0"]]));
     assert.equal(calls[2], "reload");
 });

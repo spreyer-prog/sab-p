@@ -132,12 +132,15 @@ class SaleOrderSabBomNavigation(models.Model):
                 except AccessError:
                     procurement = {}
                 try:
-                    purchase_keys = set(order._sab_matrix_purchase_groups().mapped("material_key"))
+                    groups = order._sab_matrix_purchase_groups()
+                    purchase_keys = set(groups.mapped("material_key"))
+                    purchase_scopes = {(cid, group.material_key) for group in groups
+                                       for cid in group.line_ids.source_cabinet_bom_id.ids}
                 except AccessError:
-                    purchase_keys = set()
+                    purchase_keys = purchase_scopes = set()
                 order.sab_material_matrix_html = render_matrix(
                     columns, rows, offer, tech, order.company_id.currency_id.name,
-                    procurement=procurement, purchase_keys=purchase_keys,
+                    procurement=procurement, purchase_keys=purchase_keys, purchase_scopes=purchase_scopes,
                     edit_cabinets=cabinets.filtered(lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
                     if (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                         or self.env.user.has_group('project.group_project_manager')) else ())

@@ -83,7 +83,9 @@ class MatrixTests(unittest.TestCase):
         purchase = html.fromstring(str(render_matrix(self.columns, rows, procurement={}, purchase_edit=True)))
         self.assertEqual(purchase.xpath('//a/@href'), [
             '#sab-matrix/purchase/0/odoo:11:pcs:0', '#sab-matrix/supplier/0/odoo:11:pcs:0',
-            '#sab-matrix/purchase/0/odoo:12:pcs:0', '#sab-matrix/supplier/0/odoo:12:pcs:0'])
+            '#sab-matrix/purchase-cabinet/1/odoo:11:pcs:0', '#sab-matrix/purchase-cabinet/2/odoo:11:pcs:0',
+            '#sab-matrix/purchase/0/odoo:12:pcs:0', '#sab-matrix/supplier/0/odoo:12:pcs:0',
+            '#sab-matrix/purchase-cabinet/3/odoo:12:pcs:0'])
         self.assertEqual(purchase.xpath('//tbody/tr[1]/td[2]')[0].text_content(), 'Material 11')
         self.assertEqual(purchase.xpath('//tbody/tr[1]/td[14]')[0].text_content(), 'Nicht erfasst')
         plain = html.fromstring(str(render_matrix(self.columns, rows, procurement={})))
@@ -116,6 +118,17 @@ class MatrixTests(unittest.TestCase):
         historical = html.fromstring(str(render_matrix(
             self.columns, [], rows, edit_cabinets=(1, 3))))
         self.assertFalse(historical.xpath('//a[@href=$href]', href=href))
+
+    def test_purchase_cabinet_links_are_exact_and_do_not_shadow_technical_cells(self):
+        rows = [row(1, id=1), row(2, id=2), row(3, id=3), row(2, id=4, product=12)]
+        tree = html.fromstring(str(render_matrix(
+            self.columns, rows, [row(1, product=99)], edit_cabinets=(1,),
+            purchase_keys={'odoo:11:pcs:0', 'odoo:12:pcs:0'},
+            purchase_scopes={(1, 'odoo:11:pcs:0'), (2, 'odoo:11:pcs:0'),
+                             (3, 'odoo:12:pcs:0'), (1, 'odoo:99:pcs:0')})))
+        self.assertEqual(tree.xpath('//a[contains(@href, "/purchase-cabinet/")]/@href'),
+                         ['#sab-matrix/purchase-cabinet/2/odoo:11:pcs:0'])
+        self.assertTrue(tree.xpath('//a[@href="#sab-matrix/technical/1/odoo:11:pcs:0"]'))
 
     def test_duplicate_column_ids_rejected(self):
         with self.assertRaises(ValueError):

@@ -18,7 +18,7 @@ Zusätzlich gehören verbindlich zur V1:
 
 ## 2. Aktueller technischer Meilenstein
 
-**Entwicklungspaket vom 13.12.2026: `19.0.5.178.74` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
+**Entwicklungspaket vom 13.12.2026: `19.0.5.178.75` (native Kandidatenabnahme offen).** Verbindlicher Ablauf: **Angebot → Technik bearbeitet und gibt frei → Einkauf bearbeitet und optimiert → Bestellung.** Der Einkauf darf Produkte, Mengen und Zuordnungen kontrolliert ändern; daraus entsteht keine pauschale zweite Technikfreigabe. Die erste Technikfreigabe und die gesonderten Bestell-/Artikelampelfreigaben bleiben erhalten.
 
 Version `19.0.5.178.2` verschiebt die Kalkulationsüberschrift aus der seitlichen Group oberhalb der Tabelle und erhält das Schaltschrankwidget sowie den Projektpositionen-Panel. Die dynamische Gesamtstücklistenmatrix und echte Bestellaggregation bleiben priorisiert offen. Siehe [Benutzerabnahme](docs/BENUTZERABNAHME_2026-12-10.md).
 
@@ -570,3 +570,8 @@ Ausgang 178.72 (2fe02b051c6fc134ea5a80332415cb73694b2f9f): Schnelltests 49118096
 ### 13.12.2026 – 19.0.5.178.74: Technische Sammelentfernung und EK-Vorschau
 
 Ausgang 178.73 (dce65ac9a9444b5c4dd7bf502c336639d4b7f4fa): Schnelltests 49124440764 und Community 49124440778 success. Gelesene Logs: 975/978 Python (3 übersprungen), 75 JS, 345 native Odoo-Tests, fünf PostgreSQL-Paralleltests, zwei Mindestbestandsproben. Separate native Aggregation unverändert 7 statt 3. Technische Sammelentfernung ausgewählter, noch bearbeitbarer Zuordnungen mit ausdrücklicher Bestätigung, Pflichtgrund, aktueller Ausgangsauswahl, normalen Löschrechten und bestehendem Audit je Verteiler. Gemeinsame EK-Vorschau für Austausch/Entfernung zeigt ausgewählte Mengen und vorher/nachher/Differenz, unbekannte Preise ausdrücklich statt Nullpreisannahme. Zwölf lokale isolierte Prüfungen des neuen Methodenkörpers erfolgreich; neue native Regression ergänzt, Kandidaten-CI und Odoo.sh/GUI noch offen. Keine historische oder produktive Datenänderung. [Nachweis](docs/NATIVE_MATRIX_TECHNICAL_REMOVE_19.0.5.178.74.md).
+
+
+### 13.12.2026 – 19.0.5.178.75: Einkaufs-Matrixzelle direkt und verbindlich je Verteiler bearbeiten
+
+Ausgang 178.74 (4770bd31b6d78dc42835eb1e7216d78ffeecbb4f): Schnelltests 49130705535 und Community 49130705601 success; 987/990 Python, 75 JS, 346 native Odoo-Tests, fünf PostgreSQL-Paralleltests und zwei Mindestbestandsproben. Native Aggregation weiterhin 7 statt 3. Neue direkte Einkaufs-Zellaktion öffnet bestehenden Änderungsdialog mit unveränderlichem Verteilerumfang, vollständigem Paket-Fingerprint und Kostenvergleich; kein zusätzlicher technischer Freigabeschritt. Native Regressionen erweitert, neue CI und GUI/Odoo.sh noch offen. [Nachweis](docs/NATIVE_MATRIX_PURCHASE_CABINET_19.0.5.178.75.md).

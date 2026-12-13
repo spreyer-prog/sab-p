@@ -71,7 +71,9 @@ class MaterialEdit(models.TransientModel):
     _description = 'Materialänderung und Angebotskostenvergleich im Einkauf'
     group_id = fields.Many2one('sab.bom.material.group', readonly=True, required=True, ondelete='restrict')
     bom_id = fields.Many2one(related='group_id.bom_id', readonly=True)
-    available_cabinet_ids = fields.Many2many(related='bom_id.source_cabinet_bom_ids', readonly=True)
+    scope_cabinet_id = fields.Many2one('sab.project.bom', string='Bearbeitung nur für Verteiler',
+                                      readonly=True, ondelete='cascade')
+    available_cabinet_ids = fields.Many2many('sab.project.bom', compute='_compute_available_cabinets', readonly=True)
     currency_id = fields.Many2one(related='bom_id.sab_material_currency_id', readonly=True)
     reason = fields.Text(string='Änderungsgrund')
     confirm_allocation = fields.Boolean(string='Teilmengen, Schrankzuordnungen und Auswirkungen geprüft')
@@ -103,6 +105,12 @@ class MaterialEdit(models.TransientModel):
     preview_valid = fields.Boolean(compute='_compute_preview')
     preview_error = fields.Char(compute='_compute_preview')
     cost_comparison_html = fields.Html(string='Kostenvergleich je Schrank und Position', compute='_compute_preview', sanitize=True)
+
+    @api.depends('bom_id.source_cabinet_bom_ids', 'scope_cabinet_id')
+    def _compute_available_cabinets(self):
+        for wizard in self:
+            cabinets = wizard.bom_id.source_cabinet_bom_ids
+            wizard.available_cabinet_ids = cabinets & wizard.scope_cabinet_id if wizard.scope_cabinet_id else cabinets
 
     def _preview_rows(self):
         self.ensure_one()
@@ -180,12 +188,20 @@ class MaterialEdit(models.TransientModel):
             if not group or len(group) != 1:
                 raise ValidationError(_('Bitte einen zusammengefassten Materialartikel auswählen.'))
             group.check_access('read'); group.bom_id.check_access('write')
-            group.bom_id._sab_check_changeable_material(group.line_ids)
-            if not group.line_ids or group.line_ids.filtered(lambda l: not l.source_cabinet_line_id):
+            scope_id = incoming.get('scope_cabinet_id') or False
+            selected = group.line_ids
+            if scope_id:
+                if type(scope_id) is not int or scope_id not in group.bom_id.source_cabinet_bom_ids.ids:
+                    raise ValidationError(_('Dieser Verteiler gehört nicht zur Einkaufs-Gesamtstückliste.'))
+                selected = selected.filtered(lambda l: l.source_cabinet_bom_id.id == scope_id)
+                if not selected or not group.active:
+                    raise ValidationError(_('Keine aktuelle Materialzuordnung für diesen Verteiler.'))
+            group.bom_id._sab_check_changeable_material(selected)
+            if not selected or selected.filtered(lambda l: not l.source_cabinet_line_id):
                 raise ValidationError(_('Die Ursprungszuordnung ist unvollständig; keine automatische Zuordnung aus Artikeltexten.'))
-            rows = [l._sab_material_row() for l in group.line_ids.sorted('id')]
+            rows = [l._sab_material_row() for l in selected.sorted('id')]
             commands = []
-            for line in group.line_ids.sorted('id'):
+            for line in selected.sorted('id'):
                 commands.append(Command.create({'package_line_id': line.id,
                     'cabinet_bom_id': line.source_cabinet_bom_id.id,
                     'lv_position': line.sab_lv_position or False,
@@ -194,7 +210,7 @@ class MaterialEdit(models.TransientModel):
                     'quantity': line.quantity, 'unit': line.unit, 'optional': line.optional,
                     'unit_purchase_price': line.unit_purchase_price,
                     'supplier_product_id': line.supplier_product_id.id or False, 'note': line.note}))
-            prepared.append({'group_id': group.id, 'reason': incoming.get('reason', ''),
+            prepared.append({'group_id': group.id, 'scope_cabinet_id': scope_id, 'reason': incoming.get('reason', ''),
                 'original_values': rows, 'old_quantity': sum(r['quantity'] for r in rows),
                 'original_package_values': group.bom_id._sab_material_rows(),
                 'current_total_ek': group.bom_id.sab_material_current_ek,
@@ -225,14 +241,16 @@ class MaterialEdit(models.TransientModel):
             self.env.cr.execute('SELECT id FROM sab_project_bom_line WHERE id IN %s ORDER BY id FOR UPDATE',
                                 [tuple(sorted(locked.ids))])
             locked.invalidate_recordset()
-        package.invalidate_recordset(['line_ids', 'sab_material_revision'])
+        package.invalidate_recordset(['line_ids', 'sab_material_revision', 'source_cabinet_bom_ids'])
         self.group_id.invalidate_recordset(['line_ids'])
         if self.expected_fingerprint != self._current_fingerprint():
             raise ValidationError(_('Material oder Schrankzuordnung wurde zwischenzeitlich geändert. Bitte den Dialog erneut öffnen.'))
         original_ids = {r['id'] for r in self.original_values}
         rows = [line._values_for_validation() for line in self.line_ids]
+        cabinets = package.source_cabinet_bom_ids
+        allowed = cabinets & self.scope_cabinet_id if self.scope_cabinet_id else cabinets
         try:
-            validate_change(rows, set(cabinets.ids), original_ids)
+            validate_change(rows, set(allowed.ids), original_ids)
         except ValueError as error:
             raise ValidationError(str(error)) from error
         original = {r['id']: {**r, 'note': r.get('note') or False} for r in self.original_values}

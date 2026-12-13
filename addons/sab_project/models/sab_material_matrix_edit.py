@@ -98,9 +98,15 @@ class MatrixTechnicalEdit(models.Model):
 
     def _sab_matrix_purchase_action(self, kind, cabinet_id, key):
         self.ensure_one()
-        if type(cabinet_id) is not int or cabinet_id != 0 or not isinstance(key, str):
+        scoped = kind == "purchase-cabinet"
+        if (type(cabinet_id) is not int or not isinstance(key, str)
+                or (cabinet_id <= 0 if scoped else cabinet_id != 0)):
             raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
         groups = self._sab_matrix_purchase_groups().filtered(lambda g: g.material_key == key)
+        if scoped:
+            groups = groups.filtered(lambda g: cabinet_id in g.line_ids.source_cabinet_bom_id.ids)
+            if len(groups) != 1:
+                raise ValidationError(_("Keine eindeutige aktuelle Einkaufszuordnung für diesen Verteiler. Bitte Matrix neu laden."))
         if not groups:
             raise ValidationError(_("Keine aktuelle Einkaufszuordnung für diesen Artikel. Bitte Matrix neu laden."))
         # Reuse the package's live identity check for EVERY group before
@@ -108,6 +114,8 @@ class MatrixTechnicalEdit(models.Model):
         for group in groups:
             if group.bom_id._sab_matrix_group_for_key(key) != group:
                 raise ValidationError(_("Artikelzuordnung wurde geändert. Bitte Matrix neu laden."))
+        if scoped:
+            return groups.bom_id._sab_matrix_scoped_purchase_action(groups, cabinet_id)
         if kind == "supplier":
             return groups.action_assign_suppliers()
         if len(groups) == 1:
@@ -125,7 +133,7 @@ class MatrixTechnicalEdit(models.Model):
         }
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
-        if kind in ("purchase", "supplier"):
+        if kind in ("purchase", "supplier", "purchase-cabinet"):
             return self._sab_matrix_purchase_action(kind, cabinet_id, key)
         cabinets = self._sab_matrix_editable_cabinets()
         if kind == "technical-all":
@@ -361,11 +369,32 @@ class MatrixPurchasingEdit(models.Model):
             raise ValidationError(_("Artikelzuordnung wurde geändert. Bitte Matrix neu laden."))
         return group
 
+    def _sab_matrix_scoped_purchase_action(self, group, cabinet_id):
+        self.ensure_one()
+        _purchaser(self.env)
+        self.check_access("write")
+        group.ensure_one()
+        if group.bom_id != self or type(cabinet_id) is not int or cabinet_id <= 0:
+            raise ValidationError(_("Ungültige Einkaufszuordnung."))
+        if self._sab_matrix_group_for_key(group.material_key) != group:
+            raise ValidationError(_("Artikelzuordnung wurde geändert. Bitte Matrix neu laden."))
+        wizard = self.env["sab.bom.material.edit"].create({
+            "group_id": group.id, "scope_cabinet_id": cabinet_id,
+        })
+        return {"type": "ir.actions.act_window",
+                "name": _("Einkauf: Material dieses Verteilers bearbeiten"),
+                "res_model": wizard._name, "res_id": wizard.id,
+                "view_mode": "form", "target": "new"}
+
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
-        if (kind not in ("purchase", "supplier") or type(cabinet_id) is not int
-                or cabinet_id != 0):
+        scoped = kind == "purchase-cabinet"
+        if (kind not in ("purchase", "supplier", "purchase-cabinet")
+                or type(cabinet_id) is not int
+                or (cabinet_id <= 0 if scoped else cabinet_id != 0)):
             raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
         group = self._sab_matrix_group_for_key(key)
+        if scoped:
+            return self._sab_matrix_scoped_purchase_action(group, cabinet_id)
         # These existing actions validate rights, scope and revision history;
         # supplier assignment is the existing immediate selection dialog.
         if kind == "supplier":
