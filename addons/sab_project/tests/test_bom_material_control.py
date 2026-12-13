@@ -2003,10 +2003,17 @@ class TestMaterialControl(TransactionCase):
         wizard = open_wizard()
         with self.assertRaises(ValidationError):
             wizard.write({'line_ids': [Command.clear()]})
+        self.assertTrue(wizard.selected_cost_delta_known)
+        self.assertEqual(wizard.selected_cost_before, 120)
+        self.assertEqual(wizard.selected_cost_after, 204)
+        self.assertEqual(wizard.selected_cost_delta, 84)
         wizard.unit_purchase_price = 0
+        self.assertFalse(wizard.selected_cost_after_known)
+        self.assertFalse(wizard.selected_cost_delta_known)
         with self.assertRaises(ValidationError):
             wizard.action_apply()
         wizard.unit_purchase_price = 17
+        self.assertEqual(wizard.selected_cost_delta, 84)
         before = {bom.id: bom.sab_material_revision for bom in cabinets}
         wizard.action_apply()
         self.assertEqual(lines.mapped('odoo_product_id'), self.replacement.odoo_product_id)
@@ -2033,3 +2040,69 @@ class TestMaterialControl(TransactionCase):
         cabinets[0].action_release()
         with self.assertRaises(ValidationError):
             lines.action_sab_matrix_replace_selected()
+
+    def test_matrix_selected_technical_removal_preserves_scope_and_basis(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = (cabinets[0] | cabinets[2]).line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        unchanged = cabinets[1].line_ids._sab_material_row()
+        key = material_key(lines[0]._sab_material_row())
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        view = self.env['ir.ui.view'].browse(action['views'][0][0])
+        self.assertIn('action_sab_matrix_remove_selected', view.arch_db)
+
+        def open_wizard():
+            result = lines.action_sab_matrix_remove_selected()
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(wizard.operation, 'remove')
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            return wizard
+
+        stale = open_wizard()
+        stale.write({'reason': 'Nicht benötigt', 'confirm_removal': True})
+        lines[0].note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        self.assertEqual(len(lines.exists()), 2)
+        wizard = open_wizard()
+        self.assertEqual(wizard.selected_quantity, 12)
+        self.assertTrue(wizard.selected_cost_delta_known)
+        self.assertEqual(wizard.selected_cost_before, 120)
+        self.assertEqual(wizard.selected_cost_after, 0)
+        self.assertEqual(wizard.selected_cost_delta, -120)
+        with self.assertRaises(ValidationError):
+            wizard.write({'operation': 'replace'})
+        wizard.reason = 'Nicht benötigt'
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_removal = True
+        wizard.reason = ' '
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix removal without roles', 'login': 'sab-matrix-remove-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            lines.with_user(user).action_sab_matrix_remove_selected()
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.reason = 'Nicht benötigt'
+        wizard.action_apply()
+        self.assertFalse(lines.exists())
+        self.assertFalse((cabinets[0] | cabinets[2]).line_ids)
+        self.assertEqual(cabinets[1].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for bom in cabinets[0] | cabinets[2]:
+            self.assertEqual(bom.sab_material_revision, before[bom.id] + 1)
+            self.assertEqual(bom.sab_material_current_ek, 0)
+            self.assertIn('Nicht benötigt', bom.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertEqual(cabinets[1].sab_material_revision, before[cabinets[1].id])
+        self.assertEqual(sum(cabinets.mapped('sab_material_current_ek')), 60)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        with self.assertRaises(ValidationError):
+            cabinets[0].action_release()
+

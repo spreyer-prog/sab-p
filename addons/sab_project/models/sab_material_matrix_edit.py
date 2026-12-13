@@ -1,5 +1,6 @@
 """Direct matrix navigation to existing audited technical and purchasing edits."""
 import math
+from decimal import Decimal
 
 from odoo import api, fields, models, _
 from odoo.fields import Command
@@ -7,7 +8,31 @@ from odoo.exceptions import ValidationError
 
 from .sab_bom_material_control import _engineer, _purchaser
 from .sab_bom_material_technical_audit import _technical_edit
-from .sab_material_logic import material_key
+from .sab_material_logic import material_key, totals
+
+
+def _matrix_selection_cost(rows, operation, price):
+    """Preview only the explicitly selected allocations, never the whole project."""
+    result = dict(quantity=0.0, before=0.0, after=0.0, delta=0.0,
+                  before_known=False, after_known=False, delta_known=False, optional=False)
+    if not rows:
+        return result
+    result['quantity'] = float(sum((Decimal(str(row['quantity'])) for row in rows), Decimal(0)))
+    result['optional'] = all(row.get('optional') for row in rows)
+    if all(math.isfinite(row['unit_purchase_price']) and row['unit_purchase_price'] > 0 for row in rows):
+        value = totals(rows)
+        result['before'] = value['optional' if result['optional'] else 'normal']
+        result['before_known'] = True
+    if operation == 'remove':
+        result['after_known'] = True
+    elif operation == 'replace' and math.isfinite(price) and price > 0:
+        value = totals([{**row, 'unit_purchase_price': price} for row in rows])
+        result['after'] = value['optional' if result['optional'] else 'normal']
+        result['after_known'] = True
+    if result['before_known'] and result['after_known']:
+        result['delta'] = float(Decimal(str(result['after'])) - Decimal(str(result['before'])))
+        result['delta_known'] = True
+    return result
 
 
 class MatrixTechnicalEdit(models.Model):
@@ -191,10 +216,18 @@ class MatrixTechnicalLine(models.Model):
         return rows
 
     def action_sab_matrix_replace_selected(self):
+        return self._sab_open_matrix_change('replace')
+
+    def action_sab_matrix_remove_selected(self):
+        return self._sab_open_matrix_change('remove')
+
+    def _sab_open_matrix_change(self, operation):
         wizard = self.env['sab.matrix.technical.replace'].create({
-            'line_ids': [Command.set(self.ids)],
+            'line_ids': [Command.set(self.ids)], 'operation': operation,
         })
-        return {'type': 'ir.actions.act_window', 'name': _("Ausgewählte Artikel austauschen"),
+        title = (_("Ausgewählte Zuordnungen entfernen") if operation == 'remove'
+                 else _("Ausgewählte Artikel austauschen"))
+        return {'type': 'ir.actions.act_window', 'name': title,
                 'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.sab_matrix_technical_replace_form').id, 'form')],
                 'target': 'new'}
@@ -202,13 +235,38 @@ class MatrixTechnicalLine(models.Model):
 
 class MatrixTechnicalReplace(models.TransientModel):
     _name = 'sab.matrix.technical.replace'
-    _description = 'Technischer Artikelaustausch ausgewählter Materialzuordnungen'
+    _description = 'Technische Sammeländerung ausgewählter Materialzuordnungen'
 
+    operation = fields.Selection([('replace', 'Artikelaustausch'), ('remove', 'Positionen entfernen')],
+                                 default='replace', required=True, readonly=True)
+    confirm_removal = fields.Boolean(string='Ausgewählte Zuordnungen aus den Entwürfen entfernen')
     line_ids = fields.Many2many('sab.project.bom.line', string='Ausgewählte Zuordnungen', readonly=True)
     source_fingerprint = fields.Json(readonly=True)
     product_id = fields.Many2one('product.product', string='Neuer Artikel', required=False)
     unit_purchase_price = fields.Float(string='Neuer Netto-EK je Einheit', digits=(16, 4))
     reason = fields.Char(string='Änderungsgrund')
+    selected_quantity = fields.Float(string='Gesamtmenge der Auswahl', digits=(16, 3), compute='_compute_selected_costs')
+    selected_optional = fields.Boolean(string='Nur optionale Zuordnungen', compute='_compute_selected_costs')
+    selected_cost_before = fields.Float(string='Netto-EK bisher (Auswahl)', digits=(16, 4), compute='_compute_selected_costs')
+    selected_cost_after = fields.Float(string='Netto-EK neu (Auswahl)', digits=(16, 4), compute='_compute_selected_costs')
+    selected_cost_delta = fields.Float(string='EK-Abweichung (Auswahl)', digits=(16, 4), compute='_compute_selected_costs')
+    selected_cost_before_known = fields.Boolean(compute='_compute_selected_costs')
+    selected_cost_after_known = fields.Boolean(compute='_compute_selected_costs')
+    selected_cost_delta_known = fields.Boolean(compute='_compute_selected_costs')
+
+    @api.depends('source_fingerprint', 'operation', 'unit_purchase_price')
+    def _compute_selected_costs(self):
+        for wizard in self:
+            value = _matrix_selection_cost(wizard.source_fingerprint or [], wizard.operation,
+                                           wizard.unit_purchase_price)
+            wizard.selected_quantity = value['quantity']
+            wizard.selected_optional = value['optional']
+            wizard.selected_cost_before = value['before']
+            wizard.selected_cost_after = value['after']
+            wizard.selected_cost_delta = value['delta']
+            wizard.selected_cost_before_known = value['before_known']
+            wizard.selected_cost_after_known = value['after_known']
+            wizard.selected_cost_delta_known = value['delta_known']
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -222,8 +280,8 @@ class MatrixTechnicalReplace(models.TransientModel):
         return records
 
     def write(self, vals):
-        if {'line_ids', 'source_fingerprint'}.intersection(vals):
-            raise ValidationError(_("Die Ausgangsauswahl darf nicht geändert werden."))
+        if {'line_ids', 'source_fingerprint', 'operation'}.intersection(vals):
+            raise ValidationError(_("Die Ausgangsauswahl und Aktion dürfen nicht geändert werden."))
         return super().write(vals)
 
     @api.onchange('product_id')
@@ -234,6 +292,19 @@ class MatrixTechnicalReplace(models.TransientModel):
                 wizard.product_id.with_company(company).standard_price
                 if wizard.product_id and len(company) == 1 else 0.0)
 
+    def _sab_apply_selected_removal(self, lines):
+        if self.operation != 'remove' or not self.confirm_removal:
+            raise ValidationError(_("Bitte das Entfernen der ausgewählten Zuordnungen ausdrücklich bestätigen."))
+        reason = (self.reason or '').strip()
+        if not reason:
+            raise ValidationError(_("Bitte einen Änderungsgrund angeben."))
+        lines.check_access('unlink')
+        # The caller already locked and checked the exact source snapshot.
+        # Use ordinary CRUD; preserve the immutable offer snapshot and audit per cabinet.
+        with _technical_edit(self.env, lines.bom_id, _("Technik: Sammelentfernung") + ': ' + reason):
+            lines.unlink()
+        return {'type': 'ir.actions.act_window_close'}
+
     def action_apply(self):
         self.ensure_one()
         _engineer(self.env)
@@ -242,6 +313,10 @@ class MatrixTechnicalReplace(models.TransientModel):
         snapshot = lines._sab_matrix_replacement_snapshot()
         if snapshot != self.source_fingerprint:
             raise ValidationError(_("Die Materialauswahl wurde zwischenzeitlich geändert. Bitte Matrix neu laden."))
+        if self.operation == 'remove':
+            return self._sab_apply_selected_removal(lines)
+        if self.operation != 'replace':
+            raise ValidationError(_("Ungültige technische Sammelaktion."))
         product = self.product_id.exists()
         if not product:
             raise ValidationError(_("Bitte einen neuen Materialartikel auswählen."))

@@ -57,7 +57,7 @@ class TechnicalReplacementTests(unittest.TestCase):
         self.wizard = SimpleNamespace(ensure_one=lambda: None, check_access=lambda mode: None,
             env=SimpleNamespace(engineer=lambda: None, audit=self.audit), line_ids=self.lines,
             source_fingerprint=[dict(row) for row in self.lines.rows], product_id=self.target,
-            unit_purchase_price=17.0, reason=' Geprüfter Ersatz ')
+            unit_purchase_price=17.0, reason=' Geprüfter Ersatz ', operation='replace')
         class Env(SimpleNamespace):
             def __getitem__(self, key):
                 return SimpleNamespace(browse=lambda id: self.source)
