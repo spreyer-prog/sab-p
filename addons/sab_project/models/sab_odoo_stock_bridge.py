@@ -142,26 +142,12 @@ class StockMoveSabAssignmentBridge(models.Model):
         return values
 
     def init(self):
-        """Backfill SAB-P assignments on existing Odoo purchase stock moves."""
-        self.env.cr.execute(
-            """
-            UPDATE stock_move move
-               SET sab_purchase_requirement_id = line.sab_purchase_requirement_id,
-                   sab_project_id = requirement.project_id,
-                   sab_procurement_bom_id = requirement.bom_id,
-                   sab_source_cabinet_bom_id = requirement.source_cabinet_bom_id
-              FROM purchase_order_line line
-              JOIN sab_purchase_requirement requirement
-                ON requirement.id = line.sab_purchase_requirement_id
-             WHERE move.purchase_line_id = line.id
-               AND line.sab_purchase_requirement_id IS NOT NULL
-               AND (
-                    move.sab_purchase_requirement_id IS NULL
-                    OR move.sab_project_id IS NULL
-                    OR move.sab_procurement_bom_id IS NULL
-               )
-            """
-        )
+        """Never infer or rewrite existing move allocations during registry load."""
+        # New moves get their allocation from the preparation/split hooks.
+        # Legacy gaps must be diagnosed and resolved explicitly, not backfilled
+        # from a purchase line that may no longer represent the original move.
+        return None
+
 
 
 class PurchaseOrderLineSabStockAssignment(models.Model):

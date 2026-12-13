@@ -80,6 +80,14 @@ class MoveAssignmentTests(unittest.TestCase):
         self.cls = load_actual_class('StockMoveSabAssignmentBridge',
                                      {'_prepare_merge_moves_distinct_fields', '_prepare_move_split_vals'}, MoveBase)
 
+    def test_registry_init_never_executes_legacy_allocation_backfill(self):
+        from unittest.mock import Mock
+        cls = load_actual_class('StockMoveSabAssignmentBridge', {'init'}, MoveBase)
+        record = cls()
+        record.env = NS(cr=Mock())
+        record.init()
+        record.env.cr.execute.assert_not_called()
+
     def test_native_key_retains_purchase_identity(self):
         fields = self.cls()._prepare_merge_moves_distinct_fields()
         self.assertEqual(fields[:3], ['product_id', 'product_uom', 'purchase_line_id'])

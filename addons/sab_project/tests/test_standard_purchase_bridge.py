@@ -749,6 +749,48 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(picking.sab_receipt_assignment_list_ids.line_ids.purchase_requirement_id, requirement)
         self.assertFalse(order.invoice_ids)
 
+    def test_registry_init_preserves_synthetic_stock_move_history(self):
+        from ..models.sab_odoo_stock_bridge import StockMoveSabAssignmentBridge
+        _cabinet, _total, _package, requirement, order = self._confirm_standard_purchase_order()
+        picking = order.picking_ids
+        picking.write({
+            'sab_supplier_delivery_note_number': 'SYN-WE-UPGRADE-GUARD',
+            'sab_supplier_delivery_note_date': fields.Date.today(),
+        })
+        picking.move_ids.quantity = 2.0
+        picking.button_validate()
+        self.assertEqual(picking.state, 'done')
+        backorder = picking.backorder_ids.filtered(lambda p: p.state != 'cancel')
+        self.assertEqual(len(backorder), 1)
+        moves = picking.move_ids | backorder.move_ids
+        self.assertEqual(len(moves), 2)
+        self.assertEqual(moves.mapped('sab_purchase_requirement_id'), requirement)
+        # Simulate incomplete legacy metadata on these two synthetic test moves
+        # only. No repair, migration or production data access is involved.
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE stock_move SET sab_purchase_requirement_id = NULL "
+            "WHERE id IN %s", (tuple(moves.ids),),
+        )
+        self.env.invalidate_all(flush=False)
+        fields_to_check = ['state', 'quantity', 'product_uom_qty',
+                           'sab_purchase_requirement_id', 'sab_project_id',
+                           'sab_procurement_bom_id', 'sab_source_cabinet_bom_id']
+        before = moves.read(fields_to_check)
+        ledger = self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', 'in', moves.ids)])
+        self.assertTrue(ledger)
+        self.assertFalse(moves.mapped('sab_purchase_requirement_id'))
+        StockMoveSabAssignmentBridge.init(moves)
+        self.env.invalidate_all(flush=False)
+        self.assertEqual(moves.read(fields_to_check), before)
+        self.assertEqual(self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', 'in', moves.ids)]), ledger)
+        self.assertEqual(order.order_line.qty_received, 2.0)
+        self.assertFalse(order.invoice_ids)
+        with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():
+            order.action_sab_receipt_entry()
+
     def test_standard_purchase_partial_receipt_creates_backorder(self):
         _cabinet, _total, _package, requirement, purchase_order = (
             self._confirm_standard_purchase_order()
