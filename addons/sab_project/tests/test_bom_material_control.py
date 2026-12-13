@@ -908,6 +908,9 @@ class TestMaterialControl(TransactionCase):
         package.action_release_for_purchase()
         original = package.purchase_requirement_ids
         original_order_lines = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
+        baseline_project = (self.project.sab_offer_amount, self.project.sab_calculated_hours)
+        self.assertGreater(order.amount_total, 0)
+        self.assertAlmostEqual(baseline_project[0], order.amount_total, places=2)
         baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
         original.action_create_standard_purchase_orders()
         purchase = original.odoo_purchase_order_id
@@ -920,6 +923,9 @@ class TestMaterialControl(TransactionCase):
                      'reason': 'SYN Zusatz ohne Kalkulationsartikel'})
         extra.action_add()
         revision = order.sab_purchase_ntg_open_review_id
+        self.assertTrue(revision.sab_purchase_ntg_review)
+        self.assertAlmostEqual(self.project.sab_offer_amount, baseline_project[0], places=2)
+        self.assertAlmostEqual(self.project.sab_calculated_hours, baseline_project[1], places=7)
         source = revision.sab_purchase_ntg_source_ids
         source.ensure_one()
         action = source.action_sab_find_purchase_ntg_calculation_items()
@@ -962,6 +968,11 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(line.material_purchase_total, 38)
         self.assertEqual(line.unit_total_minutes, 18.5)
         self.assertEqual(line.total_time_minutes, 37)
+        self.assertGreater(revision.sab_calculated_hours, 0)
+        self.env.flush_all()
+        self.project.invalidate_recordset(['sab_offer_amount', 'sab_calculated_hours'])
+        self.assertAlmostEqual(self.project.sab_offer_amount, baseline_project[0], places=2)
+        self.assertAlmostEqual(self.project.sab_calculated_hours, baseline_project[1], places=7)
         self.assertEqual(line.component_snapshot_ids.unit_purchase_price, 19)
         self.assertEqual(line.calculation_item_id, Item.search([('name', '=', label)]))
         self.assertEqual(len(line.calculation_item_id.product_line_ids), 1)

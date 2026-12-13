@@ -75,12 +75,17 @@
                                 type="object"
                                 string="Neues Angebot anlegen"
                                 class="btn-primary"/>
+                        <div class="text-muted">Interne technische Nachtragsentwürfe enthalten kopierte Altpositionen und werden nicht in die Projekt-Angebotssumme und kalkulierten Stunden eingerechnet. Sie sind keine verbindliche Abrechnungsgrundlage.</div>
                         <field name="sab_sale_order_ids" readonly="1" nolabel="1">
-                            <list>
+                            <list decoration-muted="sab_purchase_ntg_review">
                                 <field name="sab_offer_reference" string="Angebots-Nr."/>
                                 <field name="date_order" string="Datum"/>
                                 <field name="partner_id" string="Kunde"/>
                                 <field name="state" string="Status"/>
+                                <field name="sab_purchase_ntg_review" string="Interner NTG-Entwurf" readonly="1"/>
+                                <field name="sab_revision_of_id" string="Ursprung" readonly="1" optional="show"/>
+                                <field name="sab_purchase_ntg_pending_billing" string="Nachträge offen" readonly="1" optional="show"/>
+                                <field name="sab_purchase_ntg_no_bill_current" string="Nichtabrechnung entschieden" readonly="1" optional="hide"/>
                                 <field name="amount_total" string="Angebotssumme"/>
                                 <field name="sab_calculated_hours" string="Kalk. Stunden" optional="show"/>
                             </list>

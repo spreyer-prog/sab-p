@@ -56,13 +56,13 @@ class ProjectProject(models.Model):
         currency_field="sab_currency_id",
         compute="_compute_sab_offer_totals",
         store=True,
-        help="Summe aller nicht stornierten Angebote und Unterangebote des Projekts.",
+        help="Summe der nicht stornierten Angebote und Unterangebote, ohne interne technische Nachtragsentwürfe.",
     )
     sab_calculated_hours = fields.Float(
         string="Kalkulierte Zeit",
         compute="_compute_sab_offer_totals",
         store=True,
-        help="Summe der kalkulierten Stunden aller nicht stornierten Angebote.",
+        help="Summe der kalkulierten Stunden nicht stornierter Angebote, ohne interne technische Nachtragsentwürfe.",
     )
     sab_required_hours = fields.Float(
         string="Benötigte Zeit",
@@ -175,11 +175,12 @@ class ProjectProject(models.Model):
         "sab_sale_order_ids.state",
         "sab_sale_order_ids.amount_total",
         "sab_sale_order_ids.sab_calculated_hours",
+        "sab_sale_order_ids.sab_purchase_ntg_review",
     )
     def _compute_sab_offer_totals(self):
         for project in self:
             valid_orders = project.sab_sale_order_ids.filtered(
-                lambda order: order.state != "cancel"
+                lambda order: order.state != "cancel" and not order.sab_purchase_ntg_review
             )
             project.sab_offer_amount = sum(valid_orders.mapped("amount_total"))
             project.sab_calculated_hours = sum(
