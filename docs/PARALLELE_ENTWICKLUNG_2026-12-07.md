@@ -344,3 +344,7 @@ Ausgang 178.53: beide GitHub-Workflows success; 841/844 isolierte Python-Prüfun
 ### 12.12.2026 – 19.0.5.178.55: explizite Lagerartikel im nativen Bestellentwurf
 
 Neuer operativer Dialog für freie Lagerartikel mit tatsächlicher nativer Bestellung und Ledger-Spiegelung ausschließlich neuer gekennzeichneter direkter Zugänge/Retouren. 8 isolierte Kandidatenprüfungen erfolgreich, native End-to-End-Regression ergänzt; native CI und Odoo.sh/GUI noch offen. Keine vollständige Pflichtklassifizierung, keine Projektzusatz-/NTG- oder Aggregationsumsetzung. [Paketnachweis](NATIVE_FREE_STOCK_EXTRA_19.0.5.178.55.md).
+
+### 13.12.2026 – 19.0.5.178.72: Deterministische technische Matrix-Auswahl
+
+Ausgang 178.71 (ae2fcd576cec7a717999c7f880450f6d3ce283c8): Schnelltests 49111586946 erfolgreich (965/968 Python, 3 übersprungen; 75 JS); native Integration 49111586937 fehlgeschlagen (gelesener Job 151072374039: 1 failed, 0 error(s) of 344 tests). Der neue Matrix-Test verglich dieselbe ID-Menge in unterschiedlicher Reihenfolge. Gemeinsamer Action-Builder liefert nun sortierte IDs ohne Änderung der Auswahlmenge oder Rechte. Native Regression prüft die tatsächliche Domain und umgekehrte Reihenfolge; Mengen-/EK-/Audit-/Baseline-Prüfungen unverändert. Fünf isolierte Methodenkörperprüfungen erfolgreich (zuvor sechs fehlerhafte Assertions/Subtests). Neue CI und Odoo.sh/GUI noch offen; keine Änderungen an Buchungen oder Produktivdaten. [Nachweis](NATIVE_MATRIX_TECHNICAL_SCOPE_19.0.5.178.72.md).

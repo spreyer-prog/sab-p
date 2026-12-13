@@ -1938,7 +1938,11 @@ class TestMaterialControl(TransactionCase):
         href = '#sab-matrix/technical-all/0/' + key
         self.assertTrue(etree.HTML(str(order.sab_material_matrix_html)).xpath('//a[@href=$href]', href=href))
         action = order.action_sab_matrix_cell('technical-all', 0, key)
-        self.assertEqual(action['domain'], [('id', 'in', selected.ids)])
+        self.assertEqual(action['domain'], [('id', 'in', sorted(selected.ids))])
+        self.assertCountEqual(self.env['sab.project.bom.line'].search(action['domain']).ids, selected.ids)
+        reversed_lines = self.env['sab.project.bom.line'].browse(list(reversed(selected.ids)))
+        reversed_action = order._sab_matrix_technical_action(selected.bom_id, reversed_lines)
+        self.assertEqual(reversed_action['domain'], action['domain'])
         self.assertEqual(action['context']['sab_matrix_cabinet_ids'], sorted((cabinets[0] | cabinets[2]).ids))
         self.assertEqual(action['views'][0], (self.env.ref('sab_project.sab_matrix_technical_bulk_list').id, 'list'))
         self.assertIn('multi_edit="1"', self.env.ref('sab_project.sab_matrix_technical_bulk_list').arch_db)

@@ -42,7 +42,7 @@ class MatrixTechnicalEdit(models.Model):
                     view_mode="list,form",
                     views=[(self.env.ref("sab_project.sab_matrix_technical_line_list").id, "list"),
                            (form.id, "form")],
-                    domain=[("id", "in", lines.ids)],
+                    domain=[("id", "in", sorted(lines.ids))],
                     target="current",
                 )
             action["context"]["create"] = False
