@@ -142,6 +142,40 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(following.offer_delta_ek, 30)
         self.assertEqual(following.technical_delta_ek, 30)
 
+    def test_purchase_preview_missing_price_is_not_a_saving(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        wizard = self.edit(package.sab_material_group_ids)
+        first = wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[0])
+        currency = order.company_id.currency_id.name
+        self.assertTrue(wizard.preview_prices_complete)
+        first.unit_purchase_price = 0
+        self.assertTrue(wizard.preview_valid)
+        self.assertFalse(wizard.preview_prices_complete)
+        tree = etree.HTML(str(wizard.cost_comparison_html))
+        def summary(label):
+            cells = tree.xpath("(//table)[1]//tr[td[1]=$label]/td", label=label)
+            self.assertEqual(len(cells), 7)
+            return [''.join(cell.itertext()) for cell in cells]
+        self.assertEqual(summary('UV1')[3:6], ['Nicht erfasst'] * 3)
+        self.assertEqual(summary('UV2')[3], '60,00 ' + currency)
+        self.assertEqual(summary('Projekt: alle erzeugten Schrankstücklisten')[3:6],
+                         ['Nicht erfasst'] * 3)
+        details = tree.xpath('(//table)[2]//tr[td[1][starts-with(string(.), "UV1")]]/td')
+        self.assertEqual(len(details), 6)
+        self.assertIn('Nicht erfasst', ''.join(details[3].itertext()))
+        self.assertEqual([''.join(cell.itertext()) for cell in details[4:]], ['Nicht erfasst'] * 2)
+        first.unit_purchase_price = 12
+        self.assertTrue(wizard.preview_prices_complete)
+        self.assertEqual(wizard.offer_delta_ek, 12)
+        self.assertEqual(wizard.technical_delta_ek, 12)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+        self.assertEqual(cabinets[0].line_ids.unit_purchase_price, 10)
+
     def test_01_original_material_ek_is_frozen(self):
         cabinet = self.cabinets(self.order())[0]
         self.assertTrue(cabinet.sab_material_baseline_known)

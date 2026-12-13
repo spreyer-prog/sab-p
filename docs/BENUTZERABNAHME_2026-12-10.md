@@ -492,3 +492,8 @@ Ausgang 178.73 (dce65ac9a9444b5c4dd7bf502c336639d4b7f4fa): Schnelltests 49124440
 ### 13.12.2026 – 19.0.5.178.75: Einkaufs-Matrixzelle direkt und verbindlich je Verteiler bearbeiten
 
 Ausgang 178.74 (4770bd31b6d78dc42835eb1e7216d78ffeecbb4f): Schnelltests 49130705535 und Community 49130705601 success; 987/990 Python, 75 JS, 346 native Odoo-Tests, fünf PostgreSQL-Paralleltests und zwei Mindestbestandsproben. Native Aggregation weiterhin 7 statt 3. Neue direkte Einkaufs-Zellaktion öffnet bestehenden Änderungsdialog mit unveränderlichem Verteilerumfang, vollständigem Paket-Fingerprint und Kostenvergleich; kein zusätzlicher technischer Freigabeschritt. Native Regressionen erweitert, neue CI und GUI/Odoo.sh noch offen. [Nachweis](NATIVE_MATRIX_PURCHASE_CABINET_19.0.5.178.75.md).
+
+
+### 13.12.2026 – 19.0.5.178.76: unbekannte EK in der Einkaufs-Matrixbearbeitung
+
+Operative Korrektur der Schrank-/Positions-/Projektvorschau: fehlender EK bei positiver aktiver Menge wird nicht als Einsparung angezeigt; bekannte Teilbeträge bleiben sichtbar, davon abhängige Deltas sind nicht erfasst. Kompakte Beträge und Deltas im Einkaufsdialog bei unvollständigen Preisen ausgeblendet. Keine Änderung der Buchungslogik, historischen Referenzen oder Freigaben. Sechs lokale isolierte Prüfungen bestanden, neue native Regression ergänzt. Native Kandidaten- und GUI-Abnahme offen. Ausgang 178.75: native Community-Integration erfolgreich; gesonderte Aggregationsprobe weiterhin 7 statt 3. Details: [Paketnachweis](NATIVE_MATRIX_PURCHASE_UNKNOWN_EK_19.0.5.178.76.md).

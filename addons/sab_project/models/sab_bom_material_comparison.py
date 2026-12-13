@@ -3,6 +3,9 @@ from markupsafe import Markup
 from odoo import api, fields, models, _
 
 from .sab_material_logic import allocation_comparison, cost_delta, material_reference, totals
+from .sab_material_cost_visibility import (
+    known_amount, reference_price_missing, visible_delta, visible_reference_amount,
+)
 
 
 def _money(amount, currency):
@@ -17,7 +20,9 @@ def _difference(amount, percent, currency):
     if amount is None:
         return _('Nicht erfasst')
     value = ('+' if amount > 0 else '') + _money(amount, currency)
-    return '%s (%+.2f %%)' % (value, percent) if percent is not None else value
+    value = '%s (%+.2f %%)' % (value, percent) if percent is not None else value
+    color = 'text-danger' if amount > 0 else 'text-success' if amount < 0 else ''
+    return Markup('<span class="%s">%s</span>') % (color, value)
 
 
 def _table(headers, rows):
@@ -34,10 +39,11 @@ def _reference_cell(reference, currency):
     if not reference['matched']:
         return Markup('%s<br/><strong>%s</strong>') % (_('Nicht enthalten'), _money(0, currency))
     optional = _(' (optional)') if reference['optional'] else ''
-    amount = reference['optional_amount'] if reference['optional'] else reference['amount']
+    amount = visible_reference_amount(reference, bool(reference['optional']))
+    unit_price = None if reference_price_missing(reference) else reference['unit_price']
     return Markup('%s%s<br/><small>%s %s × %s</small><br/><strong>%s</strong>') % (
         reference['product'], optional, '%g' % reference['quantity'], reference['unit'],
-        _money(reference['unit_price'], currency), _money(amount, currency))
+        _money(unit_price, currency), _money(amount, currency))
 
 
 class MaterialComparisonBom(models.Model):
@@ -95,32 +101,40 @@ class MaterialComparisonBom(models.Model):
             offer_known, offer = cabinet._sab_material_baseline_rows()
             technical_known, technical = cabinet._sab_material_technical_rows()
             tech_cost_known, tech_cost = cabinet._sab_material_technical_cost()
-            current = totals(now)
-            offer_cost = totals(offer)['normal'] if offer_known else None
-            offer_delta = cost_delta(current['normal'], offer_cost, offer_known)
-            technical_delta = cost_delta(current['normal'], tech_cost, tech_cost_known)
+            current_cost = known_amount(now, False)
+            offer_cost = known_amount(offer if offer_known else None, False)
+            # Retain a known historical aggregate when no detailed snapshot exists.
+            # When the detailed snapshot DOES show an unpriced item, it is not zero.
+            if not tech_cost_known or (technical_known and known_amount(technical, False) is None):
+                tech_cost = None
+            offer_delta = visible_delta(current_cost, offer_cost)
+            technical_delta = visible_delta(current_cost, tech_cost)
             label = next((r.get('cabinet') for r in now + offer + technical if r.get('cabinet')), cabinet.name)
             summary_rows.append((label, _money(offer_cost, currency),
-                _money(tech_cost if tech_cost_known else None, currency),
-                _money(current['normal'], currency),
+                _money(tech_cost, currency),
+                _money(current_cost, currency),
                 _difference(offer_delta['delta'], offer_delta['percent'], currency),
                 _difference(technical_delta['delta'], technical_delta['percent'], currency),
-                _money(current['optional'], currency)))
+                _money(known_amount(now, True), currency)))
             for position in allocation_comparison(now, offer, technical, offer_known, technical_known):
                 row = position['current']
                 if row is None or row.get('removed'):
                     current_cell = Markup('%s<br/><strong>%s</strong>') % (_('Entfallen'), _money(0, currency))
                 else:
                     optional = _(' (optional)') if row.get('optional') else ''
-                    amount = position['current_optional_amount'] if row.get('optional') else position['current_amount']
+                    amount = known_amount([row], bool(row.get('optional')))
+                    unit_price = None if amount is None else row.get('unit_purchase_price', 0)
                     current_cell = Markup('%s%s<br/><small>%s %s × %s</small><br/><strong>%s</strong>') % (
                         row.get('product') or '', optional, '%g' % row.get('quantity', 0), row.get('unit') or '',
-                        _money(row.get('unit_purchase_price', 0), currency), _money(amount, currency))
+                        _money(unit_price, currency), _money(amount, currency))
+                current_normal = known_amount([row] if row is not None else [], False)
+                offer_change = visible_delta(current_normal, visible_reference_amount(position['offer']))
+                tech_change = visible_delta(current_normal, visible_reference_amount(position['technical']))
                 detail_rows.append((Markup('%s<br/><small>%s</small>') % (label, position['lv']),
                     _reference_cell(position['offer'], currency),
                     _reference_cell(position['technical'], currency), current_cell,
-                    _difference(position['offer_delta'], position['offer_percent'], currency),
-                    _difference(position['technical_delta'], position['technical_percent'], currency)))
+                    _difference(offer_change['delta'], offer_change['percent'], currency),
+                    _difference(tech_change['delta'], tech_change['percent'], currency)))
 
         # Restrict project totals to this company and actual generated cabinets.
         company = self._sab_purchase_workflow_order().company_id
@@ -133,17 +147,21 @@ class MaterialComparisonBom(models.Model):
         project_offer = [r for c in project_cabinets for r in (c.sab_material_baseline or [])]
         project_offer_known = bool(project_cabinets) and all(c.sab_material_baseline_known for c in project_cabinets)
         project_tech_known = bool(project_cabinets) and all(c.sab_material_release_known for c in project_cabinets)
-        project_offer_cost = totals(project_offer)['normal'] if project_offer_known else None
+        project_offer_cost = known_amount(project_offer if project_offer_known else None, False)
         project_tech_cost = sum(project_cabinets.mapped('sab_material_release_ek')) if project_tech_known else None
-        project_current = totals(project_rows)
-        project_offer_delta = cost_delta(project_current['normal'], project_offer_cost, project_offer_known)
-        project_tech_delta = cost_delta(project_current['normal'], project_tech_cost, project_tech_known)
+        if any(c.sab_material_release_rows_known
+               and known_amount(c.sab_material_release_rows or [], False) is None
+               for c in project_cabinets):
+            project_tech_cost = None
+        project_current_cost = known_amount(project_rows, False)
+        project_offer_delta = visible_delta(project_current_cost, project_offer_cost)
+        project_tech_delta = visible_delta(project_current_cost, project_tech_cost)
         summary_rows.append((Markup('<strong>%s</strong>') % _('Projekt: alle erzeugten Schrankstücklisten'),
             _money(project_offer_cost, currency), _money(project_tech_cost, currency),
-            _money(project_current['normal'], currency),
+            _money(project_current_cost, currency),
             _difference(project_offer_delta['delta'], project_offer_delta['percent'], currency),
             _difference(project_tech_delta['delta'], project_tech_delta['percent'], currency),
-            _money(project_current['optional'], currency)))
+            _money(known_amount(project_rows, True), currency)))
         summary = _table([_('Schrank / Projekt'), _('Angebot'), _('Technikfreigabe'), _('Aktuell'),
             _('Abweichung Angebot'), _('Abweichung Technik'), _('Optional aktuell')], summary_rows)
         detail = _table([_('Schrank / LV'), _('Angebot: Artikel, Menge, EK'),
@@ -151,7 +169,7 @@ class MaterialComparisonBom(models.Model):
             _('Abweichung Angebot'), _('Abweichung Technik')], detail_rows)
         note = Markup('<p class="text-muted">%s</p>') % _(
             'Netto-Materialkosten. Optionale Positionen sind separat bewertet und nicht in den '
-            'Abweichungen enthalten. Nicht erfasst bedeutet unbekannte Vergleichsbasis, nicht null Euro. '
+            'Abweichungen enthalten. Nicht erfasst bedeutet unbekannte Vergleichsbasis oder fehlender EK, nicht null Euro. '
             'Projektkosten zählen jede erzeugte Schrankstückliste einmal; Beschaffungspakete werden nicht addiert.')
         return summary + note + detail
 

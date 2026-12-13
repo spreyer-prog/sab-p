@@ -4,6 +4,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from .sab_bom_material_control import _SERVICE, _service, _purchaser, _engineer
+from .sab_material_cost_visibility import has_unpriced_rows
 from .sab_material_logic import (
     cost_delta, fingerprint, material_preview, material_reference, technical_change, totals, validate_change,
 )
@@ -103,6 +104,7 @@ class MaterialEdit(models.TransientModel):
     preview_optional_ek = fields.Monetary(string='Optionaler Material-EK nachher', currency_field='currency_id', compute='_compute_preview')
     preview_zero_price_count = fields.Integer(string='Positionen ohne Materialpreis', compute='_compute_preview')
     preview_valid = fields.Boolean(compute='_compute_preview')
+    preview_prices_complete = fields.Boolean(compute='_compute_preview_prices_complete')
     preview_error = fields.Char(compute='_compute_preview')
     cost_comparison_html = fields.Html(string='Kostenvergleich je Schrank und Position', compute='_compute_preview', sanitize=True)
 
@@ -170,6 +172,30 @@ class MaterialEdit(models.TransientModel):
             wizard.cost_comparison_html = (
                 wizard.bom_id._sab_render_material_comparison(preview)
                 if wizard.preview_valid else False)
+
+    @api.depends('preview_valid', 'original_package_values', 'line_ids',
+                 'line_ids.quantity', 'line_ids.unit_purchase_price', 'line_ids.optional',
+                 'line_ids.remove', 'bom_id.sab_material_baseline', 'bom_id.sab_material_release_rows',
+                 'bom_id.source_cabinet_bom_ids.sab_material_baseline',
+                 'bom_id.source_cabinet_bom_ids.sab_material_release_rows')
+    def _compute_preview_prices_complete(self):
+        """Do not show compact numeric deltas as savings for incomplete prices.
+
+        The detailed HTML still distinguishes known cabinet/position amounts.
+        A missing price is not a new edit/approval gate.
+        """
+        for wizard in self:
+            wizard.preview_prices_complete = False
+            if not wizard.bom_id or not wizard.preview_valid:
+                continue
+            try:
+                _, offer = wizard.bom_id._sab_material_baseline_rows()
+                _, technical = wizard.bom_id._sab_material_technical_rows()
+                wizard.preview_prices_complete = not any(has_unpriced_rows(rows) for rows in (
+                    wizard.original_package_values or [], wizard._preview_rows(), offer, technical))
+            except ValueError:
+                # The incomplete/invalid preview must never assert a known price.
+                continue
 
     def _current_fingerprint(self):
         self.ensure_one()

@@ -228,37 +228,40 @@
                 <field name="available_cabinet_ids" invisible="1"/>
                 <field name="currency_id" invisible="1"/>
                 <field name="preview_valid" invisible="1"/>
+                <field name="preview_prices_complete" invisible="1"/>
                 <group col="4">
                     <field name="bom_id"/>
                     <field name="group_id"/>
                     <field name="scope_cabinet_id" invisible="not scope_cabinet_id"/>
                     <field name="old_quantity"/>
                     <field name="new_quantity" invisible="not preview_valid"/>
-                    <field name="old_ek"/>
-                    <field name="new_ek" invisible="not preview_valid"/>
-                    <field name="current_total_ek"/>
-                    <field name="preview_total_ek" invisible="not preview_valid"/>
-                    <field name="preview_optional_ek" invisible="not preview_valid"/>
+                    <field name="old_ek" invisible="not preview_prices_complete"/>
+                    <field name="new_ek" invisible="not preview_valid or not preview_prices_complete"/>
+                    <field name="current_total_ek" invisible="not preview_prices_complete"/>
+                    <field name="preview_total_ek" invisible="not preview_valid or not preview_prices_complete"/>
+                    <field name="preview_optional_ek" invisible="not preview_valid or not preview_prices_complete"/>
                     <field name="comparison_known" invisible="1"/>
                     <field name="technical_known" invisible="1"/>
                     <field name="offer_delta_percent_known" invisible="1"/>
                     <field name="edit_delta_percent_known" invisible="1"/>
                     <field name="technical_delta_percent_known" invisible="1"/>
-                    <field name="base_ek" string="Ursprünglicher Angebots-Material-EK" readonly="1" invisible="not comparison_known"/>
-                    <field name="offer_delta_ek" string="Mehr-/Minderkosten gegenüber Angebot" readonly="1" invisible="not comparison_known or not preview_valid"/>
-                    <field name="offer_delta_percent" string="Abweichung zum Angebot (%)" readonly="1" invisible="not offer_delta_percent_known"/>
-                    <field name="technical_ek" readonly="1" invisible="not technical_known"/>
-                    <field name="technical_delta_ek" readonly="1" invisible="not technical_known or not preview_valid"/>
-                    <field name="technical_delta_percent" readonly="1" invisible="not technical_delta_percent_known"/>
-                    <field name="edit_delta_ek" string="Änderung dieser Bearbeitung" readonly="1" invisible="not preview_valid"/>
-                    <field name="edit_delta_percent" string="Änderung dieser Bearbeitung (%)" readonly="1" invisible="not edit_delta_percent_known"/>
+                    <field name="base_ek" string="Ursprünglicher Angebots-Material-EK" readonly="1" invisible="not comparison_known or not preview_prices_complete"/>
+                    <field name="offer_delta_ek" string="Mehr-/Minderkosten gegenüber Angebot" readonly="1" invisible="not comparison_known or not preview_valid or not preview_prices_complete"/>
+                    <field name="offer_delta_percent" string="Abweichung zum Angebot (%)" readonly="1" invisible="not offer_delta_percent_known or not preview_prices_complete"/>
+                    <field name="technical_ek" readonly="1" invisible="not technical_known or not preview_prices_complete"/>
+                    <field name="technical_delta_ek" readonly="1" invisible="not technical_known or not preview_valid or not preview_prices_complete"/>
+                    <field name="technical_delta_percent" readonly="1" invisible="not technical_delta_percent_known or not preview_prices_complete"/>
+                    <field name="edit_delta_ek" string="Änderung dieser Bearbeitung" readonly="1" invisible="not preview_valid or not preview_prices_complete"/>
+                    <field name="edit_delta_percent" string="Änderung dieser Bearbeitung (%)" readonly="1" invisible="not edit_delta_percent_known or not preview_prices_complete"/>
                 </group>
                 <div class="alert alert-warning" role="status" invisible="preview_valid">
                     <strong>Kostenvorschau unvollständig:</strong> <field name="preview_error" readonly="1"/>
                 </div>
-                <div class="alert alert-warning" role="status" invisible="not preview_valid or not preview_zero_price_count">
-                    <field name="preview_zero_price_count" readonly="1"/> Positionen haben EK 0,00.
-                    Bitte den Materialpreis prüfen; vorhandener Lagerbestand ist nicht automatisch kostenlos.
+                <div class="alert alert-warning" role="status" invisible="not preview_valid or preview_prices_complete">
+                    <strong>Material-EK nicht vollständig erfasst.</strong>
+                    Mindestens eine Position im bisherigen, aktuellen oder Referenzstand besitzt keinen erfassten EK.
+                    Die kompakten Beträge und Deltas sind deshalb ausgeblendet. In der Vorschau je Schrank und Position
+                    bleiben die bekannten Beträge sichtbar. Vorhandener Lagerbestand ist nicht automatisch kostenlos.
                 </div>
                 <div class="alert alert-warning" role="status" invisible="comparison_known">
                     Für diesen Altbestand fehlt die gesicherte Angebots-Kostenbasis. Ein zuverlässiger Vergleich ist nicht möglich.
@@ -290,15 +293,15 @@
                         <field name="unit"/>
                         <field name="optional"/>
                         <field name="unit_purchase_price"/>
-                        <field name="before_line_ek" readonly="1"/>
-                        <field name="after_line_ek" readonly="1" invisible="not parent.preview_valid"/>
-                        <field name="line_delta_ek" readonly="1" invisible="not parent.preview_valid"/>
+                        <field name="before_line_ek" readonly="1" invisible="not parent.preview_prices_complete"/>
+                        <field name="after_line_ek" readonly="1" invisible="not parent.preview_valid or not parent.preview_prices_complete"/>
+                        <field name="line_delta_ek" readonly="1" invisible="not parent.preview_valid or not parent.preview_prices_complete"/>
                         <field name="offer_product" optional="hide"/>
-                        <field name="offer_line_ek" invisible="not offer_line_known" optional="show"/>
-                        <field name="offer_line_delta_ek" invisible="not offer_line_known or not parent.preview_valid" optional="show"/>
+                        <field name="offer_line_ek" invisible="not offer_line_known or not parent.preview_prices_complete" optional="show"/>
+                        <field name="offer_line_delta_ek" invisible="not offer_line_known or not parent.preview_valid or not parent.preview_prices_complete" optional="show"/>
                         <field name="technical_product" optional="hide"/>
-                        <field name="technical_line_ek" invisible="not technical_line_known" optional="hide"/>
-                        <field name="technical_line_delta_ek" invisible="not technical_line_known or not parent.preview_valid" optional="show"/>
+                        <field name="technical_line_ek" invisible="not technical_line_known or not parent.preview_prices_complete" optional="hide"/>
+                        <field name="technical_line_delta_ek" invisible="not technical_line_known or not parent.preview_valid or not parent.preview_prices_complete" optional="show"/>
                         <field name="supplier_product_id" optional="hide" options="{'no_create': True}"/>
                         <field name="supplier_unit_cost" optional="hide"/>
                         <field name="note" optional="show"/>
