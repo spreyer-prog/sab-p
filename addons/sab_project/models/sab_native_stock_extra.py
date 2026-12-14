@@ -8,6 +8,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
 from .sab_bom_material_control import _service
+from .sab_free_stock_aggregation import consolidate_new_free_stock_line
 from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
 
 
@@ -429,6 +430,7 @@ class SabNativeStockExtra(models.TransientModel):
             "date_planned": fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
             "sab_free_stock_article_id": article.id,
         })
+        line = consolidate_new_free_stock_line(line)
         super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
         return {"type": "ir.actions.act_window_close"}
 

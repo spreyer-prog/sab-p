@@ -572,12 +572,29 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         with self.assertRaises(ValidationError):
             extra.action_add()
         self.assertEqual(len(purchase_order.order_line), 1)
-        extra.write({"article_id": self.supplier_product.id, "quantity": 5})
+        extra.write({"article_id": self.supplier_product.id, "quantity": 2})
         self.assertEqual(extra.price_unit, self.supplier_product.net_purchase_price)
         extra.write({"price_unit": 25})
         extra.action_add()
         extra.action_add()
         free = extra.result_line_id
+        self.assertEqual(free.product_qty, 2)
+        planned = free.date_planned
+        additional = self.env["sab.native.stock.extra"].browse(
+            purchase_order.action_sab_add_free_stock()["res_id"])
+        additional.write({"article_id": self.supplier_product.id, "quantity": 3, "price_unit": 25})
+        additional.action_add()
+        additional.action_add()
+        self.assertEqual(additional.result_line_id, free)
+        self.assertEqual(free.date_planned, planned)
+        self.assertEqual(free.product_qty, 5)
+        different = self.env["sab.native.stock.extra"].browse(
+            purchase_order.action_sab_add_free_stock()["res_id"])
+        different.write({"article_id": self.supplier_product.id, "quantity": 1, "price_unit": 26})
+        different.action_add()
+        self.assertNotEqual(different.result_line_id, free)
+        self.assertEqual(len(purchase_order.order_line), 3)
+        different.result_line_id.unlink()
         self.assertEqual(len(purchase_order.order_line), 2)
         self.assertFalse(free.sab_purchase_requirement_id)
         self.assertEqual(free.sab_free_stock_article_id, self.supplier_product)
