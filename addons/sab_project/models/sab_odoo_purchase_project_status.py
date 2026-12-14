@@ -3,6 +3,8 @@ from math import isfinite
 from odoo import api, models, _
 from odoo.exceptions import ValidationError
 
+from .sab_procurement_progress import procurement_progress_percent
+
 
 def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True):
     """Use native receipt semantics, converting completed moves directly."""
@@ -113,6 +115,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
             received_value = 0.0
             available_ratios = []
             procured_ratios = []
+            all_priced = True
 
             standard_orders = self.env["purchase.order"]
             legacy_orders = self.env["sab.purchase.order"]
@@ -183,6 +186,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 line_value = required * price
                 available_ratio = physically_available / required
                 procured_ratio = procured / required
+                all_priced = all_priced and line_value > 0.0
                 required_value += line_value
                 available_value += line_value * available_ratio
                 procured_value += line_value * procured_ratio
@@ -190,20 +194,12 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 available_ratios.append(available_ratio)
                 procured_ratios.append(procured_ratio)
 
-            if required_value > 0:
-                available_percent = available_value / required_value * 100.0
-                procured_percent = procured_value / required_value * 100.0
-            else:
-                available_percent = (
-                    sum(available_ratios) / len(available_ratios) * 100.0
-                    if available_ratios
-                    else 0.0
-                )
-                procured_percent = (
-                    sum(procured_ratios) / len(procured_ratios) * 100.0
-                    if procured_ratios
-                    else 0.0
-                )
+            available_percent = procurement_progress_percent(
+                required_value, available_value, available_ratios, all_priced,
+            )
+            procured_percent = procurement_progress_percent(
+                required_value, procured_value, procured_ratios, all_priced,
+            )
 
             project.sab_material_requirement_count = len(requirements)
             project.sab_material_required_quantity = required_quantity
@@ -234,7 +230,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 lambda bom: bom.bom_scope in ("procurement", "total")
                 and bom.purchase_release_state == "released"
             )
-            if requirements and project.sab_material_available_percent >= 99.999:
+            if requirements and available_percent == 100.0:
                 state = "complete"
             elif received_quantity > 1e-9:
                 state = "partial"

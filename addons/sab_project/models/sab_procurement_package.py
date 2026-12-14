@@ -3,6 +3,8 @@ import math
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_procurement_progress import procurement_progress_percent
+
 
 class SabProjectBomProcurementPackage(models.Model):
     _inherit = "sab.project.bom"
@@ -677,6 +679,8 @@ class SabProjectBomProcurementPackageSummary(models.Model):
     @api.depends(
         "bom_scope",
         "purchase_requirement_ids.quantity",
+        "purchase_requirement_ids.optional",
+        "purchase_requirement_ids.state",
         "purchase_requirement_ids.unit_purchase_price",
         "purchase_requirement_ids.project_reserved_quantity",
         "purchase_requirement_ids.commissioned_quantity",
@@ -704,6 +708,7 @@ class SabProjectBomProcurementPackageSummary(models.Model):
             weighted_total = 0.0
             weighted_available = 0.0
             fallback_ratios = []
+            all_priced = True
             delivery_dates = []
             for requirement in requirements:
                 available_quantity = min(
@@ -721,6 +726,7 @@ class SabProjectBomProcurementPackageSummary(models.Model):
                     * (requirement.unit_purchase_price or 0.0),
                     0.0,
                 )
+                all_priced = all_priced and line_value > 0.0
                 weighted_total += line_value
                 weighted_available += line_value * ratio
                 if (
@@ -732,16 +738,9 @@ class SabProjectBomProcurementPackageSummary(models.Model):
                         requirement.expected_delivery_date
                     )
 
-            if weighted_total > 0:
-                available_percent = (
-                    weighted_available / weighted_total * 100.0
-                )
-            elif fallback_ratios:
-                available_percent = (
-                    sum(fallback_ratios) / len(fallback_ratios) * 100.0
-                )
-            else:
-                available_percent = 0.0
+            available_percent = procurement_progress_percent(
+                weighted_total, weighted_available, fallback_ratios, all_priced,
+            )
 
             package.sab_material_available_percent = min(
                 max(available_percent, 0.0),
@@ -824,6 +823,7 @@ class ProjectProjectProcurementPackageOverview(models.Model):
             received_quantity = 0.0
             available_ratios = []
             procured_ratios = []
+            all_priced = True
 
             for requirement in requirements:
                 quantity = max(requirement.quantity or 0.0, 0.0)
@@ -873,25 +873,18 @@ class ProjectProjectProcurementPackageOverview(models.Model):
                 line_value = quantity * unit_price
                 required_quantity += quantity
                 available_quantity_total += available_quantity
+                all_priced = all_priced and line_value > 0.0
                 required_value += line_value
                 available_value += line_value * available_ratio
                 procured_value += line_value * procured_ratio
                 received_value += received_from_order * unit_price
 
-            if required_value > 0:
-                available_percent = available_value / required_value * 100.0
-                procured_percent = procured_value / required_value * 100.0
-            else:
-                available_percent = (
-                    sum(available_ratios) / len(available_ratios) * 100.0
-                    if available_ratios
-                    else 0.0
-                )
-                procured_percent = (
-                    sum(procured_ratios) / len(procured_ratios) * 100.0
-                    if procured_ratios
-                    else 0.0
-                )
+            available_percent = procurement_progress_percent(
+                required_value, available_value, available_ratios, all_priced,
+            )
+            procured_percent = procurement_progress_percent(
+                required_value, procured_value, procured_ratios, all_priced,
+            )
 
             project.sab_purchase_order_ids = orders
             project.sab_switchboard_count = len(
@@ -920,7 +913,7 @@ class ProjectProjectProcurementPackageOverview(models.Model):
                 100.0,
             )
 
-            if requirements and project.sab_material_available_percent >= 99.999:
+            if requirements and available_percent == 100.0:
                 state = "complete"
             elif any(order.state == "partial" for order in orders) or any(
                 requirement.purchase_order_line_id.quantity_received > 0

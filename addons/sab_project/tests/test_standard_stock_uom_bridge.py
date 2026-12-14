@@ -21,7 +21,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
     test_received_material_is_commissioned_through_odoo_stock = None
     test_receipt_creates_project_assignment_list_from_done_quantity = None
 
-    def _pack_order(self, *, unit="pcs", quantity=6, unit_price=25, pack_size=6, discount=0, ordered_quantity=None, use_reference_unit=False):
+    def _pack_order(self, *, unit="pcs", quantity=6, unit_price=25, pack_size=6, discount=0, ordered_quantity=None, use_reference_unit=False, include_unpriced=False):
         reference = self.env.ref({
             "pcs": "uom.product_uom_unit", "m": "uom.product_uom_meter",
         }[unit])
@@ -29,11 +29,29 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.supplier_product.write({"unit": unit, "purchase_price": unit_price})
         native_product = self.product.odoo_product_id
         native_product.product_tmpl_id.write({"uom_id": reference.id, "is_storable": True})
+        extra = self.env["sab.product"]
+        components = [Command.create({
+            "product_id": self.product.id, "quantity": quantity, "unit": unit,
+        })]
+        if include_unpriced:
+            extra = self.env["sab.product"].create({
+                "name": "SYN fehlender Artikel ohne EK",
+                "manufacturer_article_number": "SYN-PROGRESS-ZERO",
+                "product_type": "material", "price_mode": "fixed",
+                "fixed_purchase_price": 0.0,
+            })
+            extra_article = self.env["sab.supplier.product"].create({
+                "supplier_id": self.supplier.id, "product_id": extra.id,
+                "supplier_article_number": "SYN-PROGRESS-ZERO", "unit": unit,
+                "purchase_price": 0.0, "packaging_quantity": 1.0,
+                "minimum_order_quantity": 1.0, "preferred": True,
+            })
+            components.append(Command.create({
+                "product_id": extra.id, "quantity": 1.0, "unit": unit,
+            }))
         item = self.env["sab.calculation.item"].create({
             "name": "UoM regression material", "quotation_text": "UoM material",
-            "product_line_ids": [Command.create({
-                "product_id": self.product.id, "quantity": quantity, "unit": unit,
-            })],
+            "product_line_ids": components,
         })
         self.env["sab.offer.calculation.line"].create([
             {"order_id": self.sale_order.id, "line_type": "cabinet",
@@ -49,7 +67,15 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(len(cabinet), 1)
         # A fixed-price quotation does not choose a purchasing source.  The
         # technician selects the already existing supplier before release.
-        cabinet.line_ids.write({"supplier_product_id": self.supplier_product.id})
+        if extra:
+            cabinet.line_ids.filtered(
+                lambda row: (row.odoo_product_id or row.product_id.odoo_product_id) == native_product
+            ).write({"supplier_product_id": self.supplier_product.id})
+            cabinet.line_ids.filtered(
+                lambda row: (row.odoo_product_id or row.product_id.odoo_product_id) == extra.odoo_product_id
+            ).write({"supplier_product_id": extra_article.id, "unit_purchase_price": 0.0})
+        else:
+            cabinet.line_ids.write({"supplier_product_id": self.supplier_product.id})
         cabinet.action_release()
         wizard = self.env["sab.procurement.package.wizard"].create({
             "order_id": self.sale_order.id, "sab_cabinet_first": True,
@@ -57,7 +83,10 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         })
         package = self.env["sab.project.bom"].browse(wizard.action_create_procurement_package()["res_id"])
         package.action_release_for_purchase()
+        self.assertEqual(len(package.purchase_requirement_ids), 2 if include_unpriced else 1)
         requirement = package.purchase_requirement_ids
+        if extra:
+            requirement = requirement.filtered(lambda row: row.odoo_product_id == native_product)
         self.assertEqual(len(requirement), 1)
         self.assertEqual(requirement.unit, unit)
         self.assertEqual(requirement.quantity, quantity)
@@ -802,3 +831,27 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         action = self.project.action_view_sab_material_requirements()
         self.assertEqual(action['res_model'], 'sab.purchase.requirement')
         self.assertEqual(set(self.env['sab.purchase.requirement'].search(action['domain']).ids), set(expected.ids))
+
+    def test_missing_zero_ek_article_prevents_project_and_package_completion(self):
+        cabinet, package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True, include_unpriced=True)
+        missing = package.purchase_requirement_ids - requirement
+        self.assertEqual(len(missing), 1)
+        self.assertEqual(missing.quantity, 1)
+        self.assertEqual(missing.unit_purchase_price, 0.0)
+        self.assertFalse(missing.odoo_purchase_line_id)
+        self.assertAlmostEqual(package.sab_material_available_percent, 0.0)
+        self._receive(self._incoming(order), 6, reference)
+        self.project.invalidate_recordset()
+        package.invalidate_recordset()
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 6.0)
+        self.assertEqual(missing.project_reserved_quantity, 0.0)
+        self.assertAlmostEqual(self.project.sab_material_required_value, 150.0)
+        self.assertAlmostEqual(self.project.sab_material_available_value, 150.0)
+        self.assertAlmostEqual(self.project.sab_material_available_percent, 50.0)
+        self.assertAlmostEqual(self.project.sab_material_missing_percent, 50.0)
+        self.assertAlmostEqual(self.project.sab_material_procured_percent, 50.0)
+        self.assertNotEqual(self.project.sab_procurement_state, "complete")
+        self.assertAlmostEqual(package.sab_material_available_percent, 50.0)
+        self.assertAlmostEqual(package.sab_material_missing_percent, 50.0)
+        self._assert_basis(cabinet, basis)

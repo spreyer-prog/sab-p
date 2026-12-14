@@ -2,6 +2,8 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
+from .sab_procurement_progress import procurement_progress_percent
+
 
 class SabEmployeeProfileProcurementRoles(models.Model):
     _inherit = "sab.employee.profile"
@@ -347,6 +349,7 @@ class SabProjectBomProcurementSummary(models.Model):
 
     sab_material_available_percent = fields.Float(
         string="Material vorhanden (%)",
+        help="EK-gewichtet bei vollständigen positiven Einkaufspreisen; sonst Mittelwert der Erfüllungsgrade je Materialposition.",
         compute="_compute_sab_procurement_summary",
         compute_sudo=True,
     )
@@ -363,6 +366,7 @@ class SabProjectBomProcurementSummary(models.Model):
 
     @api.depends(
         "line_ids.quantity",
+        "line_ids.optional",
         "line_ids.unit_purchase_price",
         "line_ids.product_id",
         "line_ids.odoo_product_id",
@@ -377,8 +381,9 @@ class SabProjectBomProcurementSummary(models.Model):
             weighted_total = 0.0
             weighted_available = 0.0
             fallback_ratios = []
+            all_priced = True
             delivery_dates = []
-            for line in bom.line_ids.filtered(lambda item: not item.optional):
+            for line in bom.line_ids.filtered(lambda item: not item.optional and item.quantity > 0):
                 requirement = line.purchase_requirement_id
                 if not requirement or not requirement.quantity:
                     ratio = 0.0
@@ -396,6 +401,7 @@ class SabProjectBomProcurementSummary(models.Model):
                     (line.quantity or 0.0) * (line.unit_purchase_price or 0.0),
                     0.0,
                 )
+                all_priced = all_priced and line_value > 0.0
                 weighted_total += line_value
                 weighted_available += line_value * ratio
                 if (
@@ -405,14 +411,9 @@ class SabProjectBomProcurementSummary(models.Model):
                 ):
                     delivery_dates.append(requirement.expected_delivery_date)
 
-            if weighted_total > 0:
-                available_percent = weighted_available / weighted_total * 100.0
-            elif fallback_ratios:
-                available_percent = (
-                    sum(fallback_ratios) / len(fallback_ratios) * 100.0
-                )
-            else:
-                available_percent = 0.0
+            available_percent = procurement_progress_percent(
+                weighted_total, weighted_available, fallback_ratios, all_priced,
+            )
 
             bom.sab_material_available_percent = min(
                 max(available_percent, 0.0),

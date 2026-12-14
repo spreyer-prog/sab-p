@@ -1,5 +1,7 @@
 from odoo import api, fields, models, _
 
+from .sab_procurement_progress import procurement_progress_percent
+
 
 class ProjectProjectProcurementDetail(models.Model):
     _inherit = "project.project"
@@ -35,6 +37,7 @@ class ProjectProjectProcurementDetail(models.Model):
     )
     sab_material_procured_percent = fields.Float(
         string="Beschaffung gesichert (%)",
+        help="EK-gewichtet bei vollständigen positiven Einkaufspreisen; sonst Mittelwert der Erfüllungsgrade je Materialposition.",
         compute="_compute_procurement_overview",
     )
 
@@ -46,6 +49,7 @@ class ProjectProjectProcurementDetail(models.Model):
         "sab_purchase_requirement_ids.unit_purchase_price",
         "sab_purchase_requirement_ids.project_reserved_quantity",
         "sab_purchase_requirement_ids.state",
+        "sab_purchase_requirement_ids.optional",
         "sab_purchase_requirement_ids.purchase_order_line_id.quantity_ordered",
         "sab_purchase_requirement_ids.purchase_order_line_id.quantity_received",
         "sab_purchase_requirement_ids.purchase_order_line_id.quantity_remaining",
@@ -66,6 +70,7 @@ class ProjectProjectProcurementDetail(models.Model):
             received_value = 0.0
             available_ratios = []
             procured_ratios = []
+            all_priced = True
 
             for requirement in requirements:
                 required_quantity = max(requirement.quantity or 0.0, 0.0)
@@ -106,6 +111,7 @@ class ProjectProjectProcurementDetail(models.Model):
                 procured_ratios.append(procured_ratio)
 
                 line_value = required_quantity * unit_price
+                all_priced = all_priced and line_value > 0.0
                 required_value += line_value
                 available_value += line_value * available_ratio
                 procured_value += line_value * procured_ratio
@@ -114,20 +120,12 @@ class ProjectProjectProcurementDetail(models.Model):
                     required_quantity,
                 ) * unit_price
 
-            if required_value > 0:
-                available_percent = available_value / required_value * 100.0
-                procured_percent = procured_value / required_value * 100.0
-            else:
-                available_percent = (
-                    sum(available_ratios) / len(available_ratios) * 100.0
-                    if available_ratios
-                    else 0.0
-                )
-                procured_percent = (
-                    sum(procured_ratios) / len(procured_ratios) * 100.0
-                    if procured_ratios
-                    else 0.0
-                )
+            available_percent = procurement_progress_percent(
+                required_value, available_value, available_ratios, all_priced,
+            )
+            procured_percent = procurement_progress_percent(
+                required_value, procured_value, procured_ratios, all_priced,
+            )
 
             project.sab_material_requirement_count = len(requirements)
             project.sab_material_required_value = required_value
@@ -154,7 +152,7 @@ class ProjectProjectProcurementDetail(models.Model):
             purchase_released = any(
                 bom.purchase_release_state == "released" for bom in total_boms
             )
-            if requirements and project.sab_material_available_percent >= 99.999:
+            if requirements and available_percent == 100.0:
                 state = "complete"
             elif any(order.state == "partial" for order in orders) or any(
                 requirement.purchase_order_line_id.quantity_received > 0
