@@ -231,8 +231,13 @@
         <field name="inherit_id" ref="sab_project.view_sab_procurement_dashboard_list"/>
         <field name="priority">310</field>
         <field name="arch" type="xml">
+            <field name="project_id" position="before">
+                <field name="sab_dashboard_project_reference" string="Projekt-Nr."/>
+                <field name="sab_dashboard_project_name" string="Projektname"/>
+            </field>
             <field name="project_id" position="attributes">
-                <attribute name="string">Projekt-Nr. / Name</attribute>
+                <attribute name="string">Projekt öffnen</attribute>
+                <attribute name="optional">hide</attribute>
             </field>
             <field name="project_id" position="after">
                 <field name="procurement_reference" string="MA-Nr."/>

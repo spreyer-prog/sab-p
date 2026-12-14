@@ -1,7 +1,9 @@
 """Overview action contract and isolated browser layout (not live Odoo)."""
 from pathlib import Path
+import ast
 import importlib.util
 import shutil
+from types import SimpleNamespace
 import unittest
 from lxml import etree
 
@@ -23,6 +25,13 @@ class TestOverviewActions(unittest.TestCase):
         self.assertTrue(tree.xpath('//search/group/filter[@name="group_project"]'))
         package = etree.parse(str(MODULE / 'views/sab_procurement_package_views.xml'))
         self.assertTrue(package.xpath('//record[@id="view_sab_procurement_dashboard_list_package"]//field[@name="picking_user_id"]'))
+        dashboard = package.xpath('//record[@id="view_sab_procurement_dashboard_list_package"]')[0]
+        self.assertEqual(dashboard.xpath('.//field[@name="project_id"][@position="before"]/field/@name'),
+                         ['sab_dashboard_project_reference', 'sab_dashboard_project_name'])
+        self.assertEqual(dashboard.xpath('.//field[@name="project_id"][@position="attributes"]/attribute[@name="optional"]/text()'),
+                         ['hide'])
+        self.assertTrue(dashboard.xpath('.//field[@name="source_cabinet_count"]'))
+        self.assertTrue(dashboard.xpath('.//field[@name="procurement_reference"]'))
 
     def test_project_identity_and_action_group(self):
         tree = etree.parse(str(MODULE / 'views/sab_project_overview_views.xml'))
@@ -33,6 +42,53 @@ class TestOverviewActions(unittest.TestCase):
         self.assertTrue(tree.xpath('//button[@name="action_view_sab_purchase_orders"][@icon="fa-shopping-cart"]'))
 
 
+class TestDashboardProjectAccess(unittest.TestCase):
+    def test_visible_restricted_empty_and_mixed_records(self):
+        class AccessError(Exception):
+            pass
+
+        class Project:
+            def __init__(self, allowed=True):
+                self.allowed = allowed
+                self.checked = False
+
+            def check_access(self, mode):
+                self.checked = True
+                if mode != "read" or not self.allowed:
+                    raise AccessError()
+
+            @property
+            def sab_project_reference(self):
+                assert self.checked and self.allowed
+                return "A26.1234"
+
+            @property
+            def name(self):
+                assert self.checked and self.allowed
+                return "Langes Projekt"
+
+        tree = ast.parse((MODULE / "models/sab_procurement_package.py").read_text())
+        model = next(n for n in tree.body if isinstance(n, ast.ClassDef)
+                     and n.name == "SabProjectBomProcurementPackage")
+        method = next(n for n in model.body if isinstance(n, ast.FunctionDef)
+                      and n.name == "_compute_dashboard_project_identity")
+        method.decorator_list = []
+        ns = {"AccessError": AccessError, "_": lambda s: s}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), "<dashboard>", "exec"), ns)
+        compute = ns["_compute_dashboard_project_identity"]
+        for projects in ([Project()], [Project(False)], [False], [Project(False), Project()]):
+            with self.subTest(count=len(projects), allowed=[getattr(p, "allowed", None) for p in projects]):
+                packages = [SimpleNamespace(project_id=p) for p in projects]
+                compute(packages)
+                for package in packages:
+                    project = package.project_id
+                    expected = ((False, False) if not project else
+                                ("A26.1234", "Langes Projekt") if project.allowed else
+                                (False, "Projekt nicht lesbar"))
+                    self.assertEqual((package.sab_dashboard_project_reference,
+                                      package.sab_dashboard_project_name), expected)
+
+
 @unittest.skipUnless(CHROMIUM and importlib.util.find_spec('playwright'), 'Chromium and Playwright required')
 class TestOverviewBrowser(unittest.TestCase):
     def test_long_rows_scroll_without_overlap(self):
@@ -40,7 +96,7 @@ class TestOverviewBrowser(unittest.TestCase):
             browser = pw.chromium.launch(executable_path=CHROMIUM, args=['--no-sandbox'])
             try:
                 for width in (1600, 900):
-                    for fields in (['sab_project_reference', 'name', 'partner_id', 'sab_status', 'sab_procurement_state', 'sab_material_available_percent', 'sab_material_procured_percent', 'sab_material_missing_percent'], ['procurement_reference', 'project_id', 'name', 'purchase_release_state', 'sab_material_available_percent', 'sab_material_missing_percent', 'picking_user_id']):
+                    for fields in (['sab_project_reference', 'name', 'partner_id', 'sab_status', 'sab_procurement_state', 'sab_material_available_percent', 'sab_material_procured_percent', 'sab_material_missing_percent'], ['sab_dashboard_project_reference', 'sab_dashboard_project_name', 'procurement_reference', 'source_cabinet_count', 'purchase_release_state', 'sab_material_available_percent', 'sab_material_missing_percent', 'picking_user_id']):
                         with self.subTest(width=width, fields=fields):
                             page = browser.new_page(viewport={'width': width, 'height': 800})
                             header = ''.join(f'<th data-name="{f}" style="width:45px">{f}</th>' for f in fields)
@@ -48,6 +104,9 @@ class TestOverviewBrowser(unittest.TestCase):
                             page.set_content(f'<style>body{{margin:0}} .o_list_renderer{{width:100%;overflow:hidden}} .o_list_table{{width:100%;table-layout:fixed}} td,th{{padding:4px}} .badge{{white-space:nowrap}}</style><div class="o_list_renderer"><table class="o_list_table"><thead><tr>{header}<th></th></tr></thead><tbody><tr>{row}<td class="o_list_button"><button>Bearbeiten</button></td></tr><tr>{row}<td class="o_list_button"><button>Bearbeiten</button></td></tr></tbody></table></div>')
                             page.add_style_tag(content=CSS)
                             self.assertEqual(page.locator('.o_list_table').evaluate('el => getComputedStyle(el).tableLayout'), 'auto')
+                            if 'sab_dashboard_project_name' in fields:
+                                name_cell = page.locator('td[name="sab_dashboard_project_name"]').first
+                                self.assertEqual(name_cell.evaluate('el => parseFloat(getComputedStyle(el).minWidth)'), 240)
                             self.assertTrue(page.locator('.o_list_renderer').evaluate('el => el.scrollWidth >= el.clientWidth'))
                             if width == 900:
                                 self.assertTrue(page.locator('.o_list_renderer').evaluate('el => el.scrollWidth > el.clientWidth'))

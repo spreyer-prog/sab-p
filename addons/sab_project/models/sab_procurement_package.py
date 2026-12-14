@@ -9,6 +9,19 @@ from .sab_procurement_progress import procurement_progress_percent
 class SabProjectBomProcurementPackage(models.Model):
     _inherit = "sab.project.bom"
 
+    sab_dashboard_project_reference = fields.Char(
+        compute="_compute_dashboard_project_identity",
+        string="Projekt-Nr.",
+        readonly=True,
+        compute_sudo=False,
+    )
+    sab_dashboard_project_name = fields.Char(
+        compute="_compute_dashboard_project_identity",
+        string="Projektname",
+        readonly=True,
+        compute_sudo=False,
+    )
+
     procurement_reference = fields.Char(
         string="Materialanforderung",
         readonly=True,
@@ -86,6 +99,27 @@ class SabProjectBomProcurementPackage(models.Model):
         readonly=True,
         copy=False,
     )
+
+    @api.depends("project_id", "project_id.sab_project_reference", "project_id.name",
+                 "project_id.privacy_visibility", "project_id.message_partner_ids",
+                 "project_id.company_id")
+    @api.depends_context("uid", "company", "lang")
+    def _compute_dashboard_project_identity(self):
+        for package in self:
+            package.sab_dashboard_project_reference = False
+            package.sab_dashboard_project_name = False
+            project = package.project_id
+            if not project:
+                continue
+            try:
+                project.check_access("read")
+                reference, name = project.sab_project_reference, project.name
+            except AccessError:
+                # A readable procurement package need not grant project access.
+                package.sab_dashboard_project_name = _("Projekt nicht lesbar")
+                continue
+            package.sab_dashboard_project_reference = reference
+            package.sab_dashboard_project_name = name
 
     @api.depends("source_cabinet_bom_ids")
     def _compute_source_cabinet_count(self):

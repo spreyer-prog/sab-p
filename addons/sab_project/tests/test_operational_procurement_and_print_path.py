@@ -191,6 +191,27 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         self.assertIn(self.cabinet_bom, package.source_cabinet_bom_ids)
         self.assertEqual(package.purchase_release_state, "not_released")
 
+        # The dashboard is one row per procurement package, with separate
+        # project identity, not a second material or project data source.
+        self.assertEqual(package.sab_dashboard_project_reference, self.project.sab_project_reference)
+        self.assertEqual(package.sab_dashboard_project_name, self.project.name)
+        self.assertEqual(package.source_cabinet_count, 1)
+        dashboard = self.env.ref("sab_project.view_sab_procurement_dashboard_list")
+        result = package.with_context(lang="de_DE").get_views(
+            [(dashboard.id, "list")], {"toolbar": False}
+        )
+        arch = etree.fromstring(result["views"]["list"]["arch"].encode())
+        names = arch.xpath("./field/@name")
+        self.assertEqual(names[:2], [
+            "sab_dashboard_project_reference", "sab_dashboard_project_name"
+        ])
+        self.assertEqual(arch.xpath("./field[@name='project_id']/@optional"), ["hide"])
+        for name in ("procurement_reference", "source_cabinet_count", "picking_user_id",
+                     "purchase_requirement_count", "sab_material_available_percent",
+                     "sab_material_missing_percent", "purchase_release_state"):
+            self.assertIn(name, names)
+        self.assertTrue(arch.xpath("./button[@name='action_open_procurement_workspace']"))
+
         workspace_action = package.action_release_for_purchase()
         self.assertEqual(package.purchase_release_state, "released")
         self.assertEqual(workspace_action["res_model"], "sab.purchase.requirement")
@@ -216,6 +237,29 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         )
         self.assertEqual(len(product_lines), 1)
         self.assertEqual(product_lines.sab_purchase_requirement_id, requirement)
+
+        # A warehouse user may read the package without being invited into a
+        # private project. The additional columns must neither crash nor leak.
+        viewer = self.env["res.users"].create({
+            "name": "E2E Beschaffungs-Dashboard Lager",
+            "login": "e2e-dashboard-lager@example.invalid",
+            "company_id": self.env.company.id,
+            "company_ids": [Command.set([self.env.company.id])],
+            "group_ids": [Command.set([
+                self.env.ref("base.group_user").id,
+                self.env.ref("sab_project.group_sab_warehouse").id,
+            ])],
+        })
+        columns = ["sab_dashboard_project_reference", "sab_dashboard_project_name"]
+        self.project.write({"privacy_visibility": "employees"})
+        visible = package.with_user(viewer).read(columns)[0]
+        self.assertEqual(visible[columns[0]], self.project.sab_project_reference)
+        self.assertEqual(visible[columns[1]], self.project.name)
+        self.project.write({"privacy_visibility": "followers"})
+        self.assertFalse(self.project.with_user(viewer).has_access("read"))
+        restricted = package.with_user(viewer).with_context(lang="en_US").read(columns)[0]
+        self.assertFalse(restricted[columns[0]])
+        self.assertEqual(restricted[columns[1]], "Projekt nicht lesbar")
 
     def test_03_production_document_selection_and_direct_print_are_reachable(self):
         production_action = self.cabinet_bom.action_create_production_order()
