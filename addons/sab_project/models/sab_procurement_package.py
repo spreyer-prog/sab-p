@@ -761,25 +761,31 @@ class ProjectProjectProcurementPackageOverview(models.Model):
 
     def _sab_current_procurement_requirements(self):
         self.ensure_one()
-        package_requirements = self.sab_purchase_requirement_ids.filtered(
+        active = self.sab_purchase_requirement_ids.filtered(
+            lambda requirement: requirement.state != "cancel" and not requirement.optional
+        )
+        package_requirements = active.filtered(
             lambda requirement: requirement.bom_id.bom_scope == "procurement"
             and requirement.bom_id.state == "released"
-            and requirement.state != "cancel"
-            and not requirement.optional
         )
-        if package_requirements:
-            return package_requirements
-        return self.sab_purchase_requirement_ids.filtered(
+        # A modern package replaces the total-BOM representation of its own
+        # customer order, not the legacy requirements of another order.
+        packaged_order_ids = set(package_requirements.mapped("order_id").ids)
+        legacy_requirements = active.filtered(
             lambda requirement: requirement.bom_id.bom_scope == "total"
-            and requirement.state != "cancel"
-            and not requirement.optional
+            and requirement.order_id.id not in packaged_order_ids
         )
+        return package_requirements | legacy_requirements
 
     @api.depends(
         "sab_bom_ids.bom_scope",
         "sab_bom_ids.state",
         "sab_bom_ids.purchase_release_state",
         "sab_bom_ids.source_cabinet_bom_ids",
+        "sab_purchase_requirement_ids.bom_id.bom_scope",
+        "sab_purchase_requirement_ids.bom_id.state",
+        "sab_purchase_requirement_ids.order_id",
+        "sab_purchase_requirement_ids.optional",
         "sab_purchase_requirement_ids.quantity",
         "sab_purchase_requirement_ids.unit_purchase_price",
         "sab_purchase_requirement_ids.project_reserved_quantity",

@@ -768,3 +768,37 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
                 self.assertEqual(len(rows), 1)
                 self.assertAlmostEqual(rows.quantity, requirement.quantity)
         self.assertAlmostEqual(product.with_context(location=order.picking_type_id.warehouse_id.lot_stock_id.id).qty_available, 0)
+
+    def test_project_overview_keeps_other_order_legacy_material(self):
+        _cabinet, _package, modern, _order, _reference, _basis = self._pack_order()
+        legacy_order = self.env['sale.order'].create({
+            'partner_id': self.customer.id,
+            'sab_project_id': self.project.id,
+            'sab_calculation_source': 'schematic',
+        })
+        legacy_bom = self.env['sab.project.bom'].create({
+            'name': 'Synthetischer zweiter Auftrag / GESAMT',
+            'order_id': legacy_order.id,
+            'project_id': self.project.id,
+            'bom_scope': 'total',
+            'line_ids': [Command.create({
+                'sequence': 10, 'product_id': self.product.id,
+                'odoo_product_id': self.product.odoo_product_id.id,
+                'quantity': 2.0, 'unit': 'pcs',
+                'supplier_product_id': self.supplier_product.id,
+                'unit_purchase_price': 25.0,
+            })],
+        })
+        legacy_bom.action_release()
+        legacy = self.env['sab.purchase.requirement'].create({
+            'bom_line_id': legacy_bom.line_ids.id,
+        })
+        self.project.invalidate_recordset()
+        expected = modern | legacy
+        self.assertEqual(set(self.project._sab_current_procurement_requirements().ids), set(expected.ids))
+        self.assertEqual(self.project.sab_material_requirement_count, 2)
+        self.assertAlmostEqual(self.project.sab_material_required_quantity, 8.0)
+        self.assertAlmostEqual(self.project.sab_material_required_value, 200.0)
+        action = self.project.action_view_sab_material_requirements()
+        self.assertEqual(action['res_model'], 'sab.purchase.requirement')
+        self.assertEqual(set(self.env['sab.purchase.requirement'].search(action['domain']).ids), set(expected.ids))

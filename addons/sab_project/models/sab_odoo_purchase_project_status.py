@@ -68,6 +68,8 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         "sab_bom_ids.state",
         "sab_bom_ids.purchase_release_state",
         "sab_purchase_requirement_ids.bom_id.bom_scope",
+        "sab_purchase_requirement_ids.bom_id.state",
+        "sab_purchase_requirement_ids.order_id",
         "sab_purchase_requirement_ids.quantity",
         "sab_purchase_requirement_ids.unit_purchase_price",
         "sab_purchase_requirement_ids.project_reserved_quantity",
@@ -99,16 +101,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
     def _compute_procurement_overview(self):
         super()._compute_procurement_overview()
         for project in self:
-            active_requirements = project.sab_purchase_requirement_ids.filtered(
-                lambda requirement: not requirement.optional
-                and requirement.state != "cancel"
-            )
-            package_requirements = active_requirements.filtered(
-                lambda requirement: requirement.bom_id.bom_scope == "procurement"
-            )
-            requirements = package_requirements or active_requirements.filtered(
-                lambda requirement: requirement.bom_id.bom_scope == "total"
-            )
+            requirements = project._sab_current_procurement_requirements()
 
             required_quantity = 0.0
             available_quantity = 0.0
@@ -273,8 +266,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
             "view_mode": "list,form",
             "domain": [
                 ("project_id", "=", self.id),
-                ("bom_id.bom_scope", "in", ("procurement", "total")),
-                ("state", "!=", "cancel"),
+                ("id", "in", self._sab_current_procurement_requirements().ids),
             ],
             "context": {
                 "search_default_open": 0,
