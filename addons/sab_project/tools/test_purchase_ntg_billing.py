@@ -1,5 +1,6 @@
 """Isolated checks of the actual billing guard helpers, not an Odoo runtime."""
 import ast
+from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace as NS
 from decimal import Decimal, ROUND_HALF_UP
@@ -17,7 +18,7 @@ def compare(a, b, precision_rounding):
 class ValidationError(Exception):
     pass
 
-context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text}
+context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text, 'isfinite': isfinite}
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 
@@ -28,11 +29,16 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.posted = NS(move_type='out_invoice', state='posted', payment_state='not_paid', id=2)
         self.refund = NS(move_type='out_refund', state='posted', payment_state='not_paid', id=3)
         self.draft = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=4)
+        for move in (self.pending, self.posted, self.refund, self.draft):
+            move.company_id = 1
+            move.currency_id = 2
         self.line = NS(id=10, display_type=False, is_downpayment=False, product_uom_qty=10,
+                       product_id=7, order_id=NS(company_id=1, currency_id=2),
                        product_uom_id=self.uom, invoice_lines=[])
 
-    def add(self, move, qty, uom=None, sale_line_ids=None):
+    def add(self, move, qty, uom=None, sale_line_ids=None, product_id=7):
         self.line.invoice_lines.append(NS(move_id=move, quantity=qty, product_uom_id=uom or self.uom,
+            product_id=product_id,
             sale_line_ids=NS(ids=[self.line.id] if sale_line_ids is None else sale_line_ids)))
 
     def closes(self, *others, pending=None):
@@ -115,6 +121,55 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.add(self.pending, 4, sale_line_ids=[20])
         with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'):
             self.closes()
+
+    def test_open_other_line_does_not_allow_overbilling(self):
+        self.add(self.pending, 11)
+        other = NS(**vars(self.line))
+        other.id = 20
+        other.invoice_lines = []
+        with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'):
+            self.closes(other)
+
+    def test_existing_partial_plus_new_overbilling(self):
+        self.add(self.posted, 8)
+        self.add(self.pending, 3)
+        other = NS(**vars(self.line))
+        other.id = 20
+        other.invoice_lines = []
+        with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'):
+            self.closes(other)
+
+    def test_wrong_product_company_currency(self):
+        for field in ('product', 'company_id', 'currency_id'):
+            with self.subTest(field=field):
+                self.setUp()
+                if field == 'product':
+                    self.add(self.pending, 3, product_id=8)
+                else:
+                    setattr(self.posted, field, 99)
+                    self.add(self.posted, 3)
+                    self.add(self.pending, 4)
+                with self.assertRaisesRegex(ValidationError, 'Artikel, Firma oder Währung'):
+                    self.closes()
+
+    def test_negative_current_and_credit(self):
+        for name in ('pending', 'refund'):
+            with self.subTest(name=name):
+                self.setUp()
+                self.add(getattr(self, name), -2)
+                with self.assertRaisesRegex(ValidationError, 'Negative oder ungültige'):
+                    self.closes()
+
+    def test_nonfinite_converted_quantity(self):
+        broken = NS(_compute_quantity=lambda *args, **kwargs: float('nan'))
+        self.add(self.pending, 1, broken)
+        with self.assertRaisesRegex(ValidationError, 'Ungültige umgerechnete'):
+            self.closes()
+
+    def test_unrelated_invalid_draft_stays_excluded(self):
+        self.add(self.pending, 4)
+        self.add(self.draft, -3, product_id=8)
+        self.assertFalse(self.closes())
 
     def test_pending_and_cancelled_review(self):
         source = NS(sab_material_removed=False)

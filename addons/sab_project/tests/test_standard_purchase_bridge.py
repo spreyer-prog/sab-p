@@ -335,6 +335,48 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)
         self.assertEqual(order.sab_purchase_ntg_posted_excluded, 0)
 
+        # A partial invoice on a multi-position order must not use an open
+        # second line to conceal an excessive or negative quantity on the first.
+        multi = Sale.create({
+            'partner_id': partner.id, 'company_id': company.id,
+            'sab_project_id': self.project.id,
+            'order_line': [
+                Command.create({'product_id': product.id, 'product_uom_qty': 10,
+                    'price_unit': 100, 'tax_ids': [Command.clear()]}),
+                Command.create({'product_id': product.id, 'product_uom_qty': 2,
+                    'price_unit': 100, 'tax_ids': [Command.clear()]}),
+            ],
+        })
+        multi.with_context(sab_offer_release_write=True).write({
+            'state': 'sale', 'sab_offer_release_state': 'released',
+        })
+        multi_revision = Sale.browse(multi.action_create_sab_revision()['res_id'])
+        multi_revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
+        multi._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': multi_revision.id})
+        self.assertTrue(multi.sab_purchase_ntg_pending_billing)
+        contract_a, contract_b = multi.order_line.filtered(lambda row: not row.display_type).sorted('id')
+        invoice = multi.with_context(default_journal_id=journal.id)._create_invoices()
+        invoice.invoice_date = fields.Date.today()
+        invoice_a = invoice.invoice_line_ids.filtered(lambda row: contract_a in row.sale_line_ids)
+        invoice_b = invoice.invoice_line_ids.filtered(lambda row: contract_b in row.sale_line_ids)
+        invoice_a.ensure_one()
+        invoice_b.ensure_one()
+        invoice_a.quantity = 11
+        invoice_b.quantity = 1
+        with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'), self.env.cr.savepoint():
+            invoice.action_post()
+        self.assertEqual(invoice.state, 'draft')
+        invoice_a.quantity = -1
+        with self.assertRaisesRegex(ValidationError, 'Negative oder ungültige'), self.env.cr.savepoint():
+            invoice._post(soft=False)
+        self.assertEqual(invoice.state, 'draft')
+        invoice_a.quantity = 4
+        invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertEqual(multi.sab_purchase_ntg_posted_net, 500)
+        self.assertEqual(contract_a.product_uom_qty, 10)
+        self.assertEqual(contract_b.product_uom_qty, 2)
+
     def test_total_bom_release_is_enough_for_procurement_handover(self):
         cabinet_bom, total_bom, package, requirement = (
             self._create_released_package(cabinet_released=False)

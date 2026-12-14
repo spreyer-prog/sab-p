@@ -1,5 +1,6 @@
 """Guard customer invoice posting while purchasing NTG reviews are unresolved."""
 from contextvars import ContextVar
+from math import isfinite
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -66,8 +67,20 @@ def _linked_invoice_quantities(line, pending):
                 'Nachtragsabrechnung gesperrt: Eine relevante Rechnungszeile '
                 'ist nicht eindeutig einer Vertragsposition zugeordnet. '
                 'Bitte die Mengenaufteilung kaufmännisch klären.'))
+        if (entry.product_id != line.product_id
+                or move.company_id != line.order_id.company_id
+                or move.currency_id != line.order_id.currency_id):
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Artikel, Firma oder Währung '
+                'der Rechnungszeile weichen von der Vertragsposition ab.'))
+        if not isfinite(entry.quantity) or entry.quantity < 0:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Negative oder ungültige '
+                'Rechnungsmengen bitte über einen eindeutigen Korrekturbeleg klären.'))
         quantity = entry.product_uom_id._compute_quantity(
             entry.quantity, line.product_uom_id, round=False)
+        if not isfinite(quantity) or quantity < 0:
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige umgerechnete Rechnungsmenge.'))
         if is_current:
             current += quantity
         else:
@@ -91,7 +104,14 @@ def _closes_original_quantities(lines, pending):
         if float_compare(line.product_uom_qty, 0, precision_rounding=rounding) <= 0:
             continue
         posted, current = _linked_invoice_quantities(line, pending)
-        positive = positive or float_compare(current, 0, precision_rounding=rounding) > 0
+        has_current = float_compare(current, 0, precision_rounding=rounding) > 0
+        if has_current and float_compare(posted + current, line.product_uom_qty,
+                                         precision_rounding=rounding) > 0:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Eine Vertragsposition würde '
+                'über die beauftragte Menge hinaus abgerechnet. Bitte die '
+                'Rechnungsmenge oder die verbindliche Vertragsgrundlage klären.'))
+        positive = positive or has_current
         if float_compare(posted + current, line.product_uom_qty,
                          precision_rounding=rounding) < 0:
             all_closed = False
