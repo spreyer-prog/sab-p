@@ -1553,4 +1553,124 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertEqual({r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
                                r.unit_purchase_price, r.quantity) for r in requirements}, original)
         self.assertFalse(order.invoice_ids)
+        # Verify the full native lifecycle before reporting the line-count gap.
+        # This must also work on the seven-line baseline; a future three-line
+        # implementation may not pass merely by deleting or merging rows.
+        from odoo.tests import Form
+        import logging
+
+        expected_totals = {'1SL1920A00': 4.0, '1SL1921A00': 1.0, '1SL1931A00': 2.0}
+        partial_totals = {'1SL1920A00': 2.0, '1SL1921A00': 0.0, '1SL1931A00': 1.0}
+        product_ids = {code: product.odoo_product_id.id
+                       for code, (product, _supplier, _price) in products.items()}
+        location = order.picking_type_id.warehouse_id.lot_stock_id
+        baseline = {code: product.odoo_product_id.with_context(location=location.id).qty_available
+                    for code, (product, _supplier, _price) in products.items()}
+        for product, _supplier, _price in products.values():
+            template = product.odoo_product_id.product_tmpl_id.sudo().with_company(order.company_id)
+            template.write({'purchase_method': 'receive',
+                            'property_account_expense_id': self.product.odoo_product_id.product_tmpl_id.property_account_expense_id.id})
+
+        def assert_balances(expected):
+            requirements.invalidate_recordset()
+            lines.invalidate_recordset()
+            for code, quantity in expected.items():
+                product, _supplier, _price = products[code]
+                linked = requirements.filtered(lambda r: r.odoo_product_id.id == product_ids[code])
+                native = lines.filtered(lambda row: row.product_id.id == product_ids[code])
+                self.assertAlmostEqual(sum(native.mapped('qty_received')), quantity)
+                self.assertAlmostEqual(sum(linked.mapped('odoo_quantity_received')), quantity)
+                self.assertAlmostEqual(sum(linked.mapped('sab_native_received_requirement_qty')), quantity)
+                self.assertAlmostEqual(sum(linked.mapped('project_reserved_quantity')), quantity)
+                self.assertTrue(all(not r.sab_native_quantity_issue for r in linked))
+                self.assertTrue(all(0 <= r.odoo_quantity_received <= r.quantity for r in linked))
+                self.assertAlmostEqual(sum(linked.mapped('shortage_quantity')), expected_totals[code] - quantity)
+                native_product = product.odoo_product_id.with_context(location=location.id)
+                native_product.invalidate_recordset()
+                self.assertAlmostEqual(native_product.qty_available, baseline[code] + quantity)
+            self.assertEqual({r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
+                                   r.unit_purchase_price, r.quantity) for r in requirements}, original)
+            self.assertFalse(order.invoice_ids)
+
+        order.button_confirm()
+        if order.state == 'to approve':
+            order.button_approve()
+        self.assertEqual(order.state, 'purchase')
+        self.assertEqual(order.sab_requirement_count, 7)
+        self.assertEqual(set(order.sab_source_cabinet_bom_ids.ids), set(cabinets.ids))
+        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        entry.delivery_note = 'SYN-AGG-PARTIAL'
+        remaining = {product_ids[code]: quantity for code, quantity in partial_totals.items()}
+        for row in entry.line_ids.sorted(lambda row: row.purchase_line_id.id):
+            product_id = row.purchase_line_id.product_id.id
+            quantity = min(row.open_qty, remaining[product_id])
+            row.delivery_qty = quantity
+            remaining[product_id] -= quantity
+        self.assertEqual(sum(remaining.values()), 0)
+        entry.action_book_partial()
+        assert_balances(partial_totals)
+        received = order.picking_ids.filtered(lambda p: p.state == 'done' and p.picking_type_id.code == 'incoming')
+        self.assertEqual(len(received), 1)
+        assignments = received.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(sum(assignments.mapped('quantity_project')), 3)
+        self.assertFalse(assignments.filtered(lambda row: row.quantity_free_stock))
+        for requirement in requirements:
+            allocated = assignments.filtered(lambda row: row.purchase_requirement_id == requirement)
+            self.assertAlmostEqual(sum(allocated.mapped('quantity_project')), requirement.odoo_quantity_received)
+
+        rest = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertAlmostEqual(sum(rest.line_ids.mapped('open_qty')), 4)
+        self.assertTrue(all(row.open_qty > 0 and row.delivery_qty == row.open_qty for row in rest.line_ids))
+        rest.delivery_note = 'SYN-AGG-REST'
+        rest.action_book_full()
+        assert_balances(expected_totals)
+        self.assertTrue(all(r.odoo_quantity_received == 1 for r in requirements))
+
+        # Return one specific original allocation, never the whole grouped row.
+        origin = received.move_ids.filtered(lambda move: move.state == 'done'
+                    and move.product_id.id == product_ids['1SL1920A00'] and move.quantity > 0).sorted('id')[:1]
+        self.assertTrue(origin)
+        returned_requirement = origin.sab_purchase_requirement_id
+        self.assertTrue(returned_requirement in requirements)
+        return_wizard = Form(self.env['stock.return.picking'].with_context(
+            active_ids=received.ids, active_id=received.id, active_model='stock.picking')).save()
+        for row in return_wizard.product_return_moves:
+            row.write({'quantity': 1 if row.move_id == origin else 0, 'to_refund': True})
+        returned = self.env['stock.picking'].browse(return_wizard.action_create_returns()['res_id'])
+        self.assertEqual(returned.move_ids.sab_purchase_requirement_id, returned_requirement)
+        returned.move_line_ids.write({'quantity': 1})
+        returned.move_ids.picked = True
+        returned.button_validate()
+        self.assertEqual(returned.state, 'done')
+        assert_balances(dict(expected_totals, **{'1SL1920A00': 3.0}))
+        self.assertEqual(returned_requirement.odoo_quantity_received, 0)
+        self.assertTrue(all(r.odoo_quantity_received == 1 for r in requirements - returned_requirement))
+
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        before_pickings = order.picking_ids
+        replacement = self.env['stock.picking'].browse(order.action_sab_recover_receipt()['res_id'])
+        self.assertEqual(order.picking_ids - before_pickings, replacement)
+        self.assertEqual(replacement.move_ids.sab_purchase_requirement_id, returned_requirement)
+        self.assertAlmostEqual(sum(replacement.move_ids.mapped('product_uom_qty')), 1)
+        self.assertAlmostEqual(sum(replacement.move_ids.mapped('quantity')), 0)
+        refill = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(refill.line_ids), 1)
+        self.assertEqual(refill.line_ids.open_qty, 1)
+        refill.delivery_note = 'SYN-AGG-REPLACEMENT'
+        refill.action_book_full()
+        assert_balances(expected_totals)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+
+        # Invoice explicitly from purchase, never from an incoming picking.
+        order.action_create_invoice()
+        bill = order.invoice_ids
+        self.assertEqual(len(bill), 1)
+        bill.write({'ref': 'SYN-AGG-BILL', 'invoice_date': fields.Date.today()})
+        linked = bill.invoice_line_ids.filtered('purchase_line_id')
+        self.assertEqual(set(linked.purchase_line_id.ids), set(lines.ids))
+        self.assertAlmostEqual(sum(linked.mapped('quantity')), 7)
+        self.assertAlmostEqual(sum(linked.mapped('price_subtotal')), 255.90, places=2)
+        self.assertEqual(bill.sab_three_way_match_state, 'matched')
+        self.assertEqual(bill.state, 'draft')
+        logging.getLogger(__name__).info('SAB_NATIVE_AGGREGATION_E2E: receipt-return-recovery-bill verified')
         self.assertEqual(len(lines), 3, 'SAB_NATIVE_AGGREGATION: expected 3, observed %s' % len(lines))

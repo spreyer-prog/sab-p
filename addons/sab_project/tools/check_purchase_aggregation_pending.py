@@ -8,6 +8,7 @@ TEST = 'TestSabNativeAggregationPending.test_pending_native_seven_to_three'
 SUMMARY = re.compile(r'(\d+) failed,\s*(\d+) error\(s\) of (\d+) tests when loading database')
 START = re.compile(r'\bStarting (\w+\.test_\w+)\s+\.\.\.')
 KNOWN = re.compile(r'AssertionError:[^\n]*SAB_NATIVE_AGGREGATION: expected 3, observed 7\s*$', re.M)
+CHECKPOINT = re.compile(r'^.*\bINFO\b[^\n]*SAB_NATIVE_AGGREGATION_E2E: receipt-return-recovery-bill verified\s*$', re.M)
 
 
 def classify(log, exit_status):
@@ -21,9 +22,13 @@ def classify(log, exit_status):
         raise ValueError('Incomplete or unexpected aggregation probe execution')
     if errors or re.search(r'Test suite halted|Remaining tests will be skipped|\bSKIP(?:PED)?:\s*Test', log, re.I):
         raise ValueError('Aggregation probe errored, halted or skipped')
+    checkpoints = list(CHECKPOINT.finditer(evidence))
+    if len(checkpoints) != 1 or checkpoints[0].start() < START.search(evidence).end():
+        raise ValueError('Native aggregation lifecycle checkpoint missing or ambiguous')
     if failed == 0 and exit_status == 0 and not KNOWN.search(evidence):
         return 'PASS'
-    if failed == 1 and exit_status != 0 and len(KNOWN.findall(evidence)) == 1:
+    known = list(KNOWN.finditer(evidence))
+    if failed == 1 and exit_status != 0 and len(known) == 1 and known[0].start() > checkpoints[0].end():
         return 'KNOWN_FAIL_7_INSTEAD_OF_3'
     raise ValueError('Unexpected aggregation failure or inconsistent exit status')
 
