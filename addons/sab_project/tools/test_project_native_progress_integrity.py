@@ -10,16 +10,17 @@ class ValidationError(Exception):
     pass
 
 
-def convert(requirement, line):
+def convert(requirement, line, *, round_quantity=True):
     if line.product_id != requirement.odoo_product_id:
         raise ValidationError('wrong product')
     if line.error:
         raise line.error
-    return line.quantities
+    return line.quantities if round_quantity else getattr(line, 'exact', line.quantities)
 
 
 source = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_project_status.py'
-names = {'_verified_native_requirement_quantities', '_project_native_purchase_progress'}
+names = {'_verified_native_requirement_quantities', '_project_native_purchase_progress',
+         '_native_requirement_receipt_status', '_native_requirement_display_receipt_status'}
 nodes = [node for node in ast.parse(source.read_text(encoding='utf-8')).body
          if isinstance(node, ast.FunctionDef) and node.name in names]
 scope = {'isfinite': isfinite, 'ValidationError': ValidationError,
@@ -82,6 +83,43 @@ class ProjectProgress(unittest.TestCase):
     def test_negative_net(self):
         self.line.quantities = (6, -2)
         self.assertEqual(self.check(), (6, 0, False))
+
+
+    def test_exact_status_rounding_hides_one_remaining(self):
+        self.line.quantities = (250, 250)
+        self.line.exact = (250, 249)
+        self.assertEqual(scope['_native_requirement_receipt_status'](self.req, self.line), 'partial_received')
+
+    def test_exact_status_complete_then_return(self):
+        self.line.exact = (250, 250)
+        self.assertEqual(scope['_native_requirement_receipt_status'](self.req, self.line), 'received')
+        self.line.exact = (250, 249)
+        self.assertEqual(scope['_native_requirement_receipt_status'](self.req, self.line), 'partial_received')
+
+    def test_exact_status_zero_and_overdelivery(self):
+        for quantities, expected in [((250, 0), 'ordered'), ((0, 0), 'ordered'),
+                                     ((250, 251), 'received'), ((250, -1), 'ordered')]:
+            with self.subTest(quantities=quantities):
+                self.line.exact = quantities
+                self.assertEqual(scope['_native_requirement_receipt_status'](self.req, self.line), expected)
+
+    def test_exact_status_invalid_scope_fails_booking_but_not_display(self):
+        for pair in [(float('nan'), 0), (250, float('inf')), (-1, 0)]:
+            with self.subTest(pair=pair):
+                self.line.exact = pair
+                with self.assertRaises(ValidationError):
+                    scope['_native_requirement_receipt_status'](self.req, self.line)
+                self.assertEqual(scope['_native_requirement_display_receipt_status'](self.req, self.line), 'ordered')
+        self.line.exact = (250, 250)
+        self.line.sab_purchase_requirement_id = object()
+        with self.assertRaises(ValidationError):
+            scope['_native_requirement_receipt_status'](self.req, self.line)
+        self.assertEqual(scope['_native_requirement_display_receipt_status'](self.req, self.line), 'ordered')
+
+    def test_exact_status_access_error_not_swallowed(self):
+        self.line.error = PermissionError('not allowed')
+        with self.assertRaises(PermissionError):
+            scope['_native_requirement_display_receipt_status'](self.req, self.line)
 
 
 if __name__ == '__main__':

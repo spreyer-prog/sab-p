@@ -295,6 +295,32 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(line.product_qty, 1)
         self._assert_basis(cabinet, basis)
 
+    def test_large_pack_receipt_status_does_not_close_remaining_piece(self):
+        # A native commercial quantity can round 249/250 to one pack.
+        # The material state must still follow actual completed stock moves.
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            quantity=250, pack_size=250)
+        first = self._incoming(order)
+        self._receive(first, 249, reference, backorder=True)
+        requirement.invalidate_recordset()
+        self.assertEqual(requirement.state, "ordered")
+        self.assertEqual(requirement.stock_status, "partial_received")
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 249)
+        self.assertAlmostEqual(requirement.shortage_quantity, 1)
+        self._receive(self._incoming(order), 1, reference)
+        requirement.invalidate_recordset()
+        self.assertEqual(requirement.state, "received")
+        self.assertEqual(requirement.stock_status, "received")
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 250)
+        self._return(first, 1, reference)
+        requirement.invalidate_recordset()
+        self.assertEqual(requirement.state, "ordered")
+        self.assertEqual(requirement.stock_status, "partial_received")
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 249)
+        self.assertAlmostEqual(requirement.shortage_quantity, 1)
+        self.assertFalse(order.invoice_ids)
+        self._assert_basis(cabinet, basis)
+
     def test_project_overview_pack_partial_and_return_in_requirement_units(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
         self._assert_project_purchase_progress(requirement, ordered=6, received=0, available=0, price=25)

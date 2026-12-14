@@ -54,22 +54,42 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
     return ordered, received
 
 
-def _native_requirement_quantities(requirement, line):
+def _native_requirement_quantities(requirement, line, *, round_quantity=True):
     """Commercial purchase progress in the requirement unit, not stock balance."""
     if line.product_id != requirement.odoo_product_id:
         raise ValidationError(_("Die Bestellposition gehört nicht zum Artikel des Materialbedarfs."))
     target = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
-    return _native_line_quantities_in_uom(line, target, requirement._sab_check_stock_uoms)
+    return _native_line_quantities_in_uom(
+        line, target, requirement._sab_check_stock_uoms, round_quantity=round_quantity,
+    )
 
 
-def _verified_native_requirement_quantities(requirement, line):
+def _verified_native_requirement_quantities(requirement, line, *, round_quantity=True):
     """Commercial quantities only for a reciprocal, valid material link."""
     if line.display_type or not line.product_id or line.sab_purchase_requirement_id != requirement:
         raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
-    ordered, received = _native_requirement_quantities(requirement, line)
+    ordered, received = _native_requirement_quantities(requirement, line, round_quantity=round_quantity)
     if not isfinite(ordered) or ordered < 0 or not isfinite(received):
         raise ValidationError(_("Die Bestellposition hat ungültige Bestell- oder Empfangsmengen."))
     return ordered, received
+
+
+def _native_requirement_receipt_status(requirement, line):
+    """Determine receipt status from unrounded quantities in the requirement unit."""
+    ordered, received = _verified_native_requirement_quantities(requirement, line, round_quantity=False)
+    if ordered > 1e-9 and received >= ordered - 1e-9:
+        return 'received'
+    if received > 1e-9:
+        return 'partial_received'
+    return 'ordered'
+
+
+def _native_requirement_display_receipt_status(requirement, line):
+    """Do not claim delivery on an invalid link; preserve the separate issue indicator."""
+    try:
+        return _native_requirement_receipt_status(requirement, line)
+    except ValidationError:
+        return 'ordered'
 
 
 def _project_native_purchase_progress(requirement, line, required):

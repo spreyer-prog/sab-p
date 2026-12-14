@@ -494,15 +494,15 @@ class StockPickingSabCommissioningBridge(models.Model):
         requirements = self.move_ids.mapped("sab_purchase_requirement_id")
         if requirements:
             requirements.invalidate_recordset()
+            from .sab_odoo_purchase_project_status import _native_requirement_receipt_status
             for requirement in requirements:
                 purchase_line = requirement.odoo_purchase_line_id
-                if purchase_line and purchase_line.order_id.state != "cancel":
-                    requirement.state = (
-                        "received"
-                        if purchase_line.qty_received
-                        >= (purchase_line.product_qty or 0.0) - 1e-9
-                        else "ordered"
-                    )
+                if (purchase_line and purchase_line.order_id.state != "cancel"
+                        and requirement.state != "cancel"):
+                    status = _native_requirement_receipt_status(requirement, purchase_line)
+                    next_state = "received" if status == "received" else "ordered"
+                    if requirement.state != next_state:
+                        requirement.state = next_state
         return result
 
 
@@ -523,6 +523,21 @@ class SabPurchaseRequirementOdooStockFinal(models.Model):
         "odoo_purchase_line_id.product_qty",
         "odoo_purchase_line_id.qty_received",
         "odoo_purchase_line_id.qty_invoiced",
+        "unit",
+        "odoo_product_id",
+        "odoo_purchase_line_id.product_id",
+        "odoo_purchase_line_id.sab_purchase_requirement_id",
+        "odoo_purchase_line_id.display_type",
+        "odoo_purchase_line_id.product_uom_id.factor",
+        "odoo_purchase_line_id.qty_received_method",
+        "odoo_purchase_line_id.move_ids.state",
+        "odoo_purchase_line_id.move_ids.quantity",
+        "odoo_purchase_line_id.move_ids.product_uom",
+        "odoo_purchase_line_id.move_ids.product_uom.factor",
+        "odoo_purchase_line_id.move_ids.to_refund",
+        "odoo_purchase_line_id.move_ids.origin_returned_move_id",
+        "odoo_purchase_line_id.move_ids.location_id.usage",
+        "odoo_purchase_line_id.move_ids.location_dest_id.usage",
     )
     def _compute_procurement_quantities(self):
         # Der endgültige Stand basiert auch im Übergang ausschließlich auf
@@ -575,18 +590,13 @@ class SabPurchaseRequirementOdooStockFinal(models.Model):
                 status = "cancel"
             elif commissioned >= required - 1e-9 and required > 0:
                 status = "commissioned"
-            elif standard_line and standard_line.qty_received >= (
-                standard_line.product_qty or 0.0
-            ) - 1e-9:
-                status = "received"
-            elif standard_line and standard_line.qty_received > 1e-9:
-                status = "partial_received"
+            elif standard_line and standard_state == "purchase":
+                from .sab_odoo_purchase_project_status import _native_requirement_display_receipt_status
+                status = _native_requirement_display_receipt_status(requirement, standard_line)
             elif standard_line and standard_state in ("draft", "sent"):
                 status = "proposal"
             elif standard_line and standard_state == "to approve":
                 status = "approval"
-            elif standard_line and standard_state == "purchase":
-                status = "ordered"
             elif shortage <= 1e-9:
                 status = "in_stock"
             elif commissioned > 1e-9:

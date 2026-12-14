@@ -471,15 +471,15 @@ class StockPickingSabPurchaseRuntime(models.Model):
         requirements = self.filtered("sab_is_suite_receipt").move_ids.mapped(
             "sab_purchase_requirement_id"
         )
+        from .sab_odoo_purchase_project_status import _native_requirement_receipt_status
         for requirement in requirements:
             line = requirement.odoo_purchase_line_id
-            if not line or line.order_id.state == "cancel":
+            if not line or line.order_id.state == "cancel" or requirement.state == "cancel":
                 continue
-            requirement.state = (
-                "received"
-                if line.qty_received >= (line.product_qty or 0.0) - 1e-9
-                else "ordered"
-            )
+            status = _native_requirement_receipt_status(requirement, line)
+            next_state = "received" if status == "received" else "ordered"
+            if requirement.state != next_state:
+                requirement.state = next_state
         return result
 
 
