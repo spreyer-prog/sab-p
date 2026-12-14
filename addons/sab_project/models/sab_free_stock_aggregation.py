@@ -1,4 +1,5 @@
-"""Consolidate only a freshly added, compatible free-stock draft line."""
+"""Consolidate compatible free-stock draft lines without losing commercial terms."""
+from contextvars import ContextVar
 from math import isclose, isfinite
 
 
@@ -9,6 +10,7 @@ _SPECIAL = ('move_dest_ids', 'orderpoint_id', 'sale_line_id', 'route_id',
 _TERMS = ('tax_ids', 'taxes_id', 'currency_id', 'product_description_variants',
           'propagate_cancel', 'qty_received_method')
 _AMOUNTS = ('price_subtotal', 'price_tax', 'price_total')
+_MOVE_SCOPE = ContextVar('sab_free_stock_draft_move', default=None)
 
 
 def _key(line):
@@ -32,18 +34,22 @@ class _IncompatibleAfterWrite(Exception):
     pass
 
 
-def consolidate_new_free_stock_line(new_line):
-    """Called under the existing order/member and company/product gates.
+def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
+    """Called under the existing order/member gates.
 
     Never merge project material, confirmed orders, or pre-existing duplicates.
     If native computation changes commercial terms, roll back only the merge.
+    Existing drafts may have manually chosen dates: require exact time for
+    relocation, not merely the same delivery day as with a new wizard row.
     """
     new_line.ensure_one()
     key = _key(new_line)
     order = new_line.order_id
     if key is None or any(row.display_type for row in order.order_line):
         return new_line
-    candidates = (order.order_line - new_line).filtered(lambda row: _key(row) == key)
+    candidates = (order.order_line - new_line).filtered(
+        lambda row: _key(row) == key
+        and (not same_timestamp or row.date_planned == new_line.date_planned))
     if len(candidates) != 1:
         return new_line
     target = candidates
@@ -68,3 +74,50 @@ def consolidate_new_free_stock_line(new_line):
     except _IncompatibleAfterWrite:
         return new_line
     return target
+
+
+def free_stock_draft_move_allowed(line, vals):
+    """An RPC context or an unrelated line cannot authorize a reassignment."""
+    scope = _MOVE_SCOPE.get()
+    return bool(scope and set(vals) == {'order_id'}
+                and scope[0] is line.env.cr and scope[1] == line.env.uid
+                and scope[2:] == (line.id, line.order_id.id, vals['order_id']))
+
+
+def _relocation_snapshot(line):
+    key = _key(line)
+    if key is None:
+        raise ValueError('Lagerzusatz hat nicht zusammenführbare Zuordnungen oder eine Buchungshistorie.')
+    return (key[1:], line.product_qty, line.date_planned,
+            tuple((name, getattr(line, name)) for name in _AMOUNTS if name in line._fields))
+
+
+def relocate_free_stock_draft_line(line, target):
+    """Private relocation after the supplier merge has locked and checked heads.
+
+    The authorization covers exactly one line and order-only write, not a
+    source change, quantity edit or direct RPC. Verify commercial terms after
+    native recomputation; never silently reprice an existing reviewed draft.
+    """
+    line.ensure_one()
+    target.ensure_one()
+    source = line.order_id
+    if (source == target or source.state != 'draft' or target.state != 'draft'
+            or not source.sab_is_suite_order or not target.sab_is_suite_order
+            or any(getattr(source, name) != getattr(target, name) for name in (
+                'company_id', 'partner_id', 'currency_id', 'picking_type_id',
+                'dest_address_id', 'sab_supplier_id'))):
+        raise ValueError('Lagerzusatz kann nur zwischen passenden unversendeten SAB-P-Entwürfen verschoben werden.')
+    with line.env.cr.savepoint():
+        line._sab_check_free_stock_line()
+        before = _relocation_snapshot(line)
+        token = _MOVE_SCOPE.set((line.env.cr, line.env.uid, line.id, source.id, target.id))
+        try:
+            line.write({'order_id': target.id})
+        finally:
+            _MOVE_SCOPE.reset(token)
+        line.flush_recordset()
+        if line.order_id != target or _relocation_snapshot(line) != before:
+            raise ValueError('Beim Zusammenführen würden sich Bestellkonditionen eines Lagerartikels ändern.')
+        line._sab_check_free_stock_line()
+        return consolidate_new_free_stock_line(line, same_timestamp=True)

@@ -641,12 +641,42 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         planned = free.date_planned
         additional = self.env["sab.native.stock.extra"].browse(
             purchase_order.action_sab_add_free_stock()["res_id"])
-        additional.write({"article_id": self.supplier_product.id, "quantity": 3, "price_unit": 25})
+        additional.write({"article_id": self.supplier_product.id, "quantity": 1, "price_unit": 25})
         additional.action_add()
         additional.action_add()
         self.assertEqual(additional.result_line_id, free)
         self.assertEqual(free.date_planned, planned)
+        self.assertEqual(free.product_qty, 3)
+
+        # A second unsubmitted RFQ with an explicitly classified free-stock
+        # line must not make the supplier merge fail at the identity guard.
+        from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
+        header = {name: getattr(purchase_order[name], "id", purchase_order[name]) or False
+                  for name in _sab_merge_header_fields(purchase_order)}
+        source = self.env["purchase.order"].create({**header, "sab_is_suite_order": True})
+        source_wizard = self.env["sab.native.stock.extra"].browse(
+            source.action_sab_add_free_stock()["res_id"])
+        source_wizard.write({"article_id": self.supplier_product.id,
+                             "quantity": 2, "price_unit": 25})
+        source_wizard.action_add()
+        source_line = source_wizard.result_line_id
+        source_line.date_planned = planned
+        with self.assertRaisesRegex(ValidationError, "Artikelidentität"), self.env.cr.savepoint():
+            source_line.write({"order_id": purchase_order.id})
+        self.assertEqual(source_line.order_id, source)
+        source_revision = source.sab_purchase_membership_revision
+        target_revision = purchase_order.sab_purchase_membership_revision
+        merged = (purchase_order | source).action_sab_merge_selected_orders()
+        self.assertEqual(merged["domain"], [("id", "in", purchase_order.ids)])
+        self.assertEqual(source.state, "cancel")
+        self.assertFalse(source.order_line)
+        self.assertGreater(source.sab_purchase_membership_revision, source_revision)
+        self.assertGreater(purchase_order.sab_purchase_membership_revision, target_revision)
         self.assertEqual(free.product_qty, 5)
+        self.assertEqual(free.date_planned, planned)
+        self.assertEqual(free.price_unit, 25)
+        self.assertEqual(requirement.odoo_purchase_line_id.order_id, purchase_order)
+        self.assertFalse(purchase_order.picking_ids or purchase_order.invoice_ids)
         different = self.env["sab.native.stock.extra"].browse(
             purchase_order.action_sab_add_free_stock()["res_id"])
         different.write({"article_id": self.supplier_product.id, "quantity": 1, "price_unit": 26})

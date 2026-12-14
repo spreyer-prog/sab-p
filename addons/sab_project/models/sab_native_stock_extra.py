@@ -8,7 +8,9 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
 from .sab_bom_material_control import _service
-from .sab_free_stock_aggregation import consolidate_new_free_stock_line
+from .sab_free_stock_aggregation import (
+    consolidate_new_free_stock_line, free_stock_draft_move_allowed,
+)
 from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
 
 
@@ -335,6 +337,8 @@ class PurchaseOrderLineSabFreeStock(models.Model):
             for name in protected.intersection(vals):
                 current = getattr(line, name)
                 if (getattr(current, "id", current) or False) != (vals[name] or False):
+                    if name == "order_id" and free_stock_draft_move_allowed(line, vals):
+                        continue
                     raise ValidationError(_("Die Artikelidentität eines Lagerzusatzes darf nicht geändert werden."))
         return super().write(vals)
 

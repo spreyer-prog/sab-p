@@ -4,6 +4,8 @@ from odoo import models, _
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
+from .sab_free_stock_aggregation import relocate_free_stock_draft_line
+
 
 def _sab_merge_header_fields(order):
     # Preserve commercial terms which belong to the order, not to its lines.
@@ -62,48 +64,58 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
         for supplier_orders in grouped.values():
             _sab_assert_merge_group(supplier_orders)
 
-        targets = self.env["purchase.order"]
-        for supplier_orders in grouped.values():
-            supplier_orders = supplier_orders.sorted(key=lambda order: order.id)
-            target = supplier_orders[0]
-            sources = supplier_orders - target
-            if not sources:
-                targets |= target
-                continue
+        # Roll back the complete batch if any native relocation fails.
+        with self.env.cr.savepoint():
+            targets = self.env["purchase.order"]
+            for supplier_orders in grouped.values():
+                supplier_orders = supplier_orders.sorted(key=lambda order: order.id)
+                target = supplier_orders[0]
+                sources = supplier_orders - target
+                if not sources:
+                    targets |= target
+                    continue
 
-            project_ids = set(target.sab_project_ids.ids)
-            procurement_ids = set(target.sab_procurement_bom_ids.ids)
-            origins = {
-                part.strip()
-                for part in (target.origin or "").split(",")
-                if part.strip()
-            }
-
-            for source in sources:
-                if _sab_merge_group_key(source) != _sab_merge_group_key(target):
-                    raise ValidationError(
-                        _("Bestellvorschläge mit abweichenden Liefer- oder Geschäftskonditionen dürfen nicht zusammengeführt werden.")
-                    )
-                source.order_line.write({"order_id": target.id})
-                project_ids.update(source.sab_project_ids.ids)
-                procurement_ids.update(source.sab_procurement_bom_ids.ids)
-                origins.update(
+                project_ids = set(target.sab_project_ids.ids)
+                procurement_ids = set(target.sab_procurement_bom_ids.ids)
+                origins = {
                     part.strip()
-                    for part in (source.origin or "").split(",")
+                    for part in (target.origin or "").split(",")
                     if part.strip()
-                )
-                source.button_cancel()
-
-            target.write(
-                {
-                    "sab_project_ids": [Command.set(sorted(project_ids))],
-                    "sab_procurement_bom_ids": [Command.set(sorted(procurement_ids))],
-                    "origin": ", ".join(sorted(origins)),
                 }
-            )
-            if hasattr(target, "_sab_refresh_suite_links_from_lines"):
-                target._sab_refresh_suite_links_from_lines()
-            targets |= target
+
+                for source in sources:
+                    if _sab_merge_group_key(source) != _sab_merge_group_key(target):
+                        raise ValidationError(
+                            _("Bestellvorschläge mit abweichenden Liefer- oder Geschäftskonditionen dürfen nicht zusammengeführt werden.")
+                        )
+                    free_lines = source.order_line.filtered("sab_free_stock_article_id")
+                    other_lines = source.order_line - free_lines
+                    if other_lines:
+                        other_lines.write({"order_id": target.id})
+                    for free_line in free_lines.sorted("id"):
+                        try:
+                            relocate_free_stock_draft_line(free_line, target)
+                        except ValueError as error:
+                            raise ValidationError(str(error)) from error
+                    project_ids.update(source.sab_project_ids.ids)
+                    procurement_ids.update(source.sab_procurement_bom_ids.ids)
+                    origins.update(
+                        part.strip()
+                        for part in (source.origin or "").split(",")
+                        if part.strip()
+                    )
+                    source.button_cancel()
+
+                target.write(
+                    {
+                        "sab_project_ids": [Command.set(sorted(project_ids))],
+                        "sab_procurement_bom_ids": [Command.set(sorted(procurement_ids))],
+                        "origin": ", ".join(sorted(origins)),
+                    }
+                )
+                if hasattr(target, "_sab_refresh_suite_links_from_lines"):
+                    target._sab_refresh_suite_links_from_lines()
+                targets |= target
         return targets
 
     def action_sab_merge_selected_orders(self):
