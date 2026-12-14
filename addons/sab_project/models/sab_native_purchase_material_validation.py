@@ -26,6 +26,11 @@ def _assert_bound_supplier_line(line):
     _assert_bound_material_line(line)
     requirement._sab_check_native_supplier_articles()
     article = requirement.supplier_product_id
+    if article._sab_odoo_uom() != requirement._sab_expected_odoo_uom():
+        raise ValidationError(_(
+            "Die Mengeneinheit des Lieferantenartikels stimmt nicht mehr mit "
+            "dem Materialbedarf überein: %s"
+        ) % requirement.name)
     supplier = article.supplier_id
     order = line.order_id
     if (not supplier or not supplier.partner_id or order.partner_id != supplier.partner_id

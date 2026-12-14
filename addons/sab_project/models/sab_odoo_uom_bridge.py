@@ -18,6 +18,7 @@ class SabSupplierProductOdooUomBridge(models.Model):
 
     def _sab_sync_product_uom(self):
         StockMove = self.env["stock.move"].sudo()
+        PurchaseLine = self.env["purchase.order.line"].sudo()
         for supplier_product in self.filtered("active"):
             product = (
                 supplier_product.odoo_product_id
@@ -29,10 +30,10 @@ class SabSupplierProductOdooUomBridge(models.Model):
             template = product.product_tmpl_id.sudo()
             if template.uom_id == target_uom:
                 continue
-            if StockMove.search_count([("product_id", "=", product.id)]):
-                # Odoo schützt bereits verwendete Mengeneinheiten. Die
-                # Bestellerzeugung prüft später, ob die vorhandene Einheit zur
-                # SAB-P-Position passt, statt historische Bewegungen umzubauen.
+            # The UoM belongs to the template, so consider all its variants.
+            # Even an unconfirmed RFQ can already bind a reviewed quantity.
+            domain = [("product_id.product_tmpl_id", "=", template.id)]
+            if StockMove.search_count(domain) or PurchaseLine.search_count(domain):
                 continue
             template.write({"uom_id": target_uom.id})
         return True
@@ -48,31 +49,38 @@ class SabSupplierProductOdooUomBridge(models.Model):
         kilogram_uom = self.env.ref("uom.product_uom_kgm").id
         self.env.cr.execute(
             """
-            WITH selected_unit AS (
-                SELECT DISTINCT ON (supplier_product.odoo_product_id)
-                       supplier_product.odoo_product_id,
-                       supplier_product.unit
+            WITH source_units AS (
+                SELECT product.product_tmpl_id,
+                       CASE supplier_product.unit
+                           WHEN 'm' THEN %s
+                           WHEN 'kg' THEN %s
+                           ELSE %s
+                       END AS target_uom
                   FROM sab_supplier_product supplier_product
+                  JOIN product_product product ON product.id = supplier_product.odoo_product_id
                  WHERE supplier_product.active
-                   AND supplier_product.odoo_product_id IS NOT NULL
-                 ORDER BY supplier_product.odoo_product_id,
-                          supplier_product.preferred DESC,
-                          supplier_product.id
+            ), selected_unit AS (
+                SELECT product_tmpl_id, MIN(target_uom) AS target_uom
+                  FROM source_units
+                 GROUP BY product_tmpl_id
+                HAVING COUNT(DISTINCT target_uom) = 1
             )
             UPDATE product_template template
-               SET uom_id = CASE selected_unit.unit
-                                WHEN 'm' THEN %s
-                                WHEN 'kg' THEN %s
-                                ELSE %s
-                            END
+               SET uom_id = selected_unit.target_uom
               FROM selected_unit
-              JOIN product_product product
-                ON product.id = selected_unit.odoo_product_id
-             WHERE template.id = product.product_tmpl_id
+             WHERE template.id = selected_unit.product_tmpl_id
+               AND template.uom_id IS DISTINCT FROM selected_unit.target_uom
                AND NOT EXISTS (
                     SELECT 1
                       FROM stock_move movement
-                     WHERE movement.product_id = product.id
+                      JOIN product_product used_product ON used_product.id = movement.product_id
+                     WHERE used_product.product_tmpl_id = template.id
+               )
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM purchase_order_line purchase_line
+                      JOIN product_product used_product ON used_product.id = purchase_line.product_id
+                     WHERE used_product.product_tmpl_id = template.id
                )
             """,
             (

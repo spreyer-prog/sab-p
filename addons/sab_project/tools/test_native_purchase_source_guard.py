@@ -20,9 +20,11 @@ class SupplierSourceTests(unittest.TestCase):
     def setUp(self):
         self.partner = N(id=1)
         self.supplier = N(id=1, partner_id=self.partner)
-        self.article = N(supplier_id=self.supplier, supplier_article_number='1SL1922A00')
+        self.article = N(supplier_id=self.supplier, supplier_article_number='1SL1922A00',
+                         _sab_odoo_uom=lambda: 'pcs')
         self.requirement = N(name='SYN-1', supplier_product_id=self.article,
-                             _sab_check_native_supplier_articles=Mock())
+                             _sab_check_native_supplier_articles=Mock(),
+                             _sab_expected_odoo_uom=lambda: 'pcs')
         self.order = N(partner_id=self.partner, sab_supplier_id=self.supplier)
         self.line = N(sab_purchase_requirement_id=self.requirement, order_id=self.order,
                       name='Synthetic article\nLieferanten-Art.-Nr.: 1SL1922A00')
@@ -57,5 +59,7 @@ class SupplierSourceTests(unittest.TestCase):
         self.line.sab_purchase_requirement_id = False; self.check(); self.material.assert_not_called()
     def test_existing_article_error_propagates(self):
         self.requirement._sab_check_native_supplier_articles.side_effect = ValidationError('expired'); self.reject()
+    def test_changed_supplier_unit(self):
+        self.article._sab_odoo_uom = lambda: 'm'; self.reject()
 
 if __name__ == '__main__': unittest.main()

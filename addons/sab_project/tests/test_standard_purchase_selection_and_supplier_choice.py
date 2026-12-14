@@ -293,3 +293,48 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         order.button_approve()
         self.assertEqual(order.state, "purchase")
         self.assertEqual(requirement.odoo_purchase_line_id, line)
+
+    def test_pending_order_keeps_reference_unit_and_rejects_supplier_unit_drift(self):
+        requirement = self._create_released_requirements()[1]
+        action = requirement.action_create_standard_purchase_orders_from_selection()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        line = order.order_line
+        product = line.product_id
+        article = self.supplier_a_product_b.with_context(skip_sab_supplierinfo_sync=True)
+        original_unit = product.uom_id
+        original_values = (line.product_uom_id, line.product_qty, line.price_unit)
+        self.assertEqual(original_unit, self.env.ref('uom.product_uom_unit'))
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        article.write({'unit': 'm'})
+        article._sab_sync_product_uom()
+        self.assertEqual(product.uom_id, original_unit)
+        self.assertEqual((line.product_uom_id, line.product_qty, line.price_unit), original_values)
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit des Lieferantenartikels'), self.env.cr.savepoint():
+            order._sab_check_open_order_dispatch()
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit des Lieferantenartikels'), self.env.cr.savepoint():
+            order.button_approve()
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        self.assertEqual(requirement.odoo_purchase_line_id, line)
+        article.write({'unit': 'pcs'})
+        order.button_approve()
+        self.assertEqual(order.state, 'purchase')
+        self.assertTrue(order.picking_ids)
+        self.assertEqual((line.product_uom_id, line.product_qty, line.price_unit), original_values)
+
+    def test_native_creation_rejects_mismatched_unit_before_product_sync(self):
+        requirements = self._create_released_requirements()
+        article = self.supplier_a_product_b.with_context(skip_sab_supplierinfo_sync=True)
+        original_unit = self.product_b.odoo_product_id.uom_id
+        article.write({'unit': 'm'})
+        before = self.env['purchase.order'].search_count([('sab_is_suite_order', '=', True)])
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheiten widersprüchlich'), self.env.cr.savepoint():
+            requirements.action_create_standard_purchase_orders()
+        self.assertEqual(self.product_b.odoo_product_id.uom_id, original_unit)
+        self.assertFalse(requirements.mapped('odoo_purchase_line_id'))
+        self.assertEqual(self.env['purchase.order'].search_count([('sab_is_suite_order', '=', True)]), before)
+        article.write({'unit': 'pcs'})
+        action = requirements.action_create_standard_purchase_orders()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(order.order_line), 2)
