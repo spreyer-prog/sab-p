@@ -14,7 +14,9 @@
                 <field name="odoo_purchase_state" string="Bestellstatus" widget="badge" optional="show"/>
                 <field name="odoo_receipt_status" string="Wareneingang" widget="badge" optional="show"/>
                 <field name="odoo_invoice_status" string="Eingangsrechnung" widget="badge" optional="show"/>
-                <field name="odoo_quantity_received" string="Geliefert" optional="show"/>
+                <field name="sab_native_ordered_requirement_qty" string="Bestellt (Bedarfseinheit)" optional="show"/>
+                <field name="sab_native_received_requirement_qty" string="Geliefert (Bedarfseinheit)" optional="show"/>
+                <field name="sab_native_quantity_issue" string="Bestellzuordnung prüfen" optional="show"/>
             </xpath>
         </field>
     </record>

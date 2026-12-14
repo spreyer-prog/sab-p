@@ -267,6 +267,34 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self._check_pack_receipt_entry(unit='m', quantity=20, unit_price=3.5,
                                       pack_size=10, first_qty=12.5)
 
+    def test_project_overview_rejects_inconsistent_native_material_link(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order()
+        self._assert_project_purchase_progress(requirement, ordered=6, received=0,
+                                               available=0, price=25)
+        project = requirement.project_id
+        self.assertEqual(project.sab_native_purchase_issue_count, 0)
+        line = order.order_line
+        # Simulate a broken reciprocal link only in the rolled-back synthetic
+        # test fixture. No operational repair or historical write is performed.
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE purchase_order_line SET sab_purchase_requirement_id = NULL WHERE id = %s",
+            [line.id])
+        line.invalidate_recordset(['sab_purchase_requirement_id'], flush=False)
+        requirement.invalidate_recordset()
+        project.invalidate_recordset()
+        self.assertEqual(requirement.odoo_purchase_line_id, line)
+        self.assertTrue(requirement.sab_native_quantity_issue)
+        self.assertEqual(project.sab_native_purchase_issue_count, 1)
+        self.assertAlmostEqual(project.sab_material_ordered_quantity, 0)
+        self.assertAlmostEqual(project.sab_material_received_quantity, 0)
+        self.assertAlmostEqual(project.sab_material_procured_percent, 0)
+        self.assertAlmostEqual(project.sab_material_required_value, 150)
+        self.assertAlmostEqual(project.sab_material_missing_percent, 100)
+        self.assertEqual(order.state, "purchase")
+        self.assertEqual(line.product_qty, 1)
+        self._assert_basis(cabinet, basis)
+
     def test_project_overview_pack_partial_and_return_in_requirement_units(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
         self._assert_project_purchase_progress(requirement, ordered=6, received=0, available=0, price=25)

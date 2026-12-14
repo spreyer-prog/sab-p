@@ -167,6 +167,7 @@
                     <group col="4">
                         <field name="sab_procurement_currency_id" invisible="1"/>
                         <field name="sab_procurement_state" readonly="1" widget="badge"/>
+                        <field name="sab_native_purchase_issue_count" readonly="1" invisible="sab_native_purchase_issue_count == 0"/>
                         <field name="sab_material_available_percent" readonly="1" widget="progressbar"/>
                         <field name="sab_material_missing_percent" readonly="1"/>
                         <field name="sab_material_procured_percent" readonly="1" widget="progressbar"/>
@@ -242,6 +243,8 @@
                 <field name="sab_material_procured_percent"
                        string="Beschaffung gesichert (%)"
                        optional="show"/>
+                <field name="sab_native_purchase_issue_count" string="Bestellzuordnungen prüfen"
+                       decoration-danger="sab_native_purchase_issue_count &gt; 0" optional="show"/>
             </field>
         </field>
     </record>

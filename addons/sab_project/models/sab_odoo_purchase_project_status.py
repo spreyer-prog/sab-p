@@ -1,6 +1,6 @@
 from math import isfinite
 
-from odoo import api, models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 
 from .sab_procurement_progress import procurement_progress_percent
@@ -62,8 +62,36 @@ def _native_requirement_quantities(requirement, line):
     return _native_line_quantities_in_uom(line, target, requirement._sab_check_stock_uoms)
 
 
+def _verified_native_requirement_quantities(requirement, line):
+    """Commercial quantities only for a reciprocal, valid material link."""
+    if line.display_type or not line.product_id or line.sab_purchase_requirement_id != requirement:
+        raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
+    ordered, received = _native_requirement_quantities(requirement, line)
+    if not isfinite(ordered) or ordered < 0 or not isfinite(received):
+        raise ValidationError(_("Die Bestellposition hat ungültige Bestell- oder Empfangsmengen."))
+    return ordered, received
+
+
+def _project_native_purchase_progress(requirement, line, required):
+    """Invalid links contribute no commercial progress; report the issue."""
+    try:
+        ordered, received = _verified_native_requirement_quantities(requirement, line)
+    except ValidationError as error:
+        return 0.0, 0.0, str(error)
+    received = max(received, 0.0)
+    return (max(ordered - received, 0.0) if line.order_id.state == 'purchase' else 0.0,
+            min(received, required), False)
+
+
 class ProjectProjectSabOdooProcurementStatus(models.Model):
     _inherit = "project.project"
+
+    sab_native_purchase_issue_count = fields.Integer(
+        string="Bestellzuordnungen prüfen",
+        help="Anzahl der Materialpositionen mit unklarem aktivem Bestellbezug. "
+             "Nicht als gesicherte Beschaffung gezählt; Lagerbestand bleibt unverändert.",
+        compute="_compute_procurement_overview",
+    )
 
     @api.depends(
         "sab_bom_ids.bom_scope",
@@ -81,6 +109,8 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         "sab_purchase_requirement_ids.optional",
         "sab_purchase_requirement_ids.odoo_product_id",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.product_id",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.sab_purchase_requirement_id",
+        "sab_purchase_requirement_ids.odoo_purchase_line_id.display_type",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.product_uom_id",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.product_uom_id.factor",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.qty_received_method",
@@ -116,6 +146,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
             available_ratios = []
             procured_ratios = []
             all_priced = True
+            native_issue_count = 0
 
             standard_orders = self.env["purchase.order"]
             legacy_orders = self.env["sab.purchase.order"]
@@ -138,17 +169,15 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 standard_line = requirement.odoo_purchase_line_id
                 standard_ordered_open = 0.0
                 standard_received = 0.0
-                if standard_line and standard_line.order_id.state != "cancel":
-                    standard_orders |= standard_line.order_id
-                    ordered_in_requirement, received_in_requirement = (
-                        _native_requirement_quantities(requirement, standard_line)
+                active_standard = standard_line and standard_line.order_id.state != "cancel"
+                if active_standard:
+                    standard_ordered_open, standard_received, issue = (
+                        _project_native_purchase_progress(requirement, standard_line, required)
                     )
-                    standard_received = min(max(received_in_requirement, 0.0), required)
-                    if standard_line.order_id.state == "purchase":
-                        standard_ordered_open = max(
-                            ordered_in_requirement - max(received_in_requirement, 0.0),
-                            0.0,
-                        )
+                    if issue:
+                        native_issue_count += 1
+                    else:
+                        standard_orders |= standard_line.order_id
 
                 legacy_line = requirement.purchase_order_line_id
                 legacy_ordered_open = 0.0
@@ -172,10 +201,10 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
 
                 ordered_open = (
                     standard_ordered_open
-                    if standard_line
+                    if active_standard
                     else legacy_ordered_open
                 )
-                received = standard_received if standard_line else legacy_received
+                received = standard_received if active_standard else legacy_received
                 procured = min(physically_available + ordered_open, required)
 
                 required_quantity += required
@@ -201,6 +230,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 required_value, procured_value, procured_ratios, all_priced,
             )
 
+            project.sab_native_purchase_issue_count = native_issue_count
             project.sab_material_requirement_count = len(requirements)
             project.sab_material_required_quantity = required_quantity
             project.sab_material_reserved_quantity = available_quantity

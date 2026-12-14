@@ -15,7 +15,7 @@ source = ast.parse(path.read_text(encoding='utf-8'))
 functions = [node for node in source.body if isinstance(node, ast.FunctionDef)]
 convert = Mock(return_value=(6, 4))
 ns = {'ValidationError': ValidationError, '_': lambda text: text,
-      '_native_requirement_quantities': convert}
+      '_verified_native_requirement_quantities': convert}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), ns)
 validate = ns['_assert_bound_material_line']
 display = ns['_requirement_display_quantities']
