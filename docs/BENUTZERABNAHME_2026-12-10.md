@@ -613,3 +613,8 @@ Ausgang `07d7a55ddbe45693b1b465eff06ff9227d3a89d2`: Schnelltests und reguläre C
 ### 14.12.2026 – 19.0.5.178.103: Materialmatrix – eindeutige EK-Abweichungen
 
 Ausgang `b0fc86d28c576cd38c2f14d8b1623264b882201f`: beide GitHub-Workflows success; 365 native Odoo-Tests, 5 PostgreSQL-Prüfungen, 2 Mindestbestandsprüfungen erfolgreich. Separate Aggregationsprobe weiterhin 7 statt 3. Prozentabweichungen in allen drei Matrix-Tabellen erhalten die Vorzeichenfarbe; Excel-Regeln färben nur numerische Werte. Unbekannte Referenzen und Nullprozente bleiben neutral. Zwei lokale isolierte Testmethoden erfolgreich; native Kandidaten-CI und Odoo.sh/GUI noch offen. Keine historische oder produktive Änderung, keine operative Projektaggregation. [Nachweis](MATERIAL_MATRIX_NUMERIC_DELTA_19.0.5.178.103.md).
+
+
+### 14.12.2026 – 19.0.5.178.104: Transaktionsschutz nativer Bedarfsidentitäten
+
+Ausgang `b1f113ede84baa676a2ac09baac1d01e089f5604`: Schnelltests und reguläre Community-Integration success (365 native Odoo-Tests, 5 PostgreSQL-Prüfungen, 2 Mindestbestandsproben). Separate native Aggregationsprobe weiterhin 7 statt 3. Native Positionsanlage sperrt die gemeinsame Bedarfsidentität vor der Duplikatprüfung auch bei unterschiedlichen RFQ-Köpfen; konfliktbehaftete oder fehlende Bedarfe werden abgewiesen. Acht neue und 14 bestehende isolierte Regressionen bestanden; native Kandidaten-CI, echte Paralleltransaktionen und Enterprise/GUI offen. Keine historische oder produktive Änderung, keine native Mehrfachaggregation. [Nachweis](NATIVE_REQUIREMENT_ROW_LOCK_19.0.5.178.104.md).

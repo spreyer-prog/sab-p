@@ -80,6 +80,30 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(line.read(['product_qty', 'price_unit', 'sab_purchase_requirement_id']), before)
         self.assertFalse(second.odoo_purchase_line_id)
 
+    def test_active_requirement_cannot_be_reused_in_another_native_draft(self):
+        order, first, second = self._order_and_requirements()
+        other = self.env['purchase.order'].create({
+            'partner_id': order.partner_id.id,
+            'company_id': order.company_id.id,
+            'sab_is_suite_order': True,
+            'sab_supplier_id': order.sab_supplier_id.id,
+        })
+        lines = self.env['purchase.order.line']
+        original = order.order_line
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            lines.create(self._line_values(other, second))
+        other.invalidate_recordset()
+        order.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertFalse(other.order_line)
+        self.assertEqual(order.order_line, original)
+        self.assertEqual(second.odoo_purchase_line_id, original)
+        # A distinct requirement may still be linked in the other header.
+        new_line = lines.create(self._line_values(other, first))
+        self.assertEqual(first.odoo_purchase_line_id, new_line)
+        self.assertEqual(other.order_line, new_line)
+        self.assertEqual(order.order_line, original)
+
 
     def test_existing_line_material_identity_is_immutable(self):
         order, first, second = self._order_and_requirements()

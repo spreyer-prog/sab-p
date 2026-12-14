@@ -1,6 +1,7 @@
 """Prevent moving SAB-P material outside the protected native order flow."""
 from odoo import api, models
 from odoo.exceptions import AccessError, ValidationError
+from psycopg2.errors import LockNotAvailable
 
 
 _REQUIREMENT = 'sab_purchase_requirement_id'
@@ -16,6 +17,27 @@ def _assert_assignment(source_suite, target_suite, requirement_id):
 def _refresh_markers(orders):
     orders.flush_recordset([_MARKER])
     orders.invalidate_recordset([_MARKER], flush=False)
+
+
+def _lock_requirement_identities(requirements):
+    """Lock the shared demand, not merely the independent RFQ headers."""
+    requirements.check_access('read')
+    ids = tuple(sorted(set(requirements.ids)))
+    if not ids:
+        return
+    cr = requirements.env.cr
+    try:
+        # The normal material action already holds these rows. NOWAIT also
+        # protects direct native creation without reversing its lock order.
+        with cr.savepoint(flush=False):
+            cr.execute('SELECT id FROM sab_purchase_requirement WHERE id IN %s '
+                       'ORDER BY id FOR UPDATE NOWAIT', [ids])
+            if tuple(row[0] for row in cr.fetchall()) != ids:
+                raise ValidationError('Materialposition wurde gelöscht. Bitte Auswahl neu laden.')
+    except LockNotAvailable as error:
+        raise ValidationError('Materialposition wird gleichzeitig bestellt oder bearbeitet. '
+                              'Bitte Auswahl neu laden.') from error
+    requirements.invalidate_recordset(['odoo_purchase_line_id'])
 
 
 class PurchaseOrderLineSabAssignmentGuard(models.Model):
@@ -43,7 +65,8 @@ class PurchaseOrderLineSabAssignmentGuard(models.Model):
         if requirement_ids:
             if len(requirement_ids) != len(set(requirement_ids)):
                 raise ValidationError('Eine Materialposition darf in einem Bestellvorgang nur einmal angelegt werden.')
-            self.env['sab.purchase.requirement'].browse(requirement_ids).check_access('read')
+            requirements = self.env['sab.purchase.requirement'].browse(requirement_ids)
+            _lock_requirement_identities(requirements)
             # Count only the requested identities, not arbitrary business data.
             # No records from other companies are returned to the caller.
             if self.sudo().search_count([

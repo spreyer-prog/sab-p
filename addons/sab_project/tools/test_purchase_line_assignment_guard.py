@@ -1,5 +1,6 @@
 """Isolated execution of the actual guard's create/write overrides."""
 import ast
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
@@ -11,6 +12,10 @@ class AccessError(Exception):
 
 
 class ValidationError(Exception):
+    pass
+
+
+class LockNotAvailable(Exception):
     pass
 
 
@@ -42,6 +47,15 @@ class Lines:
         self.rows = rows
         self.defaults = defaults or {}
         self.requirements = Mock()
+        self.cursor = Mock()
+        self.cursor.savepoint.return_value = nullcontext()
+        def browse(ids):
+            record = self.requirements.browse.return_value
+            record.ids = ids
+            record.env.cr = self.cursor
+            self.cursor.fetchall.return_value = [(i,) for i in sorted(ids)]
+            return record
+        self.requirements.browse.side_effect = browse
         self.env = {'purchase.order': Orders(), 'sab.purchase.requirement': self.requirements}
         self.count = Mock(return_value=0)
         self.sudo = Mock(return_value=NS(search_count=self.count))
@@ -87,9 +101,9 @@ def line(order, requirement=False):
 path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_line_assignment_guard.py'
 tree = ast.parse(path.read_text(encoding='utf-8'))
 tree.body = [node for node in tree.body if not (isinstance(node, ast.ImportFrom)
-             and node.module.startswith('odoo'))]
+             and node.module.startswith(('odoo', 'psycopg2')))]
 ns = {'api': NS(model_create_multi=lambda f: f), 'models': NS(Model=Lines), 'AccessError': AccessError,
-      'ValidationError': ValidationError}
+      'ValidationError': ValidationError, 'LockNotAvailable': LockNotAvailable}
 exec(compile(tree, str(path), 'exec'), ns)
 Guard = ns['PurchaseOrderLineSabAssignmentGuard']
 
