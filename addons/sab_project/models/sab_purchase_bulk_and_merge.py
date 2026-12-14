@@ -5,6 +5,7 @@ from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
 from .sab_free_stock_aggregation import relocate_free_stock_draft_line
+from .sab_draft_line_relocation import relocate_nonstock_draft_lines
 
 
 def _sab_merge_header_fields(order):
@@ -91,7 +92,10 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                     free_lines = source.order_line.filtered("sab_free_stock_article_id")
                     other_lines = source.order_line - free_lines
                     if other_lines:
-                        other_lines.write({"order_id": target.id})
+                        try:
+                            relocate_nonstock_draft_lines(other_lines, target)
+                        except ValueError as error:
+                            raise ValidationError(str(error)) from error
                     for free_line in free_lines.sorted("id"):
                         try:
                             relocate_free_stock_draft_line(free_line, target)

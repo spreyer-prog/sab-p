@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase, new_test_user
@@ -264,6 +266,17 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         second = self._create_sab_purchase_order()
         terms = {'partner_ref': 'SAB-TEST-SAME', 'note': '<p>Gleiche Kondition</p>'}
         (first | second).write(terms)
+        second.date_order = first.date_order + timedelta(days=1)
+        moved = second.order_line
+        moved.write({
+            'name': 'SYN individuell vereinbarter Bestelltext',
+            'price_unit': 123.45,
+            'discount': 7.0,
+            'date_planned': second.date_order + timedelta(days=19),
+        })
+        moved.flush_recordset()
+        reviewed = (moved.name, moved.price_unit, moved.discount, moved.date_planned,
+                    moved.product_qty, moved.price_subtotal, moved.price_tax, moved.price_total)
         line_ids = set((first.order_line | second.order_line).ids)
         amount = first.amount_total + second.amount_total
         action = (first | second).with_user(self.purchasing_user).action_sab_merge_selected_orders()
@@ -274,6 +287,10 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         self.assertAlmostEqual(first.amount_total, amount, places=2)
         self.assertEqual(first.partner_ref, terms['partner_ref'])
         self.assertIn('Gleiche Kondition', first.note)
+        self.assertEqual(moved.order_id, first)
+        self.assertEqual(
+            (moved.name, moved.price_unit, moved.discount, moved.date_planned,
+             moved.product_qty, moved.price_subtotal, moved.price_tax, moved.price_total), reviewed)
 
     def test_open_dispatch_blocks_missing_group_approval(self):
         order = self._create_sab_purchase_order()

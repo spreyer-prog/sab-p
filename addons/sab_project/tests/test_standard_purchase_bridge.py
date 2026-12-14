@@ -642,7 +642,34 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
 
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form
+        from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
+        # The lower-id draft is the merge target. Move a real requirement-bound
+        # line first, then exercise the existing stock/receipt/return path.
+        target = self.env["purchase.order"].create({
+            "partner_id": self.supplier.partner_id.id,
+            "sab_supplier_id": self.supplier.id,
+            "sab_is_suite_order": True,
+        })
         _cabinet, _total, _package, requirement, purchase_order = self._create_standard_purchase_order()
+        header = {name: getattr(purchase_order[name], "id", purchase_order[name]) or False
+                  for name in _sab_merge_header_fields(purchase_order)}
+        target.write({**header, "date_order": purchase_order.date_order + timedelta(days=1)})
+        bound = requirement.odoo_purchase_line_id
+        bound.date_planned = purchase_order.date_order + timedelta(days=19)
+        bound.flush_recordset()
+        reviewed = (bound.name, bound.price_unit, bound.discount, bound.date_planned,
+                    bound.product_qty, bound.product_uom_id)
+        merged = (target | purchase_order).action_sab_merge_selected_orders()
+        self.assertEqual(merged["domain"], [("id", "in", target.ids)])
+        self.assertEqual(purchase_order.state, "cancel")
+        self.assertEqual(requirement.odoo_purchase_line_id, bound)
+        self.assertEqual(requirement.odoo_purchase_order_id, target)
+        self.assertEqual(bound.order_id, target)
+        self.assertEqual(
+            (bound.name, bound.price_unit, bound.discount, bound.date_planned,
+             bound.product_qty, bound.product_uom_id), reviewed)
+        self.assertFalse(target.picking_ids or target.invoice_ids)
+        purchase_order = target
         product = requirement.odoo_product_id
         location = purchase_order.picking_type_id.warehouse_id.lot_stock_id
         native_before = product.with_context(location=location.id).qty_available
