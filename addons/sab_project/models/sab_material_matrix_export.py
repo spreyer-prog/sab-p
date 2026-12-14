@@ -16,13 +16,20 @@ COST_HEADER = ('Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK
                'Δ Angebot', 'Technik-EK', 'Δ Technik')
 
 
+ARTICLE_CABINET_HEADER = (
+    'Verteiler', 'Artikel', 'Einheit', 'Materialart', 'Angebotsmenge',
+    'Aktuelle Menge', 'Technikmenge', 'Angebots-EK', 'Aktueller EK',
+    'Δ Angebot', 'Technik-EK', 'Δ Technik', 'Materialschlüssel',
+)
+
+
 def _matrix_tables(markup):
     """Reject warnings, legacy summaries and unexpected table shapes."""
     if not markup:
         raise ValueError('Keine Materialmatrix vorhanden.')
     root = html.fragment_fromstring(str(markup), create_parent='div')
     tables = root.xpath('.//table[not(ancestor::table)]')
-    if len(tables) != 2:
+    if len(tables) not in (2, 3):
         raise ValueError('Keine vollständige Materialmatrix vorhanden.')
     result = []
     for index, table in enumerate(tables):
@@ -39,7 +46,8 @@ def _matrix_tables(markup):
             raise ValueError('Materialmatrix enthält unvollständige Zeilen.')
         result.append((headers, rows))
     if (result[0][0][:len(ARTICLE_HEADER)] != ARTICLE_HEADER
-            or result[1][0] != COST_HEADER):
+            or result[1][0] != COST_HEADER
+            or (len(result) == 3 and result[2][0] != ARTICLE_CABINET_HEADER)):
         raise ValueError('Materialmatrix enthält unbekannte Spalten.')
     return result
 
@@ -54,7 +62,7 @@ def _number(value):
     return float(parsed)
 
 
-def matrix_workbook(markup, currency):
+def matrix_workbook(markup, currency, *, require_article_detail=False):
     """Preserve displayed rows, unknown values and references; no formulas.
 
     Amounts are the displayed, rounded values, not a new cost calculation.
@@ -62,6 +70,8 @@ def matrix_workbook(markup, currency):
     All other text, including article numbers, is stored verbatim as text.
     """
     tables = _matrix_tables(markup)
+    if require_article_detail and len(tables) != 3:
+        raise ValueError('Artikel-EK je Verteiler fehlen in der Materialmatrix.')
     if not currency or not currency.isascii() or not currency.isalpha() or len(currency) != 3:
         raise ValueError('Ungültige Währung der Materialmatrix.')
     # Header + at most 1,048,575 rows; no silent truncation.
@@ -80,11 +90,11 @@ def matrix_workbook(markup, currency):
         positive = book.add_format({'font_color': '#B91C1C'})
         negative = book.add_format({'font_color': '#15803D'})
         for index, (headers, rows) in enumerate(tables):
-            sheet = book.add_worksheet(('Material', 'Verteiler-EK')[index])
+            sheet = book.add_worksheet(('Material', 'Verteiler-EK', 'Artikel-Verteiler-EK')[index])
             sheet.freeze_panes(1, 2)
             sheet.set_landscape()
             sheet.set_paper(9)
-            if index == 0:
+            if index in (0, 2):
                 # Cabinet count is dynamic. Do not shrink every article and
                 # cabinet onto a single A4 page; repeat identity columns on
                 # horizontal pages at normal scale, then continue downwards.
@@ -106,10 +116,11 @@ def matrix_workbook(markup, currency):
                 sheet.set_column(0, 0, 35)
             sheet.set_row(0, 34)
             sheet.write_row(0, 0, headers, header)
-            money_cols = set(range(6, 11)) if index == 0 else set(range(2, 7))
+            money_cols = (set(range(6, 11)) if index == 0 else
+                          set(range(7, 12)) if index == 2 else set(range(2, 7)))
             unit_money_cols = {19, 20, 22} if index == 0 else set()
-            qty_cols = ({0, 5, 15, 18, 21} | set(range(len(ARTICLE_HEADER), len(headers)))) if index == 0 else set()
-            delta_cols = (8, 10) if index == 0 else (4, 6)
+            qty_cols = ({0, 5, 15, 18, 21} | set(range(len(ARTICLE_HEADER), len(headers)))) if index == 0 else ({4, 5, 6} if index == 2 else set())
+            delta_cols = (8, 10) if index == 0 else ((9, 11) if index == 2 else (4, 6))
             for row_idx, values in enumerate(rows, 1):
                 for col, value in enumerate(values):
                     if len(value) > 32767:

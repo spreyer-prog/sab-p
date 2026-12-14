@@ -1701,6 +1701,21 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual([''.join(cell.itertext()) for cell in cells[2:]], [
                 '180.00 ' + currency, '272.00 ' + currency, '+92.00 ' + currency,
                 '252.00 ' + currency, '+20.00 ' + currency])
+            table = tree.xpath("//table[thead/tr/th='Materialschlüssel']")[0]
+            detail = {}
+            for tr in table.xpath('./tbody/tr'):
+                values = [''.join(cell.itertext()) for cell in tr.xpath('./td')]
+                detail[(values[0], values[12])] = values[7:12]
+            original_key = 'odoo:%s:pcs:0' % self.product.odoo_product_id.id
+            replacement_key = 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id
+            expected = {
+                ('UV1', original_key): ('60.00', '90.00', '+30.00', '90.00', '+0.00'),
+                ('UV2', original_key): ('60.00', '80.00', '+20.00', '60.00', '+20.00'),
+                ('UV3', original_key): ('60.00', '0.00', '-60.00', '0.00', '+0.00'),
+                ('UV3', replacement_key): ('0.00', '102.00', '+102.00', '102.00', '+0.00'),
+            }
+            self.assertEqual(detail, {key: [v + ' ' + currency for v in values]
+                                      for key, values in expected.items()})
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
 
     def test_matrix_procurement_columns_keep_live_allocation_links(self):
@@ -1801,7 +1816,7 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(action['url'], '/sab/material-matrix/%s/%s/xlsx' % (scope, record.id))
             self.assertEqual(action['target'], 'download')
             book = load_workbook(BytesIO(record._sab_matrix_export_content()))
-            self.assertEqual(book.sheetnames, ['Material', 'Verteiler-EK'])
+            self.assertEqual(book.sheetnames, ['Material', 'Verteiler-EK', 'Artikel-Verteiler-EK'])
             sheet = book['Material']
             headers = [cell.value for cell in sheet[1]]
             row = dict(zip(headers, (cell.value for cell in sheet[2])))
@@ -1821,6 +1836,11 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(row['Ø aktueller EK/Einheit'], 10)
             self.assertEqual(row['Technikmenge'], 15)
             self.assertEqual(row['Ø Technik-EK/Einheit'], 10)
+            detail = book['Artikel-Verteiler-EK']
+            amounts = {values[0]: tuple(values[4:12])
+                       for values in detail.iter_rows(min_row=2, values_only=True)}
+            self.assertEqual(amounts, {'UV1': (6, 9, 9, 60, 90, 30, 90, 0),
+                                       'UV3': (6, 6, 6, 60, 60, 0, 60, 0)})
             with self.assertRaises(AccessError):
                 record.with_user(self.env.ref('base.public_user'))._sab_matrix_export_content()
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)

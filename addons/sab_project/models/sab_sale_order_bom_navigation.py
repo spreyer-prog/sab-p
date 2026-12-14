@@ -3,6 +3,7 @@ from odoo import api, fields, models, _
 
 from .sab_material_matrix import render_matrix
 from .sab_material_matrix_costs import render_cabinet_costs
+from .sab_material_matrix_article_costs import render_article_cabinet_costs
 from .sab_material_matrix_procurement import collect_procurement_details
 from odoo.exceptions import AccessError, ValidationError
 
@@ -18,7 +19,7 @@ def _check_matrix_export_access(record):
 
 def _matrix_export_bytes(markup, currency):
     try:
-        return matrix_workbook(markup, currency)
+        return matrix_workbook(markup, currency, require_article_detail=True)
     except ValueError as exc:
         raise ValidationError(str(exc)) from exc
 
@@ -149,6 +150,8 @@ class SaleOrderSabBomNavigation(models.Model):
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
                     for b in cabinets}
                 order.sab_material_matrix_html += render_cabinet_costs(
+                    columns, rows, offer, tech, references, order.company_id.currency_id.name)
+                order.sab_material_matrix_html += render_article_cabinet_costs(
                     columns, rows, offer, tech, references, order.company_id.currency_id.name)
             except ValueError as exc:
                 order.sab_material_matrix_html = Markup('<p class="text-warning">%s</p>') % str(exc)

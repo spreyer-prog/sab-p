@@ -228,6 +228,7 @@ class BomCabinetFirst(models.Model):
     def _compute_material_summary(self):
         from .sab_material_matrix import render_matrix
         from .sab_material_matrix_costs import render_cabinet_costs
+        from .sab_material_matrix_article_costs import render_article_cabinet_costs
         from .sab_material_matrix_procurement import collect_procurement_details
         for bom in self:
             if not (bom.bom_scope == 'procurement' and bom.sab_cabinet_first):
@@ -267,6 +268,8 @@ class BomCabinetFirst(models.Model):
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
                     for b in cabinets}
                 bom.sab_material_summary += render_cabinet_costs(
+                    columns, rows, offer, tech, references, bom.sab_material_currency_id.name)
+                bom.sab_material_summary += render_article_cabinet_costs(
                     columns, rows, offer, tech, references, bom.sab_material_currency_id.name)
             except ValueError as exc:
                 bom.sab_material_summary = Markup('<p class="text-warning">%s</p>') % str(exc)
