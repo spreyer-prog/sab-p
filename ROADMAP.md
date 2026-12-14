@@ -645,3 +645,8 @@ Ausgang 178.88 (`38f8201a79d2899b064893376587086293b1a551`): Schnelltests 492231
 ### 14.12.2026 – 19.0.5.178.90: Artikel-EK je Verteiler in beiden operativen Materialmatrizen und im Excel-Export
 
 Ausgang 178.89 (6f80292193d2f63da0320476b97b3e748978f952): Schnelltests 49230550009 und Community 49230549985 success; gelesene Logs: 1089 isolierte Python-Prüfungen (6 übersprungen), 354 native Tests, 5 PostgreSQL-Paralleltests, 2 Mindestbestandsproben ohne Fehler. Separate native Aggregationsdiagnose bleibt 7 statt 3 (Job 151453223239). Die neue Detailtabelle zeigt Original-, Technik- und aktuelle Menge sowie Netto-EK und beide Abweichungen je Artikel/Verteiler. Historische Artikel bleiben bei Austausch sichtbar, optionale/unzugeordnete Mengen getrennt, unbekannte Preise oder Referenzen als Nicht erfasst. Verwendet dieselben bereits zugriffsgeprüften Daten, keine Datenänderung. Acht isolierte Kandidatenprüfungen einschließlich echtem XLSX-Roundtrip bestanden (lokal Originalexport und extrahierte unveränderte Matrix-/Preisfunktionen); zwei bestehende native Regressionen erweitert, Kandidaten-CI und GUI/Odoo.sh noch offen. [Nachweis](docs/MATERIAL_MATRIX_ARTICLE_CABINET_COSTS_19.0.5.178.90.md).
+
+
+### 14.12.2026 – 19.0.5.178.91: Angebotsregisterfolge und native CI-Abdeckung
+
+Korrigiert den vom Auftraggeber übermittelten Odoo.sh-Testfehler Build 43972927: technische Nachträge hinter Kalkulation und Materialkalkulation, ohne Inhaltsänderung. Bestehende native View-Regression erweitert und in Community-Pflichtumfang aufgenommen; isolierte Quellstrukturprüfung ergänzt. Ausgangs-CI grün, Kandidaten-CI/Odoo.sh/GUI offen. Aggregationsdiagnose weiterhin 7 statt 3. [Nachweis](docs/OFFER_WORKSPACE_TAB_ORDER_19.0.5.178.91.md).

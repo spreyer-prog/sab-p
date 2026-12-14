@@ -146,6 +146,14 @@ class TestSabOfferCalculationWorkspaces(TransactionCase):
         names = [page.get("name") for page in pages]
         self.assertEqual(names[0], "sab_calculation")
         self.assertEqual(names[1], "sab_material_calculation")
+        self.assertEqual(names.count("sab_purchase_ntg_reviews"), 1)
+        self.assertLess(names.index("sab_material_calculation"), names.index("sab_purchase_ntg_reviews"))
+        self.assertLess(names.index("sab_purchase_ntg_reviews"), names.index("order_lines"))
+        ntg = arch.xpath("//page[@name='sab_purchase_ntg_reviews']")[0]
+        self.assertEqual(ntg.get("invisible"), "not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids")
+        self.assertTrue(ntg.xpath(".//field[@name='sab_purchase_ntg_review_ids']"))
+        self.assertTrue(ntg.xpath(".//field[@name='sab_purchase_ntg_source_ids']"))
+        self.assertTrue(arch.xpath("//header/button[@name='action_sab_open_purchase_ntg_reviews']"))
         calc = arch.xpath("//page[@name='sab_calculation']")[0]
         schematic = calc.xpath(".//field[@name='schematic_reference']")[0]
         product = calc.xpath(".//field[@name='odoo_product_id']")[0]
