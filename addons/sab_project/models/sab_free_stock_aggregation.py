@@ -113,7 +113,13 @@ def relocate_free_stock_draft_line(line, target):
         before = _relocation_snapshot(line)
         token = _MOVE_SCOPE.set((line.env.cr, line.env.uid, line.id, source.id, target.id))
         try:
-            line.write({'order_id': target.id})
+            # Native Odoo 19 recalculates the date, name and price when the
+            # order relation changes, even for the same company and partner.
+            # This is a relocation of reviewed terms, not a new price request.
+            # Use Odoo's own compute guard only for this exact private write.
+            relocated = line.with_context(skip_uom_conversion=True)
+            relocated.write({'order_id': target.id})
+            relocated.flush_recordset()
         finally:
             _MOVE_SCOPE.reset(token)
         line.flush_recordset()

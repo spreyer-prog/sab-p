@@ -653,7 +653,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
         header = {name: getattr(purchase_order[name], "id", purchase_order[name]) or False
                   for name in _sab_merge_header_fields(purchase_order)}
-        source = self.env["purchase.order"].create({**header, "sab_is_suite_order": True})
+        source = self.env["purchase.order"].create({
+            **header, "sab_is_suite_order": True,
+            "date_order": purchase_order.date_order + timedelta(days=1),
+        })
         source_wizard = self.env["sab.native.stock.extra"].browse(
             source.action_sab_add_free_stock()["res_id"])
         source_wizard.write({"article_id": self.supplier_product.id,
@@ -661,6 +664,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         source_wizard.action_add()
         source_line = source_wizard.result_line_id
         source_line.date_planned = planned
+        source_line.flush_recordset()
+        self.assertEqual(source_line.date_planned, planned)
+        self.assertEqual(source_line.price_unit, 25)
+        self.assertNotEqual(source.date_order, purchase_order.date_order)
         with self.assertRaisesRegex(ValidationError, "Artikelidentität"), self.env.cr.savepoint():
             source_line.write({"order_id": purchase_order.id})
         self.assertEqual(source_line.order_id, source)

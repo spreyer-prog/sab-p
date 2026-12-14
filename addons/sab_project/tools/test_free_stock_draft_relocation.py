@@ -1,7 +1,7 @@
 """Exercise the real draft-relocation and consolidation helpers with ORM doubles."""
 import importlib.util
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -46,6 +46,9 @@ class Row:
         self._fields = {'tax_ids', 'price_subtotal', 'price_tax', 'price_total'}
         self.tax_ids = (9,)
         self.reprice_on_move = False
+        self.native_recompute_on_move = False
+        self.tax_change_on_move = False
+        self._context = {}
         self.fail_move = False
         self.extra_scope_seen = None
         order.order_line.append(self)
@@ -77,6 +80,11 @@ class Row:
             self.order_id.order_line.remove(self)
             self.order_id = target
             target.order_line.append(self)
+            if self.native_recompute_on_move and not self._context.get('skip_uom_conversion'):
+                self.date_planned += timedelta(seconds=1)
+                self.price_unit += 1
+            if self.tax_change_on_move:
+                self.tax_ids = (10,)
             if self.reprice_on_move:
                 self.price_unit += 1
             if self.fail_move:
@@ -84,8 +92,12 @@ class Row:
         else:
             self.__dict__.update(vals)
 
+    def with_context(self, **context):
+        self._context = context
+        return self
+
     def flush_recordset(self):
-        pass
+        self._context = {}
 
     def _sab_check_free_stock_line(self):
         pass
@@ -129,6 +141,27 @@ class DraftRelocation(unittest.TestCase):
         self.assertFalse(self.b.order_line)
         self.assertIs(self.new.extra_scope_seen, False)
         self.assertFalse(module.free_stock_draft_move_allowed(self.new, {'order_id': 2}))
+
+    def test_native_default_recalculation_is_not_a_new_price_request(self):
+        self.new.native_recompute_on_move = True
+        self.assertIs(self.move(), self.old)
+        self.assertEqual(self.old.product_qty, 5)
+        self.assertEqual(self.old.price_unit, 25)
+        self.assertEqual(self.old.date_planned, self.planned)
+        self.assertEqual(self.old.price_subtotal, 125)
+        self.assertEqual(self.new._context, {})
+
+    def test_unexpected_tax_change_still_rolls_back(self):
+        self.new.tax_change_on_move = True
+        with self.assertRaisesRegex(ValueError, 'Bestellkonditionen'):
+            self.move()
+        self.assertIs(self.new.order_id, self.b)
+        self.assertEqual(self.new.tax_ids, (9,))
+
+    def test_context_does_not_authorize_direct_move(self):
+        with self.assertRaises(PermissionError):
+            self.new.with_context(skip_uom_conversion=True).write({'order_id': 1})
+        self.assertIs(self.new.order_id, self.b)
 
     def test_different_exact_delivery_time_preserved(self):
         self.new.date_planned = datetime(2026, 12, 16, 10)

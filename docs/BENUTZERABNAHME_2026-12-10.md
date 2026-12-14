@@ -588,3 +588,8 @@ Ausgang 178.97 (`40a846499f3a3b1176e16004631b24fa21bca9e2`): beide CI-Läufe suc
 ### 14.12.2026 – unabhängiger E2E-Abnahmenachweis Bestellaggregation (Modul 19.0.5.178.98 unverändert)
 
 Ausgang `39724cb0dac0b9cfeba27393c33d86aebb274952`: Schnelltests und reguläre Community-Integration success (365 native Tests, 5 PostgreSQL-Prüfungen, 2 Mindestbestandsprüfungen); separate Aggregationsprobe weiterhin 7 statt 3. Die bestehende synthetische Aggregationsprobe fordert jetzt vor der abschließenden Zeilenzahlprüfung auch die tatsächliche Teil-/Restlieferung, bedarfsgerechte Retoure, Wiederherstellung, Ersatzlieferung und separate Eingangsrechnung mit exakten Bestell-, Projekt- und Lagermengen. Sieben isolierte Logprüfertests bestanden; Syntax des neuen Methodenausschnitts geprüft. Kein operativer Modellumbau, keine historische oder produktive Änderung. Native Kandidaten-CI und Odoo.sh/GUI noch offen. [Nachweis](NATIVE_AGGREGATION_E2E_GATE_2026-12-14.md).
+
+
+### 14.12.2026 – 19.0.5.178.99: native Entwurfszusammenführung ohne unbeabsichtigte Neuberechnung
+
+Ausgang `c35ae727770a969c875bd8c6f31a5b6501d76a6e`: Schnelltests success, Community failure (49340234285, Job 151833164291; 0 failed, 1 error of 365). Freie Lagerzeile scheitert an Konditionsvergleich beim Wechsel des Bestellkopfs. Kandidat nutzt die native Odoo-19-Berechnungsgrenze nur für die private Relokation; vollständiger Vergleich und Rollback bleiben erhalten. 12 isolierte Relokationsprüfungen plus 4 gezielte Modelldoppelprüfungen bestanden; nativen End-to-End-Test präzisiert, Kandidaten-CI und Odoo.sh/GUI offen. Keine historische oder produktive Änderung, keine operative Projektaggregation. [Nachweis](NATIVE_FREE_STOCK_RELOCATION_RECOMPUTE_19.0.5.178.99.md).
