@@ -1807,6 +1807,30 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual((row['UV1'], row['UV2']), ('6', '6'))
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 120)
 
+        # Inject a read-time incompatibility in one actual native purchase
+        # link; no historic order or stock record is rewritten.
+        from odoo.addons.sab_project.models.sab_material_matrix_procurement import (
+            collect_procurement_details, procurement_cells,
+        )
+        bad, good = reqs.sorted('id')
+        check_units = type(reqs)._sab_check_stock_uoms
+
+        def check_one(record, *units):
+            if record.id == bad.id:
+                raise ValidationError('Synthetic incompatible purchase UoM')
+            return check_units(record, *units)
+
+        with patch.object(type(reqs), '_sab_check_stock_uoms', new=check_one):
+            for lines, cabinet_view in ((package.line_ids, False), (cabinets.line_ids, True)):
+                details = collect_procurement_details(lines, package.line_ids, cabinet_view=cabinet_view)
+                cells = procurement_cells(lines.ids, details)
+                good_order = good.odoo_purchase_order_id.name
+                self.assertEqual(cells[4], good_order + '; Nicht erfasst')
+                self.assertEqual(cells[3], 'Nicht erfasst')
+                self.assertNotIn(bad.odoo_purchase_order_id.name + ':', cells[2])
+                self.assertIn(good_order + ':', cells[2])
+        self.assertEqual(set(reqs.mapped('odoo_purchase_order_id.state')), {'draft'})
+
 
 
     def test_matrix_excel_export_uses_both_live_views_and_internal_access(self):

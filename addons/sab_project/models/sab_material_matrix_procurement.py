@@ -56,7 +56,7 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
     An uncreated, hidden, duplicated or mismatching requirement is not zero
     shortage. Do not infer demand or order links by article text. No sudo.
     """
-    from odoo.exceptions import AccessError
+    from odoo.exceptions import AccessError, ValidationError
 
     by_source = defaultdict(list)
     by_allocation = defaultdict(list)
@@ -145,6 +145,19 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
                         native.check_access('read')
                         native.order_id.check_access('read')
                         if native.order_id.state != 'cancel':
+                            try:
+                                if (native.display_type or not native.product_id
+                                        or native.sab_purchase_requirement_id != req
+                                        or native.product_id != req.odoo_product_id):
+                                    raise ValidationError('Bestellzuordnung nicht eindeutig.')
+                                req._sab_check_stock_uoms(native.product_uom_id, native.product_id.uom_id)
+                            except ValidationError:
+                                # A stale link must not make a different article or
+                                # incompatible quantity look ordered or covered.
+                                # Keep other verified references in this matrix.
+                                exact = False
+                                orders_incomplete = True
+                                continue
                             refs.add((native.order_id.name,
                                       str(native.date_planned.date()) if native.date_planned else ''))
                     legacy = req.purchase_order_line_id
