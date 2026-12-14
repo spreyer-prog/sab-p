@@ -318,6 +318,47 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         receipt.with_user(self.warehouse_user).button_validate()
         self.assertEqual(receipt.state, "done")
 
+    def test_native_receipt_rejects_invoice_side_effects_at_both_boundaries(self):
+        from unittest.mock import patch
+
+        receipt = self._create_receipt()
+        order = receipt.move_ids.purchase_line_id.order_id
+        receipt.write({
+            'sab_supplier_delivery_note_number': 'SYN-WE-NO-BILL',
+            'sab_supplier_delivery_note_date': fields.Date.today(),
+        })
+        receipt.move_ids.quantity = receipt.move_ids.product_uom_qty
+        initial_state = receipt.state
+        initial_pickings = order.picking_ids
+        buyer_order = order.with_user(self.purchasing_user)
+
+        def direct_bill_creation(picking):
+            # Simulate an inherited automatic billing hook, even with sudo.
+            picking.env['account.move'].sudo().create({'move_type': 'in_invoice'})
+
+        def separate_invoice_action(picking):
+            buyer_order.action_create_invoice()
+
+        for method, hook in (('button_validate', direct_bill_creation),
+                             ('_action_done', separate_invoice_action)):
+            with self.subTest(method=method):
+                with patch.object(type(receipt), '_sab_check_receipt_booking_role', hook):
+                    with self.assertRaisesRegex(ValidationError, 'bitte separat'), self.env.cr.savepoint():
+                        getattr(receipt.with_user(self.warehouse_user), method)()
+                receipt.invalidate_recordset()
+                order.invalidate_recordset()
+                self.assertEqual(receipt.state, initial_state)
+                self.assertEqual(order.picking_ids, initial_pickings)
+                self.assertEqual(order.order_line.qty_received, 0)
+                self.assertFalse(order.invoice_ids)
+
+        # No leaked guard after an error: the native warehouse operation
+        # itself still works; invoice creation remains a separate action.
+        receipt.with_user(self.warehouse_user).button_validate()
+        self.assertEqual(receipt.state, 'done')
+        self.assertEqual(order.order_line.qty_received, 2)
+        self.assertFalse(order.invoice_ids)
+
     def test_zero_receipt_rejected_even_when_native_sanity_check_is_skipped(self):
         receipt = self._create_receipt()
         receipt.write({
