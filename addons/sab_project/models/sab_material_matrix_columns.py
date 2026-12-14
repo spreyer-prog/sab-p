@@ -1,5 +1,6 @@
 """Read-only matrix presentation: current article rule and quantity-weighted EK."""
 from decimal import Decimal, InvalidOperation
+from markupsafe import Markup
 
 UNKNOWN = 'Nicht erfasst'
 
@@ -39,6 +40,15 @@ def percent_delta_text(now, base):
         return '–'
     value = format((now - base) / base * 100, '+.2f')
     return ('+0.00' if value == '-0.00' else value) + ' %'
+
+
+def render_percent_delta(now, base):
+    """Use the displayed sign; unknown and rounded-zero values stay neutral."""
+    value = percent_delta_text(now, base)
+    if value in ('Nicht erfasst', '–', '+0.00 %'):
+        return value
+    color = 'text-danger' if value.startswith('+') else 'text-success'
+    return Markup('<span class="%s sab_matrix_percent_delta">%s</span>') % (color, value)
 
 
 def reference_unit_cost(quantity, cost, currency):

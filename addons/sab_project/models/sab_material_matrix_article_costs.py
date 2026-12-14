@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from markupsafe import Markup
 
 from .sab_material_matrix import matrix_data
-from .sab_material_matrix_columns import percent_delta_text
+from .sab_material_matrix_columns import render_percent_delta
 
 from .sab_material_matrix_export import ARTICLE_CABINET_HEADER
 
@@ -76,7 +76,7 @@ def render_article_cabinet_costs(columns, current, offer, technical, references,
         cells = (name, row['product'], row['unit'], 'Optional' if row['optional'] else 'Verbindlich',
                  qty(qbase), qty(qnow), qty(qtech), money(base), money(now), delta(now, base),
                  money(tech), delta(now, tech), row['key'],
-                 percent_delta_text(now, base), percent_delta_text(now, tech))
+                 render_percent_delta(now, base), render_percent_delta(now, tech))
         body.append(Markup('<tr>%s</tr>') % Markup('').join(
             Markup('<td>%s</td>') % cell for cell in cells))
     return Markup('<h5>Material-EK je Artikel und Verteiler</h5><div class="table-responsive">'

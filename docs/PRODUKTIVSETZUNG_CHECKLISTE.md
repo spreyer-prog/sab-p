@@ -791,3 +791,8 @@ Ausgang `659f08331835fc247a64e5c6b3df8cb1617b8948`: Schnelltests 49366402691 suc
 ### 14.12.2026 – 19.0.5.178.102: Konditionsschutz bei Projekt-Bestellentwurfszusammenführung
 
 Ausgang `07d7a55ddbe45693b1b465eff06ff9227d3a89d2`: Schnelltests und reguläre Community-Integration success (365 native Odoo-Tests; 5 PostgreSQL-Prüfungen; 2 Mindestbestandsproben PASS). Separate native Aggregationsprobe weiterhin 7 statt 3. Der operative Zusammenführungsweg schützt jetzt auch Nicht-Lagerzusatzzeilen vor nativer Neuberechnung und vor Änderung der Bedarfsidentität. 7 isolierte Adaptertests bestanden; zwei bestehende native Regressionen erweitert; Kandidaten-CI und Odoo.sh/GUI noch offen. Keine historische oder produktive Änderung und keine native Mehrfachaggregation. [Nachweis](NATIVE_PROJECT_DRAFT_RELOCATION_19.0.5.178.102.md).
+
+
+### 14.12.2026 – 19.0.5.178.103: Materialmatrix – eindeutige EK-Abweichungen
+
+Ausgang `b0fc86d28c576cd38c2f14d8b1623264b882201f`: beide GitHub-Workflows success; 365 native Odoo-Tests, 5 PostgreSQL-Prüfungen, 2 Mindestbestandsprüfungen erfolgreich. Separate Aggregationsprobe weiterhin 7 statt 3. Prozentabweichungen in allen drei Matrix-Tabellen erhalten die Vorzeichenfarbe; Excel-Regeln färben nur numerische Werte. Unbekannte Referenzen und Nullprozente bleiben neutral. Zwei lokale isolierte Testmethoden erfolgreich; native Kandidaten-CI und Odoo.sh/GUI noch offen. Keine historische oder produktive Änderung, keine operative Projektaggregation. [Nachweis](MATERIAL_MATRIX_NUMERIC_DELTA_19.0.5.178.103.md).

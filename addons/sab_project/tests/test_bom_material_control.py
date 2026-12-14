@@ -1695,6 +1695,12 @@ class TestMaterialControl(TransactionCase):
             '60.00 ' + currency, '90.00 ' + currency, '+30.00 ' + currency,
             '90.00 ' + currency, '+0.00 ' + currency, '+50.00 %', '+0.00 %'])
         self.assertEqual(cost_row('UV2')[5:], ['Nicht erfasst', 'Nicht erfasst', '+0.00 %', 'Nicht erfasst'])
+        percent_cells = tree.xpath("//tr[td[1]='UV1' and td[2]='Verbindlich']/td[position() >= 8]")
+        self.assertEqual(percent_cells[0].xpath('./span/@class'),
+                         ['text-danger sab_matrix_percent_delta'])
+        self.assertFalse(percent_cells[1].xpath('./span'))
+        unknown_cell = tree.xpath("//tr[td[1]='UV2' and td[2]='Verbindlich']/td[9]")[0]
+        self.assertFalse(unknown_cell.xpath('./span'))
         self.assertEqual(cost_row('Gesamt')[2:], [
             '120.00 ' + currency, '150.00 ' + currency, '+30.00 ' + currency,
             'Nicht erfasst', 'Nicht erfasst', '+25.00 %', 'Nicht erfasst'])
@@ -1878,6 +1884,18 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(row['Δ Technik'], 0)
             self.assertEqual(row['Δ Angebot (%)'], .25)
             self.assertEqual(row['Δ Technik (%)'], 0)
+            for sheet_name, columns in (
+                ('Material', ('I', 'K', 'X', 'Y')),
+                ('Verteiler-EK', ('E', 'G', 'H', 'I')),
+                ('Artikel-Verteiler-EK', ('J', 'L', 'N', 'O')),
+            ):
+                target = book[sheet_name]
+                rules = [r for cf in target.conditional_formatting for r in target.conditional_formatting[cf]]
+                self.assertTrue(all(r.type == 'expression' for r in rules))
+                self.assertEqual({r.formula[0] for r in rules}, {
+                    'AND(ISNUMBER($%s2),$%s2%s0)' % (col, col, op)
+                    for col in columns for op in ('>', '<')
+                })
             self.assertEqual(row['Fehlmenge'], 'Nicht erfasst')
             self.assertEqual(row['Artikel-Ampel'], 'Grün')
             self.assertEqual(row['Angebotsmenge'], 12)

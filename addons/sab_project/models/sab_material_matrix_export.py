@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from lxml import html
 import xlsxwriter
+from xlsxwriter.utility import xl_rowcol_to_cell
 
 
 ARTICLE_HEADER = ('Pos.', 'Artikel', 'LV / NTG', 'Optional', 'Einheit',
@@ -64,8 +65,19 @@ def _number(value):
     return float(parsed)
 
 
+def _format_numeric_delta(sheet, col, row_count, positive, negative):
+    if not row_count:
+        return
+    cell = xl_rowcol_to_cell(1, col, col_abs=True)
+    for operator, style in (('>', positive), ('<', negative)):
+        sheet.conditional_format(1, col, row_count, col, {
+            'type': 'formula', 'criteria': '=AND(ISNUMBER(%s),%s%s0)' % (cell, cell, operator),
+            'format': style,
+        })
+
+
 def matrix_workbook(markup, currency, *, require_article_detail=False):
-    """Preserve displayed rows, unknown values and references; no formulas.
+    """Preserve displayed rows, unknown values and references; no data formulas.
 
     Amounts are the displayed, rounded values, not a new cost calculation.
     Only structurally known numeric columns are converted to Excel numbers.
@@ -145,10 +157,6 @@ def matrix_workbook(markup, currency, *, require_article_detail=False):
                         sheet.write_string(row_idx, col, value, text)
             sheet.autofilter(0, 0, len(rows), len(headers) - 1)
             sheet.print_area(0, 0, len(rows), len(headers) - 1)
-            if rows:
-                for col in delta_cols:
-                    sheet.conditional_format(1, col, len(rows), col,
-                                             {'type': 'cell', 'criteria': '>', 'value': 0, 'format': positive})
-                    sheet.conditional_format(1, col, len(rows), col,
-                                             {'type': 'cell', 'criteria': '<', 'value': 0, 'format': negative})
+            for col in delta_cols:
+                _format_numeric_delta(sheet, col, len(rows), positive, negative)
     return stream.getvalue()

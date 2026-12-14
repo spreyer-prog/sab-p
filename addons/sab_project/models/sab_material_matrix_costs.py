@@ -4,7 +4,7 @@ from decimal import Decimal
 from markupsafe import Markup
 
 from .sab_material_logic import number, row_cost
-from .sab_material_matrix_columns import percent_delta_text
+from .sab_material_matrix_columns import render_percent_delta
 
 
 def _amount(rows, optional):
@@ -83,7 +83,7 @@ def render_cabinet_costs(columns, current, offer, technical, references, currenc
     for name, optional, (now, base, tech) in cabinet_costs(columns, current, offer, technical, references):
         cells = [name, 'Optional' if optional else 'Verbindlich', money(base), money(now),
                  delta(now, base), money(tech), delta(now, tech),
-                 percent_delta_text(now, base), percent_delta_text(now, tech)]
+                 render_percent_delta(now, base), render_percent_delta(now, tech)]
         rows.append(Markup('<tr>%s</tr>') % Markup('').join(
             Markup('<td>%s</td>') % cell for cell in cells))
     head = Markup('').join(Markup('<th>%s</th>') % h for h in (

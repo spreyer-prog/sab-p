@@ -35,6 +35,12 @@ class MatrixExportTests(unittest.TestCase):
         self.assertEqual(sheet['V2'].value, 3)
         self.assertEqual(sheet['W2'].value, 3)
         self.assertEqual(sheet['X2'].value, 'Nicht erfasst')
+        rules = [r for cf in sheet.conditional_formatting for r in sheet.conditional_formatting[cf]]
+        self.assertTrue(all(r.type == 'expression' for r in rules))
+        self.assertEqual({r.formula[0] for r in rules}, {
+            'AND(ISNUMBER($%s2),$%s2%s0)' % (col, col, op)
+            for col in ('I', 'K', 'X', 'Y') for op in ('>', '<')
+        })
         self.assertEqual(sheet['Y2'].value, 'Nicht erfasst')
         self.assertEqual(sheet['Z2'].value, 1.25)
         self.assertEqual(sheet['AA2'].value, 3)
