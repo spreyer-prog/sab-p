@@ -141,8 +141,10 @@ class SabSupplierAssignmentWizard(models.TransientModel):
         return values
 
     @api.model
-    def _candidates(self, product, company):
+    def _candidates(self, product, company, expected_uom=None):
+        """One eligibility rule for assignment and the native order selector."""
         today = fields.Date.context_today(self)
+        expected_uom = expected_uom or product.uom_id
         return self.env['sab.supplier.product'].search([
             ('active', '=', True), ('odoo_product_id', '=', product.id),
             ('supplier_id.partner_id', '!=', False),
@@ -150,7 +152,9 @@ class SabSupplierAssignmentWizard(models.TransientModel):
             and (not s.supplier_id.partner_id.company_id or s.supplier_id.partner_id.company_id == company)
             and (not s.odoo_supplierinfo_id.company_id or s.odoo_supplierinfo_id.company_id == company)
             and (not s.valid_from or s.valid_from <= today)
-            and (not s.valid_until or s.valid_until >= today))
+            and (not s.valid_until or s.valid_until >= today)
+            and bool((s.supplier_article_number or '').strip())
+            and s._sab_odoo_uom() == expected_uom)
 
     @api.model
     def _snapshot(self, rows, values, company):

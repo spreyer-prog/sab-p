@@ -1,4 +1,4 @@
-from odoo import fields, models, _
+from odoo import models, _
 from odoo.exceptions import ValidationError
 
 
@@ -64,26 +64,15 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
                 )
             )
 
-        SupplierProduct = self.env["sab.supplier.product"]
-        today = fields.Date.today()
+        Assignment = self.env["sab.supplier.assignment.wizard"]
         needs_choice = False
         no_supplier = self.env["sab.purchase.requirement"]
         legacy_choices = []
 
         for requirement in requirements:
-            candidates = SupplierProduct.search(
-                [
-                    ("active", "=", True),
-                    ("odoo_product_id", "=", requirement.odoo_product_id.id),
-                    ("supplier_id.partner_id", "!=", False),
-                ]
-            ).filtered(
-                lambda candidate: (
-                    not candidate.valid_from or candidate.valid_from <= today
-                )
-                and (
-                    not candidate.valid_until or candidate.valid_until >= today
-                )
+            company = requirement.bom_id._sab_purchase_workflow_order().company_id
+            candidates = Assignment._candidates(
+                requirement.odoo_product_id, company, requirement._sab_expected_odoo_uom()
             )
             if not candidates:
                 no_supplier |= requirement

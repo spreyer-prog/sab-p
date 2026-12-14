@@ -49,17 +49,11 @@ class SabSupplierChoiceWizard(models.TransientModel):
         requirements = self.env['sab.purchase.requirement'].browse(requirement_ids).exists()
         requirements.check_access('read')
         rows = []
-        SupplierProduct = self.env['sab.supplier.product']
-        today = fields.Date.context_today(self)
+        Assignment = self.env['sab.supplier.assignment.wizard']
         for requirement in requirements:
-            requirement.bom_id._sab_purchase_workflow_order()
+            company = requirement.bom_id._sab_purchase_workflow_order().company_id
             product = requirement.odoo_product_id
-            candidates = SupplierProduct.search([
-                ('active', '=', True), ('odoo_product_id', '=', product.id),
-                ('supplier_id.partner_id', '!=', False),
-            ]).filtered(lambda candidate:
-                (not candidate.valid_from or candidate.valid_from <= today)
-                and (not candidate.valid_until or candidate.valid_until >= today))
+            candidates = Assignment._candidates(product, company, requirement._sab_expected_odoo_uom())
             selected = requirement.supplier_product_id
             if selected not in candidates:
                 selected = candidates.filtered('preferred')[:1] or candidates[:1]

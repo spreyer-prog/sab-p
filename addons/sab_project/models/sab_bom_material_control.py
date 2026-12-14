@@ -763,6 +763,9 @@ class MaterialRequirementGuard(models.Model):
         company = self.bom_id._sab_purchase_workflow_order().company_id
         if product.company_id and product.company_id != company:
             raise ValidationError(_('Das Materialprodukt gehört zu einem anderen Unternehmen.'))
+        if supplier not in self.env['sab.supplier.assignment.wizard']._candidates(
+                product, company, self._sab_expected_odoo_uom()):
+            raise ValidationError(_('Lieferant, Kontakt, Artikelnummer, Unternehmen oder Mengeneinheit ist nicht mehr gültig. Bitte einen anderen Lieferantenartikel auswählen.'))
         return True
 
     def _sab_apply_supplier_costs(self, selections):

@@ -444,6 +444,43 @@ class TestMaterialSupplierSelection(TransactionCase):
             ('odoo_product_id', '=', product.id),
         ]))
 
+    def test_inactive_only_supplier_opens_assignment_and_replacement_can_be_ordered(self):
+        cabinet, package, requirement = self._unassigned_package()
+        inactive = self.env['sab.supplier'].create({'name': 'Archived supplier candidate'})
+        stale = self.env['sab.supplier.product'].create({
+            'supplier_id': inactive.id, 'odoo_product_id': requirement.odoo_product_id.id,
+            'supplier_article_number': 'STALE', 'purchase_price': 9,
+        })
+        inactive.active = False
+        before = self._state(cabinet, package, requirement)
+        wizard = self._assignment(requirement)
+        wizard.action_start_assignment()
+        self._fill_assignment(wizard)
+        action = wizard.action_apply()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        review = self.env[action['res_model']].browse(action['res_id'])
+        self.assertNotEqual(review.line_ids.supplier_product_id, stale)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        review.action_continue()
+        self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 7.5)
+        self.assertEqual(requirement.odoo_purchase_line_id.product_qty, 6)
+        self.assertTrue(stale.active)
+        self.assertFalse(inactive.active)
+
+    def test_archived_supplier_not_preselected_and_stale_dialog_rejected(self):
+        cabinet, package, requirement = self._package()
+        self.current_supplier.supplier_id.active = False
+        before = self._state(cabinet, package, requirement)
+        wizard = self._choice(requirement)
+        self.assertEqual(wizard.line_ids.supplier_product_id, self.alternative_supplier)
+        with self.assertRaises(ValidationError):
+            wizard.line_ids.supplier_product_id = self.current_supplier
+            wizard.action_continue()
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        wizard.line_ids.supplier_product_id = self.alternative_supplier
+        wizard.action_continue()
+        self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 8)
+
     def test_new_supplier_assignment_returns_cost_review_before_order(self):
         cabinet, package, requirement = self._unassigned_package()
         before = self._state(cabinet, package, requirement)
