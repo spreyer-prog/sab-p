@@ -283,4 +283,22 @@
             </form>
         </field>
     </record>
+    <record id="view_sale_advance_payment_inv_sab_ntg_warning" model="ir.ui.view">
+        <field name="name">sale.advance.payment.inv.sab.ntg.warning</field>
+        <field name="model">sale.advance.payment.inv</field>
+        <field name="inherit_id" ref="sale.view_sale_advance_payment_inv"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/group[field[@name='sale_order_ids']]" position="before">
+                <field name="sab_purchase_ntg_review_blocked" invisible="1"/>
+                <field name="sab_purchase_ntg_pending_warning" invisible="1"/>
+                <div name="sab_ntg_review_warning" class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review_blocked">
+                    Technische Nachtragsentwürfe sind nicht abrechenbar. Bitte den beauftragten Ursprungsauftrag öffnen.
+                </div>
+                <div name="sab_ntg_pending_warning" class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_pending_warning">
+                    Offene oder noch nicht abrechenbare Nachträge: Die Schlussrechnung ist gesperrt. Teil- und Abschlagsrechnungen bleiben auf der bisherigen Vertragsgrundlage möglich. Dieser Rechnungsassistent übernimmt noch keine ungeklärten Nachträge.
+                </div>
+            </xpath>
+        </field>
+    </record>
+
 </odoo>

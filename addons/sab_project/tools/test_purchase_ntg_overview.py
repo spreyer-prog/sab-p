@@ -3,6 +3,7 @@ import ast
 import copy
 from math import isfinite
 from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace as NS
 import unittest
 
@@ -12,6 +13,7 @@ ctx = {'isfinite': isfinite, 'ValidationError': ValueError,
        '_no_bill_current': lambda review: review.no_bill_current,
        '_approved_delta_row': lambda source, line, component: source.current_entry,
        '_purchase_ntg_requirement_matches': lambda source, product: source.requirement_matches}
+ctx['review_has_active_material'] = run_path(str(path.with_name('sab_purchase_ntg_scope.py')))['review_has_active_material']
 names = {'_documented_approval_matches', '_review_overview_status', '_overview_totals', '_linked_posted_net'}
 nodes = [n for n in ast.parse(path.read_text(encoding='utf-8')).body
          if isinstance(n, ast.FunctionDef) and n.name in names]
@@ -90,6 +92,15 @@ class Overview(unittest.TestCase):
         self.review.sab_purchase_ntg_approved_at = False
         self.review.no_bill_current = True
         self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'no_bill')
+
+    def test_cancelled_procurement_with_active_cabinet_is_open(self):
+        self.review.sab_purchase_ntg_approved_at = False
+        self.review.state = 'cancel'
+        self.source.sab_material_removed = True
+        self.source.source_cabinet_line_id = Record(sab_material_removed=False)
+        self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'open')
+        self.source.source_cabinet_line_id.sab_material_removed = True
+        self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'cancelled')
 
     def invoice(self, id, amount, kind='out_invoice', state='posted', currency=None, linked=None, payment_state='not_paid'):
         return Record(id=id, price_subtotal=amount, display_type='product',

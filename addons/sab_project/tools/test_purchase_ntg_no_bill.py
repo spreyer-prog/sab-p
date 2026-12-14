@@ -1,6 +1,7 @@
 import ast
 import json
 from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace as NS
 import unittest
 
@@ -8,7 +9,8 @@ path = Path(__file__).with_name('sab_purchase_ntg_billing.py')
 if not path.exists():
     path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_billing.py'
 parsed = ast.parse(path.read_text(encoding='utf-8'))
-context = {}
+scope = run_path(str(path.with_name('sab_purchase_ntg_scope.py')))
+context = {key: scope[key] for key in ('PHYSICAL_SCOPE_DEPENDS', 'review_has_active_material', 'nonbilling_scope_aligned')}
 # Execute the actual candidate constants and helpers, not an Odoo runtime.
 constants = [n for n in parsed.body if isinstance(n, ast.Assign)
              and all(isinstance(t, ast.Name) and t.id in ('_NO_BILL_REASON', '_NO_BILL_FIELDS', '_SOURCE_FIELDS', '_SOURCE_VALUES', '_SOURCE_DEPENDS', '_DECISION_DEPENDS') for t in n.targets)]
@@ -24,7 +26,14 @@ class NoBillDecision(unittest.TestCase):
         self.row = NS(id=7, sab_material_removed=False, quantity=2, unit='pcs',
                       unit_purchase_price=13, optional=False, note='SYN', sab_extra_material_usage='ntg',
                       **{k: NS(id=i) for i, k in enumerate(context['_SOURCE_FIELDS'], 1)})
-        self.review = NS(sab_purchase_ntg_review=True, state='cancel',
+        origin = NS(id=20)
+        cabinet = NS(id=21, order_id=origin, bom_scope='cabinet')
+        self.row.bom_id = NS(id=22, order_id=origin, bom_scope='procurement', source_cabinet_bom_ids=[cabinet])
+        self.row.source_cabinet_bom_id = cabinet
+        self.row.source_cabinet_line_id = NS(id=23, bom_id=cabinet,
+            **{key: getattr(self.row, key) for key in ('sab_material_removed', 'sab_extra_material_usage',
+                'optional', 'odoo_product_id', 'product_id', 'quantity', 'unit', 'unit_purchase_price')})
+        self.review = NS(sab_purchase_ntg_review=True, state='cancel', sab_revision_of_id=origin,
                          sab_purchase_ntg_source_ids=[self.row], sab_purchase_ntg_no_bill_reason='SYN',
                          sab_purchase_ntg_no_bill_at='2026-12-13 06:00:00', sab_purchase_ntg_no_bill_by_id=NS(id=1),
                          sab_purchase_ntg_no_bill_snapshot=False)
@@ -79,6 +88,7 @@ class NoBillDecision(unittest.TestCase):
 
     def test_removed_sources_keep_legacy_behavior(self):
         self.row.sab_material_removed = True
+        self.row.source_cabinet_line_id.sab_material_removed = True
         self.assertFalse(pending(self.order))
         self.assertFalse(current(self.review))
 
@@ -88,10 +98,25 @@ class NoBillDecision(unittest.TestCase):
         self.assertTrue(pending(self.order))
 
     def test_deterministic_snapshot(self):
-        self.review.sab_purchase_ntg_source_ids.append(NS(**dict(vars(self.row), id=1)))
+        other = NS(**dict(vars(self.row.source_cabinet_line_id), id=24))
+        self.review.sab_purchase_ntg_source_ids.append(NS(**dict(vars(self.row), id=1, source_cabinet_line_id=other)))
         self.decide()
         self.review.sab_purchase_ntg_source_ids.reverse()
         self.assertTrue(current(self.review))
+
+    def test_physical_change_invalidates_unchanged_procurement_decision(self):
+        self.decide()
+        before = snapshot(self.review)
+        self.row.source_cabinet_line_id.quantity += 1
+        self.assertEqual(snapshot(self.review), before)
+        self.assertFalse(current(self.review))
+        self.assertTrue(pending(self.order))
+
+    def test_removed_procurement_only_stays_pending(self):
+        self.decide()
+        self.row.sab_material_removed = True
+        self.assertFalse(current(self.review))
+        self.assertTrue(pending(self.order))
 
     def test_source_rows_lock_order(self):
         calls = []

@@ -284,6 +284,18 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         order._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        Wizard = self.env['sale.advance.payment.inv']
+        invoice_wizard = Wizard.create({'sale_order_ids': [Command.set(order.ids)],
+                                        'advance_payment_method': 'delivered'})
+        review_wizard = Wizard.create({'sale_order_ids': [Command.set(revision.ids)],
+                                       'advance_payment_method': 'delivered'})
+        self.assertTrue(invoice_wizard.sab_purchase_ntg_pending_warning)
+        self.assertFalse(invoice_wizard.sab_purchase_ntg_review_blocked)
+        self.assertTrue(review_wizard.sab_purchase_ntg_review_blocked)
+        self.assertFalse(review_wizard.sab_purchase_ntg_pending_warning)
+        view = Wizard.get_view(view_id=self.env.ref('sale.view_sale_advance_payment_inv').id, view_type='form')
+        self.assertIn('sab_ntg_pending_warning', view['arch'])
+        self.assertIn('sab_ntg_review_warning', view['arch'])
         first = order.with_context(default_journal_id=journal.id)._create_invoices()
         first.invoice_line_ids.filtered('sale_line_ids').quantity = 4
         final = order.with_context(default_journal_id=journal.id)._create_invoices()
@@ -330,6 +342,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         # must not create a replacement contract or keep blocking native billing.
         revision.write({'state': 'cancel'})
         self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        self.assertFalse(invoice_wizard.sab_purchase_ntg_pending_warning)
         final.action_post()
         self.assertEqual(final.state, 'posted')
         self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)

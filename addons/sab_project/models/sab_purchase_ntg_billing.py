@@ -6,6 +6,9 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import float_compare
 
+from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_material,
+                                     nonbilling_scope_aligned, invoice_warnings)
+
 
 _NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
 _NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
@@ -15,8 +18,8 @@ _SOURCE_FIELDS = ('bom_id', 'source_cabinet_bom_id', 'source_cabinet_line_id',
                   'odoo_product_id', 'product_id', 'supplier_product_id')
 _SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
                   'sab_extra_material_usage')
-_SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES
-_DECISION_DEPENDS = ('state', 'sab_purchase_ntg_review', _NO_BILL_REASON,
+_SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES + PHYSICAL_SCOPE_DEPENDS
+_DECISION_DEPENDS = ('state', 'sab_purchase_ntg_review', 'sab_revision_of_id', _NO_BILL_REASON,
                      'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
                      'sab_purchase_ntg_no_bill_by_id')
 
@@ -34,7 +37,8 @@ def _no_bill_current(review):
                 and review.sab_purchase_ntg_no_bill_at and review.sab_purchase_ntg_no_bill_by_id
                 and (review.sab_purchase_ntg_no_bill_reason or '').strip()
                 and review.sab_purchase_ntg_no_bill_snapshot
-                and review.sab_purchase_ntg_no_bill_snapshot == _purchase_ntg_source_snapshot(review))
+                and review.sab_purchase_ntg_no_bill_snapshot == _purchase_ntg_source_snapshot(review)
+                and nonbilling_scope_aligned(review))
 
 
 def _pending_purchase_ntg(order):
@@ -42,8 +46,7 @@ def _pending_purchase_ntg(order):
     # of material which is still assigned to the project. A deliberate decision
     # applies only to its exact, recorded source scope.
     return any(review.sab_purchase_ntg_review and (
-        review.state != 'cancel' or (any(not row.sab_material_removed
-                                       for row in review.sab_purchase_ntg_source_ids)
+        review.state != 'cancel' or (review_has_active_material(review)
                                     and not _no_bill_current(review)))
         for review in order.sab_purchase_ntg_review_ids)
 
@@ -227,13 +230,9 @@ class SaleOrderPurchaseNtgBilling(models.Model):
                     or self.currency_id != origin.currency_id or self.sab_bom_ids or self.invoice_ids):
                 raise ValidationError(_('Nur ein eindeutig zugeordneter technischer Nachtragsentwurf kann kaufmännisch entschieden werden.'))
             rows = self.sudo().sab_purchase_ntg_source_ids
-            _lock_ntg_source_rows(rows)
-            active = rows.filtered(lambda row: not row.sab_material_removed)
-            if not active or any(row.sab_extra_material_usage != 'ntg' or row.bom_id.order_id != origin
-                    or not row.source_cabinet_bom_id or row.source_cabinet_bom_id.order_id != origin
-                    or not row.source_cabinet_line_id or row.source_cabinet_line_id.bom_id != row.source_cabinet_bom_id
-                    for row in active):
-                raise ValidationError(_('Die Entscheidung benötigt eindeutig zugeordnetes, aktives Zusatzmaterial.'))
+            _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+            if not nonbilling_scope_aligned(self.sudo()):
+                raise ValidationError(_('Die Entscheidung benötigt eindeutig zugeordnetes, aktives Zusatzmaterial mit übereinstimmender Einzelstückliste.'))
             if self.sab_purchase_ntg_no_bill_at:
                 if _no_bill_current(self.sudo()):
                     return True
@@ -254,6 +253,17 @@ class SaleOrderPurchaseNtgBilling(models.Model):
 
 class SaleAdvancePaymentPurchaseNtg(models.TransientModel):
     _inherit = 'sale.advance.payment.inv'
+
+    sab_purchase_ntg_review_blocked = fields.Boolean(compute='_compute_purchase_ntg_warnings')
+    sab_purchase_ntg_pending_warning = fields.Boolean(compute='_compute_purchase_ntg_warnings')
+
+    @api.depends('sale_order_ids', 'sale_order_ids.sab_purchase_ntg_review',
+                 'sale_order_ids.sab_purchase_ntg_pending_billing')
+    def _compute_purchase_ntg_warnings(self):
+        for wizard in self:
+            blocked, pending = invoice_warnings(wizard.sale_order_ids)
+            wizard.sab_purchase_ntg_review_blocked = blocked
+            wizard.sab_purchase_ntg_pending_warning = pending
 
     def _create_invoices(self, sale_orders):
         # The native percentage/fixed advance branch bypasses sale.order's
@@ -280,7 +290,8 @@ class AccountMovePurchaseNtgBilling(models.Model):
                 orders._sab_lock_bom_order()
                 _acquire_billing_gates(self.env.cr, orders.ids)
                 self.env.invalidate_all(flush=False)
-                _lock_ntg_source_rows(orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids)
+                rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
+                _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
                 orders._sab_require_purchase_ntg_review_complete()
                 for order in orders:
                     if (_pending_purchase_ntg(order)

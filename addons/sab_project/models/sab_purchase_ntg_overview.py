@@ -6,6 +6,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_ntg_approval import _approved_delta_row, _purchase_ntg_requirement_matches
 from .sab_purchase_ntg_billing import _no_bill_current, _purchase_ntg_source_snapshot, _SOURCE_DEPENDS
+from .sab_purchase_ntg_scope import review_has_active_material
 
 
 # No accounting write, sale-line creation, order confirmation or release here.
@@ -56,7 +57,7 @@ def _review_overview_status(review, origin):
         return 'documented' if _documented_approval_matches(review, origin) else 'stale'
     if _no_bill_current(review):
         return 'no_bill'
-    if review.state == 'cancel' and not any(not row.sab_material_removed for row in review.sab_purchase_ntg_source_ids):
+    if review.state == 'cancel' and not review_has_active_material(review):
         return 'cancelled'
     return 'open'
 

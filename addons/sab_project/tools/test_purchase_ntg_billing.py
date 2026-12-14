@@ -2,6 +2,7 @@
 import ast
 from math import isfinite
 from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace as NS
 from decimal import Decimal, ROUND_HALF_UP
 import unittest
@@ -19,6 +20,8 @@ class ValidationError(Exception):
     pass
 
 context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text, 'isfinite': isfinite}
+context.update({key: value for key, value in run_path(str(path.with_name('sab_purchase_ntg_scope.py'))).items()
+                if key in ('review_has_active_material', 'nonbilling_scope_aligned')})
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 
@@ -172,7 +175,7 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.assertFalse(self.closes())
 
     def test_pending_and_cancelled_review(self):
-        source = NS(sab_material_removed=False)
+        source = NS(sab_material_removed=False, source_cabinet_line_id=False)
         review = NS(sab_purchase_ntg_review=True, state='draft', sab_purchase_ntg_source_ids=[source],
                     sab_purchase_ntg_no_bill_at=False)
         order = NS(sab_purchase_ntg_review_ids=[review])

@@ -904,6 +904,21 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(revision.sab_purchase_ntg_no_bill_at)
         self.assertEqual(len(revision.sab_purchase_ntg_no_bill_snapshot), 2)
         decision = (revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot)
+        # Isolated corruption fixture: the physical cabinet quantity changes
+        # while the procurement row and commercial snapshot remain identical.
+        physical = source_rows[0].source_cabinet_line_id
+        with self.assertRaisesRegex(ValidationError, 'eindeutig zugeordnetes'), self.env.cr.savepoint():
+            physical.flush_recordset(['quantity'])
+            self.env.cr.execute('UPDATE sab_project_bom_line SET quantity = quantity + 1 WHERE id = %s', [physical.id])
+            physical.invalidate_recordset(['quantity'])
+            physical.modified(['quantity'])
+            self.assertFalse(revision.sab_purchase_ntg_no_bill_current)
+            self.assertTrue(order.sab_purchase_ntg_pending_billing)
+            self.assertEqual(revision.sab_purchase_ntg_overview_status, 'open')
+            self.assertEqual(revision.sab_purchase_ntg_no_bill_snapshot, decision[1])
+            commercial.action_sab_purchase_ntg_no_bill()
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
         commercial.action_sab_purchase_ntg_no_bill()
         self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
