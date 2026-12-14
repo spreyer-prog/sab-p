@@ -87,7 +87,7 @@ class MatrixArticleCostsTests(unittest.TestCase):
         self.assertEqual(book.sheetnames, ['Material', 'Verteiler-EK', 'Artikel-Verteiler-EK'])
         sheet = book['Artikel-Verteiler-EK']
         self.assertEqual([c.value for c in sheet[2]], ['<UV>', 'Material 11', 'pcs', 'Verbindlich',
-                         2, 3, 'Nicht erfasst', 20, 30, 10, 'Nicht erfasst', 'Nicht erfasst', 'odoo:11:pcs:0'])
+                         2, 3, 'Nicht erfasst', 20, 30, 10, 'Nicht erfasst', 'Nicht erfasst', 'odoo:11:pcs:0', .5, 'Nicht erfasst'])
         self.assertEqual(sheet.freeze_panes, 'C2')
         self.assertEqual(sheet['J2'].number_format, '0.00 "EUR"')
 

@@ -5,7 +5,7 @@ from markupsafe import Markup
 
 from .sab_material_logic import material_key, number, row_cost
 from .sab_material_matrix_procurement import procurement_cells
-from .sab_material_matrix_columns import matrix_signal_cell, reference_unit_cost
+from .sab_material_matrix_columns import matrix_signal_cell, reference_unit_cost, percent_delta_text
 
 
 def matrix_data(columns, current, offer=None, technical=None):
@@ -71,6 +71,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
         headers += ["Artikelnummer", "Lieferant", "Voraussichtlicher Liefertermin", "Fehlmenge", "Bestellung",
                     "Artikel-Ampel", "Angebotsmenge", "Ø Angebots-EK/Einheit",
                     "Ø aktueller EK/Einheit", "Technikmenge", "Ø Technik-EK/Einheit"]
+    headers += ['Δ Angebot (%)', 'Δ Technik (%)']
     headers += [name if labels[name] == 1 else "%s (#%s)" % (name, cid)
                 for cid, name in columns]
     has_unassigned = any(row["unassigned"] for row in rows)
@@ -118,6 +119,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                 qty(tech_qty) if tech_qty is not None else "Nicht erfasst",
                 reference_unit_cost(tech_qty, tech, currency),
             ]
+        cells += [percent_delta_text(now, base), percent_delta_text(now, tech)]
         if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:

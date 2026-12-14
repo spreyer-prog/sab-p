@@ -53,6 +53,9 @@ class MatrixRenderExportTests(unittest.TestCase):
         self.assertEqual(r['Ø Technik-EK/Einheit'],'Nicht erfasst')
         self.assertEqual(r['Technikmenge'],3)
         self.assertEqual(r['UV2'],3)
+        self.assertAlmostEqual(r['Δ Angebot (%)'], .1667)
+        self.assertEqual(r['Δ Technik (%)'], 'Nicht erfasst')
+        self.assertEqual(sheet['X2'].number_format, '+0.00%;-0.00%;0.00%')
         self.assertEqual(sheet['U2'].number_format,'0.0000 "EUR"')
         self.assertEqual(sheet.freeze_panes,'C2')
     def test_removed_historical_rule_not_reused(self):

@@ -4,6 +4,7 @@ from decimal import Decimal
 from markupsafe import Markup
 
 from .sab_material_logic import number, row_cost
+from .sab_material_matrix_columns import percent_delta_text
 
 
 def _amount(rows, optional):
@@ -81,11 +82,12 @@ def render_cabinet_costs(columns, current, offer, technical, references, currenc
     rows = []
     for name, optional, (now, base, tech) in cabinet_costs(columns, current, offer, technical, references):
         cells = [name, 'Optional' if optional else 'Verbindlich', money(base), money(now),
-                 delta(now, base), money(tech), delta(now, tech)]
+                 delta(now, base), money(tech), delta(now, tech),
+                 percent_delta_text(now, base), percent_delta_text(now, tech)]
         rows.append(Markup('<tr>%s</tr>') % Markup('').join(
             Markup('<td>%s</td>') % cell for cell in cells))
     head = Markup('').join(Markup('<th>%s</th>') % h for h in (
-        'Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK', 'Δ Angebot', 'Technik-EK', 'Δ Technik'))
+        'Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK', 'Δ Angebot', 'Technik-EK', 'Δ Technik', 'Δ Angebot (%)', 'Δ Technik (%)'))
     return Markup('<h5>Material-EK je Verteiler und gesamt</h5><div class="table-responsive">'
                   '<table class="table table-sm table-striped"><thead><tr>%s</tr></thead>'
                   '<tbody>%s</tbody></table></div>') % (head, Markup('').join(rows))

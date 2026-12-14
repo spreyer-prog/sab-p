@@ -31,6 +31,16 @@ def matrix_signal_cell(current_ids, details):
     return 'Gelb – Bestellgrenze %s %s' % (format(limit.normalize(), 'f'), unit), 'text-warning'
 
 
+def percent_delta_text(now, base):
+    """Known nonzero reference cost only; never invent a percentage."""
+    if now is None or base is None:
+        return UNKNOWN
+    if not base:
+        return '–'
+    value = format((now - base) / base * 100, '+.2f')
+    return ('+0.00' if value == '-0.00' else value) + ' %'
+
+
 def reference_unit_cost(quantity, cost, currency):
     """A weighted mean is not a supplier quote or a new price calculation."""
     if quantity is None or cost is None:

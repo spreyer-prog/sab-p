@@ -58,7 +58,7 @@ class MatrixCostsTests(unittest.TestCase):
         self.assertEqual(len(tree.xpath('//span[@class="text-danger"]')), 2)
         self.assertEqual(len(tree.xpath('//span[@class="text-success"]')), 2)
         self.assertFalse(tree.xpath('//uv'))
-        self.assertTrue(all(len(r.xpath('td')) == 7 for r in tree.xpath('//tbody/tr')))
+        self.assertTrue(all(len(r.xpath('td')) == 9 for r in tree.xpath('//tbody/tr')))
 
     def test_duplicate_scope_identity(self):
         with self.assertRaises(ValueError):

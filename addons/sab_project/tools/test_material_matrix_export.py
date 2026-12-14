@@ -14,8 +14,8 @@ def markup(headers, rows):
 
 class MatrixExportTests(unittest.TestCase):
     def test_numeric_quantities_unknown_prices_and_exact_text(self):
-        article = ['1', '=HYPERLINK("https://example.test")', '001.1', '', 'pcs', '4.25', '10.00 EUR', 'Nicht erfasst', 'Nicht erfasst', '9.00 EUR', 'Nicht erfasst', '+1+1', '000123', 'https://example.test', 'P01: 2026-12-11', '2.25', 'P01', 'Gelb – Bestellgrenze 5 Stück', '4', '2.5000 EUR', 'Nicht erfasst', '3', '3.0000 EUR', '1.25', '3']
-        cost = ['Gesamt', 'Verbindlich', '10.00 EUR', '12.00 EUR', '+2.00 EUR', '9.00 EUR', '+3.00 EUR']
+        article = ['1', '=HYPERLINK("https://example.test")', '001.1', '', 'pcs', '4.25', '10.00 EUR', 'Nicht erfasst', 'Nicht erfasst', '9.00 EUR', 'Nicht erfasst', '+1+1', '000123', 'https://example.test', 'P01: 2026-12-11', '2.25', 'P01', 'Gelb – Bestellgrenze 5 Stück', '4', '2.5000 EUR', 'Nicht erfasst', '3', '3.0000 EUR', 'Nicht erfasst', 'Nicht erfasst', '1.25', '3']
+        cost = ['Gesamt', 'Verbindlich', '10.00 EUR', '12.00 EUR', '+2.00 EUR', '9.00 EUR', '+3.00 EUR', '+20.00 %', '+33.33 %']
         source = '<div>' + markup(ARTICLE_HEADER + ('UV1', 'UV3'), [article]) + markup(COST_HEADER, [cost]) + '</div>'
         book = load_workbook(BytesIO(matrix_workbook(source, 'EUR')))
         self.assertEqual(book.sheetnames, ['Material', 'Verteiler-EK'])
@@ -34,18 +34,23 @@ class MatrixExportTests(unittest.TestCase):
         self.assertEqual(sheet['U2'].value, 'Nicht erfasst')
         self.assertEqual(sheet['V2'].value, 3)
         self.assertEqual(sheet['W2'].value, 3)
-        self.assertEqual(sheet['X2'].value, 1.25)
-        self.assertEqual(sheet['Y2'].value, 3)
+        self.assertEqual(sheet['X2'].value, 'Nicht erfasst')
+        self.assertEqual(sheet['Y2'].value, 'Nicht erfasst')
+        self.assertEqual(sheet['Z2'].value, 1.25)
+        self.assertEqual(sheet['AA2'].value, 3)
         self.assertEqual(sheet.freeze_panes, 'C2')
         self.assertEqual(sheet.print_title_rows, '$1:$1')
         self.assertEqual(book['Verteiler-EK']['E2'].value, 2)
+        self.assertAlmostEqual(book['Verteiler-EK']['H2'].value, .2)
+        self.assertAlmostEqual(book['Verteiler-EK']['I2'].value, .3333)
+        self.assertEqual(book['Verteiler-EK']['H2'].number_format, '+0.00%;-0.00%;0.00%')
 
     def test_technical_bulk_action_is_not_article_text(self):
         article = ['1', 'Material', '001.1', '', 'pcs', '4', '10.00 EUR',
                    'Nicht erfasst', 'Nicht erfasst', '9.00 EUR', 'Nicht erfasst',
                    'Technik: alle bearbeitbaren Zuordnungen', '000123', 'L',
                    'P01: 2026-12-11', '2', 'P01', 'Grün', '4', '2.5000 EUR',
-                   'Nicht erfasst', '3', '3.0000 EUR', '1', '3']
+                   'Nicht erfasst', '3', '3.0000 EUR', 'Nicht erfasst', 'Nicht erfasst', '1', '3']
         action = ('<a href="#sab-matrix/purchase/0/odoo:11:pcs:0">Material</a><br/>'
                   '<a href="#sab-matrix/technical-all/0/odoo:11:pcs:0">'
                   'Technik: alle bearbeitbaren Zuordnungen</a>')
@@ -55,7 +60,7 @@ class MatrixExportTests(unittest.TestCase):
         self.assertEqual(sheet['B2'].value, 'Material')
         self.assertEqual(sheet['L2'].value, 'Technik: alle bearbeitbaren Zuordnungen')
         self.assertEqual(sheet['M2'].value, '000123')
-        self.assertEqual((sheet['X2'].value, sheet['Y2'].value), (1, 3))
+        self.assertEqual((sheet['Z2'].value, sheet['AA2'].value), (1, 3))
         self.assertIsNone(sheet['B2'].hyperlink)
 
     def test_wide_matrix_prints_at_readable_scale_with_repeated_identity(self):

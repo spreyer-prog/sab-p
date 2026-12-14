@@ -650,3 +650,8 @@ Ausgang 178.89 (6f80292193d2f63da0320476b97b3e748978f952): Schnelltests 49230550
 ### 14.12.2026 – 19.0.5.178.91: Angebotsregisterfolge und native CI-Abdeckung
 
 Korrigiert den vom Auftraggeber übermittelten Odoo.sh-Testfehler Build 43972927: technische Nachträge hinter Kalkulation und Materialkalkulation, ohne Inhaltsänderung. Bestehende native View-Regression erweitert und in Community-Pflichtumfang aufgenommen; isolierte Quellstrukturprüfung ergänzt. Ausgangs-CI grün, Kandidaten-CI/Odoo.sh/GUI offen. Aggregationsdiagnose weiterhin 7 statt 3. [Nachweis](docs/OFFER_WORKSPACE_TAB_ORDER_19.0.5.178.91.md).
+
+
+## 14.12.2026 – 19.0.5.178.92: Materialmatrix mit beiden prozentualen EK-Abweichungen
+
+Ausgang 229b30b7ec9bb88d6876985abcb6f79ea8df9b7d (178.91). Community 49247221452: 360 native Tests ohne Fehler, einschließlich der korrigierten Angebotsregisterfolge; 5 PostgreSQL-Prüfungen und 2 Mindestbestandsproben PASS. Schnelltests 49247221459: 1098 Python-Prüfungen, 6 übersprungen; JavaScript erfolgreich. Separate native Projektaggregationsprobe weiterhin 7 statt 3 (Job 151508040598). Die operative Matrix in Auftrag und Beschaffungspaket zeigt zusätzlich zu den unveränderten EUR-Deltas beide Prozentabweichungen je Artikel, Verteiler und Gesamtumfang; Detail je Artikel/Verteiler ebenfalls. Nullbasis ohne Prozent, unbekannte Preise bleiben unbekannt. Excel exportiert Prozentwerte numerisch mit eigener Formatierung, nicht als Text oder Formel; Mengen- und EUR-Spalten bleiben erhalten. Nur Präsentation, keine Datenmutation oder neue Freigabelogik. Regressionen ergänzt; Kandidaten-CI und Odoo.sh/GUI noch offen. [Paketnachweis](docs/MATERIAL_MATRIX_PERCENT_19.0.5.178.92.md).

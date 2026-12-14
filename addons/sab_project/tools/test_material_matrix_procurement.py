@@ -27,15 +27,15 @@ class MatrixProcurementTests(unittest.TestCase):
         tree = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], rows,
                                                   rows, rows, procurement=details)))
         headers = tree.xpath('//th/text()')
-        self.assertEqual(headers[-14:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
+        self.assertEqual(headers[-16:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
                                         'Fehlmenge', 'Bestellung', 'Artikel-Ampel', 'Angebotsmenge',
                                         'Ø Angebots-EK/Einheit', 'Ø aktueller EK/Einheit', 'Technikmenge',
-                                        'Ø Technik-EK/Einheit', 'UV1', 'UV2', 'Nicht zugeordnet'])
+                                        'Ø Technik-EK/Einheit', 'Δ Angebot (%)', 'Δ Technik (%)', 'UV1', 'UV2', 'Nicht zugeordnet'])
         cells = [td.text_content() for td in tree.xpath('//tbody/tr[1]/td')]
-        self.assertEqual(cells[-14:], ['A', '<script>x</script>; L',
+        self.assertEqual(cells[-16:], ['A', '<script>x</script>; L',
                                        'P001: 2026-12-11; P002: 2026-12-12',
                                        '3', 'P001; P002', 'Nicht erfasst', '5', '10.0000 EUR',
-                                       '10.0000 EUR', '5', '10.0000 EUR', '2', '3', '0'])
+                                       '10.0000 EUR', '5', '10.0000 EUR', '+0.00 %', '+0.00 %', '2', '3', '0'])
         self.assertFalse(tree.xpath('//script'))
         self.assertTrue(all(len(r.xpath('td')) == len(headers) for r in tree.xpath('//tbody/tr')))
 

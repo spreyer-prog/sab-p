@@ -11,15 +11,17 @@ ARTICLE_HEADER = ('Pos.', 'Artikel', 'LV / NTG', 'Optional', 'Einheit',
                   'Technik-EK', 'Δ Technik', 'Bemerkung', 'Artikelnummer',
                   'Lieferant', 'Voraussichtlicher Liefertermin', 'Fehlmenge', 'Bestellung',
                   'Artikel-Ampel', 'Angebotsmenge', 'Ø Angebots-EK/Einheit',
-                  'Ø aktueller EK/Einheit', 'Technikmenge', 'Ø Technik-EK/Einheit')
+                  'Ø aktueller EK/Einheit', 'Technikmenge', 'Ø Technik-EK/Einheit',
+                  'Δ Angebot (%)', 'Δ Technik (%)')
 COST_HEADER = ('Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK',
-               'Δ Angebot', 'Technik-EK', 'Δ Technik')
+               'Δ Angebot', 'Technik-EK', 'Δ Technik', 'Δ Angebot (%)', 'Δ Technik (%)')
 
 
 ARTICLE_CABINET_HEADER = (
     'Verteiler', 'Artikel', 'Einheit', 'Materialart', 'Angebotsmenge',
     'Aktuelle Menge', 'Technikmenge', 'Angebots-EK', 'Aktueller EK',
     'Δ Angebot', 'Technik-EK', 'Δ Technik', 'Materialschlüssel',
+    'Δ Angebot (%)', 'Δ Technik (%)',
 )
 
 
@@ -87,6 +89,7 @@ def matrix_workbook(markup, currency, *, require_article_detail=False):
         qty = book.add_format({'num_format': '0.###############', 'valign': 'top'})
         money = book.add_format({'num_format': '0.00 "' + currency + '"', 'valign': 'top'})
         unit_money = book.add_format({'num_format': '0.0000 "' + currency + '"', 'valign': 'top'})
+        percent = book.add_format({'num_format': '+0.00%;-0.00%;0.00%', 'valign': 'top'})
         positive = book.add_format({'font_color': '#B91C1C'})
         negative = book.add_format({'font_color': '#15803D'})
         for index, (headers, rows) in enumerate(tables):
@@ -120,7 +123,8 @@ def matrix_workbook(markup, currency, *, require_article_detail=False):
                           set(range(7, 12)) if index == 2 else set(range(2, 7)))
             unit_money_cols = {19, 20, 22} if index == 0 else set()
             qty_cols = ({0, 5, 15, 18, 21} | set(range(len(ARTICLE_HEADER), len(headers)))) if index == 0 else ({4, 5, 6} if index == 2 else set())
-            delta_cols = (8, 10) if index == 0 else ((9, 11) if index == 2 else (4, 6))
+            percent_cols = {23, 24} if index == 0 else {13, 14} if index == 2 else {7, 8}
+            delta_cols = ((8, 10) if index == 0 else ((9, 11) if index == 2 else (4, 6))) + tuple(sorted(percent_cols))
             for row_idx, values in enumerate(rows, 1):
                 for col, value in enumerate(values):
                     if len(value) > 32767:
@@ -128,10 +132,14 @@ def matrix_workbook(markup, currency, *, require_article_detail=False):
                     amount = None
                     if col in money_cols | unit_money_cols and value.endswith(' ' + currency):
                         amount = _number(value[:-(len(currency) + 1)])
+                    elif col in percent_cols and value.endswith(' %'):
+                        parsed = _number(value[:-2])
+                        amount = parsed / 100 if parsed is not None else None
                     elif col in qty_cols:
                         amount = _number(value)
                     if amount is not None:
-                        cell_format = unit_money if col in unit_money_cols else money if col in money_cols else qty
+                        cell_format = (percent if col in percent_cols else unit_money if col in unit_money_cols
+                                       else money if col in money_cols else qty)
                         sheet.write_number(row_idx, col, amount, cell_format)
                     else:
                         sheet.write_string(row_idx, col, value, text)

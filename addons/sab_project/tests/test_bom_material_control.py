@@ -1674,15 +1674,15 @@ class TestMaterialControl(TransactionCase):
         tree = etree.HTML(str(order.sab_material_matrix_html))
         def cost_row(name):
             cells = tree.xpath("//tr[td[1]=$name and td[2]='Verbindlich']/td", name=name)
-            self.assertEqual(len(cells), 7)
+            self.assertEqual(len(cells), 9)
             return [''.join(cell.itertext()) for cell in cells]
         self.assertEqual(cost_row('UV1')[2:], [
             '60.00 ' + currency, '90.00 ' + currency, '+30.00 ' + currency,
-            '90.00 ' + currency, '+0.00 ' + currency])
-        self.assertEqual(cost_row('UV2')[5:], ['Nicht erfasst', 'Nicht erfasst'])
+            '90.00 ' + currency, '+0.00 ' + currency, '+50.00 %', '+0.00 %'])
+        self.assertEqual(cost_row('UV2')[5:], ['Nicht erfasst', 'Nicht erfasst', '+0.00 %', 'Nicht erfasst'])
         self.assertEqual(cost_row('Gesamt')[2:], [
             '120.00 ' + currency, '150.00 ' + currency, '+30.00 ' + currency,
-            'Nicht erfasst', 'Nicht erfasst'])
+            'Nicht erfasst', 'Nicht erfasst', '+25.00 %', 'Nicht erfasst'])
 
     def test_matrix_scope_costs_after_purchase_changes(self):
         order = self.order(names=('UV1', 'UV2', 'UV3'))
@@ -1700,12 +1700,14 @@ class TestMaterialControl(TransactionCase):
             cells = tree.xpath("//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
             self.assertEqual([''.join(cell.itertext()) for cell in cells[2:]], [
                 '180.00 ' + currency, '272.00 ' + currency, '+92.00 ' + currency,
-                '252.00 ' + currency, '+20.00 ' + currency])
+                '252.00 ' + currency, '+20.00 ' + currency, '+51.11 %', '+7.94 %'])
             table = tree.xpath("//table[thead/tr/th='Materialschlüssel']")[0]
             detail = {}
+            percentages = {}
             for tr in table.xpath('./tbody/tr'):
                 values = [''.join(cell.itertext()) for cell in tr.xpath('./td')]
                 detail[(values[0], values[12])] = values[7:12]
+                percentages[(values[0], values[12])] = values[13:15]
             original_key = 'odoo:%s:pcs:0' % self.product.odoo_product_id.id
             replacement_key = 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id
             expected = {
@@ -1716,6 +1718,12 @@ class TestMaterialControl(TransactionCase):
             }
             self.assertEqual(detail, {key: [v + ' ' + currency for v in values]
                                       for key, values in expected.items()})
+            self.assertEqual(percentages, {
+                ('UV1', original_key): ['+50.00 %', '+0.00 %'],
+                ('UV2', original_key): ['+33.33 %', '+33.33 %'],
+                ('UV3', original_key): ['-100.00 %', '–'],
+                ('UV3', replacement_key): ['–', '+0.00 %'],
+            })
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
 
     def test_matrix_procurement_columns_keep_live_allocation_links(self):
@@ -1829,6 +1837,8 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(row['Δ Angebot'], 30)
             self.assertEqual(row['Technik-EK'], 150)
             self.assertEqual(row['Δ Technik'], 0)
+            self.assertEqual(row['Δ Angebot (%)'], .25)
+            self.assertEqual(row['Δ Technik (%)'], 0)
             self.assertEqual(row['Fehlmenge'], 'Nicht erfasst')
             self.assertEqual(row['Artikel-Ampel'], 'Grün')
             self.assertEqual(row['Angebotsmenge'], 12)
@@ -1841,6 +1851,8 @@ class TestMaterialControl(TransactionCase):
                        for values in detail.iter_rows(min_row=2, values_only=True)}
             self.assertEqual(amounts, {'UV1': (6, 9, 9, 60, 90, 30, 90, 0),
                                        'UV3': (6, 6, 6, 60, 60, 0, 60, 0)})
+            percentages = {v[0]: tuple(v[13:15]) for v in detail.iter_rows(min_row=2, values_only=True)}
+            self.assertEqual(percentages, {'UV1': (.5, 0), 'UV3': (0, 0)})
             with self.assertRaises(AccessError):
                 record.with_user(self.env.ref('base.public_user'))._sab_matrix_export_content()
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
