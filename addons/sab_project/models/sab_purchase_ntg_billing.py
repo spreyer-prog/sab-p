@@ -52,14 +52,25 @@ def _linked_invoice_quantities(line, pending):
     posted = current = 0.0
     for entry in line.invoice_lines:
         move = entry.move_id
-        if move in pending:
-            if move.move_type == 'out_invoice':
-                current += entry.product_uom_id._compute_quantity(
-                    entry.quantity, line.product_uom_id, round=False)
-        elif ((move.state == 'posted' or move.payment_state == 'invoicing_legacy')
-              and move.move_type in ('out_invoice', 'out_refund')):
-            quantity = entry.product_uom_id._compute_quantity(
-                entry.quantity, line.product_uom_id, round=False)
+        is_current = move in pending and move.move_type == 'out_invoice'
+        is_posted = (move not in pending
+                     and (move.state == 'posted' or move.payment_state == 'invoicing_legacy')
+                     and move.move_type in ('out_invoice', 'out_refund'))
+        if not (is_current or is_posted):
+            continue
+        # A many-to-many link alone does not allocate the invoice quantity.
+        # Never assign the entire quantity (particularly a credit) to every
+        # linked contractual line while deciding whether a final bill is safe.
+        if entry.sale_line_ids.ids != [line.id]:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Eine relevante Rechnungszeile '
+                'ist nicht eindeutig einer Vertragsposition zugeordnet. '
+                'Bitte die Mengenaufteilung kaufmännisch klären.'))
+        quantity = entry.product_uom_id._compute_quantity(
+            entry.quantity, line.product_uom_id, round=False)
+        if is_current:
+            current += quantity
+        else:
             posted += quantity if move.move_type == 'out_invoice' else -quantity
     return posted, current
 
@@ -72,6 +83,7 @@ def _closes_original_quantities(lines, pending):
     offset a new invoice before they have actually posted.
     """
     positive = False
+    all_closed = True
     for line in lines:
         if line.display_type or line.is_downpayment:
             continue
@@ -82,8 +94,8 @@ def _closes_original_quantities(lines, pending):
         positive = positive or float_compare(current, 0, precision_rounding=rounding) > 0
         if float_compare(posted + current, line.product_uom_qty,
                          precision_rounding=rounding) < 0:
-            return False
-    return positive
+            all_closed = False
+    return positive and all_closed
 
 
 def _acquire_billing_gates(cr, order_ids):

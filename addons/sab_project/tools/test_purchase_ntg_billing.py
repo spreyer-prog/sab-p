@@ -14,7 +14,10 @@ def compare(a, b, precision_rounding):
         return (Decimal(str(q)) / Decimal(str(precision_rounding))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
     return (units(a) > units(b)) - (units(a) < units(b))
 
-context = {'float_compare': compare}
+class ValidationError(Exception):
+    pass
+
+context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text}
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 
@@ -25,11 +28,12 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.posted = NS(move_type='out_invoice', state='posted', payment_state='not_paid', id=2)
         self.refund = NS(move_type='out_refund', state='posted', payment_state='not_paid', id=3)
         self.draft = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=4)
-        self.line = NS(display_type=False, is_downpayment=False, product_uom_qty=10,
+        self.line = NS(id=10, display_type=False, is_downpayment=False, product_uom_qty=10,
                        product_uom_id=self.uom, invoice_lines=[])
 
-    def add(self, move, qty, uom=None):
-        self.line.invoice_lines.append(NS(move_id=move, quantity=qty, product_uom_id=uom or self.uom))
+    def add(self, move, qty, uom=None, sale_line_ids=None):
+        self.line.invoice_lines.append(NS(move_id=move, quantity=qty, product_uom_id=uom or self.uom,
+            sale_line_ids=NS(ids=[self.line.id] if sale_line_ids is None else sale_line_ids)))
 
     def closes(self, *others, pending=None):
         return context['_closes_original_quantities']([self.line, *others], pending or [self.pending])
@@ -80,6 +84,37 @@ class TestPurchaseNtgBilling(unittest.TestCase):
     def test_no_new_positive_quantity(self):
         self.add(self.posted, 10)
         self.assertFalse(self.closes())
+
+    def test_ambiguous_current_invoice_blocks_partial_post(self):
+        self.add(self.pending, 4, sale_line_ids=[10, 20])
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'):
+            self.closes()
+
+    def test_ambiguous_posted_credit_cannot_reopen_contract(self):
+        self.add(self.posted, 6)
+        self.add(self.pending, 4)
+        self.add(self.refund, 1, sale_line_ids=[10, 20])
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'):
+            self.closes()
+
+    def test_ambiguous_unrelated_draft_does_not_block(self):
+        self.add(self.pending, 4)
+        self.add(self.draft, 6, sale_line_ids=[10, 20])
+        self.assertFalse(self.closes())
+
+    def test_later_ambiguous_line_not_hidden_by_early_partial(self):
+        self.add(self.pending, 4)
+        other = NS(**vars(self.line))
+        other.id = 20
+        other.invoice_lines = [NS(move_id=self.posted, quantity=5, product_uom_id=self.uom,
+                                  sale_line_ids=NS(ids=[20, 30]))]
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'):
+            self.closes(other)
+
+    def test_wrong_single_link_is_not_exact(self):
+        self.add(self.pending, 4, sale_line_ids=[20])
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'):
+            self.closes()
 
     def test_pending_and_cancelled_review(self):
         source = NS(sab_material_removed=False)

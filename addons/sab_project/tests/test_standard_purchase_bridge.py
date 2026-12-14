@@ -297,6 +297,23 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             (first | final)._post(soft=False)
         self.assertEqual(first.state, 'draft')
         self.assertEqual(final.state, 'draft')
+        # A shared native sale-line link is not a quantity allocation. A
+        # partial bill with that ambiguity must not bypass the NTG gate.
+        other_order = Sale.create({
+            'partner_id': partner.id, 'company_id': company.id,
+            'order_line': [Command.create({'product_id': product.id,
+                'product_uom_qty': 1, 'price_unit': 100, 'tax_ids': [Command.clear()]})],
+        })
+        first_line = first.invoice_line_ids.filtered('sale_line_ids')
+        other_line = other_order.order_line.filtered(lambda row: not row.display_type)
+        other_line.ensure_one()
+        first_line.write({'sale_line_ids': [Command.link(other_line.id)]})
+        self.assertEqual(len(first_line.sale_line_ids), 2)
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'), self.env.cr.savepoint():
+            first.action_post()
+        self.assertEqual(first.state, 'draft')
+        first_line.write({'sale_line_ids': [Command.unlink(other_line.id)]})
+        self.assertEqual(first_line.sale_line_ids, order.order_line.filtered(lambda row: not row.display_type))
         # An unrelated draft is not counted against an actual partial posting.
         first.action_post()
         self.assertEqual(first.state, 'posted')
