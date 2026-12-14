@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from lxml import etree
+
 from odoo import fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.exceptions import ValidationError
@@ -284,7 +286,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         order._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
-        Wizard = self.env['sale.advance.payment.inv']
+        # The posting test's accounting user has no native sales-wizard ACL.
+        # Exercise the actual wizard with a separate authorized sales user;
+        # do not change production ACLs or the accounting posting role.
+        sales_user = self.env['res.users'].sudo().create({
+            'name': 'SAB-P NTG Vertriebsprüfung',
+            'login': 'sab-ntg-sales-wizard@example.invalid',
+            'company_id': company.id,
+            'company_ids': [Command.set(company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sales_team.group_sale_manager').id])],
+        })
+        Wizard = self.env['sale.advance.payment.inv'].with_user(sales_user).with_company(company)
+        self.assertFalse(Wizard.env.su)
+        self.assertTrue(Wizard.env.user.has_group('sales_team.group_sale_salesman'))
         invoice_wizard = Wizard.create({'sale_order_ids': [Command.set(order.ids)],
                                         'advance_payment_method': 'delivered'})
         review_wizard = Wizard.create({'sale_order_ids': [Command.set(revision.ids)],
@@ -296,6 +311,22 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         view = Wizard.get_view(view_id=self.env.ref('sale.view_sale_advance_payment_inv').id, view_type='form')
         self.assertIn('sab_ntg_pending_warning', view['arch'])
         self.assertIn('sab_ntg_review_warning', view['arch'])
+        arch = etree.fromstring(view['arch'].encode())
+        create_buttons = arch.xpath('//footer/button[@name="create_invoices"]')
+        self.assertTrue(create_buttons)
+        for button in create_buttons:
+            self.assertIn('sab_purchase_ntg_review_blocked', button.get('invisible', ''))
+        before_lines = revision.order_line.ids
+        before_invoices = revision.invoice_ids.ids
+        for method, extra in [('delivered', {}), ('fixed', {'fixed_amount': 50}),
+                              ('percentage', {'amount': 10})]:
+            with self.subTest(method=method):
+                blocked = Wizard.create({'sale_order_ids': [Command.set(revision.ids)],
+                                         'advance_payment_method': method, **extra})
+                with self.assertRaisesRegex(ValidationError, 'Technischer Nachtragsentwurf'), self.env.cr.savepoint():
+                    blocked.create_invoices()
+                self.assertEqual(revision.order_line.ids, before_lines)
+                self.assertEqual(revision.invoice_ids.ids, before_invoices)
         first = order.with_context(default_journal_id=journal.id)._create_invoices()
         first.invoice_line_ids.filtered('sale_line_ids').quantity = 4
         final = order.with_context(default_journal_id=journal.id)._create_invoices()

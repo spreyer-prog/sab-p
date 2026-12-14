@@ -1,0 +1,10 @@
+# Rechnungsassistent – Rollenregression und Bedienung, 19.0.5.178.101
+
+
+### 14.12.2026 – 19.0.5.178.101: Rechnungsassistent mit expliziter Vertriebssicht
+
+Ausgang `659f08331835fc247a64e5c6b3df8cb1617b8948`: Schnelltests 49366402691 success, Community 49366402678 failure (Job 151927141203, 0 failed, 1 error of 365). Tatsächlicher Fehler: AccountTestInvoicingCommon-Benutzer hat keine native Create-ACL für sale.advance.payment.inv; neue Warnungsregression brach vor fachlicher Prüfung ab. Odoo-19-Quellcode bestätigt Wizard-ACL für sales_team.group_sale_salesman und nativen Footer create_invoices. Neuer synthetischer Vertriebsbenutzer für die Wizardprüfung, unveränderte Buchungsrolle; keine ACL-Erweiterung. In technischen NTG-Entwürfen wird der native Erstellungsbutton zusätzlich zur bestehenden serverseitigen Sperre ausgeblendet; bestehende Unsichtbarkeitsregeln bleiben additiv, offene NTG am Original sperren nicht die Entwurfserstellung. Native Regression prüft die effektive View und direkte reguläre/fixe/prozentuale Rechnungsaktionen auf dem technischen Entwurf ohne neue Zeilen oder Rechnungen. Lokal: Syntax des geänderten Testausschnitts und 8 isolierte Sichtbarkeitsfälle + 2 Abbrechen-Prüfungen mit synthetischem XML erfolgreich, keine Odoo-View-Engine. Neue CI und GUI/Odoo.sh noch offen. Keine historische oder produktive Datenänderung, keine operative Projektaggregation oder vollständige revisionsübergreifende Abrechnung. 
+
+## Laufzeitgrenzen
+
+GitHub-API verfügbar, direkter Git/Odoo.sh-DNS-Zugriff fehlgeschlagen (curl 6); lokaler Chromium-Prozess gestartet, Navigation ohne bestätigte Sitzung/DOM innerhalb der Prüfgrenze; kein lokales Odoo-Modul. Keine Build-ID, Installations- oder Serverlogs aus Odoo.sh. Aktuelle GitHub-Integration muss für diesen neuen SHA erst bestätigt werden. Die frühere parallele Entwicklungsautomation ist pausiert laut Aufgabenübersicht. SHA-basierter isolierter Arbeitsstand, kein Merge und kein Force-Push. Keine Änderung an main oder an Datenbanken. Nächste Aufgabe: tatsächliche Mehrfachallokation von Projektbedarfen an einer nativen Bestellzeile, unter Beibehaltung der Mengen- und Herkunftsinvarianten.

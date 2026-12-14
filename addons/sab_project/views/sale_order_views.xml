@@ -288,6 +288,9 @@
         <field name="model">sale.advance.payment.inv</field>
         <field name="inherit_id" ref="sale.view_sale_advance_payment_inv"/>
         <field name="arch" type="xml">
+            <xpath expr="//footer/button[@name='create_invoices']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review_blocked" separator=" or "/>
+            </xpath>
             <xpath expr="//form/group[field[@name='sale_order_ids']]" position="before">
                 <field name="sab_purchase_ntg_review_blocked" invisible="1"/>
                 <field name="sab_purchase_ntg_pending_warning" invisible="1"/>
