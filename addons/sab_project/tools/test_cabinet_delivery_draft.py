@@ -84,6 +84,7 @@ class DraftGuard(unittest.TestCase):
         class Native:
             def __init__(self, linked=True):
                 self.linked = linked
+                self.ids = [1]
                 self.env = {'stock.picking': SimpleNamespace(browse=lambda ids: SimpleNamespace(sab_dispatch_order_id=False))}
                 self.writes = []
             def filtered(self, predicate):
@@ -104,10 +105,11 @@ class DraftGuard(unittest.TestCase):
                         if isinstance(node, ast.ClassDef) and node.name == 'StockMoveCabinetDelivery')
         cls = ast.ClassDef(name='CandidateMove', bases=[ast.Name(id='Native', ctx=ast.Load())], keywords=[], decorator_list=[],
                            body=[node for node in original.body if isinstance(node, ast.FunctionDef) and node.name in ('write', '_action_cancel')])
-        cancellation = ContextVar('test_cancel', default=False)
+        cancellation = ContextVar('test_cancel', default=frozenset())
         namespace = {'Native': Native, 'ValidationError': Blocked, '_': lambda text: text,
                      '_CREATION': ContextVar('test_create', default=False), '_CANCELLATION': cancellation,
                      '_RESERVATION': ContextVar('test_reservation', default=frozenset())}
+        load_defs(path, {'_cancellation_covers'}, namespace)
         exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(path), 'exec'), namespace)
         move = namespace['CandidateMove']()
         for vals in ({'picked': False}, {'state': 'cancel'}, {'quantity': 1}):
@@ -116,7 +118,7 @@ class DraftGuard(unittest.TestCase):
         self.assertTrue(move._action_cancel())
         self.assertEqual(len(move.writes), 3)
         self.assertFalse(cancellation.get())
-        token = cancellation.set(True)
+        token = cancellation.set(frozenset([1]))
         try:
             for vals in ({'picked': True}, {'state': 'done'}, {'quantity': 1}):
                 with self.assertRaises(Blocked):
@@ -341,6 +343,159 @@ class ExactNativeReservation(unittest.TestCase):
         finally:
             self.scope.reset(token)
         self.assertFalse(self.covers(Records([1])))
+
+
+
+class ScopedNativeCancellation(unittest.TestCase):
+    def setUp(self):
+        from contextvars import ContextVar
+        from types import SimpleNamespace as N
+
+        class Blocked(Exception):
+            pass
+
+        def blocked():
+            raise Blocked()
+
+        class Empty:
+            sab_dispatch_production_id = False
+            sab_dispatch_order_id = False
+            picking_id = N(sab_dispatch_order_id=False)
+
+        class Records(list):
+            @property
+            def ids(self):
+                return [record.id for record in self]
+
+            def filtered(self, predicate):
+                return type(self)(record for record in self if predicate(record))
+
+            @property
+            def env(self):
+                return {'stock.move': N(browse=lambda _: Empty()),
+                        'stock.picking': N(browse=lambda _: Empty())}
+
+        class NativeLine(Records):
+            @property
+            def move_id(self):
+                return Records(line.move_id for line in self)
+
+            def write(self, vals):
+                for line in self:
+                    line.__dict__.update(vals)
+                return True
+
+            def unlink(self):
+                for line in self:
+                    line.unlinked = True
+                return True
+
+        class NativeMove(Records):
+            def write(self, vals):
+                for move in self:
+                    move.__dict__.update(vals)
+                if 'picked' in vals:
+                    CandidateLine(line for move in self for line in move.lines).write({'picked': vals['picked']})
+                return True
+
+            def _action_cancel(self, *args, **kwargs):
+                # Native Odoo order: reset move.picked (inverse writes line.picked),
+                # unreserve/delete move lines, recompute state, cancel.
+                self.write({'picked': False})
+                CandidateLine(line for move in self for line in move.lines).unlink()
+                self.write({'state': 'confirmed'})
+                self.write({'state': 'cancel'})
+                self.write({'move_orig_ids': [(5, 0, 0)], 'procure_method': 'make_to_stock'})
+                return True
+
+        path = ROOT / 'models/sab_cabinet_delivery.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        scope = ContextVar('test_cancel', default=frozenset())
+        ns = {'_CANCELLATION': scope, '_CREATION': ContextVar('test_create', default=False),
+              '_RESERVATION': ContextVar('test_reserve', default=frozenset()),
+              '_blocked': blocked, 'ValidationError': Blocked, '_': lambda x: x,
+              'NativeLine': NativeLine, 'NativeMove': NativeMove}
+        load_defs(path, {'_reservation_covers', '_cancellation_covers', '_cancellation_covers_lines'}, ns)
+        for old, new, base, methods in (
+                ('StockMoveLineCabinetDelivery', 'CandidateLine', 'NativeLine', {'write', 'unlink'}),
+                ('StockMoveCabinetDelivery', 'CandidateMove', 'NativeMove', {'write', '_action_cancel'})):
+            original = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == old)
+            candidate = ast.ClassDef(name=new, bases=[ast.Name(id=base, ctx=ast.Load())], keywords=[],
+                decorator_list=[], body=[node for node in original.body
+                    if isinstance(node, ast.FunctionDef) and node.name in methods])
+            exec(compile(ast.fix_missing_locations(ast.Module(body=[candidate], type_ignores=[])), str(path), 'exec'), ns)
+        CandidateLine = ns['CandidateLine']
+        self.Line, self.Move, self.scope, self.Blocked = CandidateLine, ns['CandidateMove'], scope, Blocked
+
+        def fixture(i):
+            picking = N(id=i, sab_dispatch_order_id=True)
+            move = N(id=i, sab_dispatch_production_id=True, picking_id=picking,
+                     state='assigned', picked=False, lines=[])
+            line = N(id=i+10, move_id=move, picking_id=picking,
+                     picked=False, unlinked=False, quantity=2)
+            move.lines = [line]
+            return move, line
+
+        self.m1, self.l1 = fixture(1)
+        self.m2, self.l2 = fixture(2)
+        self.moves = self.Move([self.m1])
+        self.lines = self.Line([self.l1])
+
+    def test_native_cancel_reserved(self):
+        self.assertTrue(self.moves._action_cancel())
+        self.assertEqual(self.m1.state, 'cancel')
+        self.assertTrue(self.l1.unlinked)
+        self.assertEqual(self.m2.state, 'assigned')
+        self.assertFalse(self.l2.unlinked)
+        self.assertFalse(self.scope.get())
+
+    def test_direct_writes_and_unlink_blocked(self):
+        for vals in ({'picked': False}, {'picked': True}, {'quantity': 0}, {'state': 'done'}):
+            with self.assertRaises(self.Blocked):
+                self.moves.write(vals)
+            with self.assertRaises(self.Blocked):
+                self.lines.write(vals)
+        with self.assertRaises(self.Blocked):
+            self.lines.unlink()
+
+    def test_cancel_only_scoped_false_flag(self):
+        token = self.scope.set(frozenset([1]))
+        try:
+            self.assertTrue(self.lines.write({'picked': False}))
+            for vals in ({'picked': True}, {'quantity': 0}, {'picked': False, 'quantity': 0}, {'move_id': 2}):
+                with self.assertRaises(self.Blocked):
+                    self.lines.write(vals)
+            with self.assertRaises(self.Blocked):
+                self.Line([self.l2]).write({'picked': False})
+            with self.assertRaises(self.Blocked):
+                self.Line([self.l2]).unlink()
+            with self.assertRaises(self.Blocked):
+                self.Move([self.m2]).write({'picked': False})
+            with self.assertRaises(self.Blocked):
+                self.Line([self.l1, self.l2]).write({'picked': False})
+        finally:
+            self.scope.reset(token)
+
+    def test_done_or_wrong_picking_cannot_change(self):
+        token = self.scope.set(frozenset([1]))
+        try:
+            self.m1.state = 'done'
+            with self.assertRaises(self.Blocked):
+                self.lines.unlink()
+            with self.assertRaises(self.Blocked):
+                self.lines.write({'picked': False})
+            self.m1.state = 'assigned'
+            self.l1.picking_id = self.m2.picking_id
+            with self.assertRaises(self.Blocked):
+                self.lines.unlink()
+        finally:
+            self.scope.reset(token)
+
+    def test_scope_reset_on_failure(self):
+        self.l1.picking_id = self.m2.picking_id
+        with self.assertRaises(self.Blocked):
+            self.moves._action_cancel()
+        self.assertFalse(self.scope.get())
 
 
 if __name__ == '__main__':

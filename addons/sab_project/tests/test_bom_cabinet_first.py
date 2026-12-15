@@ -685,13 +685,20 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 4)
         self.assertEqual(sum(own_quant.mapped('quantity')), 4)
         self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
-        for operation in (third_picking.button_validate, third_picking.move_line_ids.unlink):
+        for operation in (third_picking.button_validate, third_picking.move_line_ids.unlink,
+                          lambda: third_picking.move_line_ids.write({'picked': False}),
+                          lambda: third_picking.move_line_ids.write({'picked': True}),
+                          lambda: third_picking.move_ids.write({'picked': False}),
+                          lambda: third_picking.move_line_ids.write({'quantity': 0})):
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 operation()
         self.assertEqual(third_picking.state, 'assigned')
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 4)
         third_picking.action_cancel()
+        self.assertFalse(third_picking.move_line_ids)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
         second_picking.action_cancel()
+        self.assertFalse(second_picking.move_line_ids)
         self.assertEqual(third_picking.state, 'cancel')
         self.assertEqual(second_picking.state, 'cancel')
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 0)

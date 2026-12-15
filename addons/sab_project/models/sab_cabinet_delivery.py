@@ -11,7 +11,7 @@ from psycopg2.errors import LockNotAvailable
 from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dispatch_rows
 
 _CREATION = ContextVar('sab_cabinet_delivery_creation', default=False)
-_CANCELLATION = ContextVar('sab_cabinet_delivery_cancellation', default=False)
+_CANCELLATION = ContextVar('sab_cabinet_delivery_cancellation', default=frozenset())
 _RESERVATION = ContextVar('sab_cabinet_delivery_reservation', default=frozenset())
 
 
@@ -47,6 +47,19 @@ def draft_totals(approved, entries):
 
 def _reservation_covers(moves):
     return bool(moves) and set(moves.ids).issubset(_RESERVATION.get())
+
+
+def _cancellation_covers(moves):
+    return bool(moves) and set(moves.ids).issubset(_CANCELLATION.get())
+
+
+def _cancellation_covers_lines(lines):
+    return bool(lines) and all(
+        line.move_id and line.move_id.id in _CANCELLATION.get()
+        and line.move_id.state not in ('done', 'cancel')
+        and line.picking_id == line.move_id.picking_id
+        for line in lines
+    )
 
 
 def _cabinet_reservation_is_exact(move, picking):
@@ -399,9 +412,10 @@ class StockMoveCabinetDelivery(models.Model):
                     'origin_returned_move_id', 'move_orig_ids', 'move_dest_ids', 'propagate_cancel',
                     'rule_id', 'procure_method', 'picking_type_id', 'is_inventory', 'scrapped', 'reference_ids'}
                 reserving = bool(_RESERVATION.get()) and _reservation_covers(self)
+                cancelling = _cancellation_covers(self)
                 if reserving:
                     protected -= {'quantity', 'move_line_ids'}
-                if _CANCELLATION.get():
+                if cancelling:
                     protected -= {'move_orig_ids', 'procure_method'}
                     # Native _action_cancel clears the picked flag before cancelling.
                     if vals.get('picked') is False:
@@ -409,7 +423,7 @@ class StockMoveCabinetDelivery(models.Model):
                 permitted_states = set()
                 if reserving:
                     permitted_states.update(('confirmed', 'partially_available', 'assigned'))
-                if _CANCELLATION.get():
+                if cancelling:
                     permitted_states.update(('confirmed', 'partially_available', 'waiting', 'cancel'))
                 if set(vals) & protected or ('state' in vals and vals['state'] not in permitted_states):
                     raise ValidationError(_('Lieferentwurf nicht bearbeiten; bei Bedarf stornieren und neu erstellen.'))
@@ -446,7 +460,7 @@ class StockMoveCabinetDelivery(models.Model):
         return super()._action_done(*args, **kwargs)
 
     def _action_cancel(self, *args, **kwargs):
-        token = _CANCELLATION.set(True)
+        token = _CANCELLATION.set(frozenset(self.ids))
         try:
             return super()._action_cancel(*args, **kwargs)
         finally:
@@ -472,13 +486,16 @@ class StockMoveLineCabinetDelivery(models.Model):
         picking = self.env['stock.picking'].browse(vals.get('picking_id') or [])
         if (move.sab_dispatch_production_id or move.picking_id.sab_dispatch_order_id or picking.sab_dispatch_order_id
                 or self.filtered(lambda line: line.move_id.sab_dispatch_production_id or line.picking_id.sab_dispatch_order_id)):
-            if not _reservation_covers(self.move_id) or 'move_id' in vals or 'picking_id' in vals:
+            # Native _inverse_picked clears the flag on reserved lines during cancellation.
+            clearing_for_cancel = (set(vals) == {'picked'} and vals['picked'] is False
+                                   and _cancellation_covers_lines(self))
+            if not clearing_for_cancel and (not _reservation_covers(self.move_id) or 'move_id' in vals or 'picking_id' in vals):
                 _blocked()
         return super().write(vals)
 
     def unlink(self):
         if (self.filtered(lambda line: line.move_id.sab_dispatch_production_id or line.picking_id.sab_dispatch_order_id)
-                and not _CANCELLATION.get() and not _reservation_covers(self.move_id)):
+                and not _cancellation_covers_lines(self) and not _reservation_covers(self.move_id)):
             _blocked()
         return super().unlink()
 
