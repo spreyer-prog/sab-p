@@ -35,6 +35,25 @@
             </list>
         </field>
     </record>
+    <record id="sab_supplier_material_review_group_list" model="ir.ui.view">
+        <field name="name">sab.bom.material.group.supplier.review.list</field>
+        <field name="model">sab.bom.material.group</field>
+        <field name="arch" type="xml">
+            <list string="Lieferanten-EK je Artikelgruppe prüfen" create="0" edit="0" delete="0">
+                <field name="bom_id"/>
+                <field name="name"/>
+                <field name="quantity"/>
+                <field name="unit"/>
+                <field name="currency_id" column_invisible="1"/>
+                <field name="unit_purchase_price"/>
+                <field name="purchase_total"/>
+                <field name="allocation_text"/>
+                <button name="action_sab_review_assigned_supplier" type="object"
+                        string="Lieferant und Material-EK prüfen" icon="fa-pencil"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+            </list>
+        </field>
+    </record>
     <record id="sab_bom_material_control_form" model="ir.ui.view">
         <field name="name">sab.project.bom.material.control.form</field>
         <field name="model">sab.project.bom</field>

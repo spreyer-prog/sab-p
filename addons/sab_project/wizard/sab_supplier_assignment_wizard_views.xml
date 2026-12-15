@@ -22,10 +22,10 @@
                     die zusätzliche Spalte auswählen. Die Zuordnung erstellt noch keine Bestellung.
                 </div>
                 <div class="text-muted" invisible="state != 'assign' or resume_order">
-                    Bei einer einzelnen Materialgruppe öffnet die Material-EK-Prüfung anschließend
-                    die bestehenden Verteilerzuordnungen mit dem gewählten Lieferanten.
+                    Die Material-EK-Prüfung öffnet bei einem Artikel direkt dessen Verteilerzuordnungen.
+                    Bei mehreren Artikeln erscheint eine Liste der ausgewählten Gruppen; öffnen Sie
+                    dort die jeweilige EK-Prüfung mit dem vorausgewählten Lieferanten.
                     Erst die ausdrückliche Übernahme im Materialdialog ändert das Projektmaterial.
-                    Bei mehreren Gruppen bitte jede Materialgruppe einzeln prüfen.
                 </div>
                 <group invisible="state != 'assign'">
                     <field name="currency_id" string="Preise in" readonly="1" options="{'no_open': True}"/>

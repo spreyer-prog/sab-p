@@ -20,6 +20,7 @@ _UNITS = {'pcs': 'uom.product_uom_unit', 'm': 'uom.product_uom_meter',
           'pack': 'uom.product_uom_unit', 'other': 'uom.product_uom_unit'}
 _PROTECTED = {'state', 'requirement_ids', 'group_ids', 'company_id', 'currency_id',
               'resume_order', 'can_review_material', 'expected_fingerprint', 'product_ids', 'product_summary',
+              'review_group_scope', 'review_supplier_snapshot',
               'wizard_id', 'odoo_product_id', 'unit', 'sab_purchase_price_explicit'}
 
 
@@ -54,6 +55,22 @@ def _material_review_values(lines, selected, candidates, company):
     return plan
 
 
+def _material_review_group_fingerprint(row):
+    # Another article in the same package may be reviewed first. Only the
+    # package-wide revision is excluded; every allocation and status remains bound.
+    return fingerprint([{key: value for key, value in row.items() if key != 'revision'}])
+
+
+def _material_review_group_selection(row, scopes, selection, product_ids):
+    if (row.get('kind') != 'group'
+            or scopes.get(str(row['id'])) != _material_review_group_fingerprint(row)):
+        raise ValidationError(_('Die Artikelgruppe wurde inzwischen geändert. Bitte die Lieferantenzuordnung neu öffnen.'))
+    keys = {str(product_id) for product_id in product_ids}
+    if not keys or not keys.issubset(selection):
+        raise ValidationError(_('Für diese Artikelgruppe fehlt eine eindeutige Lieferantenauswahl.'))
+    return {int(key): selection[key] for key in keys}
+
+
 class SabSupplierAssignmentWizard(models.TransientModel):
     _name = 'sab.supplier.assignment.wizard'
     _description = 'SAB-P fehlende Lieferanten direkt zuordnen'
@@ -67,14 +84,16 @@ class SabSupplierAssignmentWizard(models.TransientModel):
     currency_id = fields.Many2one(related='company_id.currency_id', readonly=True)
     resume_order = fields.Boolean(readonly=True)
     can_review_material = fields.Boolean(compute='_compute_can_review_material')
+    review_group_scope = fields.Json(readonly=True, copy=False)
+    review_supplier_snapshot = fields.Json(readonly=True, copy=False)
     expected_fingerprint = fields.Char(required=True, readonly=True)
     product_summary = fields.Text(string='Betroffene Artikel', readonly=True)
     line_ids = fields.One2many('sab.supplier.assignment.wizard.line', 'wizard_id', string='Lieferantenzuordnung')
 
-    @api.depends('group_ids', 'resume_order')
+    @api.depends('group_ids', 'requirement_ids', 'resume_order')
     def _compute_can_review_material(self):
         for wizard in self:
-            wizard.can_review_material = not wizard.resume_order and len(wizard.group_ids) == 1
+            wizard.can_review_material = not wizard.resume_order and bool(wizard.group_ids) and not wizard.requirement_ids
 
     def _open_material_review(self, group, selected, company):
         # The existing material editor owns the actual changes, baseline protection,
@@ -93,6 +112,57 @@ class SabSupplierAssignmentWizard(models.TransientModel):
         action['name'] = _('Lieferant und Material-EK prüfen')
         action['context'] = {**action.get('context', {}), 'allowed_company_ids': [company.id]}
         return action
+
+    def _open_completed_group_review(self, group):
+        """Open a fresh material editor for exactly one originally selected group."""
+        self.ensure_one()
+        _check_purchaser(self.env)
+        self.check_access('read')
+        group.ensure_one()
+        group.check_access('read')
+        if (self.state != 'done' or self.resume_order or not self.review_group_scope
+                or not self.review_supplier_snapshot or group not in self.group_ids):
+            raise ValidationError(_('Diese Artikelgruppe gehört nicht zu einer abgeschlossenen Lieferantenzuordnung.'))
+        company, rows = self._sources(self.env['sab.purchase.requirement'], group, False, lock=True)
+        if company != self.company_id:
+            raise AccessError(_('Die Artikelgruppe gehört nicht zum ursprünglichen Unternehmen.'))
+        group.bom_id._sab_check_changeable_material(group.line_ids)
+        values = self._product_values(self.env['sab.purchase.requirement'], group, company)
+        selected_snapshot = _material_review_group_selection(
+            rows[0], self.review_group_scope, self.review_supplier_snapshot, values)
+        selected = {}
+        SupplierProduct = self.env['sab.supplier.product'].with_company(company).with_context(
+            allowed_company_ids=[company.id])
+        for product_id, (supplier_id, price) in selected_snapshot.items():
+            supplier = SupplierProduct.browse(supplier_id).exists()
+            supplier.check_access('read')
+            if (not supplier or supplier not in self._candidates(values[product_id]['product'], company)
+                    or supplier.net_purchase_price != price):
+                raise ValidationError(_('Lieferant oder Lieferanten-EK wurde inzwischen geändert. Bitte die Lieferantenzuordnung neu öffnen.'))
+            selected[product_id] = supplier
+        return self._open_material_review(group, selected, company)
+
+    def _open_material_review_queue(self, groups, rows, selected, company):
+        # Persist only the transient, exact source and supplier selection. No
+        # material changes until the existing editor explicitly confirms a group.
+        scope = {str(row['id']): _material_review_group_fingerprint(row) for row in rows}
+        selection = {}
+        for product_id, supplier in selected.items():
+            price = supplier.net_purchase_price
+            if not math.isfinite(price) or price < 0:
+                raise ValidationError(_('Der Lieferanten-EK ist ungültig.'))
+            selection[str(product_id)] = [supplier.id, price]
+        super().write({'review_group_scope': scope, 'review_supplier_snapshot': selection})
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('Lieferanten-EK je Artikelgruppe prüfen'),
+            'res_model': 'sab.bom.material.group', 'view_mode': 'list',
+            'views': [(self.env.ref('sab_project.sab_supplier_material_review_group_list').id, 'list')],
+            'domain': [('id', 'in', sorted(groups.ids))],
+            'context': {'create': False, 'allowed_company_ids': [company.id],
+                        'sab_supplier_review_assignment_id': self.id},
+            'target': 'current',
+        }
 
     @api.model
     def _sources(self, requirements, groups, resume_order, lock=False):
@@ -289,9 +359,10 @@ class SabSupplierAssignmentWizard(models.TransientModel):
             requirements, groups = self.requirement_ids, self.group_ids
             company, rows = self._sources(requirements, groups, self.resume_order, lock=True)
             if review_material:
-                if self.resume_order or len(groups) != 1 or requirements:
-                    raise ValidationError(_('Bitte genau eine Materialgruppe für die Material-EK-Prüfung auswählen.'))
-                groups.bom_id._sab_check_changeable_material(groups.line_ids)
+                if self.resume_order or not groups or requirements:
+                    raise ValidationError(_('Bitte Materialgruppen für die Material-EK-Prüfung auswählen.'))
+                for group in groups:
+                    group.bom_id._sab_check_changeable_material(group.line_ids)
             values = self._product_values(requirements, groups, company)
             if company != self.company_id or self.expected_fingerprint != self._snapshot(rows, values, company):
                 raise ValidationError(_('Material oder Bestellbedarf wurde inzwischen geändert. Bitte die Lieferantenzuordnung neu öffnen.'))
@@ -344,7 +415,10 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                     'res_model': choice._name, 'res_id': choice.id, 'view_mode': 'form',
                     'target': 'new', 'context': context}
             elif review_material:
-                action = self._open_material_review(groups, selected, company)
+                if len(groups) == 1:
+                    action = self._open_material_review(groups, selected, company)
+                else:
+                    action = self._open_material_review_queue(groups, rows, selected, company)
             else:
                 action = {'type': 'ir.actions.act_window_close'}
             super().write({'state': 'done'})

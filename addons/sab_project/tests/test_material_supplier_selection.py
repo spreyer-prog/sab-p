@@ -588,6 +588,63 @@ class TestMaterialSupplierSelection(TransactionCase):
         self.assertEqual(editor.line_ids.unit_purchase_price, 6.25)
         self.assertEqual(self._state(cabinet, package, requirement), before)
 
+    def test_multiple_groups_review_exact_selection_one_by_one(self):
+        cabinet, package, requirements = self._package(second_product=True)
+        groups = package.sab_material_group_ids
+        self.assertEqual(len(groups), 2)
+        before = self._state(cabinet, package, requirements)
+        purchase_count = self.env['purchase.order'].search_count([])
+        action = groups.action_assign_suppliers()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertTrue(wizard.can_review_material)
+        self._fill_assignment(wizard, price=7.5)
+        action = wizard.action_apply_and_review_material()
+        self.assertEqual(action['res_model'], 'sab.bom.material.group')
+        self.assertEqual(action['domain'], [('id', 'in', sorted(groups.ids))])
+        self.assertEqual(self._state(cabinet, package, requirements), before)
+        context = action['context']
+        with self.assertRaises(ValidationError):
+            wizard.write({'review_group_scope': {}})
+        with self.assertRaises(ValidationError):
+            groups[0].action_sab_review_assigned_supplier()
+        for group in groups.sorted('id'):
+            dialog = group.with_context(**context).action_sab_review_assigned_supplier()
+            editor = self.env[dialog['res_model']].browse(dialog['res_id'])
+            self.assertEqual(editor.group_id, group)
+            self.assertEqual(editor.line_ids.package_line_id, group.line_ids)
+            self.assertEqual(editor.line_ids.unit_purchase_price, 7.5)
+            self.assertEqual(editor.line_ids.supplier_product_id.supplier_id,
+                             self.alternative_supplier.supplier_id)
+            editor.confirm_allocation = True
+            editor.action_apply()
+            with self.assertRaises(ValidationError):
+                group.with_context(**context).action_sab_review_assigned_supplier()
+        self.assertEqual(set(requirements.mapped('unit_purchase_price')), {7.5})
+        self.assertEqual(set(cabinet.line_ids.mapped('unit_purchase_price')), {7.5})
+        self.assertEqual(cabinet.sab_material_baseline, before['offer'])
+        self.assertEqual(cabinet.sab_material_release_rows, before['technical'])
+        self.assertEqual(self.env['purchase.order'].search_count([]), purchase_count)
+        self.assertFalse(requirements.mapped('odoo_purchase_line_id'))
+
+    def test_group_review_queue_rejects_foreign_group_and_changed_supplier_price(self):
+        cabinet, package, requirements = self._package(second_product=True)
+        groups = package.sab_material_group_ids
+        action = groups.action_assign_suppliers()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self._fill_assignment(wizard, price=7.5)
+        action = wizard.action_apply_and_review_material()
+        context = action['context']
+        _, foreign_package, _ = self._package()
+        with self.assertRaises(ValidationError):
+            foreign_package.sab_material_group_ids.with_context(**context).action_sab_review_assigned_supplier()
+        group = groups[0]
+        supplier_id, _price = wizard.review_supplier_snapshot[str(group.odoo_product_id.id)]
+        supplier = self.env['sab.supplier.product'].browse(supplier_id)
+        supplier.purchase_price = 9.0
+        with self.assertRaises(ValidationError):
+            group.with_context(**context).action_sab_review_assigned_supplier()
+        self.assertFalse(requirements.mapped('odoo_purchase_line_id'))
+
     def test_pure_purchaser_can_assign_supplier_without_sales_access(self):
         cabinet, package, requirement = self._unassigned_package()
         user = self.env['res.users'].with_context(no_reset_password=True).create({

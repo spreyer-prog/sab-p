@@ -64,5 +64,47 @@ class SupplierMaterialReviewTests(unittest.TestCase):
                 self.plan([self.line()], {12: self.supplier}, self.eligible, self.company)
 
 
+class SupplierGroupReviewTests(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        import json
+        path = Path(__file__).resolve().parents[1] / 'wizard/sab_supplier_assignment_wizard.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        names = {'_material_review_group_fingerprint', '_material_review_group_selection'}
+        methods = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+        self.assertEqual(len(methods), 2)
+        def fingerprint(rows):
+            return hashlib.sha256(json.dumps(sorted(rows, key=lambda r: r.get('id', 0)),
+                sort_keys=True, separators=(',', ':'), ensure_ascii=False, default=str).encode()).hexdigest()
+        scope = {'fingerprint': fingerprint, '_': lambda value: value, 'ValidationError': ValidationError}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), scope)
+        self.select = scope['_material_review_group_selection']
+        self.row = {'id': 42, 'kind': 'group', 'bom_id': 9, 'revision': 1,
+                    'active': True, 'bom_state': 'released', 'purchase_release_state': 'released',
+                    'lines': [{'id': 1, 'quantity': 2, 'supplier_product_id': 20, 'unit_purchase_price': 5}]}
+        self.scopes = {'42': scope['_material_review_group_fingerprint'](self.row)}
+        self.selection = {'12': [21, 7.5], '13': [22, 8.0]}
+
+    def test_only_selected_product_for_exact_group(self):
+        self.assertEqual(self.select(self.row, self.scopes, self.selection, [12]), {12: [21, 7.5]})
+
+    def test_other_group_revision_does_not_invalidate_unchanged_rows(self):
+        self.assertEqual(self.select(dict(self.row, revision=2), self.scopes, self.selection, [13]), {13: [22, 8.0]})
+
+    def test_changed_allocation_or_status_rejected(self):
+        for update in ({'lines': [{'id': 1, 'quantity': 3}]}, {'bom_state': 'draft'}, {'active': False}, {'purchase_release_state': 'draft'}):
+            with self.subTest(update=update), self.assertRaises(ValidationError):
+                self.select(dict(self.row, **update), self.scopes, self.selection, [12])
+
+    def test_foreign_group_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.select(dict(self.row, id=43), self.scopes, self.selection, [12])
+
+    def test_missing_product_or_empty_scope_rejected(self):
+        for products in ([], [99], [12, 99]):
+            with self.subTest(products=products), self.assertRaises(ValidationError):
+                self.select(self.row, self.scopes, self.selection, products)
+
+
 if __name__ == '__main__':
     unittest.main()

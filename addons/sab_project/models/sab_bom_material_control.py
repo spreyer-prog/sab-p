@@ -675,6 +675,18 @@ class MaterialGroup(models.Model):
         wizard = self.env['sab.bom.material.edit'].create({'group_id': self.id})
         return _window(wizard._name, wizard, _('Material und Schrankaufteilung bearbeiten'))
 
+    def action_sab_review_assigned_supplier(self):
+        self.ensure_one()
+        _purchaser(self.env)
+        self.check_access('read')
+        assignment_id = self.env.context.get('sab_supplier_review_assignment_id')
+        if type(assignment_id) is not int or assignment_id <= 0:
+            raise ValidationError(_('Bitte die Material-EK-Prüfung aus der Lieferantenzuordnung öffnen.'))
+        assignment = self.env['sab.supplier.assignment.wizard'].browse(assignment_id).exists()
+        if not assignment:
+            raise ValidationError(_('Die Lieferantenzuordnung ist nicht mehr verfügbar. Bitte neu öffnen.'))
+        return assignment._open_completed_group_review(self)
+
     def action_assign_suppliers(self):
         """Reach supplier master assignment without changing material/history."""
         _purchaser(self.env)
