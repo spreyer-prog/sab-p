@@ -4,6 +4,7 @@ import math
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from .sab_direct_receipt_assignment import check_direct_receipt_assignment
+from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
 
 
 class SabStockMovementOdooBridge(models.Model):
@@ -441,7 +442,7 @@ class StockPickingSabCommissioningBridge(models.Model):
         from .sab_minimum_stock_transaction_gate import acquire_transaction_gates
 
         scopes = []
-        previously_done = set(self.move_ids.filtered(lambda move: move.state == "done").ids)
+        previously_done = completed_move_ids(self.move_ids)
         for picking in self:
             warehouse = picking.picking_type_id.warehouse_id
             for move in picking.move_ids.filtered(lambda move: move.state not in ("done", "cancel")):
@@ -469,13 +470,11 @@ class StockPickingSabCommissioningBridge(models.Model):
             # requirement rule to supplier returns or internal transfers.
             if (picking.sab_is_suite_receipt and picking.picking_type_id.code == "incoming"
                     and not picking.return_id):
-                picking.move_ids.filtered(
-                    lambda move: move.state == "done" and move.id not in previously_done
-                    and not move.origin_returned_move_id and move.location_id.usage == "supplier"
+                newly_completed_moves(picking.move_ids, previously_done).filtered(
+                    lambda move: not move.origin_returned_move_id and move.location_id.usage == "supplier"
                 )._sab_check_direct_purchase_assignment()
-            done_moves = picking.move_ids.filtered(
-                lambda move: move.state == "done"
-                and move.sab_purchase_requirement_id
+            done_moves = newly_completed_moves(picking.move_ids, previously_done).filtered(
+                lambda move: move.sab_purchase_requirement_id
             )
             if picking.sab_is_suite_commissioning:
                 for move in done_moves:
@@ -485,13 +484,13 @@ class StockPickingSabCommissioningBridge(models.Model):
                     picking._sab_bridge_done_purchase_move(move)
 
         for picking in self:
-            for move in picking.move_ids.filtered(
-                    lambda row: row.state == "done" and row.id not in previously_done and row.quantity > 0).sorted("id"):
+            for move in newly_completed_moves(picking.move_ids, previously_done).filtered(
+                    lambda row: row.quantity > 0).sorted("id"):
                 free_line = picking._sab_free_stock_purchase_line(move)
                 if free_line:
                     picking._sab_mirror_free_stock_move(move, free_line)
 
-        requirements = self.move_ids.mapped("sab_purchase_requirement_id")
+        requirements = newly_completed_moves(self.move_ids, previously_done).mapped("sab_purchase_requirement_id")
         if requirements:
             requirements.invalidate_recordset()
             from .sab_odoo_purchase_project_status import _native_requirement_receipt_status

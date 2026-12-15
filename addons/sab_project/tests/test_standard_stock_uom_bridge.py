@@ -834,6 +834,35 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(assignment.quantity_free_stock, 2)
         self._assert_basis(cabinet, basis)
 
+    def test_native_posting_boundary_excludes_completed_receipts_and_returns(self):
+        from ..models.sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
+
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        first = self._incoming(order)
+        before_first = completed_move_ids(first.move_ids)
+        self._receive(first, 2, reference, backorder=True)
+        self.assertEqual(newly_completed_moves(first.move_ids, before_first), first.move_ids)
+        remainder = self._incoming(order)
+        receipts = first | remainder
+        before_rest = completed_move_ids(receipts.move_ids)
+        self._receive(remainder, 4, reference)
+        self.assertEqual(newly_completed_moves(receipts.move_ids, before_rest), remainder.move_ids)
+        before_return = completed_move_ids(receipts.move_ids)
+        returned = self._return(first, 1, reference)
+        self.assertEqual(newly_completed_moves((receipts | returned).move_ids, before_return), returned.move_ids)
+        self.assertFalse(newly_completed_moves((receipts | returned).move_ids,
+                                               completed_move_ids((receipts | returned).move_ids)))
+        requirement.invalidate_recordset()
+        order.order_line.invalidate_recordset()
+        self.assertAlmostEqual(order.order_line.qty_received, 5)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 5)
+        self.assertEqual(len(self._events(requirement, "receipt")), 2)
+        self.assertEqual(len(self._events(requirement, "return_issue")), 1)
+        self.assertEqual(len(self._events(requirement, "return_release")), 1)
+        self.assertFalse(order.invoice_ids)
+        self._assert_basis(cabinet, basis)
+
     def test_native_move_split_and_commission_replay(self):
         cabinet, package, requirement, order, reference, basis = self._pack_order(
             pack_size=1, use_reference_unit=True)

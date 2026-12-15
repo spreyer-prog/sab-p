@@ -6,6 +6,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
 from .sab_minimum_stock_native_ordering import apply_native_shared_topup
+from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
 
 
 class SabSupplierOdooPurchaseBridge(models.Model):
@@ -453,6 +454,7 @@ class StockPickingSabPurchaseRuntime(models.Model):
         return pending - pending._sab_purchase_receipts_keep_backorder()
 
     def _action_done(self):
+        previously_done = completed_move_ids(self.move_ids)
         self._sab_check_positive_receipt_quantity(picked_only=True)
         keep = self._sab_purchase_receipts_keep_backorder()
         if keep and self.env.context.get("cancel_backorder"):
@@ -468,9 +470,9 @@ class StockPickingSabPurchaseRuntime(models.Model):
             )._action_done()
         else:
             result = super()._action_done()
-        requirements = self.filtered("sab_is_suite_receipt").move_ids.mapped(
-            "sab_purchase_requirement_id"
-        )
+        requirements = newly_completed_moves(
+            self.filtered("sab_is_suite_receipt").move_ids, previously_done,
+        ).mapped("sab_purchase_requirement_id")
         from .sab_odoo_purchase_project_status import _native_requirement_receipt_status
         for requirement in requirements:
             line = requirement.odoo_purchase_line_id

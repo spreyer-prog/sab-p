@@ -2,6 +2,7 @@ from odoo import models
 from odoo.exceptions import ValidationError
 
 from .sab_direct_receipt_assignment import check_direct_receipt_assignment
+from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
 
 
 _ASSIGNMENT_FIELDS = (
@@ -89,6 +90,7 @@ class StockPickingSabSupplierReturnFinalize(models.Model):
     _inherit = "stock.picking"
 
     def _action_done(self):
+        previously_done = completed_move_ids(self.move_ids)
         # Recheck at the actual native booking entry, not only in the wizard.
         for picking in self:
             for move in picking.move_ids.filtered(lambda row: row.state not in ('done', 'cancel')):
@@ -96,9 +98,8 @@ class StockPickingSabSupplierReturnFinalize(models.Model):
         result = super()._action_done()
 
         for picking in self:
-            supplier_return_moves = picking.move_ids.filtered(
-                lambda move: move.state == "done"
-                and move.sab_purchase_requirement_id
+            supplier_return_moves = newly_completed_moves(picking.move_ids, previously_done).filtered(
+                lambda move: move.sab_purchase_requirement_id
                 and (
                     move.location_dest_id.usage == "supplier"
                     or move._is_purchase_return()
