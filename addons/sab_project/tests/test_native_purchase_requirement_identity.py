@@ -174,3 +174,59 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(line.product_id, second.odoo_product_id)
         self.assertEqual(order.state, 'draft')
         self.assertFalse(order.picking_ids)
+
+    def test_pending_preflight_rejects_missing_or_extra_inverse(self):
+        order, first, second = self._order_and_requirements()
+        line = order.order_line
+        self.assertTrue(order._sab_check_bound_purchase_sources())
+        # Synthetic inconsistency only, rolled back separately for each case.
+        for requirement, target in ((second, None), (first, line.id)):
+            with self.subTest(requirement=requirement.id, target=target):
+                with self.assertRaisesRegex(ValidationError, 'eindeutige Materialzuordnung'), self.env.cr.savepoint():
+                    self.env.flush_all()
+                    self.env.cr.execute(
+                        'UPDATE sab_purchase_requirement SET odoo_purchase_line_id = %s WHERE id = %s',
+                        [target, requirement.id])
+                    (first | second).invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+                    order._sab_check_bound_purchase_sources()
+                (first | second).invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+                self.assertTrue(order._sab_check_bound_purchase_sources())
+        # The real release entry must also refuse a broken reciprocal link.
+        with self.assertRaisesRegex(ValidationError, 'eindeutige Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE sab_purchase_requirement SET odoo_purchase_line_id = NULL WHERE id = %s',
+                                [second.id])
+            second.invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+            order.button_approve()
+        order.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertEqual(second.odoo_purchase_line_id, line)
+
+    def test_pending_preflight_rejects_duplicate_forward_in_other_order(self):
+        order, first, second = self._order_and_requirements()
+        other = self.env['purchase.order'].create({
+            'partner_id': order.partner_id.id,
+            'company_id': order.company_id.id,
+            'sab_is_suite_order': True,
+            'sab_supplier_id': order.sab_supplier_id.id,
+        })
+        values = self._line_values(other, second)
+        values.pop('sab_purchase_requirement_id')
+        duplicate = self.env['purchase.order.line'].create(values)
+        self.assertTrue(order._sab_check_bound_purchase_sources())
+        with self.assertRaisesRegex(ValidationError, 'eindeutige Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE purchase_order_line SET sab_purchase_requirement_id = %s WHERE id = %s',
+                                [second.id, duplicate.id])
+            duplicate.invalidate_recordset(['sab_purchase_requirement_id'], flush=False)
+            order._sab_check_bound_purchase_sources()
+        duplicate.invalidate_recordset()
+        self.assertFalse(duplicate.sab_purchase_requirement_id)
+        self.assertTrue(order._sab_check_bound_purchase_sources())
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        self.assertEqual(second.odoo_purchase_line_id, order.order_line)
+        self.assertFalse(first.odoo_purchase_line_id)
