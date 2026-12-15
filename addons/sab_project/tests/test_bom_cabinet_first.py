@@ -391,6 +391,26 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(first.sab_dispatch_approved_at, approval)
         self.assertEqual(second.sab_dispatch_state, 'blocked')
         self.assertFalse(second.sab_dispatch_approved_at)
+        self.assertEqual(first.sab_dispatch_cabinet_name, 'UV1')
+        self.assertEqual(second.sab_dispatch_cabinet_name, 'UV2')
+        self.assertEqual(first.sab_dispatch_ordered_quantity, boms[0].cabinet_line_id.quantity)
+        original_steps = first.step_ids.ids
+        Step = self.env['sab.production.step']
+        for values in ({'name': 'SYN forbidden', 'production_order_id': first.id},
+                       {'name': 'SYN forbidden default'}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                Step.with_context(default_production_order_id=first.id).create(values)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.step_ids[0].unlink()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.step_ids[0].write({'production_order_id': first.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.step_ids[0].with_context(sab_legacy_migration=True).write({'state': 'pending'})
+        extra = Step.create({'name': 'SYN open step', 'production_order_id': second.id})
+        extra.unlink()
+        self.assertEqual(first.step_ids.ids, original_steps)
+        self.assertEqual(first.sab_dispatch_state, 'released')
+        self.assertEqual(first.sab_dispatch_approved_at, approval)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             second.action_sab_release_for_dispatch()
         with self.assertRaises(ValidationError), self.env.cr.savepoint():

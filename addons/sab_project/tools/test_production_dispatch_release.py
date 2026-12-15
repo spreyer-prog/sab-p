@@ -13,7 +13,7 @@ lock = helper['lock_dispatch_rows']
 def production():
     project = Record(company_id=1)
     order = Record(company_id=1, sab_project_id=project, state='sale', sab_purchase_ntg_review=False)
-    cabinet = Record(line_type='cabinet', order_id=order)
+    cabinet = Record(line_type='cabinet', order_id=order, quantity=1.0)
     bom = Record(state='released', bom_scope='cabinet', cabinet_line_id=cabinet,
                  order_id=order, project_id=project)
     return Record(bom_id=bom, order_id=order, project_id=project,

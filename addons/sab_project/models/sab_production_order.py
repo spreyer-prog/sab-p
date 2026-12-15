@@ -1,7 +1,8 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from psycopg2.errors import LockNotAvailable
-from .sab_production_dispatch import APPROVAL_FIELDS, dispatch_state, lock_dispatch_rows
+from .sab_production_dispatch import (APPROVAL_FIELDS, dispatch_state, lock_dispatch_rows,
+                                      step_parent_mutation_allowed)
 
 
 DEFAULT_PRODUCTION_STEPS = [
@@ -44,9 +45,34 @@ class SabProductionOrder(models.Model):
         ("released", "Auslieferungsfreigabe erteilt"),
     ], string="Auslieferungsfreigabe", compute="_compute_sab_dispatch_state", groups="project.group_project_manager")
 
+    sab_dispatch_cabinet_name = fields.Char(string="Verteiler", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
+    sab_dispatch_ordered_quantity = fields.Float(string="Beauftragte Schrankmenge", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
+
+    @api.depends("bom_id.bom_scope", "bom_id.cabinet_line_id.description", "bom_id.cabinet_line_id.quantity")
+    def _compute_sab_dispatch_identity(self):
+        for production in self:
+            bom = production.bom_id
+            cabinet = bom.cabinet_line_id if bom.bom_scope == "cabinet" else False
+            production.sab_dispatch_cabinet_name = cabinet.description if cabinet else False
+            production.sab_dispatch_ordered_quantity = cabinet.quantity if cabinet else 0.0
+
+    def _sab_lock_dispatch_step_parent(self):
+        self.check_access("read")
+        self.flush_recordset(["state"])
+        try:
+            with self.env.cr.savepoint(flush=False):
+                lock_dispatch_rows(self.env.cr, "sab_production_order", self.ids)
+        except LockNotAvailable as exc:
+            raise ValidationError(_("Fertigungsauftrag wird gleichzeitig bearbeitet. Bitte erneut öffnen.")) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        self.invalidate_recordset(["state"], flush=False)
+        self.check_access("read")
+
     @api.depends("state", "finished_at", "step_ids.state", "step_ids.finished_at",
                  "bom_id.state", "bom_id.bom_scope", "bom_id.cabinet_line_id.line_type",
-                 "bom_id.cabinet_line_id.order_id", "bom_id.order_id", "bom_id.project_id",
+                 "bom_id.cabinet_line_id.order_id", "bom_id.cabinet_line_id.quantity",
+                 "bom_id.order_id", "bom_id.project_id",
                  "order_id.state", "order_id.company_id", "order_id.sab_project_id",
                  "order_id.sab_purchase_ntg_review", "project_id.company_id",
                  "sab_dispatch_approved_at", "sab_dispatch_approved_by_id")
@@ -148,6 +174,10 @@ class SabProductionOrder(models.Model):
         return True
 
     def action_mark_done(self):
+        self.check_access("write")
+        self._sab_lock_dispatch_step_parent()
+        self.invalidate_recordset(["step_ids"])
+        self.step_ids.invalidate_recordset(["state", "finished_at"])
         for record in self:
             if record.state == "done":
                 continue
@@ -238,16 +268,44 @@ class SabProductionStep(models.Model):
                 record.responsible_employee_id = False
                 record.responsible_user_id = False
 
+    def _sab_guard_dispatch_step_mutation(self, operation, parents, field_names=()):
+        source = self.mapped("production_order_id")
+        if self:
+            self.flush_recordset(["production_order_id"])
+        (source | parents)._sab_lock_dispatch_step_parent()
+        if self:
+            try:
+                with self.env.cr.savepoint(flush=False):
+                    lock_dispatch_rows(self.env.cr, "sab_production_step", self.ids)
+            except LockNotAvailable as exc:
+                raise ValidationError(_("Fertigungsschritt wird gleichzeitig bearbeitet. Bitte erneut öffnen.")) from exc
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            self.invalidate_recordset(["production_order_id"], flush=False)
+            if self.mapped("production_order_id") != source:
+                raise ValidationError(_("Fertigungszuordnung wurde zwischenzeitlich geändert. Bitte erneut öffnen."))
+        legacy = self.env.su and bool(self.env.context.get("sab_legacy_migration"))
+        if not step_parent_mutation_allowed(source | parents, operation, field_names, legacy):
+            raise ValidationError(_("Fertigungsschritte eines abgeschlossenen oder stornierten Fertigungsauftrags sind gesperrt."))
+
     @api.model_create_multi
     def create(self, vals_list):
         prepared = []
+        parent_model = self.env["sab.production.order"]
+        parent_ids = []
+        default_parent = self.default_get(["production_order_id"]).get("production_order_id") if any("production_order_id" not in vals for vals in vals_list) else False
         for incoming in vals_list:
             vals = dict(incoming)
+            vals.setdefault("production_order_id", default_parent)
+            if not vals["production_order_id"]:
+                raise ValidationError(_("Ein Fertigungsschritt benötigt einen Fertigungsauftrag."))
+            parent_ids.append(vals["production_order_id"])
             employee_id = vals.get("responsible_employee_id")
             if employee_id:
                 employee = self.env["sab.employee.profile"].sudo().browse(employee_id).exists()
                 vals["responsible_user_id"] = employee.user_id.id if employee and employee.user_id else False
             prepared.append(vals)
+        self._sab_guard_dispatch_step_mutation("create", parent_model.browse(parent_ids))
         return super().create(prepared)
 
     def _ensure_editable(self):
@@ -355,10 +413,20 @@ class SabProductionStep(models.Model):
         return True
 
     def write(self, vals):
-        if not self.env.context.get("sab_legacy_migration") and any(record.production_order_id.state in ("done", "cancel") for record in self):
-            raise ValidationError(_("Fertigungsschritte eines abgeschlossenen oder stornierten Fertigungsauftrags sind gesperrt."))
+        self.check_access("write")
+        parents = self.env["sab.production.order"]
+        if "production_order_id" in vals:
+            if not vals["production_order_id"]:
+                raise ValidationError(_("Ein Fertigungsschritt benötigt einen Fertigungsauftrag."))
+            parents = parents.browse(vals["production_order_id"])
+        self._sab_guard_dispatch_step_mutation("write", parents, vals)
         vals = dict(vals)
         if "responsible_employee_id" in vals:
             employee = self.env["sab.employee.profile"].sudo().browse(vals.get("responsible_employee_id")).exists() if vals.get("responsible_employee_id") else False
             vals["responsible_user_id"] = employee.user_id.id if employee and employee.user_id else False
         return super().write(vals)
+
+    def unlink(self):
+        self.check_access("unlink")
+        self._sab_guard_dispatch_step_mutation("unlink", self.env["sab.production.order"])
+        return super().unlink()
