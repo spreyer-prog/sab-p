@@ -34,6 +34,27 @@ def draft_totals(approved, entries):
     return reserved, delivered, 0 if review else max(approved - reserved - delivered, 0), review
 
 
+def _has_unlinked_customer_delivery(env, order):
+    """An order-related native customer move without cabinet identity needs review."""
+    if not order:
+        return False
+    Move = env['stock.move'].sudo()
+    references = []
+    if order.name:
+        references.extend([('origin', '=', order.name), ('picking_id.origin', '=', order.name)])
+    if 'sale_line_id' in Move._fields:
+        references.append(('sale_line_id.order_id', '=', order.id))
+    if 'sale_id' in env['stock.picking']._fields:
+        references.append(('picking_id.sale_id', '=', order.id))
+    if not references:
+        return False
+    domain = [('company_id', '=', order.company_id.id), ('state', '!=', 'cancel'),
+              ('sab_dispatch_production_id', '=', False),
+              '|', ('location_id.usage', '=', 'customer'), ('location_dest_id.usage', '=', 'customer')]
+    domain += ['|'] * (len(references) - 1) + references
+    return bool(Move.search_count(domain, limit=1))
+
+
 def _blocked():
     raise ValidationError(_("Dieser SAB-P-Lieferentwurf ist noch keine Lagerfreigabe. Drucken oder stornieren Sie ihn; die native Auslieferungsbuchung ist für diesen Entwurfsprozess noch gesperrt."))
 
@@ -98,11 +119,50 @@ class StockPickingCabinetDelivery(models.Model):
             _blocked()
         return super()._action_done()
 
-    def action_sab_print_cabinet_delivery_draft(self):
+    def sab_cabinet_draft_review_reason(self):
+        """Recheck an existing draft before either print entry; never change stock."""
         self.ensure_one()
         self.check_access('read')
-        if not self.sab_dispatch_order_id or self.state != 'draft':
-            raise ValidationError(_('Nur ein offener SAB-P-Lieferentwurf ist druckbar.'))
+        order = self.sab_dispatch_order_id
+        if not order or self.state != 'draft':
+            return _('Kein gültiger offener SAB-P-Lieferentwurf.')
+        order.check_access('read')
+        if (order.state not in ('sale', 'done') or order.sab_purchase_ntg_review
+                or not order.sab_project_id or self.company_id != order.company_id
+                or self.company_id != self.env.company or self.partner_id != order.partner_shipping_id):
+            return _('Kundenauftrag oder Lieferadresse wurde geändert. Entwurf prüfen und gegebenenfalls neu erstellen.')
+        if _has_unlinked_customer_delivery(self.env, order):
+            return _('Native Kundenbewegungen ohne eindeutige Verteilerzuordnung vorhanden. Lieferhistorie prüfen.')
+        if not self.move_ids or len(self.move_ids.sab_dispatch_production_id) != len(self.move_ids):
+            return _('Lieferverteiler fehlen oder sind nicht eindeutig.')
+        for move in self.move_ids:
+            production, product = move.sab_dispatch_production_id, move.product_id
+            production.check_access('read')
+            product.check_access('read')
+            if (production.order_id != order or production.project_id != order.sab_project_id
+                    or dispatch_state(production) != 'released'
+                    or move.sab_dispatch_cabinet_label != production.sab_dispatch_approved_cabinet_name
+                    or move.state != 'draft' or move.quantity or not dispatch_quantity(move.product_uom_qty)
+                    or move.company_id != self.company_id or move.location_id != self.location_id
+                    or move.location_dest_id != self.location_dest_id):
+                return _('Verteilerfreigabe oder Lieferumfang ist nicht mehr gültig.')
+            if (not product.active or product.company_id != self.company_id or product.type != 'consu'
+                    or not product.is_storable or product.tracking != 'none'
+                    or product.uom_id != self.env.ref('uom.product_uom_unit') or move.product_uom != product.uom_id
+                    or not product.product_tmpl_id.sab_is_finished_switchboard or product.product_tmpl_id.sab_is_cabinet_product):
+                return _('Das ausgewählte Fertigprodukt ist nicht mehr für die Auslieferung geeignet.')
+            history = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
+            if (history.filtered(lambda m: m.state != 'cancel').product_id != product
+                    or draft_totals(production.sab_dispatch_approved_quantity,
+                        [(m.state, m.product_uom_qty, m.quantity) for m in history])[3]):
+                return _('Liefermengen oder verknüpfte Lieferhistorie sind nicht mehr eindeutig.')
+        return False
+
+    def action_sab_print_cabinet_delivery_draft(self):
+        self.ensure_one()
+        reason = self.sab_cabinet_draft_review_reason()
+        if reason:
+            raise ValidationError(reason)
         return self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft').report_action(self)
 
 
@@ -237,26 +297,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             raise ValidationError(_('Nur ein verbindlicher Kundenauftrag dieses Projekts und der aktiven Firma ist zulässig.'))
 
     def _has_unlinked_customer_delivery(self):
-        """An order-related native customer move without cabinet identity needs review."""
         self.ensure_one()
-        order = self.order_id
-        if not order:
-            return False
-        Move = self.env['stock.move'].sudo()
-        references = []
-        if order.name:
-            references.extend([('origin', '=', order.name), ('picking_id.origin', '=', order.name)])
-        if 'sale_line_id' in Move._fields:
-            references.append(('sale_line_id.order_id', '=', order.id))
-        if 'sale_id' in self.env['stock.picking']._fields:
-            references.append(('picking_id.sale_id', '=', order.id))
-        if not references:
-            return False
-        domain = [('company_id', '=', order.company_id.id), ('state', '!=', 'cancel'),
-                  ('sab_dispatch_production_id', '=', False),
-                  '|', ('location_id.usage', '=', 'customer'), ('location_dest_id.usage', '=', 'customer')]
-        domain += ['|'] * (len(references) - 1) + references
-        return bool(Move.search_count(domain, limit=1))
+        return _has_unlinked_customer_delivery(self.env, self.order_id)
 
     def _line_commands(self):
         if not self.order_id:

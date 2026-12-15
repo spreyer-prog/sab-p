@@ -573,6 +573,16 @@ class TestCabinetFirstBom(TransactionCase):
         for value in ('Lieferschein', 'ENTWURF', 'Keine Auslieferungsbestätigung', order.name, self.project.name):
             self.assertIn(value, body)
         self.assertNotIn('Original material', body)
+        # Re-evaluate the selected finished product before printing an existing draft.
+        finished.product_tmpl_id.sab_is_finished_switchboard = False
+        with self.assertRaisesRegex(ValidationError, 'Fertigprodukt'), self.env.cr.savepoint():
+            picking.action_sab_print_cabinet_delivery_draft()
+        blocked_html, _format = report._render_qweb_html(report.report_name, picking.ids)
+        blocked_doc = etree.HTML(blocked_html)
+        self.assertIn('Entwurf gesperrt', ' '.join(blocked_doc.xpath('//body//text()')))
+        self.assertFalse(blocked_doc.xpath('//table[thead/tr/th[contains(., "Verteiler")]]'))
+        finished.product_tmpl_id.sab_is_finished_switchboard = True
+        self.assertFalse(picking.sab_cabinet_draft_review_reason())
         picking.action_cancel()
         self.assertEqual(picking.state, 'cancel')
         after = new_wizard()
@@ -609,7 +619,14 @@ class TestCabinetFirstBom(TransactionCase):
             stale_history.action_create_delivery_draft()
         self.assertFalse(stale_history.picking_id)
         self.assertEqual(legacy.state, 'draft')
+        # A draft created earlier must also be blocked, including direct report rendering.
+        with self.assertRaisesRegex(ValidationError, 'Kundenbewegungen'), self.env.cr.savepoint():
+            second_picking.action_sab_print_cabinet_delivery_draft()
+        blocked_html, _format = report._render_qweb_html(report.report_name, second_picking.ids)
+        self.assertIn('Entwurf gesperrt', ' '.join(etree.HTML(blocked_html).xpath('//body//text()')))
+        self.assertEqual(second_picking.state, 'draft')
         legacy.action_cancel()
+        self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
         self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
 

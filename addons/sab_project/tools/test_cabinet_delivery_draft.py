@@ -154,8 +154,14 @@ class HistoryReview(unittest.TestCase):
         wizard = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SabCabinetDeliveryWizard')
         method = next(n for n in wizard.body if isinstance(n, ast.FunctionDef) and n.name == '_has_unlinked_customer_delivery')
         ns = {}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), 'history.py', 'exec'), ns)
-        cls.check = staticmethod(ns['_has_unlinked_customer_delivery'])
+        helper = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_has_unlinked_customer_delivery')
+        exec(compile(ast.Module(body=[helper], type_ignores=[]), 'history.py', 'exec'), ns)
+        # Compile the wrapper separately: its global must point to the shared helper.
+        wrapper_ns = dict(ns)
+        exec(compile(ast.Module(body=[method], type_ignores=[]), 'history.py', 'exec'), wrapper_ns)
+        wrapper = wrapper_ns['_has_unlinked_customer_delivery']
+        wrapper_ns['_has_unlinked_customer_delivery'] = ns['_has_unlinked_customer_delivery']
+        cls.check = staticmethod(wrapper)
 
     def test_scoped_domain(self):
         from types import SimpleNamespace
@@ -184,6 +190,85 @@ class HistoryReview(unittest.TestCase):
     def test_empty_order_no_search(self):
         from types import SimpleNamespace
         self.assertFalse(self.check(SimpleNamespace(ensure_one=lambda: None, order_id=False)))
+
+
+
+class ExistingDraftReview(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace as N
+        class Moves(list):
+            @property
+            def sab_dispatch_production_id(self):
+                return {m.sab_dispatch_production_id.id for m in self}
+            def filtered(self, f):
+                return Moves(m for m in self if f(m))
+            @property
+            def product_id(self):
+                return self[0].product_id if len({id(m.product_id) for m in self}) == 1 else None
+        class Env(dict):
+            def ref(self, name):
+                return 'unit'
+        self.history = False
+        self.over = False
+        ns = {'_': lambda x: x, '_has_unlinked_customer_delivery': lambda env, order: self.history,
+              'dispatch_state': lambda p: p.status,
+              'dispatch_quantity': lambda q: q if q > 0 and q == int(q) else 0,
+              'draft_totals': lambda *args: (0, 0, 0, self.over)}
+        tree = ast.parse((ROOT / 'models/sab_cabinet_delivery.py').read_text(encoding='utf-8'))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'StockPickingCabinetDelivery')
+        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'sab_cabinet_draft_review_reason')
+        exec(compile(ast.Module(body=[method], type_ignores=[]), 'review.py', 'exec'), ns)
+        self.check = ns['sab_cabinet_draft_review_reason']
+        read = lambda mode: None
+        order = N(state='sale', sab_purchase_ntg_review=False, sab_project_id=1, company_id=2,
+                  partner_shipping_id=3, check_access=read)
+        production = N(id=10, order_id=order, project_id=1, status='released',
+                       sab_dispatch_approved_cabinet_name='UV1', sab_dispatch_approved_quantity=3, check_access=read)
+        product = N(active=True, company_id=2, type='consu', is_storable=True, tracking='none', uom_id='unit',
+                    product_tmpl_id=N(sab_is_finished_switchboard=True, sab_is_cabinet_product=False), check_access=read)
+        self.move = N(sab_dispatch_production_id=production, product_id=product, sab_dispatch_cabinet_label='UV1',
+                      state='draft', quantity=0, product_uom_qty=1, company_id=2, location_id=5,
+                      location_dest_id=6, product_uom='unit')
+        moves = Moves([self.move])
+        env = Env({'stock.move': N(sudo=lambda: N(search=lambda domain: moves))})
+        env.company = 2
+        self.p = N(ensure_one=lambda: None, check_access=read, sab_dispatch_order_id=order, state='draft',
+                   company_id=2, env=env, partner_id=3, move_ids=moves, location_id=5, location_dest_id=6)
+
+    def test_valid(self):
+        self.assertFalse(self.check(self.p))
+
+    def test_stale_address(self):
+        self.p.partner_id = 4
+        self.assertIn('Lieferadresse', self.check(self.p))
+
+    def test_native_history(self):
+        self.history = True
+        self.assertIn('Kundenbewegungen', self.check(self.p))
+
+    def test_changed_release(self):
+        self.move.sab_dispatch_production_id.status = 'review'
+        self.assertIn('Verteilerfreigabe', self.check(self.p))
+
+    def test_changed_product(self):
+        self.move.product_id.product_tmpl_id.sab_is_finished_switchboard = False
+        self.assertIn('Fertigprodukt', self.check(self.p))
+
+    def test_overallocation(self):
+        self.over = True
+        self.assertIn('Liefermengen', self.check(self.p))
+
+    def test_cancelled(self):
+        self.p.state = 'cancel'
+        self.assertIn('Kein gültiger', self.check(self.p))
+
+    def test_empty(self):
+        self.p.move_ids.clear()
+        self.assertIn('Lieferverteiler', self.check(self.p))
+
+    def test_wrong_unit(self):
+        self.move.product_uom = 'pack'
+        self.assertIn('Fertigprodukt', self.check(self.p))
 
 
 if __name__ == '__main__':

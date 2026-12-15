@@ -96,7 +96,8 @@
             <t t-foreach="docs" t-as="o">
                 <t t-call="web.external_layout">
                     <div class="page">
-                        <t t-if="o.sab_dispatch_order_id and o.state == 'draft'">
+                        <t t-set="review_reason" t-value="o.sab_cabinet_draft_review_reason()"/>
+                        <t t-if="not review_reason">
                             <h2>Lieferschein – ENTWURF</h2>
                             <p><strong>Keine Auslieferungsbestätigung, keine Lagerbuchung.</strong></p>
                             <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt-Nr.: <span t-field="o.sab_dispatch_project_id.sab_project_reference"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
@@ -110,7 +111,7 @@
                                 </tr></tbody>
                             </table>
                         </t>
-                        <t t-else=""><p>Kein gültiger offener SAB-P-Lieferentwurf.</p></t>
+                        <t t-else=""><p><strong>Entwurf gesperrt: </strong><span t-out="review_reason"/></p></t>
                     </div>
                 </t>
             </t>
