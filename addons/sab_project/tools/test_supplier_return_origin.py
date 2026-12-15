@@ -15,6 +15,10 @@ class Record(NS):
 
 
 class Rows(list):
+    @property
+    def ids(self):
+        return [row.id for row in self]
+
     def filtered(self, predicate):
         return Rows(row for row in self if predicate(row))
 
@@ -25,17 +29,23 @@ class WizardBase:
 
 
 class PickingBase(list):
+    @property
+    def move_ids(self):
+        return Rows(move for picking in self for move in picking.move_ids)
+
     def _action_done(self):
         for picking in self:
             for move in picking.move_ids:
-                move.state = 'done'
+                if move.state not in ('done', 'cancel'):
+                    move.state = 'done'
         return True
 
 
 def load_guard():
     root = Path(__file__).resolve().parents[1] / 'models'
     namespace = {'ValidationError': ValidationError, 'WizardBase': WizardBase, 'PickingBase': PickingBase}
-    for filename in ('sab_direct_receipt_assignment.py', 'sab_odoo_supplier_return_assignment_fix.py'):
+    for filename in ('sab_direct_receipt_assignment.py', 'sab_stock_booking_boundary.py',
+                     'sab_odoo_supplier_return_assignment_fix.py'):
         path = root / filename
         tree = ast.parse(path.read_text(encoding='utf-8'))
         nodes = [node for node in tree.body if isinstance(node, (ast.Assign, ast.FunctionDef))]
@@ -111,6 +121,28 @@ class SupplierReturnOriginTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             action._action_done()
         self.assertEqual(self.move.state, 'assigned')
+
+    def test_native_booking_mirrors_valid_return_only_once(self):
+        mirrored = []
+        picking = NS(move_ids=Rows([self.move]), _sab_bridge_done_purchase_move=lambda move: mirrored.append(move.id))
+        action = self.ns['StockPickingSabSupplierReturnFinalize']([picking])
+        self.assertTrue(action._action_done())
+        self.assertEqual(self.move.state, 'done')
+        self.assertEqual(mirrored, [11])
+        self.assertTrue(action._action_done())
+        self.assertEqual(mirrored, [11])
+
+    def test_native_booking_ignores_historical_inconsistent_return(self):
+        old = Record(**vars(self.move))
+        old.id = 12
+        old.state = 'done'
+        old.sab_project_id = Record(id=100)
+        mirrored = []
+        picking = NS(move_ids=Rows([old, self.move]), _sab_bridge_done_purchase_move=lambda move: mirrored.append(move.id))
+        action = self.ns['StockPickingSabSupplierReturnFinalize']([picking])
+        self.assertTrue(action._action_done())
+        self.assertEqual(mirrored, [11])
+        self.assertEqual(old.sab_project_id.id, 100)
 
     def test_exact_origin(self):
         self.assertEqual(self.check(check_existing=True), dict(zip(self.fields, (8, 5, 6, 7))))

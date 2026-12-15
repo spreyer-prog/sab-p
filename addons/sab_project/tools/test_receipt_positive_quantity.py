@@ -90,14 +90,18 @@ class TestReceiptPositiveQuantity(unittest.TestCase):
         Scope()._sab_check_positive_receipt_quantity(picked_only=True)
 
     def test_guard_runs_before_both_native_booking_paths(self):
-        for name in ("button_validate", "_action_done"):
-            first = METHODS[name].body[0]
-            self.assertIsInstance(first, ast.Expr)
-            self.assertIsInstance(first.value, ast.Call)
-            self.assertEqual(first.value.func.attr, "_sab_check_positive_receipt_quantity")
-            if name == "_action_done":
-                self.assertEqual(first.value.keywords[0].arg, "picked_only")
-                self.assertIs(first.value.keywords[0].value.value, True)
+        # Only the read-only snapshot may precede the mandatory guard.
+        expected = {
+            "button_validate": "self._sab_check_positive_receipt_quantity()",
+            "_action_done": "previously_done = completed_move_ids(self.move_ids)\n"
+                            "self._sab_check_positive_receipt_quantity(picked_only=True)",
+        }
+        for name, prefix in expected.items():
+            with self.subTest(entry=name):
+                wanted = ast.parse(prefix).body
+                actual = METHODS[name].body[:len(wanted)]
+                self.assertEqual([ast.dump(node) for node in actual],
+                                 [ast.dump(node) for node in wanted])
 
 
 if __name__ == "__main__":
