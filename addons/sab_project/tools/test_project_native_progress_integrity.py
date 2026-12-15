@@ -19,7 +19,8 @@ def convert(requirement, line, *, round_quantity=True):
 
 
 source = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_project_status.py'
-names = {'_verified_native_requirement_quantities', '_project_native_purchase_progress',
+names = {'_verified_native_requirement_quantities', '_reconciled_native_requirement_quantities',
+         '_project_native_purchase_progress',
          '_native_requirement_receipt_status', '_native_requirement_display_receipt_status'}
 nodes = [node for node in ast.parse(source.read_text(encoding='utf-8')).body
          if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -35,6 +36,7 @@ class ProjectProgress(unittest.TestCase):
         self.req = N(odoo_product_id=self.product)
         self.line = N(display_type=False, product_id=self.product,
                       sab_purchase_requirement_id=self.req, order_id=N(state='purchase'),
+                      qty_received_method='manual', product_qty=6, qty_received=2,
                       error=None, quantities=(6, 2))
 
     def check(self):
@@ -80,9 +82,11 @@ class ProjectProgress(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.check()
 
-    def test_negative_net(self):
+    def test_negative_net_is_not_valid_purchase_progress(self):
         self.line.quantities = (6, -2)
-        self.assertEqual(self.check(), (6, 0, False))
+        ordered, received, issue = self.check()
+        self.assertEqual((ordered, received), (0, 0))
+        self.assertTrue(issue)
 
 
     def test_exact_status_rounding_hides_one_remaining(self):
