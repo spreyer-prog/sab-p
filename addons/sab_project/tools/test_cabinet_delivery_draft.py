@@ -146,5 +146,45 @@ class DraftGuard(unittest.TestCase):
             ns['action_create_delivery_draft'](wizard)
 
 
+
+class HistoryReview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tree = ast.parse((ROOT / 'models/sab_cabinet_delivery.py').read_text(encoding='utf-8'))
+        wizard = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SabCabinetDeliveryWizard')
+        method = next(n for n in wizard.body if isinstance(n, ast.FunctionDef) and n.name == '_has_unlinked_customer_delivery')
+        ns = {}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), 'history.py', 'exec'), ns)
+        cls.check = staticmethod(ns['_has_unlinked_customer_delivery'])
+
+    def test_scoped_domain(self):
+        from types import SimpleNamespace
+        for optional in (False, True):
+            with self.subTest(optional=optional):
+                queries = []
+                move = SimpleNamespace(_fields={'sale_line_id': True} if optional else {},
+                    search_count=lambda domain, limit: queries.append((domain, limit)) or 1)
+                move.sudo = lambda: move
+                wizard = SimpleNamespace(ensure_one=lambda: None,
+                    order_id=SimpleNamespace(name='SYN-001', id=12, company_id=SimpleNamespace(id=4)),
+                    env={'stock.move': move, 'stock.picking': SimpleNamespace(_fields={'sale_id': True} if optional else {})})
+                self.assertTrue(self.check(wizard))
+                domain, limit = queries[0]
+                self.assertEqual(limit, 1)
+                self.assertEqual(domain[:3], [('company_id', '=', 4), ('state', '!=', 'cancel'), ('sab_dispatch_production_id', '=', False)])
+                self.assertEqual(domain[3:6], ['|', ('location_id.usage', '=', 'customer'), ('location_dest_id.usage', '=', 'customer')])
+                self.assertIn(('origin', '=', 'SYN-001'), domain)
+                self.assertIn(('picking_id.origin', '=', 'SYN-001'), domain)
+                self.assertEqual(domain.count('|'), 4 if optional else 2)
+                self.assertEqual(('sale_line_id.order_id', '=', 12) in domain, optional)
+                self.assertEqual(('picking_id.sale_id', '=', 12) in domain, optional)
+                move.search_count = lambda domain, limit: 0
+                self.assertFalse(self.check(wizard))
+
+    def test_empty_order_no_search(self):
+        from types import SimpleNamespace
+        self.assertFalse(self.check(SimpleNamespace(ensure_one=lambda: None, order_id=False)))
+
+
 if __name__ == '__main__':
     unittest.main()

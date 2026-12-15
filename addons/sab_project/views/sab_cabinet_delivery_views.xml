@@ -24,6 +24,7 @@
                         <field name="delivered_quantity" force_save="1"/>
                         <field name="available_quantity" force_save="1"/>
                         <field name="review" force_save="1"/>
+                        <field name="review_reason" force_save="1" optional="show"/>
                         <field name="product_id" readonly="available_quantity == 0 or review" domain="[('product_tmpl_id.sab_is_finished_switchboard', '=', True), ('company_id', '=', company_id)]" options="{'no_create': True}"/>
                         <field name="quantity" readonly="available_quantity == 0 or review"/>
                     </list>

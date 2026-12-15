@@ -581,3 +581,35 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(second_picking.move_line_ids)
         self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
 
+        # A regular native customer movement may already exist for the same
+        # order without a cabinet identity. Never interpret it as zero delivered.
+        stale_history = new_wizard()
+        row(stale_history, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        source = warehouse.lot_stock_id
+        destination = order.partner_shipping_id.with_company(order.company_id).property_stock_customer
+        move_values = {'product_id': finished.id, 'product_uom_qty': 1, 'product_uom': unit.id,
+                       'company_id': order.company_id.id, 'location_id': source.id, 'location_dest_id': destination.id}
+        if 'name' in self.env['stock.move']._fields:
+            move_values['name'] = 'SYN native unlinked delivery'
+        legacy = self.env['stock.picking'].create({
+            'company_id': order.company_id.id, 'partner_id': order.partner_shipping_id.id,
+            'picking_type_id': warehouse.out_type_id.id, 'location_id': source.id,
+            'location_dest_id': destination.id, 'origin': 'SYN unrelated order',
+            'move_ids': [Command.create(move_values)],
+        })
+        self.assertFalse(legacy.sab_dispatch_order_id)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        legacy.origin = order.name
+        review = new_wizard()
+        self.assertTrue(row(review, 'UV1').review)
+        self.assertTrue(row(review, 'UV1').review_reason)
+        self.assertEqual(row(review, 'UV1').available_quantity, 0)
+        self.assertEqual(row(review, 'UV3').available_quantity, 0)
+        with self.assertRaisesRegex(ValidationError, 'Kundenbewegungen'), self.env.cr.savepoint():
+            stale_history.action_create_delivery_draft()
+        self.assertFalse(stale_history.picking_id)
+        self.assertEqual(legacy.state, 'draft')
+        legacy.action_cancel()
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
+

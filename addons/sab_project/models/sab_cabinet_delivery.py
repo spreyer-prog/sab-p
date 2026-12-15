@@ -236,6 +236,28 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 or self.order_id.sab_purchase_ntg_review):
             raise ValidationError(_('Nur ein verbindlicher Kundenauftrag dieses Projekts und der aktiven Firma ist zulässig.'))
 
+    def _has_unlinked_customer_delivery(self):
+        """An order-related native customer move without cabinet identity needs review."""
+        self.ensure_one()
+        order = self.order_id
+        if not order:
+            return False
+        Move = self.env['stock.move'].sudo()
+        references = []
+        if order.name:
+            references.extend([('origin', '=', order.name), ('picking_id.origin', '=', order.name)])
+        if 'sale_line_id' in Move._fields:
+            references.append(('sale_line_id.order_id', '=', order.id))
+        if 'sale_id' in self.env['stock.picking']._fields:
+            references.append(('picking_id.sale_id', '=', order.id))
+        if not references:
+            return False
+        domain = [('company_id', '=', order.company_id.id), ('state', '!=', 'cancel'),
+                  ('sab_dispatch_production_id', '=', False),
+                  '|', ('location_id.usage', '=', 'customer'), ('location_dest_id.usage', '=', 'customer')]
+        domain += ['|'] * (len(references) - 1) + references
+        return bool(Move.search_count(domain, limit=1))
+
     def _line_commands(self):
         if not self.order_id:
             return [Command.clear()]
@@ -243,6 +265,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         productions = self.env['sab.production.order'].search([('order_id', '=', self.order_id.id),
             ('project_id', '=', self.project_id.id), ('bom_id.bom_scope', '=', 'cabinet')], order='id')
         result = [Command.clear()]
+        history_review = self._has_unlinked_customer_delivery()
         for production in productions:
             moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
             approved = production.sab_dispatch_approved_quantity if dispatch_state(production) == 'released' else 0
@@ -250,8 +273,11 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             products = moves.filtered(lambda m: m.state != 'cancel').product_id
             result.append(Command.create({'production_id': production.id, 'cabinet_name': production.sab_dispatch_cabinet_name,
                 'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
-                'reserved_quantity': reserved, 'delivered_quantity': delivered, 'available_quantity': available,
-                'review': review or len(products) > 1, 'product_id': products.id if len(products) == 1 else False}))
+                'reserved_quantity': reserved, 'delivered_quantity': delivered,
+                'available_quantity': 0 if history_review else available,
+                'review': history_review or review or len(products) > 1,
+                'review_reason': _('Native Kundenbewegung ohne Verteilerzuordnung; Lieferhistorie prüfen.') if history_review else False,
+                'product_id': products.id if len(products) == 1 else False}))
         return result
 
     @api.onchange('order_id')
@@ -342,6 +368,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                         or not warehouse or warehouse.delivery_steps != 'ship_only' or source != warehouse.lot_stock_id
                         or source.usage != 'internal' or not destination or destination.usage != 'customer'):
                     raise ValidationError(_('Nur eine direkte einstufige Kundenauslieferung aus dem Lager der aktiven Firma ist zulässig.'))
+                if self._has_unlinked_customer_delivery():
+                    raise ValidationError(_('Native Kundenbewegungen ohne eindeutige Verteilerzuordnung vorhanden. Lieferhistorie vor einem neuen Entwurf prüfen.'))
                 commands = []
                 for line in selected:
                     production, product = line.production_id, line.product_id
@@ -397,6 +425,7 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
     delivered_quantity = fields.Integer(string='Gebucht (verknüpft)', readonly=True)
     available_quantity = fields.Integer(string='Noch auswählbar', readonly=True)
     review = fields.Boolean(string='Prüfung erforderlich', readonly=True)
+    review_reason = fields.Char(string='Prüfhinweis', readonly=True)
     product_id = fields.Many2one('product.product', string='Fertige Schaltanlage (Produkt)')
     quantity = fields.Float(string='Jetzt vorbereiten', default=0)
 
