@@ -2,7 +2,8 @@
 
 import math
 
-APPROVAL_FIELDS = frozenset({'sab_dispatch_approved_at', 'sab_dispatch_approved_by_id'})
+APPROVAL_FIELDS = frozenset({'sab_dispatch_approved_at', 'sab_dispatch_approved_by_id',
+                             'sab_dispatch_approved_scope'})
 LOCK_TABLES = frozenset({'sab_production_order', 'sale_order', 'project_project',
                          'sab_project_bom', 'sab_offer_calculation_line', 'sab_production_step'})
 
@@ -24,6 +25,17 @@ def step_parent_mutation_allowed(parents, operation, field_names=(), legacy_meta
         return True
     return (operation == 'write' and legacy_metadata
             and set(field_names).issubset(LEGACY_STEP_FIELDS))
+
+
+def dispatch_scope(production):
+    """Bind approval to the actual cabinet identity and count, not mutable labels alone."""
+    bom, order, project = production.bom_id, production.order_id, production.project_id
+    cabinet = bom.cabinet_line_id
+    return {'version': 1, 'production_id': production.id, 'bom_id': bom.id,
+            'order_id': order.id, 'project_id': project.id, 'company_id': order.company_id.id,
+            'cabinet_id': cabinet.id, 'cabinet_name': cabinet.description or '',
+            'cabinet_product_id': cabinet.odoo_product_id.id or False,
+            'quantity': dispatch_quantity(cabinet.quantity)}
 
 
 def dispatch_state(production):
@@ -48,7 +60,10 @@ def dispatch_state(production):
     approved = bool(production.sab_dispatch_approved_at)
     if approved != bool(production.sab_dispatch_approved_by_id):
         return 'blocked'
-    return 'released' if approved else 'ready'
+    snapshot = production.sab_dispatch_approved_scope
+    if approved:
+        return 'released' if snapshot == dispatch_scope(production) else 'review'
+    return 'blocked' if snapshot else 'ready'
 
 
 def lock_dispatch_rows(cr, table, ids):

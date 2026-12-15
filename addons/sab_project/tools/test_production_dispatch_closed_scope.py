@@ -8,6 +8,7 @@ helper = run_path(str(Path(__file__).resolve().parents[1] / 'models' / 'sab_prod
 quantity = helper['dispatch_quantity']
 allowed = helper['step_parent_mutation_allowed']
 state = helper['dispatch_state']
+scope = helper['dispatch_scope']
 
 
 class ClosedDispatchScopeTest(unittest.TestCase):
@@ -21,15 +22,19 @@ class ClosedDispatchScopeTest(unittest.TestCase):
                 self.assertEqual(quantity(value), 0)
 
     def test_old_approval_cannot_override_invalid_physical_count(self):
-        project = Record(company_id=1)
-        order = Record(company_id=1, sab_project_id=project, state='sale', sab_purchase_ntg_review=False)
-        cabinet = Record(line_type='cabinet', order_id=order, quantity=3.0)
-        bom = Record(state='released', bom_scope='cabinet', cabinet_line_id=cabinet,
+        company = Record(id=1)
+        project = Record(id=2, company_id=company)
+        order = Record(id=3, company_id=company, sab_project_id=project, state='sale', sab_purchase_ntg_review=False)
+        cabinet = Record(id=4, line_type='cabinet', order_id=order, quantity=3.0,
+                         description='UV1', odoo_product_id=Record(id=5))
+        bom = Record(id=6, state='released', bom_scope='cabinet', cabinet_line_id=cabinet,
                      order_id=order, project_id=project)
-        production = Record(bom_id=bom, order_id=order, project_id=project,
-                            state='done', finished_at='finished', env=Record(company=1),
+        production = Record(id=7, bom_id=bom, order_id=order, project_id=project,
+                            state='done', finished_at='finished', env=Record(company=company),
                             step_ids=[Record(state='done', finished_at='finished')],
-                            sab_dispatch_approved_at='approved', sab_dispatch_approved_by_id=42)
+                            sab_dispatch_approved_at='approved', sab_dispatch_approved_by_id=42,
+                            sab_dispatch_approved_scope=False)
+        production.sab_dispatch_approved_scope = scope(production)
         self.assertEqual(state(production), 'released')
         cabinet.quantity = 2.5
         self.assertEqual(state(production), 'blocked')

@@ -1,7 +1,7 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from psycopg2.errors import LockNotAvailable
-from .sab_production_dispatch import (APPROVAL_FIELDS, dispatch_state, lock_dispatch_rows,
+from .sab_production_dispatch import (APPROVAL_FIELDS, dispatch_quantity, dispatch_scope, dispatch_state, lock_dispatch_rows,
                                       step_parent_mutation_allowed)
 
 
@@ -40,9 +40,13 @@ class SabProductionOrder(models.Model):
 
     sab_dispatch_approved_at = fields.Datetime(string="Auslieferungsfreigabe am", readonly=True, copy=False, groups="project.group_project_manager")
     sab_dispatch_approved_by_id = fields.Many2one("res.users", string="Auslieferungsfreigabe durch", readonly=True, copy=False, ondelete="restrict", groups="project.group_project_manager")
+    sab_dispatch_approved_scope = fields.Json(string="Freigabeumfang", readonly=True, copy=False, groups="project.group_project_manager")
+    sab_dispatch_approved_quantity = fields.Integer(string="Freigegebene Schrankmenge", compute="_compute_sab_dispatch_approved_identity", groups="project.group_project_manager")
+    sab_dispatch_approved_cabinet_name = fields.Char(string="Freigegebener Verteiler", compute="_compute_sab_dispatch_approved_identity", groups="project.group_project_manager")
     sab_dispatch_state = fields.Selection([
         ("blocked", "Nicht freigabefähig"), ("ready", "Freigabe ausstehend"),
         ("released", "Auslieferungsfreigabe erteilt"),
+        ("review", "Freigabeumfang prüfen"),
     ], string="Auslieferungsfreigabe", compute="_compute_sab_dispatch_state", groups="project.group_project_manager")
 
     sab_dispatch_cabinet_name = fields.Char(string="Verteiler", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
@@ -55,6 +59,14 @@ class SabProductionOrder(models.Model):
             cabinet = bom.cabinet_line_id if bom.bom_scope == "cabinet" else False
             production.sab_dispatch_cabinet_name = cabinet.description if cabinet else False
             production.sab_dispatch_ordered_quantity = cabinet.quantity if cabinet else 0.0
+
+    @api.depends("sab_dispatch_approved_scope")
+    def _compute_sab_dispatch_approved_identity(self):
+        for production in self:
+            snapshot = production.sab_dispatch_approved_scope
+            snapshot = snapshot if isinstance(snapshot, dict) else {}
+            production.sab_dispatch_approved_quantity = dispatch_quantity(snapshot.get("quantity"))
+            production.sab_dispatch_approved_cabinet_name = snapshot.get("cabinet_name") or False
 
     def _sab_lock_dispatch_step_parent(self):
         self.check_access("read")
@@ -72,10 +84,11 @@ class SabProductionOrder(models.Model):
     @api.depends("state", "finished_at", "step_ids.state", "step_ids.finished_at",
                  "bom_id.state", "bom_id.bom_scope", "bom_id.cabinet_line_id.line_type",
                  "bom_id.cabinet_line_id.order_id", "bom_id.cabinet_line_id.quantity",
+                 "bom_id.cabinet_line_id.description", "bom_id.cabinet_line_id.odoo_product_id",
                  "bom_id.order_id", "bom_id.project_id",
                  "order_id.state", "order_id.company_id", "order_id.sab_project_id",
                  "order_id.sab_purchase_ntg_review", "project_id.company_id",
-                 "sab_dispatch_approved_at", "sab_dispatch_approved_by_id")
+                 "sab_dispatch_approved_at", "sab_dispatch_approved_by_id", "sab_dispatch_approved_scope")
     @api.depends_context("company")
     def _compute_sab_dispatch_state(self):
         for production in self:
@@ -112,12 +125,15 @@ class SabProductionOrder(models.Model):
                 status = dispatch_state(self)
                 if status == "released":
                     return True
+                if status == "review":
+                    raise ValidationError(_("Der dokumentierte Freigabeumfang fehlt oder stimmt nicht mehr mit dem aktuellen Verteiler überein. Die frühere Freigabe bleibt unverändert; eine gesonderte Prüfung ist erforderlich."))
                 if status != "ready":
                     raise ValidationError(_("Nur fertiggestellte Verteiler mit abgeschlossenen Fertigungsschritten, freigegebener Stückliste und verbindlichem Kundenauftrag der aktiven Firma können zur Auslieferung freigegeben werden."))
                 # Bypass only this class's approval-field write guard, not ORM rights.
                 return super(SabProductionOrder, self).write({
                     "sab_dispatch_approved_at": fields.Datetime.now(),
                     "sab_dispatch_approved_by_id": env.user.id,
+                    "sab_dispatch_approved_scope": dispatch_scope(self),
                 })
         except LockNotAvailable as exc:
             raise ValidationError(_("Auslieferungsfreigabe wird gleichzeitig bearbeitet. Bitte erneut öffnen.")) from exc

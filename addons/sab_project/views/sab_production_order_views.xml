@@ -13,6 +13,8 @@
                 <field name="bom_id" optional="show"/>
                 <field name="sab_dispatch_cabinet_name" groups="project.group_project_manager" optional="show"/>
                 <field name="sab_dispatch_ordered_quantity" groups="project.group_project_manager" optional="show"/>
+                <field name="sab_dispatch_approved_quantity" groups="project.group_project_manager" optional="show"/>
+                <field name="sab_dispatch_approved_cabinet_name" groups="project.group_project_manager" optional="hide"/>
                 <field name="sab_dispatch_state" widget="badge" groups="project.group_project_manager" optional="show"/>
                 <field name="sab_dispatch_approved_at" groups="project.group_project_manager" optional="hide"/>
                 <field name="responsible_user_id"/>
@@ -32,7 +34,7 @@
                 <header>
                     <button name="action_start" type="object" string="Fertigung starten" class="btn-primary" invisible="state != 'planned'"/>
                     <button name="action_mark_done" type="object" string="Fertigungsauftrag abschließen" class="btn-primary" invisible="state not in ('planned', 'in_progress')"/>
-                    <button name="action_sab_release_for_dispatch" type="object" string="Zur Auslieferung freigeben" class="btn-primary" groups="project.group_project_manager" invisible="sab_dispatch_state != 'ready'" confirm="Die Auslieferungsfreigabe wird mit Benutzer und Datum dokumentiert. Es wird noch keine Lieferung gebucht."/>
+                    <button name="action_sab_release_for_dispatch" type="object" string="Zur Auslieferung freigeben" class="btn-primary" groups="project.group_project_manager" invisible="sab_dispatch_state != 'ready'" confirm="Bestätigen Sie, dass alle beauftragten Schränke dieses Verteilers tatsächlich fertiggestellt sind. Verteiler, Menge, Benutzer und Datum werden festgehalten. Es wird noch keine Lieferung gebucht."/>
                     <field name="state" widget="statusbar" statusbar_visible="planned,in_progress,done"/>
                 </header>
                 <sheet>
@@ -49,6 +51,8 @@
                         <field name="progress_percent" readonly="1"/>
                         <field name="sab_dispatch_cabinet_name" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_ordered_quantity" groups="project.group_project_manager" readonly="1"/>
+                        <field name="sab_dispatch_approved_quantity" groups="project.group_project_manager" readonly="1"/>
+                        <field name="sab_dispatch_approved_cabinet_name" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_state" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_approved_at" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_approved_by_id" groups="project.group_project_manager" readonly="1"/>

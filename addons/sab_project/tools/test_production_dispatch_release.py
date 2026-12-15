@@ -7,20 +7,24 @@ from types import SimpleNamespace as Record
 
 helper = run_path(str(Path(__file__).resolve().parents[1] / 'models' / 'sab_production_dispatch.py'))
 state = helper['dispatch_state']
+scope = helper['dispatch_scope']
 lock = helper['lock_dispatch_rows']
 
 
 def production():
-    project = Record(company_id=1)
-    order = Record(company_id=1, sab_project_id=project, state='sale', sab_purchase_ntg_review=False)
-    cabinet = Record(line_type='cabinet', order_id=order, quantity=1.0)
-    bom = Record(state='released', bom_scope='cabinet', cabinet_line_id=cabinet,
+    company = Record(id=1)
+    project = Record(id=2, company_id=company)
+    order = Record(id=3, company_id=company, sab_project_id=project, state='sale', sab_purchase_ntg_review=False)
+    cabinet = Record(id=4, line_type='cabinet', order_id=order, quantity=1.0,
+                     description='UV1', odoo_product_id=Record(id=5))
+    bom = Record(id=6, state='released', bom_scope='cabinet', cabinet_line_id=cabinet,
                  order_id=order, project_id=project)
-    return Record(bom_id=bom, order_id=order, project_id=project,
-                  state='done', finished_at='finished', env=Record(company=1),
+    return Record(id=7, bom_id=bom, order_id=order, project_id=project,
+                  state='done', finished_at='finished', env=Record(company=company),
                   step_ids=[Record(state='done', finished_at='finished'),
                             Record(state='skipped', finished_at='finished')],
-                  sab_dispatch_approved_at=False, sab_dispatch_approved_by_id=False)
+                  sab_dispatch_approved_at=False, sab_dispatch_approved_by_id=False,
+                  sab_dispatch_approved_scope=False)
 
 
 class Cursor:
@@ -42,6 +46,8 @@ class DispatchReleaseTest(unittest.TestCase):
         p.sab_dispatch_approved_at = 'approved'
         self.assertEqual(state(p), 'blocked')
         p.sab_dispatch_approved_by_id = 42
+        self.assertEqual(state(p), 'review')
+        p.sab_dispatch_approved_scope = scope(p)
         self.assertEqual(state(p), 'released')
 
     def test_incomplete_or_unstamped_production(self):

@@ -394,6 +394,35 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(first.sab_dispatch_cabinet_name, 'UV1')
         self.assertEqual(second.sab_dispatch_cabinet_name, 'UV2')
         self.assertEqual(first.sab_dispatch_ordered_quantity, boms[0].cabinet_line_id.quantity)
+        self.assertEqual(first.sab_dispatch_approved_quantity, first.sab_dispatch_ordered_quantity)
+        self.assertEqual(first.sab_dispatch_approved_cabinet_name, 'UV1')
+        snapshot = dict(first.sab_dispatch_approved_scope)
+        self.assertEqual(snapshot['cabinet_id'], boms[0].cabinet_line_id.id)
+        self.assertEqual(snapshot['order_id'], order.id)
+        self.assertEqual(snapshot['quantity'], first.sab_dispatch_approved_quantity)
+        # Synthetic fixture only: simulate a changed valid ordered count behind the
+        # frozen offer guard, then restore it. Never update historical production data.
+        cabinet = boms[0].cabinet_line_id
+        quantity = cabinet.quantity
+        self.env.flush_all()
+        try:
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET quantity = %s WHERE id = %s",
+                                [quantity + 1, cabinet.id])
+            cabinet.invalidate_recordset(['quantity'], flush=False)
+            first.invalidate_recordset(['sab_dispatch_state'], flush=False)
+            self.assertEqual(first.sab_dispatch_state, 'review')
+            self.assertEqual(first.sab_dispatch_approved_quantity, quantity)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                first.action_sab_release_for_dispatch()
+            self.assertEqual(first.sab_dispatch_approved_scope, snapshot)
+        finally:
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET quantity = %s WHERE id = %s",
+                                [quantity, cabinet.id])
+            cabinet.invalidate_recordset(['quantity'], flush=False)
+            first.invalidate_recordset(['sab_dispatch_state'], flush=False)
+        self.assertEqual(first.sab_dispatch_state, 'released')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'sab_dispatch_approved_scope': {}})
         original_steps = first.step_ids.ids
         Step = self.env['sab.production.step']
         for values in ({'name': 'SYN forbidden', 'production_order_id': first.id},
@@ -432,9 +461,15 @@ class TestCabinetFirstBom(TransactionCase):
             Production.create(dict(vals, sab_dispatch_approved_by_id=self.env.user.id))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             Production.with_context(default_sab_dispatch_approved_by_id=self.env.user.id).create(vals)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.create(dict(vals, sab_dispatch_approved_scope={'quantity': 1}))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.with_context(default_sab_dispatch_approved_scope={'quantity': 1}).create(vals)
         production = Production.browse(bom.action_create_production_order()['res_id'])
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             production.write({'sab_dispatch_approved_by_id': self.env.user.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production.write({'sab_dispatch_approved_scope': {'quantity': 1}})
         user = self.env['res.users'].with_context(no_reset_password=True).create({
             'name': 'SYN Versand Mitarbeiter', 'login': 'syn.dispatch.employee@example.invalid',
             'group_ids': [Command.set([self.env.ref('base.group_user').id,
