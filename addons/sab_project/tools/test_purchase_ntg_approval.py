@@ -1,7 +1,7 @@
 """Isolated checks of the actual approval snapshot helper (no Odoo runtime)."""
 import ast
 import json
-from math import isclose, isfinite
+from math import fsum, isclose, isfinite
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
@@ -9,11 +9,15 @@ import unittest
 path = Path(__file__).with_name('sab_purchase_ntg_approval.py')
 if not path.exists():
     path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_approval.py'
-ctx = {'isclose': isclose, 'isfinite': isfinite, 'ValidationError': ValueError, '_': lambda x: x}
+ctx = {'isclose': isclose, 'isfinite': isfinite, 'fsum': fsum, 'ValidationError': ValueError, '_': lambda x: x}
+helper = next(n for n in ast.parse(path.with_name('sab_purchase_ntg_calculation.py').read_text(encoding='utf-8')).body
+              if isinstance(n, ast.FunctionDef) and n.name == '_same_material_component_quantity')
+exec(compile(ast.Module(body=[helper], type_ignores=[]), str(path), 'exec'), ctx)
 node = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body
             if isinstance(n, ast.FunctionDef) and n.name == '_approved_delta_row')
 exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), ctx)
-row = ctx['_approved_delta_row']
+def row(source, line, component):
+    return ctx['_approved_delta_row'](source, line, component if isinstance(component, list) else [component])
 
 
 class ApprovalSnapshot(unittest.TestCase):
@@ -47,6 +51,33 @@ class ApprovalSnapshot(unittest.TestCase):
         self.line.quantity = 1
         self.line.recommended_net_price = 42.15
         self.assertEqual(row(self.source, self.line, self.component)['material_quantity'], 2)
+
+    def test_multiple_same_material_components(self):
+        self.component.id = 41
+        self.component.quantity_per_unit = .25
+        other = NS(**vars(self.component))
+        other.id = 42
+        other.quantity_per_unit = .75
+        self.line.unit_material_purchase = 19
+        self.line.unit_auxiliary_purchase = 0
+        result = row(self.source, self.line, [other, self.component])
+        self.assertEqual(result['component_quantities'], [[41, .25], [42, .75]])
+        self.assertEqual(result['material_quantity'], 2)
+        self.assertEqual(result['net'], 84.30)
+        other.unit_purchase_price = 18
+        with self.assertRaises(ValueError):
+            row(self.source, self.line, [self.component, other])
+
+    def test_multiple_material_price_mismatch(self):
+        self.component.id = 41
+        self.component.quantity_per_unit = .25
+        other = NS(**vars(self.component))
+        other.id = 42
+        other.quantity_per_unit = .75
+        self.line.unit_material_purchase = 20
+        self.line.unit_auxiliary_purchase = 0
+        with self.assertRaises(ValueError):
+            row(self.source, self.line, [self.component, other])
 
     def test_stale_procurement(self):
         self.source.quantity = 3

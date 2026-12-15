@@ -8,6 +8,7 @@ from odoo.exceptions import AccessError, ValidationError
 from .sab_purchase_ntg_billing import (_acquire_billing_gates, _lock_ntg_source_rows,
                                       _purchase_ntg_source_snapshot)
 from .sab_native_stock_extra import _check_purchase_ntg_review
+from .sab_purchase_ntg_calculation import _same_material_component_quantity
 
 _APPROVAL_WRITE = ContextVar('sab_purchase_ntg_approval_write', default=False)
 _REFERENCE = 'sab_purchase_ntg_approval_reference'
@@ -27,7 +28,7 @@ def _purchase_ntg_requirement_matches(source, product):
                 and requirements.unit_purchase_price == source.unit_purchase_price)
 
 
-def _approved_delta_row(source, line, component):
+def _approved_delta_row(source, line, components):
     """Use stored calculation snapshots, never a current catalogue price."""
     product = source.odoo_product_id or source.product_id.odoo_product_id
     physical = source.source_cabinet_line_id
@@ -44,25 +45,35 @@ def _approved_delta_row(source, line, component):
             or line.sab_purchase_ntg_origin_line_id or line.line_type != 'item'
             or line.parent_cabinet_id.sab_purchase_ntg_origin_line_id != cabinet.cabinet_line_id
             or line.parent_section_id or not line.is_ntg or not line.sab_ntg_factor_v1
-            or not (line.lv_position or '').startswith('NTG ')
-            or (component.odoo_product_id or component.product_id.odoo_product_id) != product
-            or component.position_type != 'normal' or component.optional or component.fixed_quantity
-            or component.unit != source.unit or component.unit_purchase_price != source.unit_purchase_price):
+            or not (line.lv_position or '').startswith('NTG ')):
+        raise ValidationError(_('Zusatzmaterial und Nachtragskalkulation stimmen nicht eindeutig überein.'))
+    component_quantity = _same_material_component_quantity(components, product, source.unit, 'quantity_per_unit')
+    if any(component.unit_purchase_price != source.unit_purchase_price for component in components):
         raise ValidationError(_('Zusatzmaterial und Nachtragskalkulation stimmen nicht eindeutig überein.'))
     numbers = (source.quantity, source.unit_purchase_price, line.quantity,
-               component.quantity_per_unit, line.unit_recommended_net_price, line.recommended_net_price)
+               component_quantity, line.unit_recommended_net_price, line.recommended_net_price)
     if (not all(isfinite(n) and n > 0 for n in numbers)
-            or not isclose(line.quantity * component.quantity_per_unit, source.quantity, rel_tol=0, abs_tol=1e-8)
+            or not isclose(line.quantity * component_quantity, source.quantity, rel_tol=0, abs_tol=1e-8)
             or not isclose(line.recommended_net_price, line.currency_id.round(line.quantity * line.unit_recommended_net_price), rel_tol=0, abs_tol=1e-8)
             or not isfinite(line.unit_total_minutes) or line.unit_total_minutes < 0
             or not (line.description or '').strip()):
         raise ValidationError(_('Menge, Preis oder Angebotstext des Nachtrags sind nicht eindeutig freigabefähig.'))
-    return {'material_id': source.id, 'calculation_line_id': line.id,
+    entry = {'material_id': source.id, 'calculation_line_id': line.id,
             'cabinet_id': cabinet.id, 'cabinet_origin_id': cabinet.cabinet_line_id.id,
             'product_id': product.id, 'lv_position': line.lv_position, 'description': line.description,
             'quantity': line.quantity, 'material_quantity': source.quantity, 'material_unit': source.unit,
             'unit_ek': source.unit_purchase_price, 'unit_vk': line.unit_recommended_net_price,
             'net': line.recommended_net_price, 'minutes_per_unit': line.unit_total_minutes}
+    # Retain the exact old single-component snapshot format. New multi-component
+    # approvals also record the individual immutable snapshot quantities.
+    if len(components) > 1:
+        if (line.currency_id.round(line.unit_material_purchase) !=
+                line.currency_id.round(source.unit_purchase_price * component_quantity)
+                or line.unit_auxiliary_purchase):
+            raise ValidationError(_('Der kalkulierte Material-EK stimmt nicht mit den Komponenten überein.'))
+        entry['component_quantities'] = [[component.id, component.quantity_per_unit]
+                                         for component in sorted(components, key=lambda row: row.id)]
+    return entry
 
 
 class SaleOrderPurchaseNtgApproval(models.Model):
@@ -149,7 +160,7 @@ class SaleOrderPurchaseNtgApproval(models.Model):
                 if (source.bom_id.order_id != origin or cabinet.order_id != origin
                         or source.bom_id.bom_scope != 'procurement'
                         or cabinet not in source.bom_id.source_cabinet_bom_ids
-                        or len(line) != 1 or line.order_id != review or len(line.component_snapshot_ids) != 1):
+                        or len(line) != 1 or line.order_id != review or not line.component_snapshot_ids):
                     raise ValidationError(_('Jedes aktive Zusatzmaterial benötigt genau eine vollständige Nachtragskalkulation.'))
                 product = source.odoo_product_id or source.product_id.odoo_product_id
                 if not _purchase_ntg_requirement_matches(source, product):

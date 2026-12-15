@@ -34,7 +34,7 @@ def _documented_approval_matches(review, origin):
             if (source.bom_id.order_id != origin or cabinet.order_id != origin
                     or source.bom_id.bom_scope != 'procurement'
                     or cabinet not in source.bom_id.source_cabinet_bom_ids
-                    or len(line) != 1 or line.order_id != review or len(line.component_snapshot_ids) != 1):
+                    or len(line) != 1 or line.order_id != review or not line.component_snapshot_ids):
                 return False
             product = source.odoo_product_id or source.product_id.odoo_product_id
             if not _purchase_ntg_requirement_matches(source, product):
@@ -127,7 +127,7 @@ _REVIEW_DEPENDS = (_REVIEW_FIELDS + ('sab_purchase_ntg_source_ids', 'sab_calcula
     + tuple(_LINE + key for key in ('order_id', 'sab_purchase_ntg_material_line_id', 'sab_purchase_ntg_origin_line_id',
         'line_type', 'parent_cabinet_id.sab_purchase_ntg_origin_line_id', 'parent_section_id', 'is_ntg',
         'sab_ntg_factor_v1', 'lv_position', 'quantity', 'unit_recommended_net_price', 'recommended_net_price',
-        'unit_total_minutes', 'description', 'component_snapshot_ids'))
+        'unit_total_minutes', 'unit_material_purchase', 'unit_auxiliary_purchase', 'description', 'component_snapshot_ids'))
     + tuple(_LINE + 'component_snapshot_ids.' + key for key in ('odoo_product_id', 'product_id.odoo_product_id',
         'position_type', 'optional', 'fixed_quantity', 'unit', 'unit_purchase_price', 'quantity_per_unit')))
 _COMMERCIAL_GROUPS = 'sales_team.group_sale_manager,account.group_account_invoice,base.group_system'

@@ -1,6 +1,6 @@
 """Controlled transfer of purchased extra material into a guarded quotation draft."""
 from contextvars import ContextVar
-from math import isfinite
+from math import fsum, isfinite
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -12,6 +12,27 @@ _COPY_ORIGIN = ContextVar('sab_ntg_copy_origin', default=False)
 _SELECT_SOURCE = ContextVar('sab_ntg_select_source', default=False)
 _LINKS = {'sab_purchase_ntg_origin_line_id', 'sab_purchase_ntg_material_line_id',
           'sab_purchase_ntg_candidate_line_id'}
+
+
+def _same_material_component_quantity(rows, product, unit, quantity_field):
+    """Only one actual material identity; sum all proportional occurrences."""
+    quantities = []
+    for component in rows:
+        quantity = getattr(component, quantity_field)
+        if (component.position_type != 'normal' or component.optional or component.fixed_quantity
+                or (component.odoo_product_id or component.product_id.odoo_product_id) != product
+                or component.unit != unit or not isfinite(quantity) or quantity <= 0):
+            raise ValidationError(_('Nur proportionale Normalpositionen desselben Artikels und derselben Einheit können direkt übernommen werden.'))
+        quantities.append(quantity)
+    if not quantities:
+        raise ValidationError(_('Keine eindeutige Materialzusammensetzung vorhanden.'))
+    try:
+        total = fsum(quantities)
+    except OverflowError as error:
+        raise ValidationError(_('Ungültige Gesamtmaterialmenge.')) from error
+    if not isfinite(total) or total <= 0:
+        raise ValidationError(_('Ungültige Gesamtmaterialmenge.'))
+    return total
 
 
 def _exact_ntg_quantity(material_qty, component_qty):
@@ -144,6 +165,38 @@ class PurchaseNtgMaterialSelection(models.Model):
 class PurchaseNtgCandidateSelection(models.Model):
     _inherit = 'sab.calculation.item.line'
 
+    sab_purchase_ntg_candidate_material_quantity = fields.Float(
+        string='Gesamtmaterial je Kalkulationseinheit', digits=(16, 3),
+        compute='_compute_purchase_ntg_candidate_scope')
+    sab_purchase_ntg_candidate_direct = fields.Boolean(
+        string='Eindeutiger Materialtreffer', compute='_compute_purchase_ntg_candidate_scope')
+
+    @api.depends('odoo_product_id', 'product_id.odoo_product_id', 'unit',
+                 'calculation_item_id.active', 'calculation_item_id.product_line_ids',
+                 'calculation_item_id.product_line_ids.position_type',
+                 'calculation_item_id.product_line_ids.odoo_product_id',
+                 'calculation_item_id.product_line_ids.product_id.odoo_product_id',
+                 'calculation_item_id.product_line_ids.quantity',
+                 'calculation_item_id.product_line_ids.unit',
+                 'calculation_item_id.product_line_ids.optional',
+                 'calculation_item_id.product_line_ids.fixed_quantity')
+    def _compute_purchase_ntg_candidate_scope(self):
+        for candidate in self:
+            item = candidate.calculation_item_id
+            product = candidate.odoo_product_id or candidate.product_id.odoo_product_id
+            quantity = 0.0
+            direct = False
+            if (product and item.active and candidate.position_type == 'normal'
+                    and not item.product_line_ids.filtered(lambda row: row.position_type == 'auxiliary_material')):
+                normal = item.product_line_ids.filtered(lambda row: row.position_type == 'normal')
+                try:
+                    quantity = _same_material_component_quantity(normal, product, candidate.unit, 'quantity')
+                    direct = True
+                except ValidationError:
+                    pass
+            candidate.sab_purchase_ntg_candidate_material_quantity = quantity
+            candidate.sab_purchase_ntg_candidate_direct = direct
+
     def action_sab_select_purchase_ntg_candidate(self):
         self.ensure_one()
         self.check_access('read')
@@ -194,15 +247,17 @@ class PurchaseNtgCandidateSelection(models.Model):
             Line = self.env['sab.offer.calculation.line']
             selected = Line.search([('sab_purchase_ntg_material_line_id', '=', source.id)])
             if selected:
-                if selected.order_id != revision or selected.sab_purchase_ntg_candidate_line_id != self:
+                if (selected.order_id != revision or selected.calculation_item_id != self.calculation_item_id
+                        or self not in selected.component_snapshot_ids.source_calculation_line_id):
                     raise ValidationError(_('Für das Zusatzmaterial ist bereits eine andere Kalkulationsposition gespeichert.'))
                 return self._sab_ntg_open_review(revision)
             item = self.calculation_item_id
             normal = item.product_line_ids.filtered(lambda row: row.position_type == 'normal')
-            if (not item.active or normal != self or self.optional or self.fixed_quantity
-                    or (self.odoo_product_id or self.product_id.odoo_product_id) != product or self.unit != source.unit):
-                raise ValidationError(_('Nur ein eindeutiger Materialtreffer ohne weitere Normalpositionen, Festmenge oder Einheitenwechsel kann direkt übernommen werden. Bitte komplexen Nachtrag separat prüfen.'))
-            quantity = _exact_ntg_quantity(source.quantity, self.quantity)
+            if (not item.active or self not in normal
+                    or item.product_line_ids.filtered(lambda row: row.position_type == 'auxiliary_material')):
+                raise ValidationError(_('Komplexe Nachträge mit zusätzlichem Hilfsmaterial bitte separat prüfen.'))
+            component_quantity = _same_material_component_quantity(normal, product, source.unit, 'quantity')
+            quantity = _exact_ntg_quantity(source.quantity, component_quantity)
             headers = revision.sab_calculation_line_ids.filtered(lambda row: row.line_type == 'cabinet'
                 and row.sab_purchase_ntg_origin_line_id == cabinet.cabinet_line_id)
             if len(headers) != 1:
@@ -210,17 +265,19 @@ class PurchaseNtgCandidateSelection(models.Model):
             rows = revision.sab_calculation_line_ids.sorted(key=lambda row: (row.sequence, row.id))
             sequence = _ntg_insert_sequence([(row.id, row.line_type, row.sequence) for row in rows], headers.id)
             components = Line._component_commands(item)
-            if len(components) != 1 or components[0][2].get('source_calculation_line_id') != self.id:
+            if (len(components) != len(normal)
+                    or {command[2].get('source_calculation_line_id') for command in components} != set(normal.ids)):
                 raise ValidationError(_('Die Materialzusammensetzung muss vor der Übernahme separat geprüft werden.'))
-            component = dict(components[0][2], unit_purchase_price=source.unit_purchase_price,
-                             supplier_product_id=source.supplier_product_id.id or False)
+            priced_components = [Command.create(dict(command[2], unit_purchase_price=source.unit_purchase_price,
+                                 supplier_product_id=source.supplier_product_id.id or False))
+                                 for command in components]
             token = _SELECT_SOURCE.set(source.id)
             try:
                 line = Line.create({'order_id': revision.id, 'line_type': 'item', 'sequence': sequence,
                     'parent_cabinet_id': headers.id, 'calculation_item_id': item.id,
                     'quantity': quantity, 'sab_position_choice': 'new_ntg', 'is_ntg': True,
-                    'unit_material_purchase': source.unit_purchase_price * self.quantity,
-                    'component_snapshot_ids': [Command.create(component)],
+                    'unit_material_purchase': source.unit_purchase_price * component_quantity,
+                    'component_snapshot_ids': priced_components,
                     'sab_purchase_ntg_material_line_id': source.id, 'sab_purchase_ntg_candidate_line_id': self.id})
                 if (line.parent_cabinet_id != headers or line.parent_section_id or not line.is_ntg
                         or not (line.lv_position or '').startswith('NTG ') or not line.sab_ntg_factor_v1):

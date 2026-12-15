@@ -951,6 +951,64 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids or next_review.invoice_ids)
 
+    def test_native_purchase_ntg_multiple_same_material_components(self):
+        order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
+        cabinets = self.cabinets(order)
+        article = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': article.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        original_order_lines = [(row.id, row.product_uom_qty, row.price_unit) for row in order.order_line]
+        original.action_create_standard_purchase_orders()
+        purchase = original.odoo_purchase_order_id
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
+                      'article_id': article.id, 'quantity': 6, 'price_unit': 13,
+                      'reason': 'SYN repeated same article'})
+        wizard.action_add()
+        revision = order.sab_purchase_ntg_open_review_id
+        source = revision.sab_purchase_ntg_source_ids.ensure_one()
+        item = self.env['sab.calculation.item'].create({
+            'name': 'SYN NTG same component twice', 'quotation_text': 'SYN repeated article',
+            'product_line_ids': [
+                Command.create({'product_id': self.product.id, 'quantity': 1, 'unit': 'pcs'}),
+                Command.create({'product_id': self.product.id, 'quantity': 2, 'unit': 'pcs'})]})
+        candidates = item.product_line_ids.sorted('id')
+        self.assertEqual(candidates.mapped('sab_purchase_ntg_candidate_material_quantity'), [3, 3])
+        self.assertEqual(candidates.mapped('sab_purchase_ntg_candidate_direct'), [True, True])
+        before_purchase_ids = purchase.order_line.ids
+        before_requirement_ids = package.purchase_requirement_ids.ids
+        candidates[0].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        line = source.sab_purchase_ntg_selected_line_id
+        self.assertEqual(line.quantity, 2)
+        self.assertEqual(line.unit_material_purchase, 39)
+        self.assertEqual(line.material_purchase_total, 78)
+        self.assertEqual(len(line.component_snapshot_ids), 2)
+        self.assertEqual(sum(line.component_snapshot_ids.mapped('quantity_per_unit')), 3)
+        self.assertEqual(set(line.component_snapshot_ids.mapped('unit_purchase_price')), {13})
+        self.assertEqual(line.component_snapshot_ids.source_calculation_line_id, item.product_line_ids)
+        self.assertEqual(line.parent_cabinet_id.sab_purchase_ntg_origin_line_id, cabinets.cabinet_line_id)
+        self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
+        candidates[1].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        self.assertEqual(source.sab_purchase_ntg_calculation_ids, line)
+        revision.write({'sab_purchase_ntg_approval_reference': 'SYN documented customer order'})
+        revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        entry = revision.sab_purchase_ntg_approved_snapshot['lines'][0]
+        self.assertEqual(entry['material_quantity'], 6)
+        self.assertEqual(entry['component_quantities'], [[c.id, c.quantity_per_unit]
+                         for c in line.component_snapshot_ids.sorted('id')])
+        self.assertEqual(entry['net'], line.recommended_net_price)
+        revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids or revision.invoice_ids)
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
