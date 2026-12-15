@@ -404,10 +404,22 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
 class ProjectCabinetDelivery(models.Model):
     _inherit = 'project.project'
 
+    sab_can_create_cabinet_delivery = fields.Boolean(compute='_compute_sab_can_create_cabinet_delivery')
+
+    def _sab_has_cabinet_delivery_role(self):
+        return (self.env.user.has_group('project.group_project_manager')
+                and self.env.user.has_group('stock.group_stock_user'))
+
+    @api.depends_context('uid')
+    def _compute_sab_can_create_cabinet_delivery(self):
+        allowed = self._sab_has_cabinet_delivery_role()
+        for project in self:
+            project.sab_can_create_cabinet_delivery = allowed
+
     def action_sab_create_cabinet_delivery_draft(self):
         self.ensure_one()
         self.check_access('read')
-        if not (self.env.user.has_group('project.group_project_manager') and self.env.user.has_group('stock.group_stock_user')):
+        if not self._sab_has_cabinet_delivery_role():
             raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
         orders = self.env['sale.order'].search([('sab_project_id', '=', self.id), ('company_id', '=', self.env.company.id),
             ('state', 'in', ('sale', 'done')), ('sab_purchase_ntg_review', '=', False)], limit=2)

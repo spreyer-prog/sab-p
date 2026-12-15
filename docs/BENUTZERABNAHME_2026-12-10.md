@@ -689,3 +689,7 @@ Ausgang `c8a6580ae9337c1caa26e53ae04b5339cd218fc7`: Schnelltests [49501043699](h
 ### 15.12.2026 – Kunden-Lieferentwürfe 19.0.5.178.115
 
 Native Lieferentwürfe aus der Projektmaske für freigegebene Verteiler, Teil-/Sammelentwürfe, Storno und expliziter Fertigproduktbezug. Tatsächliche Lagerbuchung bleibt gesperrt. Keine vollständige Abnahme; native Kandidaten-CI, PDF/GUI und tatsächliche Auslieferung/Retouren offen. [Umsetzung und Grenzen](CABINET_DELIVERY_DRAFT_19.0.5.178.115.md).
+
+### 15.12.2026 – 19.0.5.178.118: Lieferentwurf direkt aus Projektliste und native Druckregression
+
+Basis `d7206a5950853d399e6eca8d512c2225ce7fd909`: Schnelltests 49526323382 success (1269 bestanden, 6 übersprungen), Community 49526323369 failure (1 Error von 374, KeyError report_name beim nativen Layout-Konfigurator). Der Standard-Druckdialog bleibt erhalten; native Regression prüft beide Aktionspfade und QWeb-HTML. Kompakte Listenaktion und rollenabhängige Sichtbarkeit in Liste/Formular, zwei lokale fragmentbasierte Prüfungen bestanden. Kandidaten-CI, PDF/GUI und tatsächliche Auslieferung bleiben offen. [Nachweis](CABINET_DELIVERY_DRAFT_19.0.5.178.115.md).

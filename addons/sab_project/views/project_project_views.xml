@@ -7,7 +7,8 @@
         <field name="arch" type="xml">
             <xpath expr="//form/header" position="inside">
                 <button name="action_view_sab_dispatch_releases" type="object" string="Auslieferungsfreigaben" groups="project.group_project_manager"/>
-                <button name="action_sab_create_cabinet_delivery_draft" type="object" string="Lieferschein erstellen (Entwurf)" groups="project.group_project_manager"/>
+                <field name="sab_can_create_cabinet_delivery" invisible="1"/>
+                <button name="action_sab_create_cabinet_delivery_draft" type="object" string="Lieferschein erstellen (Entwurf)" groups="project.group_project_manager" invisible="not sab_can_create_cabinet_delivery"/>
                 <button name="action_sab_view_cabinet_delivery_drafts" type="object" string="Lieferentwürfe" groups="stock.group_stock_user"/>
                 <button name="action_create_sab_quotation"
                         type="object"

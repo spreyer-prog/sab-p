@@ -795,3 +795,7 @@ Native Lieferentwürfe aus der Projektmaske für freigegebene Verteiler, Teil-/S
 19.0.5.178.116: Native Storno-Aufrufsequenz des Lieferentwurfs abgesichert; fünf isolierte Regressionstests bestanden. Projekt-Nr. im Entwurfsreport ergänzt. Native Gesamtprüfung offen; siehe [Entwicklungsnachweis](docs/CABINET_DELIVERY_DRAFT_19.0.5.178.115.md).
 
 19.0.5.178.117: Nativen Fehler der neuen Lieferentwurfsregression aus Job 152474930919 behoben (Übersetzungsfunktion durch lokale Tupelzuweisung überschattet). Sechs isolierte Tests erfolgreich; korrigierter nativer Test muss erneut laufen. Keine vollständige Abnahme.
+
+### 15.12.2026 – 19.0.5.178.118: Lieferentwurf direkt aus Projektliste und native Druckregression
+
+Basis `d7206a5950853d399e6eca8d512c2225ce7fd909`: Schnelltests 49526323382 success (1269 bestanden, 6 übersprungen), Community 49526323369 failure (1 Error von 374, KeyError report_name beim nativen Layout-Konfigurator). Der Standard-Druckdialog bleibt erhalten; native Regression prüft beide Aktionspfade und QWeb-HTML. Kompakte Listenaktion und rollenabhängige Sichtbarkeit in Liste/Formular, zwei lokale fragmentbasierte Prüfungen bestanden. Kandidaten-CI, PDF/GUI und tatsächliche Auslieferung bleiben offen. [Nachweis](docs/CABINET_DELIVERY_DRAFT_19.0.5.178.115.md).

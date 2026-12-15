@@ -480,12 +480,15 @@ class TestCabinetFirstBom(TransactionCase):
             production.with_user(user).action_sab_release_for_dispatch()
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             self.project.with_user(user).action_view_sab_dispatch_releases()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.project.with_user(user).action_sab_create_cabinet_delivery_draft()
         self.assertFalse(production.sab_dispatch_approved_at)
         self.assertFalse(production.sab_dispatch_approved_by_id)
 
     def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        self.assertTrue(self.project.sab_can_create_cabinet_delivery)
         order = self.order(names=('UV1', 'UV2', 'UV3'), quantities=(3, 1, 1))
         boms = self.cabinets(order)
         boms.action_release()
@@ -549,8 +552,27 @@ class TestCabinetFirstBom(TransactionCase):
                 operation()
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             picking.move_ids[0].write({'product_uom_qty': 10})
-        self.assertEqual(picking.action_sab_print_cabinet_delivery_draft()['report_name'],
-                         'sab_project.report_sab_cabinet_delivery_draft')
+        # Odoo's standard first-print configurator is a window action for an
+        # administrator when the company layout has not yet been configured.
+        action = picking.action_sab_print_cabinet_delivery_draft()
+        if action['type'] == 'ir.actions.act_window':
+            self.assertFalse(self.env.company.external_report_layout_id)
+            action = action['context']['report_action']
+        self.assertEqual(action['type'], 'ir.actions.report')
+        self.assertEqual(action['report_name'], 'sab_project.report_sab_cabinet_delivery_draft')
+        self.assertEqual(action['context']['active_ids'], picking.ids)
+        direct = picking.with_context(discard_logo_check=True).action_sab_print_cabinet_delivery_draft()
+        self.assertEqual(direct['report_name'], action['report_name'])
+        report = self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft')
+        html, output_format = report._render_qweb_html(report.report_name, picking.ids)
+        self.assertEqual(output_format, 'html')
+        document = etree.HTML(html)
+        labels = document.xpath('//table[thead/tr/th[contains(., "Verteiler")]]/tbody/tr/td[1]//text()')
+        self.assertEqual({label.strip() for label in labels if label.strip()}, {'UV1', 'UV3'})
+        body = ' '.join(document.xpath('//body//text()'))
+        for value in ('Lieferschein', 'ENTWURF', 'Keine Auslieferungsbestätigung', order.name, self.project.name):
+            self.assertIn(value, body)
+        self.assertNotIn('Original material', body)
         picking.action_cancel()
         self.assertEqual(picking.state, 'cancel')
         after = new_wizard()
