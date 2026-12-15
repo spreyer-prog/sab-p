@@ -158,7 +158,7 @@ class ReceiptEntryStockUnits(unittest.TestCase):
         module = Path(__file__).resolve().parents[1]
         cls.convert = staticmethod(load_helpers(
             module / 'models' / 'sab_odoo_purchase_project_status.py',
-            module / 'wizard' / 'sab_receipt_entry.py')['_entry_stock_quantities'])
+            module / 'models' / 'sab_odoo_purchase_project_status.py')['_entry_stock_quantities'])
 
     def setUp(self):
         self.unit = Unit(1)
@@ -248,6 +248,127 @@ class ReceiptEntryStockUnits(unittest.TestCase):
         for value in (float('nan'), -1):
             with self.assertRaises(ValidationError):
                 self.convert(Line(self.product, self.unit, 6, value))
+
+
+
+class ExactReceiptOverview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        module = Path(__file__).resolve().parents[1]
+        helper_path = module / 'models' / 'sab_odoo_purchase_project_status.py'
+        ns = load_helpers(helper_path, helper_path)
+        path = module / 'models' / 'sab_receipt_line_delete_fix.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        names = {'_receipt_overview_values', '_check_receipt_recovery_native_quantity',
+                 '_compute_sab_receipt_overview', '_compute_sab_receipt_recovery_needed',
+                 '_sab_check_receipt_overview_action'}
+        nodes = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in names]
+        assert {n.name for n in nodes} == names
+        for n in nodes:
+            n.decorator_list = []
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), ns)
+        cls.methods = ns
+
+    def setUp(self):
+        self.unit = Unit(1)
+        self.pack = Unit(250)
+        self.product = SimpleNamespace(uom_id=self.unit, type='consu')
+        self.company = object()
+
+    def line(self, moves, reported, ordered=1):
+        line = Line(self.product, self.pack, ordered, reported, moves)
+        line.display_type = False
+        line.order_id = SimpleNamespace(sab_is_suite_order=True, state='purchase',
+                                        company_id=self.company, check_access=lambda mode: None,
+                                        _sab_check_purchase_action_user=lambda: None)
+        line.ensure_one = lambda: None
+        line.check_access = lambda mode: None
+        line.env = SimpleNamespace(company=self.company)
+        class Records(list):
+            def filtered(self, predicate):
+                return Records(x for x in self if predicate(x))
+        line.move_ids = Records(moves)
+        self.methods['_compute_sab_receipt_overview']([line])
+        return line
+
+    def assert_overview(self, line, expected):
+        self.assertEqual((line.sab_receipt_ordered_stock_qty, line.sab_receipt_received_stock_qty,
+                          line.sab_receipt_open_stock_qty, line.sab_receipt_line_status), expected)
+        self.assertFalse(line.sab_receipt_quantity_issue)
+
+    def test_rounded_large_pack_partial_remains_open(self):
+        line = self.line([Move(self.unit, 249)], 1)
+        self.assert_overview(line, (250, 249, 1, 'partial'))
+        self.assertEqual(self.methods['_sab_check_receipt_overview_action'](line), line.order_id)
+        with self.assertRaises(ValidationError):
+            self.methods['_check_receipt_recovery_native_quantity'](line)
+
+    def test_completed_and_return(self):
+        receipt = Move(self.unit, 250)
+        line = self.line([receipt], 1)
+        self.assert_overview(line, (250, 250, 0, 'full'))
+        with self.assertRaises(ValidationError):
+            self.methods['_sab_check_receipt_overview_action'](line)
+        line = self.line([receipt, Move(self.unit, 1, returned=True, origin=receipt)], 1)
+        self.assert_overview(line, (250, 249, 1, 'partial'))
+
+    def test_stale_reported_quantity_is_issue(self):
+        line = self.line([Move(self.unit, 249)], 0)
+        self.assertEqual(line.sab_receipt_line_status, 'issue')
+        self.assertTrue(line.sab_receipt_quantity_issue)
+        with self.assertRaises(ValidationError):
+            self.methods['_sab_check_receipt_overview_action'](line)
+
+    def test_whole_pack_recovery_still_admitted(self):
+        line = self.line([Move(self.unit, 250)], 1, ordered=2)
+        self.assert_overview(line, (500, 250, 250, 'partial'))
+        self.methods['_check_receipt_recovery_native_quantity'](line)
+
+    def test_open_move_not_received(self):
+        line = self.line([Move(self.unit, 249), Move(self.unit, 1, state='assigned')], 1)
+        self.assert_overview(line, (250, 249, 1, 'partial'))
+
+    def test_invalid_move_product_is_issue(self):
+        move = Move(self.unit, 249)
+        move.product_id = SimpleNamespace(uom_id=self.unit)
+        line = self.line([move], 1)
+        self.assertEqual(line.sab_receipt_line_status, 'issue')
+        self.assertTrue(line.sab_receipt_quantity_issue)
+
+
+    def test_order_flags_follow_open_and_invalid_stock(self):
+        line = self.line([Move(self.unit, 249), Move(self.unit, 1, state='assigned')], 1)
+        order = line.order_id
+        order._sab_receipt_stock_lines = lambda: [line]
+        self.methods['_compute_sab_receipt_recovery_needed']([order])
+        self.assertTrue(order.sab_receipt_has_open_qty)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        self.assertFalse(order.sab_receipt_has_quantity_issue)
+        line.move_ids.pop()
+        self.methods['_compute_sab_receipt_recovery_needed']([order])
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        line.qty_received = 0
+        self.methods['_compute_sab_receipt_overview']([line])
+        self.methods['_compute_sab_receipt_recovery_needed']([order])
+        self.assertTrue(order.sab_receipt_has_quantity_issue)
+        self.assertFalse(order.sab_receipt_has_open_qty)
+
+    def test_foreign_company_is_rejected(self):
+        line = self.line([Move(self.unit, 249)], 1)
+        line.env.company = object()
+        with self.assertRaises(ValidationError):
+            self.methods['_sab_check_receipt_overview_action'](line)
+
+    def test_overdelivery_is_not_hidden_by_pack_rounding(self):
+        self.assert_overview(self.line([Move(self.unit, 251)], 1), (250, 251, 0, 'over'))
+
+    def test_two_small_receipts_native_rounds_individually(self):
+        self.assert_overview(self.line([Move(self.unit, 1), Move(self.unit, 1)], 0),
+                             (250, 2, 248, 'partial'))
+
+    def test_two_small_receipts_wrong_native_qty(self):
+        line = self.line([Move(self.unit, 1), Move(self.unit, 1)], .01)
+        self.assertEqual(line.sab_receipt_line_status, 'issue')
 
 
 if __name__ == '__main__': unittest.main()

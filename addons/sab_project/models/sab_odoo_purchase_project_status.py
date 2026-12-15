@@ -2,11 +2,12 @@ from math import isfinite
 
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
+from odoo.tools.float_utils import float_round
 
 from .sab_procurement_progress import procurement_progress_percent
 
 
-def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True):
+def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True, force_moves=False):
     """Use native receipt semantics, converting completed moves directly."""
     check_unit(line.product_uom_id)
     check_unit(line.product_id.uom_id)
@@ -16,7 +17,7 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
     # The operational entry needs an independent stock history check even
     # when the purchase and stock units are identical.
     if (line.qty_received_method != "stock_moves"
-            or (round_quantity and line.product_uom_id == target)):
+            or (not force_moves and round_quantity and line.product_uom_id == target)):
         received = line.product_uom_id._compute_quantity(
             line.qty_received or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
         )
@@ -52,6 +53,51 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
         if not isfinite(received):
             raise ValidationError("Ungültige kumulierte Empfangsmenge.")
     return ordered, received
+
+
+def _entry_stock_quantities(line):
+    """Use the product unit and native completed moves, not rounded pack counts."""
+    target = line.product_id.uom_id
+    purchase_uom = line.product_uom_id
+    if not target or not purchase_uom or line.qty_received_method != 'stock_moves':
+        raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
+    ordered, received = _native_line_quantities_in_uom(
+        line, target, lambda unit: _check_entry_unit(unit, target), round_quantity=False,
+    )
+    # Round once after summing, never back-convert rounded package displays.
+    ordered = _entry_rounded_quantity(ordered, target)
+    received = _entry_rounded_quantity(received, target)
+    if not isfinite(line.qty_received):
+        raise ValidationError('Ungültige gebuchte Menge.')
+    # Native Odoo rounds each individual move in the purchase unit.
+    # Rounding the aggregate stock quantity can differ after multiple partial receipts.
+    _native_ordered, reported = _native_line_quantities_in_uom(
+        line, purchase_uom, lambda unit: _check_entry_unit(unit, target),
+        round_quantity=True, force_moves=True,
+    )
+    if purchase_uom.compare(reported, line.qty_received) != 0:
+        raise ValidationError('Bestell- und Lagerhistorie stimmen nicht überein.')
+    if received < 0 or ordered < 0:
+        raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
+    return target, ordered, received
+
+
+def _check_entry_unit(source, target):
+    if (not source or not target or not isfinite(source.factor) or not isfinite(target.factor)
+            or source.factor <= 0 or target.factor <= 0
+            or not isfinite(source.rounding) or source.rounding <= 0
+            or not isfinite(target.rounding) or target.rounding <= 0
+            or (source != target and not source._has_common_reference(target))):
+        raise ValidationError('Nicht kompatible Mengeneinheit: bitte nativen Wareneingang prüfen.')
+
+
+def _entry_rounded_quantity(quantity, target):
+    if not isfinite(quantity):
+        raise ValidationError('Ungültige Liefermenge.')
+    rounded = float_round(quantity, precision_rounding=target.rounding)
+    if abs(quantity - rounded) > max(1e-9, abs(quantity) * 1e-12):
+        raise ValidationError('Die Menge ist in der Lagereinheit nicht eindeutig darstellbar.')
+    return rounded
 
 
 def _native_requirement_quantities(requirement, line, *, round_quantity=True):

@@ -24,7 +24,11 @@ def load_methods(source):
              "action_sab_open_receipt_from_overview", "action_sab_recover_receipt_from_overview"}
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert {node.name for node in methods} == names
-    namespace = {"ValidationError": ValidationError}
+    def overview(line):
+        comparison = line.product_uom_id.compare(line.qty_received, line.product_qty)
+        state = "full" if comparison == 0 else ("over" if comparison > 0 else "partial")
+        return line.product_uom_id, line.product_qty, line.qty_received, max(line.product_qty-line.qty_received, 0), state
+    namespace = {"ValidationError": ValidationError, "_receipt_overview_values": overview}
     exec(compile(ast.Module(body=methods, type_ignores=[]), str(SOURCE), "exec"), namespace)
     return {name: namespace[name] for name in names}
 

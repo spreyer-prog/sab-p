@@ -3,6 +3,44 @@ from odoo.exceptions import ValidationError
 from psycopg2.errors import LockNotAvailable
 from .sab_purchase_signal_locking import lock_rows
 from .sab_minimum_stock_bound_receipt_adapter import read_bound_native_receipt_history
+from .sab_odoo_purchase_project_status import _entry_stock_quantities
+from odoo.tools.float_utils import float_round
+
+
+def _receipt_overview_values(line):
+    """The same exact product-unit evidence as the receipt entry wizard."""
+    uom, ordered, received = _entry_stock_quantities(line)
+    remainder = max(float_round(ordered - received, precision_rounding=uom.rounding), 0.0)
+    comparison = uom.compare(received, ordered)
+    if comparison > 0:
+        state = "over"
+    elif comparison == 0:
+        state = "full"
+    else:
+        state = "partial" if uom.compare(received, 0.0) > 0 else "open"
+    return uom, ordered, received, remainder, state
+
+
+def _check_receipt_recovery_native_quantity(line):
+    """Do not let the native recovery's rounded purchase units hide a piece.
+
+    The existing native creation path is only admitted when its purchase-unit
+    remainder agrees with independently verified stock-unit evidence. A
+    fractional pack that native procurement cannot represent is not repaired
+    by changing an old stock move or increasing the ordered quantity.
+    """
+    uom, _ordered, _received, remainder, _state = _receipt_overview_values(line)
+    purchase_uom = line.product_uom_id
+    native_remainder = max(line.product_qty - line.qty_received, 0.0)
+    native_stock = purchase_uom._compute_quantity(native_remainder, uom, round=False)
+    if (uom.compare(native_stock, remainder) != 0
+            or (purchase_uom.compare(line.product_qty, line.qty_received) > 0)
+            != (uom.compare(remainder, 0.0) > 0)):
+        raise ValidationError(
+            "Die exakte offene Lagermenge ist in der nativen Bestelleinheit "
+            "nicht eindeutig wiederherstellbar. Bitte den Lagerweg separat prüfen; "
+            "keine historischen Mengen ändern."
+        )
 
 
 class PurchaseOrderSabReceiptRecovery(models.Model):
@@ -13,18 +51,28 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
         compute="_compute_sab_receipt_recovery_needed", store=True, index=True,
     )
 
-    @api.depends("sab_is_suite_order", "state", "picking_ids", "picking_ids.state",
-                 "order_line.display_type", "order_line.product_id.type",
-                 "order_line.product_qty", "order_line.qty_received",
-                 "order_line.product_uom_id", "order_line.product_uom_id.rounding",
+    sab_receipt_has_open_qty = fields.Boolean(
+        string="Liefermenge offen", compute="_compute_sab_receipt_recovery_needed",
+        store=True, index=True,
+    )
+    sab_receipt_has_quantity_issue = fields.Boolean(
+        string="Liefermengen prüfen", compute="_compute_sab_receipt_recovery_needed",
+        store=True, index=True,
+    )
+
+    @api.depends("sab_is_suite_order", "state", "order_line.sab_receipt_line_status",
                  "order_line.move_ids", "order_line.move_ids.state")
     def _compute_sab_receipt_recovery_needed(self):
         for order in self:
-            order.sab_receipt_recovery_needed = bool(
-                order.sab_is_suite_order and order.state == "purchase"
-                and any(line.product_uom_id.compare(line.product_qty, line.qty_received) > 0
-                        and not line.move_ids.filtered(lambda m: m.state not in ("done", "cancel"))
-                        for line in order._sab_receipt_stock_lines() if line.product_uom_id)
+            lines = (order._sab_receipt_stock_lines()
+                     if order.sab_is_suite_order and order.state == "purchase" else [])
+            open_lines = [line for line in lines if line.sab_receipt_line_status in ("open", "partial")]
+            order.sab_receipt_has_open_qty = bool(open_lines)
+            order.sab_receipt_has_quantity_issue = any(
+                line.sab_receipt_line_status == "issue" for line in lines)
+            order.sab_receipt_recovery_needed = any(
+                not line.move_ids.filtered(lambda m: m.state not in ("done", "cancel"))
+                for line in open_lines
             )
 
     def _sab_receipt_stock_lines(self):
@@ -138,6 +186,8 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                 env.invalidate_all(flush=False)
                 if old_pickings != order.picking_ids or old_moves != order.order_line.move_ids:
                     raise ValidationError("Wareneingänge wurden gleichzeitig geändert. Bitte erneut prüfen.")
+                for line in order._sab_receipt_stock_lines():
+                    _check_receipt_recovery_native_quantity(line)
                 expected = order._sab_receipt_recovery_quantities()
                 active_pickings = old_pickings.filtered(lambda p: p.state not in ("done", "cancel"))
                 if active_pickings:
@@ -319,30 +369,50 @@ class PurchaseOrderLineReceiptOverview(models.Model):
                 and not line.move_ids.filtered(lambda move: move.state not in ("done", "cancel"))
             )
 
-    sab_receipt_open_qty = fields.Float(string="Offen", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
+    # Keep the older purchase-unit quantity for compatibility. The visible
+    # overview uses the three consistent stock-unit quantities below.
+    sab_receipt_open_qty = fields.Float(string="Offen (Bestelleinheit)", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
+    sab_receipt_ordered_stock_qty = fields.Float(string="Bestellt", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
+    sab_receipt_received_stock_qty = fields.Float(string="Bereits erhalten (netto)", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
+    sab_receipt_open_stock_qty = fields.Float(string="Offene Menge", digits="Product Unit", compute="_compute_sab_receipt_overview", store=True)
+    sab_receipt_overview_uom_id = fields.Many2one(related="product_id.uom_id", string="Lagereinheit", readonly=True)
+    sab_receipt_quantity_issue = fields.Char(string="Mengenprüfung", compute="_compute_sab_receipt_overview", store=True)
     sab_receipt_line_status = fields.Selection([
         ("na", "Nicht relevant"), ("open", "Offen"), ("partial", "Teilgeliefert"),
-        ("full", "Vollständig"), ("over", "Überliefert"),
+        ("full", "Vollständig"), ("over", "Überliefert"), ("issue", "Mengen prüfen"),
     ], string="Lieferstatus", compute="_compute_sab_receipt_overview", store=True)
 
     @api.depends("order_id.sab_is_suite_order", "order_id.state", "display_type", "product_id.type",
-                 "product_uom_id", "product_uom_id.rounding", "product_qty", "qty_received")
+                 "product_id.uom_id", "product_id.uom_id.factor", "product_id.uom_id.rounding",
+                 "product_uom_id", "product_uom_id.factor", "product_uom_id.rounding",
+                 "product_qty", "qty_received", "qty_received_method",
+                 "move_ids", "move_ids.state", "move_ids.quantity", "move_ids.product_id",
+                 "move_ids.product_uom", "move_ids.product_uom.factor", "move_ids.product_uom.rounding",
+                 "move_ids.to_refund", "move_ids.origin_returned_move_id",
+                 "move_ids.location_id.usage", "move_ids.location_dest_id.usage")
     def _compute_sab_receipt_overview(self):
         for line in self:
             line.sab_receipt_open_qty = 0.0
+            line.sab_receipt_ordered_stock_qty = 0.0
+            line.sab_receipt_received_stock_qty = 0.0
+            line.sab_receipt_open_stock_qty = 0.0
+            line.sab_receipt_quantity_issue = False
             line.sab_receipt_line_status = "na"
-            uom = line.product_uom_id
             if (not line.order_id.sab_is_suite_order or line.order_id.state != "purchase"
-                    or line.display_type or line.product_id.type != "consu" or not uom):
+                    or line.display_type or line.product_id.type != "consu"):
                 continue
-            comparison = uom.compare(line.qty_received, line.product_qty)
-            if comparison > 0:
-                line.sab_receipt_line_status = "over"
-            elif comparison == 0:
-                line.sab_receipt_line_status = "full"
-            else:
-                line.sab_receipt_open_qty = line.product_qty - line.qty_received
-                line.sab_receipt_line_status = "partial" if uom.compare(line.qty_received, 0.0) > 0 else "open"
+            try:
+                uom, ordered, received, remainder, state = _receipt_overview_values(line)
+                purchase_remainder = uom._compute_quantity(remainder, line.product_uom_id, round=False)
+            except ValidationError as error:
+                line.sab_receipt_line_status = "issue"
+                line.sab_receipt_quantity_issue = str(error)
+                continue
+            line.sab_receipt_ordered_stock_qty = ordered
+            line.sab_receipt_received_stock_qty = received
+            line.sab_receipt_open_stock_qty = remainder
+            line.sab_receipt_open_qty = float(purchase_remainder)
+            line.sab_receipt_line_status = state
 
     def _sab_check_receipt_overview_action(self):
         self.ensure_one()
@@ -352,8 +422,10 @@ class PurchaseOrderLineReceiptOverview(models.Model):
         order._sab_check_purchase_action_user()
         if (not order.sab_is_suite_order or order.state != "purchase"
                 or order.company_id != self.env.company or self.display_type
-                or self.product_id.type != "consu" or not self.product_uom_id
-                or self.product_uom_id.compare(self.product_qty, self.qty_received) <= 0):
+                or self.product_id.type != "consu" or not self.product_uom_id):
+            raise ValidationError("Nur offene Materialpositionen bestätigter SAB-P-Bestellungen der aktiven Firma sind zulässig.")
+        _uom, _ordered, _received, _remaining, state = _receipt_overview_values(self)
+        if state not in ("open", "partial"):
             raise ValidationError("Nur offene Materialpositionen bestätigter SAB-P-Bestellungen der aktiven Firma sind zulässig.")
         return order
 

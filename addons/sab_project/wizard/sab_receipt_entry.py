@@ -7,48 +7,10 @@ from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools.float_utils import float_round
 from ..models.sab_purchase_signal_locking import lock_rows
-from ..models.sab_odoo_purchase_project_status import _native_line_quantities_in_uom
+from ..models.sab_odoo_purchase_project_status import (
+    _entry_stock_quantities, _check_entry_unit, _entry_rounded_quantity,
+)
 from .sab_receipt_move_distribution import _entry_move_distribution
-
-
-def _entry_stock_quantities(line):
-    """Use the product unit and native completed moves, not rounded pack counts."""
-    target = line.product_id.uom_id
-    purchase_uom = line.product_uom_id
-    if not target or not purchase_uom or line.qty_received_method != 'stock_moves':
-        raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
-    ordered, received = _native_line_quantities_in_uom(
-        line, target, lambda unit: _check_entry_unit(unit, target), round_quantity=False,
-    )
-    # Round once after summing, never back-convert rounded package displays.
-    ordered = _entry_rounded_quantity(ordered, target)
-    received = _entry_rounded_quantity(received, target)
-    if not isfinite(line.qty_received):
-        raise ValidationError('Ungültige gebuchte Menge.')
-    reported = target._compute_quantity(received, purchase_uom, round=False)
-    if purchase_uom.compare(reported, line.qty_received) != 0:
-        raise ValidationError('Bestell- und Lagerhistorie stimmen nicht überein.')
-    if received < 0 or ordered < 0:
-        raise ValidationError('Bestell- und Empfangsmengen sind nicht eindeutig.')
-    return target, ordered, received
-
-
-def _check_entry_unit(source, target):
-    if (not source or not target or not isfinite(source.factor) or not isfinite(target.factor)
-            or source.factor <= 0 or target.factor <= 0
-            or not isfinite(source.rounding) or source.rounding <= 0
-            or not isfinite(target.rounding) or target.rounding <= 0
-            or (source != target and not source._has_common_reference(target))):
-        raise ValidationError('Nicht kompatible Mengeneinheit: bitte nativen Wareneingang prüfen.')
-
-
-def _entry_rounded_quantity(quantity, target):
-    if not isfinite(quantity):
-        raise ValidationError('Ungültige Liefermenge.')
-    rounded = float_round(quantity, precision_rounding=target.rounding)
-    if abs(quantity - rounded) > max(1e-9, abs(quantity) * 1e-12):
-        raise ValidationError('Die Menge ist in der Lagereinheit nicht eindeutig darstellbar.')
-    return rounded
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):

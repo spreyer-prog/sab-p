@@ -46,6 +46,17 @@ class StockMoveCount:
                    for move in self.order.order_line.move_ids)
 
 
+class ReceiptLine(N):
+    @property
+    def sab_receipt_line_status(self):
+        comparison = self.product_uom_id.compare(self.qty_received, self.product_qty)
+        if comparison == 0:
+            return "full"
+        if comparison > 0:
+            return "over"
+        return "partial" if self.qty_received > 0 else "open"
+
+
 class Unit:
     def compare(self, a, b):
         return (round(a, 2) > round(b, 2)) - (round(a, 2) < round(b, 2))
@@ -78,7 +89,7 @@ class Order(N):
 def order(qty=4, received=1):
     source = N(usage="supplier")
     dest = N(usage="internal")
-    line = N(id=1, display_type=False, product_id=N(type="consu"),
+    line = ReceiptLine(id=1, display_type=False, product_id=N(type="consu"),
              product_qty=qty, qty_received=received, product_uom_id=Unit(),
              qty_received_method="stock_moves", move_ids=Records(), move_dest_ids=Records(),
              _get_qty_procurement=lambda: received)
@@ -119,7 +130,7 @@ class TestReceiptRecoveryScope(unittest.TestCase):
             rec._sab_receipt_recovery_quantities()
 
     def add_open(self, rec, qty=2, picked=False):
-        line = N(id=2, display_type=False, product_id=N(type="consu", name="other"),
+        line = ReceiptLine(id=2, display_type=False, product_id=N(type="consu", name="other"),
                  product_qty=2, qty_received=0, product_uom_id=Unit(),
                  qty_received_method="stock_moves", move_ids=Records(), move_dest_ids=Records(),
                  _get_qty_procurement=lambda: qty)
