@@ -1,5 +1,8 @@
 """Native customer delivery drafts. No stock reservation or posting in this stage."""
 from contextvars import ContextVar
+from collections import defaultdict
+from decimal import Decimal
+import math
 
 from odoo import api, Command, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -9,6 +12,13 @@ from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dis
 
 _CREATION = ContextVar('sab_cabinet_delivery_creation', default=False)
 _CANCELLATION = ContextVar('sab_cabinet_delivery_cancellation', default=False)
+
+
+def whole_free_cabinet_quantity(quantity, reserved):
+    """Never promise a complete cabinet from a fractional or invalid quant."""
+    if not math.isfinite(quantity) or not math.isfinite(reserved) or reserved < 0:
+        raise ValueError('Ungültiger nativer Lagerbestand.')
+    return max(0, math.floor(Decimal(str(quantity)) - Decimal(str(reserved))))
 
 
 def draft_totals(approved, entries):
@@ -72,6 +82,8 @@ class StockPickingCabinetDelivery(models.Model):
     sab_dispatch_order_id = fields.Many2one('sale.order', string='SAB-P Kundenauftrag (Lieferentwurf)',
         copy=False, readonly=True, index=True, ondelete='restrict')
     sab_dispatch_project_id = fields.Many2one(related='sab_dispatch_order_id.sab_project_id', string='SAB-P Lieferprojekt')
+    sab_dispatch_stock_overview = fields.Text(string='Fertigproduktbestand (Momentaufnahme)',
+        compute='_compute_sab_dispatch_stock_overview', compute_sudo=False)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -157,6 +169,75 @@ class StockPickingCabinetDelivery(models.Model):
                         [(m.state, m.product_uom_qty, m.quantity) for m in history])[3]):
                 return _('Liefermengen oder verknüpfte Lieferhistorie sind nicht mehr eindeutig.')
         return False
+
+    def _sab_cabinet_stock_readiness(self):
+        """Read firm-owned free stock once per product across this delivery draft."""
+        self.ensure_one()
+        if not self.env.user.has_group('stock.group_stock_user'):
+            raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
+        reason = self.sab_cabinet_draft_review_reason()
+        if reason:
+            raise ValidationError(reason)
+        warehouse = self.picking_type_id.warehouse_id
+        source = self.location_id
+        source.check_access('read')
+        if (not self.picking_type_id.active or self.picking_type_id.code != 'outgoing'
+                or self.picking_type_id.company_id != self.company_id or not warehouse
+                or warehouse.delivery_steps != 'ship_only' or source != warehouse.lot_stock_id
+                or source != self.picking_type_id.default_location_src_id
+                or source.company_id != self.company_id or source.usage != 'internal'):
+            raise ValidationError(_('Das Auslieferungslager ist nicht mehr eindeutig gültig.'))
+        demands = defaultdict(int)
+        products = self.move_ids.product_id
+        products.check_access('read')
+        for move in self.move_ids:
+            demands[move.product_id.id] += dispatch_quantity(move.product_uom_qty)
+        # Deliberately exclude consigned stock, other companies and non-internal
+        # locations. No sudo, no quant update, no native reservation or procurement.
+        Quant = self.env['stock.quant'].with_context({}, allowed_company_ids=[self.company_id.id])
+        Quant.check_access('read')
+        grouped = Quant._read_group([
+            ('product_id', 'in', products.ids), ('company_id', '=', self.company_id.id),
+            ('location_id', 'child_of', source.id), ('location_id.usage', '=', 'internal'),
+            ('owner_id', '=', False),
+        ], ['product_id'], ['quantity:sum', 'reserved_quantity:sum'])
+        try:
+            available = {product.id: whole_free_cabinet_quantity(quantity or 0, reserved or 0)
+                         for product, quantity, reserved in grouped}
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        return [{'product_id': product.id, 'product': product.display_name,
+                 'demand': demands[product.id], 'free': available.get(product.id, 0),
+                 'shortage': max(demands[product.id] - available.get(product.id, 0), 0)}
+                for product in products.sorted('id')]
+
+    @api.depends_context('uid', 'company')
+    @api.depends('state', 'sab_dispatch_order_id', 'location_id', 'picking_type_id',
+                 'move_ids.product_id', 'move_ids.product_uom_qty')
+    def _compute_sab_dispatch_stock_overview(self):
+        for picking in self:
+            picking.sab_dispatch_stock_overview = False
+            if not picking.sab_dispatch_order_id or picking.state != 'draft':
+                continue
+            try:
+                rows = picking._sab_cabinet_stock_readiness()
+                picking.sab_dispatch_stock_overview = '\n'.join(
+                    _('%(product)s: Bedarf %(demand)s Stk. | frei %(free)s Stk. | Fehlmenge %(shortage)s Stk.') % row
+                    for row in rows)
+            except AccessError:
+                picking.sab_dispatch_stock_overview = _('Keine Lagerleseberechtigung.')
+            except ValidationError as exc:
+                picking.sab_dispatch_stock_overview = str(exc)
+
+    def action_sab_refresh_cabinet_stock(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.env.user.has_group('stock.group_stock_user'):
+            raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
+        if not self.sab_dispatch_order_id or self.state != 'draft':
+            raise ValidationError(_('Kein gültiger offener SAB-P-Lieferentwurf.'))
+        self.invalidate_recordset(['sab_dispatch_stock_overview'])
+        return {'type': 'ir.actions.client', 'tag': 'reload'}
 
     def action_sab_print_cabinet_delivery_draft(self):
         self.ensure_one()

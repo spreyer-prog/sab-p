@@ -534,6 +534,9 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(picking.sab_dispatch_order_id, order)
         self.assertEqual(picking.move_ids.mapped('sab_dispatch_production_id'), productions[0] | productions[2])
         self.assertEqual(set(picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertEqual(picking._sab_cabinet_stock_readiness(), [
+            {'product_id': finished.id, 'product': finished.display_name,
+             'demand': 2, 'free': 0, 'shortage': 2}])
         self.assertFalse(picking.move_line_ids)
         self.assertTrue(all(not move.quantity and move.state == 'draft' for move in picking.move_ids))
         self.assertEqual(productions[0].sab_dispatch_draft_generation, 1)
@@ -629,4 +632,25 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
         self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
+
+        # Real native quant data, only synthetic product/warehouse fixture.
+        Quant = self.env['stock.quant']
+        self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['shortage'], 2)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 3)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 10, owner_id=order.partner_id)
+        self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['free'], 3)
+        Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, 2)
+        try:
+            expected = {'product_id': finished.id, 'product': finished.display_name,
+                        'demand': 2, 'free': 1, 'shortage': 1}
+            before = Quant.search([('product_id', '=', finished.id)]).read(['quantity', 'reserved_quantity'])
+            self.assertEqual(second_picking._sab_cabinet_stock_readiness(), [expected])
+            second_picking.invalidate_recordset(['sab_dispatch_stock_overview'])
+            self.assertIn('Fehlmenge 1 Stk.', second_picking.sab_dispatch_stock_overview)
+            self.assertEqual(second_picking.action_sab_refresh_cabinet_stock()['tag'], 'reload')
+            self.assertEqual(second_picking.state, 'draft')
+            self.assertFalse(second_picking.move_line_ids)
+            self.assertEqual(Quant.search([('product_id', '=', finished.id)]).read(['quantity', 'reserved_quantity']), before)
+        finally:
+            Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, -2)
 
