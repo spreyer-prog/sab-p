@@ -757,3 +757,69 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(correction.action_sab_book_cabinets()['tag'], 'reload')
         self.assertEqual(outgoing.action_sab_prepare_cabinet_return()['res_id'], return_id)
 
+        # Two actual independent deliveries plus a selected partial return.
+        # All quantities are whole synthetic finished products in the same warehouse.
+        batch = new_wizard()
+        row(batch, 'UV1').write({'quantity': 2, 'product_id': finished.id})
+        row(batch, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        batch_picking = self.env['stock.picking'].browse(batch.action_create_delivery_draft()['res_id'])
+        batch_picking.action_sab_reserve_cabinets()
+        batch_picking.action_sab_book_cabinets()
+        last = new_wizard()
+        self.assertEqual(row(last, 'UV1').available_quantity, 1)
+        self.assertEqual(row(last, 'UV3').available_quantity, 0)
+        row(last, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        last_picking = self.env['stock.picking'].browse(last.action_create_delivery_draft()['res_id'])
+        last_picking.action_sab_reserve_cabinets()
+        last_picking.action_sab_book_cabinets()
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 3)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        self.assertEqual(row(new_wizard(), 'UV3').delivered_quantity, 1)
+        def return_wizard():
+            action = batch_picking.action_sab_open_partial_cabinet_return()
+            return self.env[action['res_model']].browse(action['res_id'])
+        from odoo.exceptions import AccessError
+        for group, login in [('project.group_project_manager', 'syn.return.project@example.invalid'),
+                             ('stock.group_stock_user', 'syn.return.stock@example.invalid')]:
+            single_role = self.env['res.users'].with_context(no_reset_password=True).create({
+                'name': login, 'login': login,
+                'group_ids': [Command.set([self.env.ref('base.group_user').id, self.env.ref(group).id])],
+            })
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                batch_picking.with_user(single_role).action_sab_open_partial_cabinet_return()
+        forged = return_wizard()
+        forged.line_ids[0].write({'origin_move_id': last_picking.move_ids.id, 'quantity': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            forged.action_prepare_return()
+        partial = return_wizard()
+        stale_return = return_wizard()
+        partial.line_ids.filtered(lambda l: l.cabinet_label == 'UV1').quantity = 1
+        stale_return.line_ids.filtered(lambda l: l.cabinet_label == 'UV1').quantity = 2
+        partial_id = partial.action_prepare_return()['res_id']
+        self.assertEqual(partial.action_prepare_return()['res_id'], partial_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale_return.action_prepare_return()
+        partial_picking = self.env['stock.picking'].browse(partial_id)
+        self.assertEqual(partial_picking.state, 'assigned')
+        self.assertEqual(len(partial_picking.move_ids), 1)
+        self.assertEqual(partial_picking.move_ids.sab_dispatch_cabinet_label, 'UV1')
+        self.assertEqual(partial_picking.move_ids.product_uom_qty, 1)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        partial_picking.action_sab_book_cabinets()
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertEqual(row(new_wizard(), 'UV3').delivered_quantity, 1)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale_return.action_prepare_return()
+        rest_picking = self.env['stock.picking'].browse(batch_picking.action_sab_prepare_cabinet_return()['res_id'])
+        self.assertEqual(len(rest_picking.move_ids), 2)
+        self.assertEqual(set(rest_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertEqual(rest_picking.move_ids.mapped('product_uom_qty'), [1, 1])
+        rest_picking.action_sab_book_cabinets()
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 1)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 2)
+        self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
+        self.assertEqual(batch_picking.state, 'done')
+        self.assertEqual(last_picking.state, 'done')
+        self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 3)
+

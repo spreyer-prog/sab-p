@@ -551,7 +551,8 @@ class ScopedNativeCancellation(unittest.TestCase):
 class PostedCabinetHistory(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        namespace = {'math': math}
+        from collections import defaultdict
+        namespace = {'math': math, 'defaultdict': defaultdict}
         load_defs(ROOT / 'models/sab_production_dispatch.py', {'dispatch_quantity'}, namespace)
         load_defs(ROOT / 'models/sab_cabinet_delivery.py', {'cabinet_history_totals'}, namespace)
         cls.totals = staticmethod(namespace['cabinet_history_totals'])
@@ -568,9 +569,26 @@ class PostedCabinetHistory(unittest.TestCase):
     def test_unknown_posting_fails_closed(self):
         self.assertTrue(self.totals(3,[(1,'done',2,2,False,0)])[3])
 
-    def test_partial_or_duplicate_return_fails_closed(self):
+    def test_partial_return_reopens_only_posted_quantity(self):
+        out = (1,'done',3,3,True,0)
+        first = (2,'done',1,1,True,1)
+        pending = (3,'assigned',2,2,False,1)
+        self.assertEqual(self.totals(3,[out,first]), (0,2,1,False))
+        self.assertEqual(self.totals(3,[out,first,pending]), (0,2,1,False))
+        self.assertEqual(self.totals(3,[out,first,(3,'done',2,2,True,1)]), (0,0,3,False))
+        self.assertEqual(self.totals(3,[out,first,(3,'cancel',2,0,False,1)]), (0,2,1,False))
+
+    def test_partial_return_with_new_delivery(self):
+        rows = [(1,'done',2,2,True,0), (2,'done',1,1,True,0), (3,'done',1,1,True,1)]
+        self.assertEqual(self.totals(3,rows), (0,2,1,False))
+        self.assertEqual(self.totals(3,rows+[(4,'assigned',1,1,False,0)]), (1,2,0,False))
+
+    def test_excess_or_unknown_return_fails_closed(self):
         out=(1,'done',2,2,True,0)
-        for rows in [[out,(2,'done',1,1,True,1)], [out,(2,'done',2,2,True,1),(3,'assigned',2,2,False,1)], [(2,'done',2,2,True,1)]]:
+        for rows in [[out,(2,'done',1,1,True,1),(3,'assigned',2,2,False,1)],
+                     [out,(2,'done',2,2,True,1),(3,'assigned',2,2,False,1)],
+                     [out,(2,'done',1,1,True,1),(2,'done',1,1,True,1)],
+                     [(2,'done',2,2,True,1)]]:
             self.assertTrue(self.totals(3,rows)[3])
             self.assertEqual(self.totals(3,rows)[2],0)
 

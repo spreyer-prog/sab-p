@@ -95,3 +95,5 @@ access_sab_purchase_ntg_manual_sales,Manuelle Nachtragskalkulation Vertrieb,mode
 access_sab_purchase_ntg_manual_system,Manuelle Nachtragskalkulation System,model_sab_purchase_ntg_manual,base.group_system,1,1,1,1
 access_sab_cabinet_delivery_wizard_manager,sab.cabinet.delivery.wizard manager,model_sab_cabinet_delivery_wizard,project.group_project_manager,1,1,1,1
 access_sab_cabinet_delivery_wizard_line_manager,sab.cabinet.delivery.wizard.line manager,model_sab_cabinet_delivery_wizard_line,project.group_project_manager,1,1,1,1
+access_sab_cabinet_return_wizard_manager,sab.cabinet.return.wizard manager,model_sab_cabinet_return_wizard,project.group_project_manager,1,1,1,1
+access_sab_cabinet_return_wizard_line_manager,sab.cabinet.return.wizard.line manager,model_sab_cabinet_return_wizard_line,project.group_project_manager,1,1,1,1

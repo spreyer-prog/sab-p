@@ -36,6 +36,29 @@
             </form>
         </field>
     </record>
+    <record id="view_sab_cabinet_return_wizard_form" model="ir.ui.view">
+        <field name="name">sab.cabinet.return.wizard.form</field>
+        <field name="model">sab.cabinet.return.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Teilrücknahme vorbereiten">
+                <group><field name="original_id"/></group>
+                <div class="alert alert-info" role="status">Nur tatsächlich zurückgekommene Schaltanlagen auswählen. Erst die separate Rücknahmebuchung korrigiert Bestand und Liefermenge.</div>
+                <field name="line_ids" nolabel="1">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="remaining_quantity == 0">
+                        <field name="origin_move_id" column_invisible="True" force_save="1"/>
+                        <field name="cabinet_label"/>
+                        <field name="delivered_quantity" string="Ursprünglich geliefert"/>
+                        <field name="remaining_quantity" force_save="1"/>
+                        <field name="quantity" readonly="remaining_quantity == 0"/>
+                    </list>
+                </field>
+                <footer>
+                    <button name="action_prepare_return" type="object" string="Rücknahme vorbereiten" class="btn-primary"/>
+                    <button special="cancel" string="Schließen" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
     <record id="view_sab_cabinet_delivery_picking_form" model="ir.ui.view">
         <field name="name">sab.cabinet.delivery.picking.form</field>
         <field name="model">stock.picking</field>
@@ -46,8 +69,9 @@
                     <field name="sab_can_reserve_cabinets" invisible="1"/>
                     <button name="action_sab_reserve_cabinets" type="object" string="Fertigprodukte reservieren" class="btn-primary" invisible="state != 'draft' or not sab_can_reserve_cabinets"/>
                     <button name="action_sab_book_cabinets" type="object" string="Auslieferung buchen" class="btn-primary" invisible="state != 'assigned' or return_id or not sab_can_reserve_cabinets" confirm="Sind alle ausgewählten Schaltanlagen tatsächlich ausgeliefert?"/>
-                    <button name="action_sab_book_cabinets" type="object" string="Rücknahme buchen" class="btn-primary" invisible="state != 'assigned' or not return_id or not sab_can_reserve_cabinets" confirm="Sind alle Schaltanlagen dieser Lieferung tatsächlich vollständig zurückgekommen?"/>
-                    <button name="action_sab_prepare_cabinet_return" type="object" string="Vollständige Rücknahme vorbereiten" invisible="state != 'done' or return_id or not sab_dispatch_booked_at or not sab_can_reserve_cabinets"/>
+                    <button name="action_sab_book_cabinets" type="object" string="Rücknahme buchen" class="btn-primary" invisible="state != 'assigned' or not return_id or not sab_can_reserve_cabinets" confirm="Sind alle ausgewählten Schaltanlagen tatsächlich zurückgekommen?"/>
+                    <button name="action_sab_open_partial_cabinet_return" type="object" string="Teilrücknahme vorbereiten" invisible="state != 'done' or return_id or not sab_dispatch_booked_at or not sab_can_reserve_cabinets"/>
+                    <button name="action_sab_prepare_cabinet_return" type="object" string="Rest vollständig zurücknehmen" invisible="state != 'done' or return_id or not sab_dispatch_booked_at or not sab_can_reserve_cabinets"/>
                     <button name="action_sab_print_cabinet_delivery_draft" type="object" string="Lieferschein / Rücknahmeschein drucken" invisible="state not in ('draft', 'assigned', 'done')"/>
                     <button name="action_cancel" type="object" string="Entwurf stornieren" invisible="state not in ('draft', 'assigned')" confirm="Lieferentwurf stornieren und Mengen sowie Lagerreservierung wieder freigeben?"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,assigned,done,cancel"/>
@@ -67,7 +91,7 @@
                         <field name="picking_type_id"/>
                     </group>
                     <div class="alert alert-info" role="status" invisible="state != 'assigned' or return_id">Fertigprodukte sind nativ reserviert. Noch nicht ausgeliefert oder gebucht.</div>
-                    <div class="alert alert-info" role="status" invisible="state != 'assigned' or not return_id">Vollständige Rücknahme vorbereitet, noch nicht gebucht.</div>
+                    <div class="alert alert-info" role="status" invisible="state != 'assigned' or not return_id">Rücknahme der ausgewählten Mengen vorbereitet, noch nicht gebucht.</div>
                     <group string="Fertigproduktbestand" invisible="state != 'draft'" groups="stock.group_stock_user">
                         <div class="text-muted" colspan="2">Firmenbestand im gewählten Auslieferungslager, abzüglich nativer Reservierungen. Andere Lieferentwürfe reservieren keinen Bestand. Die Anzeige ist keine Lagerfreigabe.</div>
                         <field name="sab_dispatch_stock_overview" nolabel="1" colspan="2" readonly="1"/>
