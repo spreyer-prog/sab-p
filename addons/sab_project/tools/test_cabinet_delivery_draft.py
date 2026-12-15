@@ -123,5 +123,28 @@ class DraftGuard(unittest.TestCase):
         self.assertTrue(namespace['CandidateMove'](False).write({'quantity': 1}))
 
 
+    def test_empty_selection_raises_business_validation_not_unbound_translation(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        class Blocked(Exception):
+            pass
+        class LockNotAvailable(Exception):
+            pass
+        path = ROOT / 'models/sab_cabinet_delivery.py'
+        original = next(node for node in ast.parse(path.read_text(encoding='utf-8')).body
+                        if isinstance(node, ast.ClassDef) and node.name == 'SabCabinetDeliveryWizard')
+        method = next(node for node in original.body if isinstance(node, ast.FunctionDef)
+                      and node.name == 'action_create_delivery_draft')
+        ns = {'ValidationError': Blocked, 'LockNotAvailable': LockNotAvailable, '_': lambda text: text}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
+        cr = SimpleNamespace(execute=lambda *args: None, fetchone=lambda: (1,), fetchall=lambda: [], savepoint=nullcontext)
+        env = SimpleNamespace(cr=cr, flush_all=lambda: None, invalidate_all=lambda **kwargs: None)
+        wizard = SimpleNamespace(env=env, id=1, ensure_one=lambda: None, check_access=lambda _: None,
+                                 _check_scope=lambda: None, picking_id=False,
+                                 line_ids=SimpleNamespace(filtered=lambda _: []))
+        with self.assertRaisesRegex(Blocked, 'positive ganze Liefermengen'):
+            ns['action_create_delivery_draft'](wizard)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -351,8 +351,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                         raise ValidationError(_('Der gewählte Verteiler ist nicht zur Auslieferung freigegeben.'))
                     moves = env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
                     self._check_finished_product(production, product, moves)
-                    _, _, available, review = draft_totals(production.sab_dispatch_approved_quantity,
-                        [(m.state, m.product_uom_qty, m.quantity) for m in moves])
+                    available, review = draft_totals(production.sab_dispatch_approved_quantity,
+                        [(m.state, m.product_uom_qty, m.quantity) for m in moves])[2:]
                     if review or line.quantity > available:
                         raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
                     label = production.sab_dispatch_approved_cabinet_name
