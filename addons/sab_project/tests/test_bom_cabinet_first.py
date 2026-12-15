@@ -20,7 +20,7 @@ class TestCabinetFirstBom(TransactionCase):
             'product_line_ids': [Command.create({'product_id': cls.product.id, 'quantity': 2, 'unit': 'pcs'})],
         })
 
-    def order(self, names=('UV1', 'UV2')):
+    def order(self, names=('UV1', 'UV2'), quantities=None):
         order = self.env['sale.order'].create({
             'partner_id': self.partner.id, 'sab_project_id': self.project.id,
             'sab_calculation_source': 'schematic',
@@ -28,7 +28,7 @@ class TestCabinetFirstBom(TransactionCase):
         Line = self.env['sab.offer.calculation.line']
         for i, name in enumerate(names):
             offset = i * 100
-            Line.create({'order_id': order.id, 'line_type': 'cabinet', 'description': name, 'sequence': offset + 10})
+            Line.create({'order_id': order.id, 'line_type': 'cabinet', 'description': name, 'sequence': offset + 10, 'quantity': quantities[i] if quantities else 1})
             Line.create({'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': offset + 20})
             Line.create({'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': offset + 30})
         order.action_sab_release_offer()
@@ -482,3 +482,80 @@ class TestCabinetFirstBom(TransactionCase):
             self.project.with_user(user).action_view_sab_dispatch_releases()
         self.assertFalse(production.sab_dispatch_approved_at)
         self.assertFalse(production.sab_dispatch_approved_by_id)
+
+    def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2', 'UV3'), quantities=(3, 1, 1))
+        boms = self.cabinets(order)
+        boms.action_release()
+        Production = self.env['sab.production.order']
+        productions = [Production.browse(b.action_create_production_order()['res_id']) for b in boms]
+        for production in (productions[0], productions[2]):
+            production.step_ids.sorted('sequence')[0].action_done()
+            for step in production.step_ids.filtered(lambda row: row.state != 'done'):
+                step.action_skip()
+            production.action_mark_done()
+            production.action_sab_release_for_dispatch()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', self.env.company.id), ('delivery_steps', '=', 'ship_only')], limit=1)
+        self.assertTrue(warehouse)
+        unit = self.env.ref('uom.product_uom_unit')
+        finished = self.env['product.product'].create({
+            'name': 'SYN fertige Schaltanlage', 'type': 'consu', 'is_storable': True,
+            'company_id': self.env.company.id, 'uom_id': unit.id,
+            'sab_is_finished_switchboard': True,
+        })
+        def new_wizard():
+            action = self.project.action_sab_create_cabinet_delivery_draft()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.order_id, order)
+            wizard.picking_type_id = warehouse.out_type_id
+            return wizard
+        def row(wizard, name):
+            return wizard.line_ids.filtered(lambda line: line.cabinet_name == name)
+        first = new_wizard()
+        self.assertEqual(row(first, 'UV1').available_quantity, 3)
+        self.assertEqual(row(first, 'UV2').available_quantity, 0)
+        self.assertEqual(row(first, 'UV3').available_quantity, 1)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            row(first, 'UV2').write({'quantity': 1, 'product_id': finished.id})
+            first.action_create_delivery_draft()
+        stale = new_wizard()
+        row(first, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        row(first, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        picking = self.env['stock.picking'].browse(first.action_create_delivery_draft()['res_id'])
+        self.assertEqual(first.action_create_delivery_draft()['res_id'], picking.id)
+        self.assertEqual(picking.state, 'draft')
+        self.assertEqual(picking.partner_id, order.partner_shipping_id)
+        self.assertEqual(picking.sab_dispatch_order_id, order)
+        self.assertEqual(picking.move_ids.mapped('sab_dispatch_production_id'), productions[0] | productions[2])
+        self.assertEqual(set(picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertFalse(picking.move_line_ids)
+        self.assertTrue(all(not move.quantity and move.state == 'draft' for move in picking.move_ids))
+        self.assertEqual(productions[0].sab_dispatch_draft_generation, 1)
+        row(stale, 'UV1').write({'quantity': 3, 'product_id': finished.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_create_delivery_draft()
+        second = new_wizard()
+        self.assertEqual(row(second, 'UV1').available_quantity, 2)
+        self.assertEqual(row(second, 'UV3').available_quantity, 0)
+        row(second, 'UV1').write({'quantity': 2, 'product_id': finished.id})
+        second_picking = self.env['stock.picking'].browse(second.action_create_delivery_draft()['res_id'])
+        self.assertNotEqual(second_picking, picking)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        for operation in (picking.action_confirm, picking.action_assign, picking.button_validate, picking.copy):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.move_ids[0].write({'product_uom_qty': 10})
+        self.assertEqual(picking.action_sab_print_cabinet_delivery_draft()['report_name'],
+                         'sab_project.report_sab_cabinet_delivery_draft')
+        picking.action_cancel()
+        self.assertEqual(picking.state, 'cancel')
+        after = new_wizard()
+        self.assertEqual(row(after, 'UV1').available_quantity, 1)
+        self.assertEqual(row(after, 'UV3').available_quantity, 1)
+        self.assertFalse(second_picking.move_line_ids)
+        self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
+

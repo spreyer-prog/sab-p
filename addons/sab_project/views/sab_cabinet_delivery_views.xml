@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_cabinet_delivery_wizard_form" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.wizard.form</field>
+        <field name="model">sab.cabinet.delivery.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Lieferschein erstellen (Entwurf)">
+                <group>
+                    <field name="project_id"/>
+                    <field name="company_id" invisible="1"/>
+                    <field name="order_id" required="1" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
+                    <field name="picking_type_id" required="1" domain="[('company_id', '=', company_id), ('code', '=', 'outgoing')]" options="{'no_create': True}"/>
+                    <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
+                </group>
+                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang, aber reservieren oder buchen keinen Lagerbestand. Auslieferungsbuchung ist in diesem Ausbaustand gesperrt.</div>
+                <field name="line_ids" nolabel="1">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="available_quantity == 0" decoration-danger="review">
+                        <field name="company_id" column_invisible="True"/>
+                        <field name="production_id" column_invisible="True" force_save="1"/>
+                        <field name="cabinet_name" force_save="1"/>
+                        <field name="ordered_quantity" force_save="1"/>
+                        <field name="approved_quantity" force_save="1"/>
+                        <field name="reserved_quantity" force_save="1"/>
+                        <field name="delivered_quantity" force_save="1"/>
+                        <field name="available_quantity" force_save="1"/>
+                        <field name="review" force_save="1"/>
+                        <field name="product_id" readonly="available_quantity == 0 or review" domain="[('product_tmpl_id.sab_is_finished_switchboard', '=', True), ('company_id', '=', company_id)]" options="{'no_create': True}"/>
+                        <field name="quantity" readonly="available_quantity == 0 or review"/>
+                    </list>
+                </field>
+                <footer>
+                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-primary"/>
+                    <button special="cancel" string="Schließen" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_delivery_picking_form" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.picking.form</field>
+        <field name="model">stock.picking</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <form string="SAB-P Lieferentwurf" create="0" edit="0" delete="0" duplicate="0">
+                <header>
+                    <button name="action_sab_print_cabinet_delivery_draft" type="object" string="Lieferschein-Entwurf drucken" class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_cancel" type="object" string="Entwurf stornieren" invisible="state != 'draft'" confirm="Lieferentwurf stornieren und Mengen wieder zur Auswahl freigeben?"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,cancel"/>
+                </header>
+                <sheet>
+                    <div class="alert alert-warning" role="alert">Keine tatsächliche Lieferung oder Lagerbuchung. Nur Vorbereitung, Druck und Storno.</div>
+                    <group>
+                        <field name="name"/>
+                        <field name="sab_dispatch_project_id"/>
+                        <field name="sab_dispatch_order_id"/>
+                        <field name="partner_id" string="Lieferadresse"/>
+                        <field name="scheduled_date"/>
+                        <field name="picking_type_id"/>
+                    </group>
+                    <field name="move_ids" readonly="1">
+                        <list create="0" delete="0">
+                            <field name="sab_dispatch_cabinet_label"/>
+                            <field name="product_id"/>
+                            <field name="product_uom_qty" string="Liefermenge im Entwurf"/>
+                            <field name="product_uom"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_delivery_picking_list" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.picking.list</field>
+        <field name="model">stock.picking</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list string="SAB-P Lieferentwürfe" create="0" edit="0" delete="0">
+                <field name="name"/>
+                <field name="sab_dispatch_project_id"/>
+                <field name="sab_dispatch_order_id"/>
+                <field name="partner_id"/>
+                <field name="scheduled_date"/>
+                <field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_report_sab_cabinet_delivery_draft" model="ir.actions.report">
+        <field name="name">SAB-P Lieferschein – Entwurf</field>
+        <field name="model">stock.picking</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">sab_project.report_sab_cabinet_delivery_draft</field>
+        <field name="report_file">sab_project.report_sab_cabinet_delivery_draft</field>
+    </record>
+    <template id="report_sab_cabinet_delivery_draft">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.external_layout">
+                    <div class="page">
+                        <t t-if="o.sab_dispatch_order_id and o.state == 'draft'">
+                            <h2>Lieferschein – ENTWURF</h2>
+                            <p><strong>Keine Auslieferungsbestätigung, keine Lagerbuchung.</strong></p>
+                            <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
+                            <div t-field="o.partner_id" t-options="{'widget': 'contact', 'fields': ['name', 'address'], 'no_marker': True}"/>
+                            <table class="table table-sm mt-4">
+                                <thead><tr><th>Verteiler / Schaltanlage</th><th class="text-end">Menge</th><th>Einheit</th></tr></thead>
+                                <tbody><tr t-foreach="o.move_ids.filtered(lambda m: m.state != 'cancel')" t-as="move">
+                                    <td><span t-field="move.sab_dispatch_cabinet_label"/></td>
+                                    <td class="text-end"><span t-field="move.product_uom_qty"/></td>
+                                    <td><span t-field="move.product_uom"/></td>
+                                </tr></tbody>
+                            </table>
+                        </t>
+                        <t t-else=""><p>Kein gültiger offener SAB-P-Lieferentwurf.</p></t>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

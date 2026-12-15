@@ -10,6 +10,7 @@
                 <page string="Schrank / Typenschild" name="sab_cabinet_nameplate">
                     <group col="4">
                         <field name="sab_is_cabinet_product"/>
+                        <field name="sab_is_finished_switchboard"/>
                         <field name="sab_cabinet_width_mm" invisible="not sab_is_cabinet_product"/>
                     </group>
                     <group string="Typenschild-Stammdaten" col="4" invisible="not sab_is_cabinet_product">
@@ -40,6 +41,7 @@
                 <page string="Schrank / Typenschild" name="sab_p_cabinet_nameplate">
                     <group col="4">
                         <field name="sab_is_cabinet_product"/>
+                        <field name="sab_is_finished_switchboard"/>
                         <field name="sab_cabinet_width_mm" invisible="not sab_is_cabinet_product"/>
                     </group>
                     <group string="Typenschild-Stammdaten" col="4" invisible="not sab_is_cabinet_product">

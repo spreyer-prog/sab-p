@@ -3,7 +3,7 @@
 import math
 
 APPROVAL_FIELDS = frozenset({'sab_dispatch_approved_at', 'sab_dispatch_approved_by_id',
-                             'sab_dispatch_approved_scope'})
+                             'sab_dispatch_approved_scope', 'sab_dispatch_draft_generation'})
 LOCK_TABLES = frozenset({'sab_production_order', 'sale_order', 'project_project',
                          'sab_project_bom', 'sab_offer_calculation_line', 'sab_production_step'})
 

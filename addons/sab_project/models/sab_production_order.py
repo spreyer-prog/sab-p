@@ -41,6 +41,7 @@ class SabProductionOrder(models.Model):
     sab_dispatch_approved_at = fields.Datetime(string="Auslieferungsfreigabe am", readonly=True, copy=False, groups="project.group_project_manager")
     sab_dispatch_approved_by_id = fields.Many2one("res.users", string="Auslieferungsfreigabe durch", readonly=True, copy=False, ondelete="restrict", groups="project.group_project_manager")
     sab_dispatch_approved_scope = fields.Json(string="Freigabeumfang", readonly=True, copy=False, groups="project.group_project_manager")
+    sab_dispatch_draft_generation = fields.Integer(string="Lieferentwurf-Generation", readonly=True, copy=False, default=0, groups="project.group_project_manager")
     sab_dispatch_approved_quantity = fields.Integer(string="Freigegebene Schrankmenge", compute="_compute_sab_dispatch_approved_identity", groups="project.group_project_manager")
     sab_dispatch_approved_cabinet_name = fields.Char(string="Freigegebener Verteiler", compute="_compute_sab_dispatch_approved_identity", groups="project.group_project_manager")
     sab_dispatch_state = fields.Selection([
@@ -93,6 +94,22 @@ class SabProductionOrder(models.Model):
     def _compute_sab_dispatch_state(self):
         for production in self:
             production.sab_dispatch_state = dispatch_state(production)
+
+    def _sab_register_delivery_draft_generation(self):
+        """Private row-version write for concurrent draft allocation; never change approval evidence."""
+        if not (self.env.user.has_group("project.group_project_manager")
+                and self.env.user.has_group("stock.group_stock_user")):
+            raise AccessError(_("Projektleitung und Lagerberechtigung sind erforderlich."))
+        self.check_access("write")
+        self.flush_recordset(["sab_dispatch_draft_generation"])
+        lock_dispatch_rows(self.env.cr, "sab_production_order", self.ids)
+        self.invalidate_recordset(["sab_dispatch_draft_generation"], flush=False)
+        for record in self:
+            if dispatch_state(record) != "released":
+                raise ValidationError(_("Auslieferungsfreigabe nicht mehr gültig."))
+            super(SabProductionOrder, record).write({
+                "sab_dispatch_draft_generation": record.sab_dispatch_draft_generation + 1,
+            })
 
     def action_sab_release_for_dispatch(self):
         """Explicit decision on one finished cabinet; never book or send a delivery."""

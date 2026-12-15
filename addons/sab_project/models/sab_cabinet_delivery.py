@@ -1,0 +1,428 @@
+"""Native customer delivery drafts. No stock reservation or posting in this stage."""
+from contextvars import ContextVar
+
+from odoo import api, Command, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+from psycopg2.errors import LockNotAvailable
+
+from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dispatch_rows
+
+_CREATION = ContextVar('sab_cabinet_delivery_creation', default=False)
+_CANCELLATION = ContextVar('sab_cabinet_delivery_cancellation', default=False)
+
+
+def draft_totals(approved, entries):
+    """Count only actual linked native movements, never infer historical delivery."""
+    reserved = delivered = 0
+    review = False
+    for state, demand, actual in entries:
+        if state == 'cancel':
+            continue
+        qty = dispatch_quantity(demand)
+        if not qty:
+            review = True
+            continue
+        if state == 'draft' and not actual:
+            reserved += qty
+        elif state == 'done' and dispatch_quantity(actual) == qty:
+            delivered += qty
+            review = True  # Posted history / returns require a separate native acceptance.
+        else:
+            review = True
+    if reserved + delivered > approved:
+        review = True
+    return reserved, delivered, 0 if review else max(approved - reserved - delivered, 0), review
+
+
+def _blocked():
+    raise ValidationError(_("Dieser SAB-P-Lieferentwurf ist noch keine Lagerfreigabe. Drucken oder stornieren Sie ihn; die native Auslieferungsbuchung ist für diesen Entwurfsprozess noch gesperrt."))
+
+
+class ProductTemplateCabinetDelivery(models.Model):
+    _inherit = 'product.template'
+
+    sab_is_finished_switchboard = fields.Boolean(string='Fertige Schaltanlage (Lieferprodukt)', copy=False,
+        help='Nur ausdrücklich dafür vorgesehene Fertigprodukte, keine Gehäuse oder Einzelbauteile.')
+
+
+class StockPickingCabinetDelivery(models.Model):
+    _inherit = 'stock.picking'
+
+    sab_dispatch_order_id = fields.Many2one('sale.order', string='SAB-P Kundenauftrag (Lieferentwurf)',
+        copy=False, readonly=True, index=True, ondelete='restrict')
+    sab_dispatch_project_id = fields.Many2one(related='sab_dispatch_order_id.sab_project_id', string='SAB-P Lieferprojekt')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if not _CREATION.get() and (any('sab_dispatch_order_id' in v for v in vals_list)
+                or self.default_get(['sab_dispatch_order_id']).get('sab_dispatch_order_id')):
+            raise ValidationError(_('Lieferentwürfe werden ausschließlich aus dem Projekt erstellt.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if not _CREATION.get() and ('sab_dispatch_order_id' in vals or (
+                self.filtered('sab_dispatch_order_id') and set(vals) & {
+                    'company_id', 'partner_id', 'picking_type_id', 'location_id', 'location_dest_id',
+                    'move_ids', 'move_ids_without_package', 'move_line_ids', 'move_line_ids_without_package',
+                    'origin', 'backorder_id', 'return_id', 'reference_ids', 'group_id'})):
+            raise ValidationError(_('Lieferentwurf nicht umhängen oder verändern; bei Bedarf stornieren und neu erstellen.'))
+        return super().write(vals)
+
+    def unlink(self):
+        if self.filtered('sab_dispatch_order_id'):
+            raise ValidationError(_('SAB-P-Lieferentwürfe werden storniert, nicht gelöscht.'))
+        return super().unlink()
+
+    def copy_data(self, default=None):
+        if self.filtered('sab_dispatch_order_id'):
+            _blocked()
+        return super().copy_data(default)
+
+    def action_confirm(self):
+        if self.filtered('sab_dispatch_order_id'):
+            _blocked()
+        return super().action_confirm()
+
+    def action_assign(self):
+        if self.filtered('sab_dispatch_order_id'):
+            _blocked()
+        return super().action_assign()
+
+    def button_validate(self):
+        if self.filtered('sab_dispatch_order_id'):
+            _blocked()
+        return super().button_validate()
+
+    def _action_done(self):
+        if self.filtered('sab_dispatch_order_id'):
+            _blocked()
+        return super()._action_done()
+
+    def action_sab_print_cabinet_delivery_draft(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.sab_dispatch_order_id or self.state != 'draft':
+            raise ValidationError(_('Nur ein offener SAB-P-Lieferentwurf ist druckbar.'))
+        return self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft').report_action(self)
+
+
+class StockMoveCabinetDelivery(models.Model):
+    _inherit = 'stock.move'
+
+    sab_dispatch_production_id = fields.Many2one('sab.production.order', string='SAB-P Lieferverteiler',
+        readonly=True, copy=False, index=True, ondelete='restrict')
+    sab_dispatch_cabinet_label = fields.Char(string='Verteilerbezeichnung (Lieferentwurf)', readonly=True, copy=False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if not _CREATION.get():
+            defaults = self.default_get(['picking_id', 'sab_dispatch_production_id', 'sab_dispatch_cabinet_label'])
+            for vals in vals_list:
+                picking = self.env['stock.picking'].browse(vals.get('picking_id', defaults.get('picking_id')) or [])
+                if (picking.sab_dispatch_order_id or 'sab_dispatch_production_id' in vals
+                        or 'sab_dispatch_cabinet_label' in vals or defaults.get('sab_dispatch_production_id')
+                        or defaults.get('sab_dispatch_cabinet_label')):
+                    raise ValidationError(_('Keine manuelle Position in einem SAB-P-Lieferentwurf.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if not _CREATION.get():
+            target = self.env['stock.picking'].browse(vals.get('picking_id') or [])
+            if ('sab_dispatch_production_id' in vals or 'sab_dispatch_cabinet_label' in vals
+                    or target.sab_dispatch_order_id):
+                raise ValidationError(_('Lieferverteiler und Lieferentwurf dürfen nicht direkt zugeordnet werden.'))
+            if self.filtered(lambda m: m.sab_dispatch_production_id or m.picking_id.sab_dispatch_order_id):
+                protected = {'picking_id', 'product_id', 'product_uom', 'product_uom_qty', 'quantity', 'picked',
+                    'company_id', 'location_id', 'location_dest_id', 'location_final_id', 'move_line_ids',
+                    'origin_returned_move_id', 'move_orig_ids', 'move_dest_ids', 'propagate_cancel',
+                    'rule_id', 'procure_method', 'picking_type_id', 'is_inventory', 'scrapped', 'reference_ids'}
+                if _CANCELLATION.get():
+                    protected -= {'move_orig_ids', 'procure_method'}
+                if set(vals) & protected or ('state' in vals and not (_CANCELLATION.get() and vals['state'] == 'cancel')):
+                    raise ValidationError(_('Lieferentwurf nicht bearbeiten; bei Bedarf stornieren und neu erstellen.'))
+        return super().write(vals)
+
+    def unlink(self):
+        if self.filtered(lambda m: m.sab_dispatch_production_id or m.picking_id.sab_dispatch_order_id):
+            raise ValidationError(_('Positionen eines SAB-P-Lieferentwurfs dürfen nicht gelöscht werden.'))
+        return super().unlink()
+
+    def copy_data(self, default=None):
+        if self.filtered(lambda m: m.sab_dispatch_production_id or m.picking_id.sab_dispatch_order_id):
+            _blocked()
+        return super().copy_data(default)
+
+    def _search_picking_for_assignation_domain(self):
+        return list(super()._search_picking_for_assignation_domain()) + [('sab_dispatch_order_id', '=', False)]
+
+    def _action_confirm(self, *args, **kwargs):
+        if self.filtered('sab_dispatch_production_id'):
+            _blocked()
+        return super()._action_confirm(*args, **kwargs)
+
+    def _action_assign(self, *args, **kwargs):
+        if self.filtered('sab_dispatch_production_id'):
+            _blocked()
+        return super()._action_assign(*args, **kwargs)
+
+    def _action_done(self, *args, **kwargs):
+        if self.filtered('sab_dispatch_production_id'):
+            _blocked()
+        return super()._action_done(*args, **kwargs)
+
+    def _action_cancel(self, *args, **kwargs):
+        token = _CANCELLATION.set(True)
+        try:
+            return super()._action_cancel(*args, **kwargs)
+        finally:
+            _CANCELLATION.reset(token)
+
+
+class StockMoveLineCabinetDelivery(models.Model):
+    _inherit = 'stock.move.line'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        defaults = self.default_get(['move_id', 'picking_id'])
+        for vals in vals_list:
+            move = self.env['stock.move'].browse(vals.get('move_id', defaults.get('move_id')) or [])
+            picking = self.env['stock.picking'].browse(vals.get('picking_id', defaults.get('picking_id')) or [])
+            if move.sab_dispatch_production_id or move.picking_id.sab_dispatch_order_id or picking.sab_dispatch_order_id:
+                _blocked()
+        return super().create(vals_list)
+
+    def write(self, vals):
+        move = self.env['stock.move'].browse(vals.get('move_id') or [])
+        picking = self.env['stock.picking'].browse(vals.get('picking_id') or [])
+        if (move.sab_dispatch_production_id or move.picking_id.sab_dispatch_order_id or picking.sab_dispatch_order_id
+                or self.filtered(lambda line: line.move_id.sab_dispatch_production_id or line.picking_id.sab_dispatch_order_id)):
+            _blocked()
+        return super().write(vals)
+
+
+class SabCabinetDeliveryWizard(models.TransientModel):
+    _name = 'sab.cabinet.delivery.wizard'
+    _description = 'SAB-P Lieferentwurf aus Projekt'
+
+    project_id = fields.Many2one('project.project', required=True, readonly=True)
+    order_id = fields.Many2one('sale.order', string='Kundenauftrag')
+    company_id = fields.Many2one(related='order_id.company_id')
+    picking_type_id = fields.Many2one('stock.picking.type', string='Auslieferung aus Lager')
+    line_ids = fields.One2many('sab.cabinet.delivery.wizard.line', 'wizard_id', string='Verteiler')
+    picking_id = fields.Many2one('stock.picking', readonly=True, copy=False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any('picking_id' in vals for vals in vals_list) or self.default_get(['picking_id']).get('picking_id'):
+            raise ValidationError(_('Lieferentwurf kann nicht vorgegeben werden.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'picking_id' in vals:
+            raise ValidationError(_('Lieferentwurf kann nicht geändert werden.'))
+        return super().write(vals)
+
+    def _check_scope(self):
+        self.ensure_one()
+        if not (self.env.user.has_group('project.group_project_manager') and self.env.user.has_group('stock.group_stock_user')):
+            raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
+        self.project_id.check_access('read')
+        self.order_id.check_access('read')
+        if (not self.order_id or self.order_id.sab_project_id != self.project_id
+                or self.order_id.company_id != self.env.company or self.order_id.state not in ('sale', 'done')
+                or self.order_id.sab_purchase_ntg_review):
+            raise ValidationError(_('Nur ein verbindlicher Kundenauftrag dieses Projekts und der aktiven Firma ist zulässig.'))
+
+    def _line_commands(self):
+        if not self.order_id:
+            return [Command.clear()]
+        self._check_scope()
+        productions = self.env['sab.production.order'].search([('order_id', '=', self.order_id.id),
+            ('project_id', '=', self.project_id.id), ('bom_id.bom_scope', '=', 'cabinet')], order='id')
+        result = [Command.clear()]
+        for production in productions:
+            moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
+            approved = production.sab_dispatch_approved_quantity if dispatch_state(production) == 'released' else 0
+            reserved, delivered, available, review = draft_totals(approved, [(m.state, m.product_uom_qty, m.quantity) for m in moves])
+            products = moves.filtered(lambda m: m.state != 'cancel').product_id
+            result.append(Command.create({'production_id': production.id, 'cabinet_name': production.sab_dispatch_cabinet_name,
+                'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
+                'reserved_quantity': reserved, 'delivered_quantity': delivered, 'available_quantity': available,
+                'review': review or len(products) > 1, 'product_id': products.id if len(products) == 1 else False}))
+        return result
+
+    @api.onchange('order_id')
+    def _onchange_order_id(self):
+        self.picking_type_id = False
+        self.line_ids = self._line_commands()
+
+    def action_reload_cabinets(self):
+        self.ensure_one()
+        self.check_access('write')
+        self._check_scope()
+        if self.picking_id:
+            return self._open_picking()
+        self.line_ids = self._line_commands()
+        return self._open()
+
+    def _open(self):
+        return {'type': 'ir.actions.act_window', 'name': _('Lieferschein erstellen (Entwurf)'),
+            'res_model': self._name, 'view_mode': 'form', 'res_id': self.id, 'target': 'new'}
+
+    def _open_picking(self):
+        self.picking_id.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferentwurf'), 'res_model': 'stock.picking',
+            'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
+            'res_id': self.picking_id.id, 'target': 'current'}
+
+    def _check_finished_product(self, production, product, moves):
+        product.check_access('read')
+        material = production.bom_id.line_ids.mapped('odoo_product_id') | production.bom_id.line_ids.mapped('product_id.odoo_product_id')
+        if (not product or not product.active or product.company_id != self.company_id or product.type != 'consu'
+                or not product.is_storable or product.tracking != 'none' or product.uom_id != self.env.ref('uom.product_uom_unit')
+                or not product.product_tmpl_id.sab_is_finished_switchboard or product.product_tmpl_id.sab_is_cabinet_product
+                or product == production.bom_id.cabinet_line_id.odoo_product_id or product in material):
+            raise ValidationError(_('Wählen Sie ein ausdrücklich gekennzeichnetes, firmeneigenes Fertigprodukt in Stück, kein Gehäuse oder Einzelbauteil.'))
+        active_moves = moves.filtered(lambda m: m.state != 'cancel')
+        if active_moves and active_moves.product_id != product:
+            raise ValidationError(_('Das Fertigprodukt des Verteilers ist bereits durch einen Lieferentwurf festgelegt.'))
+
+    def action_create_delivery_draft(self):
+        self.ensure_one()
+        self.check_access('write')
+        self._check_scope()
+        env = self.env
+        env.flush_all()
+        try:
+            with env.cr.savepoint():
+                env.cr.execute('SELECT id FROM sab_cabinet_delivery_wizard WHERE id = %s FOR UPDATE NOWAIT', [self.id])
+                if not env.cr.fetchone():
+                    raise ValidationError(_('Lieferdialog wurde gelöscht.'))
+                env.cr.execute('SELECT id FROM sab_cabinet_delivery_wizard_line WHERE wizard_id = %s ORDER BY id FOR UPDATE NOWAIT', [self.id])
+                env.cr.fetchall()
+                env.invalidate_all(flush=False)
+                self.check_access('write')
+                self._check_scope()
+                if self.picking_id:
+                    return self._open_picking()
+                selected = self.line_ids.filtered(lambda line: line.quantity != 0)
+                if not selected or any(not dispatch_quantity(line.quantity) or not line.product_id for line in selected):
+                    raise ValidationError(_('Wählen Sie positive ganze Liefermengen und Fertigprodukte.'))
+                productions, products = selected.production_id, selected.product_id
+                if len(productions) != len(selected):
+                    raise ValidationError(_('Jeder Verteiler darf nur einmal gewählt werden.'))
+                productions.check_access('read')
+                products.check_access('read')
+                lock_dispatch_rows(env.cr, 'sab_production_order', productions.ids)
+                lock_dispatch_rows(env.cr, 'sale_order', self.order_id.ids)
+                lock_dispatch_rows(env.cr, 'project_project', self.project_id.ids)
+                env.invalidate_all(flush=False)
+                boms, steps = productions.bom_id, productions.step_ids
+                for table, records in [('sab_project_bom', boms), ('sab_offer_calculation_line', boms.cabinet_line_id), ('sab_production_step', steps)]:
+                    records.check_access('read')
+                    lock_dispatch_rows(env.cr, table, records.ids)
+                env.cr.execute('SELECT id FROM product_product WHERE id IN %s ORDER BY id FOR UPDATE NOWAIT', [tuple(products.ids)])
+                if set(row[0] for row in env.cr.fetchall()) != set(products.ids):
+                    raise ValidationError(_('Fertigprodukt fehlt.'))
+                templates = products.product_tmpl_id
+                env.cr.execute('SELECT id FROM product_template WHERE id IN %s ORDER BY id FOR UPDATE NOWAIT', [tuple(templates.ids)])
+                if set(row[0] for row in env.cr.fetchall()) != set(templates.ids):
+                    raise ValidationError(_('Fertigprodukt-Stammdaten fehlen.'))
+                env.invalidate_all(flush=False)
+                self._check_scope()
+                order, ptype = self.order_id, self.picking_type_id
+                ptype.check_access('read')
+                warehouse = ptype.warehouse_id
+                source = ptype.default_location_src_id
+                destination = order.partner_shipping_id.with_company(order.company_id).property_stock_customer
+                if (not ptype.active or ptype.code != 'outgoing' or ptype.company_id != order.company_id
+                        or not warehouse or warehouse.delivery_steps != 'ship_only' or source != warehouse.lot_stock_id
+                        or source.usage != 'internal' or not destination or destination.usage != 'customer'):
+                    raise ValidationError(_('Nur eine direkte einstufige Kundenauslieferung aus dem Lager der aktiven Firma ist zulässig.'))
+                commands = []
+                for line in selected:
+                    production, product = line.production_id, line.product_id
+                    production.check_access('read')
+                    if (production.order_id != order or production.project_id != self.project_id
+                            or dispatch_state(production) != 'released'):
+                        raise ValidationError(_('Der gewählte Verteiler ist nicht zur Auslieferung freigegeben.'))
+                    moves = env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
+                    self._check_finished_product(production, product, moves)
+                    _, _, available, review = draft_totals(production.sab_dispatch_approved_quantity,
+                        [(m.state, m.product_uom_qty, m.quantity) for m in moves])
+                    if review or line.quantity > available:
+                        raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
+                    label = production.sab_dispatch_approved_cabinet_name
+                    vals = {'product_id': product.id, 'product_uom_qty': line.quantity, 'product_uom': product.uom_id.id,
+                        'company_id': order.company_id.id, 'location_id': source.id, 'location_dest_id': destination.id,
+                        'sab_dispatch_production_id': production.id, 'sab_dispatch_cabinet_label': label,
+                        'description_picking': label, 'origin': order.name}
+                    if 'name' in env['stock.move']._fields:
+                        vals['name'] = label
+                    commands.append(Command.create(vals))
+                token = _CREATION.set(True)
+                try:
+                    picking = env['stock.picking'].with_context({}, allowed_company_ids=[order.company_id.id]).create({'company_id': order.company_id.id, 'partner_id': order.partner_shipping_id.id,
+                        'picking_type_id': ptype.id, 'location_id': source.id, 'location_dest_id': destination.id,
+                        'origin': order.name, 'sab_dispatch_order_id': order.id, 'move_ids': commands})
+                finally:
+                    _CREATION.reset(token)
+                if picking.state != 'draft' or len(picking.move_ids) != len(commands) or any(m.state != 'draft' or m.quantity for m in picking.move_ids):
+                    raise ValidationError(_('Lieferentwurf wurde nicht ohne Buchung erzeugt.'))
+                # Write a protected generation counter on each locked production so
+                # repeatable-read transactions cannot allocate from an old snapshot.
+                productions._sab_register_delivery_draft_generation()
+                super(SabCabinetDeliveryWizard, self).write({'picking_id': picking.id})
+                return self._open_picking()
+        except LockNotAvailable as exc:
+            raise ValidationError(_('Lieferentwurf wird gleichzeitig bearbeitet. Bitte erneut öffnen.')) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+
+class SabCabinetDeliveryWizardLine(models.TransientModel):
+    _name = 'sab.cabinet.delivery.wizard.line'
+    _description = 'SAB-P Lieferentwurf Verteiler'
+
+    wizard_id = fields.Many2one('sab.cabinet.delivery.wizard', required=True, ondelete='cascade')
+    company_id = fields.Many2one(related='wizard_id.company_id')
+    production_id = fields.Many2one('sab.production.order', required=True, readonly=True)
+    cabinet_name = fields.Char(readonly=True)
+    ordered_quantity = fields.Float(string='Beauftragt', readonly=True)
+    approved_quantity = fields.Integer(string='Freigegeben', readonly=True)
+    reserved_quantity = fields.Integer(string='In Entwürfen', readonly=True)
+    delivered_quantity = fields.Integer(string='Gebucht (verknüpft)', readonly=True)
+    available_quantity = fields.Integer(string='Noch auswählbar', readonly=True)
+    review = fields.Boolean(string='Prüfung erforderlich', readonly=True)
+    product_id = fields.Many2one('product.product', string='Fertige Schaltanlage (Produkt)')
+    quantity = fields.Float(string='Jetzt vorbereiten', default=0)
+
+
+class ProjectCabinetDelivery(models.Model):
+    _inherit = 'project.project'
+
+    def action_sab_create_cabinet_delivery_draft(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not (self.env.user.has_group('project.group_project_manager') and self.env.user.has_group('stock.group_stock_user')):
+            raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
+        orders = self.env['sale.order'].search([('sab_project_id', '=', self.id), ('company_id', '=', self.env.company.id),
+            ('state', 'in', ('sale', 'done')), ('sab_purchase_ntg_review', '=', False)], limit=2)
+        if not orders:
+            raise ValidationError(_('Kein verbindlicher Kundenauftrag für dieses Projekt vorhanden.'))
+        wizard = self.env['sab.cabinet.delivery.wizard'].with_context({}, allowed_company_ids=[self.env.company.id]).create({
+            'project_id': self.id, 'order_id': orders.id if len(orders) == 1 else False})
+        if wizard.order_id:
+            wizard.line_ids = wizard._line_commands()
+        return wizard._open()
+
+    def action_sab_view_cabinet_delivery_drafts(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.env.user.has_group('stock.group_stock_user'):
+            raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
+        return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferentwürfe'), 'res_model': 'stock.picking',
+            'view_mode': 'list,form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_list').id, 'list'),
+                (self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
+            'domain': [('sab_dispatch_order_id.sab_project_id', '=', self.id),
+                ('company_id', '=', self.env.company.id)], 'context': {'create': False}, 'target': 'current'}
