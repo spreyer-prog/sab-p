@@ -1,5 +1,5 @@
 """Enter quantities against one simple native incoming picking, then validate it."""
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from math import isfinite
 
 from psycopg2.errors import LockNotAvailable
@@ -10,12 +10,12 @@ from ..models.sab_purchase_signal_locking import lock_rows
 from ..models.sab_odoo_purchase_project_status import (
     _entry_stock_quantities, _check_entry_unit, _entry_rounded_quantity,
 )
-from .sab_receipt_move_distribution import _entry_move_distribution
+from .sab_receipt_move_distribution import _entry_grid_quantity, _entry_move_distribution
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
     """Rows: (line id, open quantity, unit rounding); entries: (line id, qty)."""
-    limits = {key: (Decimal(str(open_qty)), Decimal(str(rounding)))
+    limits = {key: (_entry_grid_quantity(open_qty, rounding), rounding)
               for key, open_qty, rounding in rows}
     if len(limits) != len(rows) or len(entries) != len(limits):
         raise ValueError('Die Bestellpositionen sind nicht vollständig oder doppelt vorhanden.')
@@ -27,17 +27,11 @@ def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
         if key not in limits or key in result:
             raise ValueError('Ungültige oder doppelte Bestellposition.')
         limit, rounding = limits[key]
-        try:
-            qty = Decimal(str(raw))
-            if (not qty.is_finite() or not limit.is_finite() or not rounding.is_finite()
-                    or rounding <= 0 or limit < 0 or qty < 0 or qty % rounding != 0):
-                raise ValueError('Liefermenge ist negativ oder passt nicht zur Mengeneinheit.')
-            if limit == 0 and qty > 0:
-                raise ValueError('Vollständig gelieferte Positionen sind gesperrt.')
-            if qty > limit and key not in confirmed:
-                raise ValueError('Überlieferung muss je betroffener Position ausdrücklich bestätigt werden.')
-        except (InvalidOperation, TypeError) as exc:
-            raise ValueError('Ungültige Liefermenge.') from exc
+        qty = _entry_grid_quantity(raw, rounding)
+        if limit == 0 and qty > 0:
+            raise ValueError('Vollständig gelieferte Positionen sind gesperrt.')
+        if qty > limit and key not in confirmed:
+            raise ValueError('Überlieferung muss je betroffener Position ausdrücklich bestätigt werden.')
         result[key] = float(qty)
     if not any(result.values()):
         raise ValueError('Bitte mindestens eine positive Liefermenge eingeben.')
@@ -46,13 +40,28 @@ def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
 
 def _entry_quantities_and_kind(rows, entries, *, confirmed_overdelivery_ids=()):
     """Validate exactly the open rows; retain closed rows only for postchecks."""
-    open_rows = [row for row in rows if row[1] > 0]
+    normalized = [(key, _entry_grid_quantity(qty, rounding), rounding)
+                  for key, qty, rounding in rows]
+    if len({key for key, qty, rounding in normalized}) != len(normalized):
+        raise ValueError('Die Bestellpositionen sind doppelt vorhanden.')
+    open_rows = [row for row in normalized if row[1] > 0]
     quantities = _checked_entry_quantities(
         open_rows, entries, confirmed_overdelivery_ids=confirmed_overdelivery_ids,
     )
-    kind = 'full' if all(Decimal(str(quantities[key])) >= Decimal(str(qty))
+    kind = 'full' if all(_entry_grid_quantity(quantities[key], rounding) >= qty
                          for key, qty, rounding in open_rows) else 'partial'
-    return {key: quantities.get(key, 0.0) for key, qty, rounding in rows}, kind
+    return {key: quantities.get(key, 0.0) for key, qty, rounding in normalized}, kind
+
+
+def _entry_overdelivery_quantity(raw, open_qty, rounding):
+    """Use the same grid for the visible excess and the booking buttons."""
+    try:
+        return float(max(_entry_grid_quantity(raw, rounding)
+                         - _entry_grid_quantity(open_qty, rounding), 0))
+    except ValueError:
+        # The booking-kind field separately marks invalid quantities and
+        # disables both booking actions until they are corrected.
+        return 0.0
 
 
 class PurchaseOrderReceiptEntry(models.Model):
@@ -406,10 +415,12 @@ class SabReceiptEntryLine(models.TransientModel):
         for row in self:
             row.status = 'partial' if row.received_qty > 0 else 'open'
 
-    @api.depends('delivery_qty', 'open_qty')
+    @api.depends('delivery_qty', 'open_qty', 'uom_id.rounding')
     def _compute_overdelivery_qty(self):
         for row in self:
-            row.overdelivery_qty = max(row.delivery_qty - row.open_qty, 0.0)
+            row.overdelivery_qty = _entry_overdelivery_quantity(
+                row.delivery_qty, row.open_qty, row.uom_id.rounding or 0.0,
+            )
 
     @api.onchange('delivery_qty')
     def _onchange_delivery_qty_overdelivery(self):

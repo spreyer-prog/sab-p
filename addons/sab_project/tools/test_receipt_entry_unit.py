@@ -2,6 +2,7 @@ import ast
 import unittest
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from runpy import run_path
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'wizard' / 'sab_receipt_entry.py'
@@ -9,7 +10,8 @@ if not SOURCE.exists():
     SOURCE = Path(__file__).with_name('sab_receipt_entry.py')
 node = next(n for n in ast.parse(SOURCE.read_text()).body
             if isinstance(n, ast.FunctionDef) and n.name == '_checked_entry_quantities')
-namespace = {'Decimal': Decimal, 'InvalidOperation': InvalidOperation}
+namespace = {'Decimal': Decimal, 'InvalidOperation': InvalidOperation,
+             '_entry_grid_quantity': run_path(str(SOURCE.with_name('sab_receipt_move_distribution.py')))['_entry_grid_quantity']}
 exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), 'exec'), namespace)
 check = namespace['_checked_entry_quantities']
 

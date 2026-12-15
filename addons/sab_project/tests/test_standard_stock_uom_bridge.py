@@ -212,7 +212,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(project.sab_material_available_value, available * price)
         self.assertAlmostEqual(project.sab_material_procured_value, requirement.quantity * price)
 
-    def _check_pack_receipt_entry(self, *, unit, quantity, unit_price, pack_size, first_qty):
+    def _check_pack_receipt_entry(self, *, unit, quantity, unit_price, pack_size, first_qty, rest_entry_qty=None):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(
             unit=unit, quantity=quantity, unit_price=unit_price, pack_size=pack_size)
         self.assertNotEqual(order.order_line.product_uom_id, reference)
@@ -249,6 +249,10 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(second.line_ids.open_qty, quantity - first_qty)
         self.assertAlmostEqual(second.line_ids.delivery_qty, quantity - first_qty)
         self.assertEqual(second.line_ids.status, 'partial')
+        if rest_entry_qty is not None:
+            second.line_ids.delivery_qty = rest_entry_qty
+            self.assertEqual(second.line_ids.overdelivery_qty, 0)
+            self.assertFalse(second.line_ids.confirm_overdelivery)
         self.assertEqual(second.booking_kind, 'full')
         second.delivery_note = 'SYN-PACK-ENTRY-2'
         second.action_book_full()
@@ -266,6 +270,11 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
     def test_receipt_entry_ten_meter_roll_uses_exact_meters(self):
         self._check_pack_receipt_entry(unit='m', quantity=20, unit_price=3.5,
                                       pack_size=10, first_qty=12.5)
+
+    def test_receipt_entry_decimal_meter_remainder_uses_full_booking(self):
+        self._check_pack_receipt_entry(unit='m', quantity=20, unit_price=3.5,
+                                      pack_size=10, first_qty=19.7,
+                                      rest_entry_qty=0.1 + 0.2)
 
     def test_project_overview_rejects_inconsistent_native_material_link(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order()
