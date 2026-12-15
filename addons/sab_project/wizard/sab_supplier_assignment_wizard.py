@@ -1,7 +1,7 @@
 """Assign missing supplier master records from purchasing, without repricing it.
 
-Only the existing supplier-choice dialog may apply a supplier/price to demand.
-This dialog prepares master data and hands the original selection back to it.
+Only the established supplier-choice or material-edit dialog may apply supplier/price changes.
+This dialog prepares master data and hands the original selection to an explicit cost review.
 """
 from contextvars import ContextVar
 import math
@@ -19,7 +19,7 @@ _UNITS = {'pcs': 'uom.product_uom_unit', 'm': 'uom.product_uom_meter',
           'kg': 'uom.product_uom_kgm', 'set': 'uom.product_uom_unit',
           'pack': 'uom.product_uom_unit', 'other': 'uom.product_uom_unit'}
 _PROTECTED = {'state', 'requirement_ids', 'group_ids', 'company_id', 'currency_id',
-              'resume_order', 'expected_fingerprint', 'product_ids', 'product_summary',
+              'resume_order', 'can_review_material', 'expected_fingerprint', 'product_ids', 'product_summary',
               'wizard_id', 'odoo_product_id', 'unit', 'sab_purchase_price_explicit'}
 
 
@@ -36,6 +36,24 @@ def _check_defaults(env):
         raise ValidationError(env._('Die Artikel und Ursprungsdaten der Lieferantenzuordnung werden vom Server festgelegt.'))
 
 
+def _material_review_values(lines, selected, candidates, company):
+    """Plan supplier prefill only; preserve a negotiated EK for an unchanged supplier."""
+    if not lines or {line.odoo_product_id.id for line in lines} != set(selected):
+        raise ValidationError(_('Die Materialauswahl stimmt nicht mehr mit der Lieferantenzuordnung überein.'))
+    plan = []
+    for line in lines:
+        product = line.odoo_product_id
+        candidate = selected.get(product.id)
+        if not candidate or candidate not in candidates(product, company):
+            raise ValidationError(_('Der gewählte Lieferantenartikel ist nicht mehr gültig. Bitte neu auswählen.'))
+        if candidate != line.supplier_product_id:
+            price = candidate.net_purchase_price
+            if not math.isfinite(price) or price < 0:
+                raise ValidationError(_('Der Lieferanten-EK ist ungültig.'))
+            plan.append((line, {'supplier_product_id': candidate.id, 'unit_purchase_price': price}))
+    return plan
+
+
 class SabSupplierAssignmentWizard(models.TransientModel):
     _name = 'sab.supplier.assignment.wizard'
     _description = 'SAB-P fehlende Lieferanten direkt zuordnen'
@@ -48,9 +66,33 @@ class SabSupplierAssignmentWizard(models.TransientModel):
     company_id = fields.Many2one('res.company', required=True, readonly=True)
     currency_id = fields.Many2one(related='company_id.currency_id', readonly=True)
     resume_order = fields.Boolean(readonly=True)
+    can_review_material = fields.Boolean(compute='_compute_can_review_material')
     expected_fingerprint = fields.Char(required=True, readonly=True)
     product_summary = fields.Text(string='Betroffene Artikel', readonly=True)
     line_ids = fields.One2many('sab.supplier.assignment.wizard.line', 'wizard_id', string='Lieferantenzuordnung')
+
+    @api.depends('group_ids', 'resume_order')
+    def _compute_can_review_material(self):
+        for wizard in self:
+            wizard.can_review_material = not wizard.resume_order and len(wizard.group_ids) == 1
+
+    def _open_material_review(self, group, selected, company):
+        # The existing material editor owns the actual changes, baseline protection,
+        # audit and reservation handling. Only prefill its transient rows here.
+        group.ensure_one()
+        group = group.with_company(company).with_context(allowed_company_ids=[company.id])
+        action = group.action_edit_allocations()
+        editor = group.env['sab.bom.material.edit'].browse(action['res_id'])
+        if (editor.group_id != group or not editor.line_ids
+                or len(editor.line_ids) != len(group.line_ids)
+                or set(editor.line_ids.mapped('package_line_id').ids) != set(group.line_ids.ids)):
+            raise ValidationError(_('Die Materialzuordnungen sind nicht mehr eindeutig. Bitte Matrix neu laden.'))
+        for line, vals in _material_review_values(editor.line_ids, selected, self._candidates, company):
+            line.write(vals)
+        editor.write({'reason': _('Lieferantenzuordnung aus Materialmatrix / Einkauf')})
+        action['name'] = _('Lieferant und Material-EK prüfen')
+        action['context'] = {**action.get('context', {}), 'allowed_company_ids': [company.id]}
+        return action
 
     @api.model
     def _sources(self, requirements, groups, resume_order, lock=False):
@@ -233,12 +275,23 @@ class SabSupplierAssignmentWizard(models.TransientModel):
         return self._action()
 
     def action_apply(self):
+        return self._apply_assignment(review_material=False)
+
+    def action_apply_and_review_material(self):
+        return self._apply_assignment(review_material=True)
+
+    def _apply_assignment(self, review_material=False):
+        self.ensure_one()
         with self.env.cr.savepoint():
             self._lock()
             if self.state != 'assign':
                 raise ValidationError(_('Bitte zuerst „Lieferanten jetzt zuordnen“ wählen.'))
             requirements, groups = self.requirement_ids, self.group_ids
             company, rows = self._sources(requirements, groups, self.resume_order, lock=True)
+            if review_material:
+                if self.resume_order or len(groups) != 1 or requirements:
+                    raise ValidationError(_('Bitte genau eine Materialgruppe für die Material-EK-Prüfung auswählen.'))
+                groups.bom_id._sab_check_changeable_material(groups.line_ids)
             values = self._product_values(requirements, groups, company)
             if company != self.company_id or self.expected_fingerprint != self._snapshot(rows, values, company):
                 raise ValidationError(_('Material oder Bestellbedarf wurde inzwischen geändert. Bitte die Lieferantenzuordnung neu öffnen.'))
@@ -290,6 +343,8 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                 action = {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
                     'res_model': choice._name, 'res_id': choice.id, 'view_mode': 'form',
                     'target': 'new', 'context': context}
+            elif review_material:
+                action = self._open_material_review(groups, selected, company)
             else:
                 action = {'type': 'ir.actions.act_window_close'}
             super().write({'state': 'done'})

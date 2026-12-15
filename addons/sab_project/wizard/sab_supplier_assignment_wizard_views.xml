@@ -7,6 +7,7 @@
             <form string="Lieferanten zuordnen" js_class="sab_supplier_assignment_form">
                 <field name="state" invisible="1"/>
                 <field name="resume_order" invisible="1"/>
+                <field name="can_review_material" invisible="1"/>
                 <field name="company_id" invisible="1"/>
                 <field name="currency_id" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="state != 'confirm'">
@@ -19,6 +20,12 @@
                     Wählen Sie den Lieferanten direkt beim Artikel aus und ergänzen Sie dessen
                     Artikelnummer und Einkaufspreis. Vorhandene Lieferantenartikel können Sie über
                     die zusätzliche Spalte auswählen. Die Zuordnung erstellt noch keine Bestellung.
+                </div>
+                <div class="text-muted" invisible="state != 'assign' or resume_order">
+                    Bei einer einzelnen Materialgruppe öffnet die Material-EK-Prüfung anschließend
+                    die bestehenden Verteilerzuordnungen mit dem gewählten Lieferanten.
+                    Erst die ausdrückliche Übernahme im Materialdialog ändert das Projektmaterial.
+                    Bei mehreren Gruppen bitte jede Materialgruppe einzeln prüfen.
                 </div>
                 <group invisible="state != 'assign'">
                     <field name="currency_id" string="Preise in" readonly="1" options="{'no_open': True}"/>
@@ -46,8 +53,11 @@
                             class="btn-secondary" invisible="state != 'assign'"/>
                     <button name="action_apply" type="object" string="Zuordnen und Preise prüfen"
                             class="btn-primary" invisible="state != 'assign' or not resume_order"/>
-                    <button name="action_apply" type="object" string="Lieferanten zuordnen"
-                            class="btn-primary" invisible="state != 'assign' or resume_order"/>
+                    <button name="action_apply_and_review_material" type="object"
+                            string="Lieferant zuordnen und Material-EK prüfen" class="btn-primary"
+                            invisible="state != 'assign' or not can_review_material"/>
+                    <button name="action_apply" type="object" string="Nur Lieferantenstammdaten übernehmen"
+                            class="btn-secondary" invisible="state != 'assign' or resume_order"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

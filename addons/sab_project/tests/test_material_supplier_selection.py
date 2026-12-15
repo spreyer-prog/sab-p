@@ -542,6 +542,52 @@ class TestMaterialSupplierSelection(TransactionCase):
                     ('odoo_product_id', '=', group.odoo_product_id.id),
                 ]), 1)
 
+    def test_group_assignment_opens_prefilled_material_review_without_order(self):
+        cabinet, package, requirement = self._unassigned_package()
+        requirement.quantity_to_order = 0
+        before = self._state(cabinet, package, requirement)
+        purchase_count = self.env['purchase.order'].search_count([])
+        group = package.sab_material_group_ids
+        action = group.action_assign_suppliers()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertTrue(wizard.can_review_material)
+        self._fill_assignment(wizard, price=7.5)
+        action = wizard.action_apply_and_review_material()
+        self.assertEqual(action['res_model'], 'sab.bom.material.edit')
+        editor = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(editor.group_id, group)
+        self.assertEqual(editor.line_ids.package_line_id, package.line_ids)
+        supplier = editor.line_ids.supplier_product_id
+        self.assertEqual(supplier.odoo_product_id, requirement.odoo_product_id)
+        self.assertEqual(editor.line_ids.unit_purchase_price, 7.5)
+        self.assertEqual(editor.line_ids.quantity, requirement.quantity)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        self.assertEqual(self.env['purchase.order'].search_count([]), purchase_count)
+        editor.confirm_allocation = True
+        editor.action_apply()
+        self.assertEqual(cabinet.line_ids.supplier_product_id, supplier)
+        self.assertEqual(package.line_ids.supplier_product_id, supplier)
+        self.assertEqual(requirement.supplier_product_id, supplier)
+        self.assertEqual(requirement.unit_purchase_price, 7.5)
+        self.assertEqual(cabinet.sab_material_baseline, before['offer'])
+        self.assertEqual(cabinet.sab_material_release_rows, before['technical'])
+        self.assertEqual(self.env['purchase.order'].search_count([]), purchase_count)
+        self.assertFalse(requirement.odoo_purchase_line_id)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply_and_review_material()
+
+    def test_group_review_preserves_same_supplier_negotiated_price(self):
+        cabinet, package, requirement = self._package(unit_price=6.25)
+        before = self._state(cabinet, package, requirement)
+        action = package.sab_material_group_ids.action_assign_suppliers()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.line_ids.existing_supplier_product_id = self.current_supplier
+        action = wizard.action_apply_and_review_material()
+        editor = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(editor.line_ids.supplier_product_id, self.current_supplier)
+        self.assertEqual(editor.line_ids.unit_purchase_price, 6.25)
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+
     def test_pure_purchaser_can_assign_supplier_without_sales_access(self):
         cabinet, package, requirement = self._unassigned_package()
         user = self.env['res.users'].with_context(no_reset_password=True).create({
