@@ -220,7 +220,7 @@ class ExistingDraftReview(unittest.TestCase):
         ns = {'_': lambda x: x, '_has_unlinked_customer_delivery': lambda env, order: self.history,
               'dispatch_state': lambda p: p.status,
               'dispatch_quantity': lambda q: q if q > 0 and q == int(q) else 0,
-              'draft_totals': lambda *args: (0, 0, 0, self.over)}
+              '_cabinet_history_totals': lambda *args: (0, 0, 0, self.over)}
         tree = ast.parse((ROOT / 'models/sab_cabinet_delivery.py').read_text(encoding='utf-8'))
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'StockPickingCabinetDelivery')
         method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'sab_cabinet_draft_review_reason')
@@ -239,7 +239,7 @@ class ExistingDraftReview(unittest.TestCase):
         moves = Moves([self.move])
         env = Env({'stock.move': N(sudo=lambda: N(search=lambda domain: moves))})
         env.company = 2
-        self.p = N(ensure_one=lambda: None, check_access=read, sab_dispatch_order_id=order, state='draft',
+        self.p = N(ensure_one=lambda: None, check_access=read, sab_dispatch_order_id=order, state='draft', return_id=False,
                    company_id=2, env=env, partner_id=3, move_ids=moves, location_id=5, location_dest_id=6)
 
     def test_valid(self):

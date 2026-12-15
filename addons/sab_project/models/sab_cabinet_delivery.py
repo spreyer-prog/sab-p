@@ -534,6 +534,18 @@ class StockPickingCabinetDelivery(models.Model):
                 and self.env.user.has_group('stock.group_stock_user')):
             raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
 
+    def _sab_cabinet_return_type(self):
+        """A booking must have an explicit, direct reverse route into its own warehouse."""
+        self.ensure_one()
+        ptype = self.picking_type_id.return_picking_type_id
+        if (not ptype or not ptype.active or ptype.code != 'incoming' or ptype.company_id != self.company_id
+                or ptype.warehouse_id != self.picking_type_id.warehouse_id
+                or ptype.default_location_dest_id != self.location_id
+                or self.location_id.usage != 'internal' or self.location_id.company_id != self.company_id):
+            raise ValidationError(_('Keine eindeutige native Rücknahmeroute ins ursprüngliche Lager vorhanden.'))
+        ptype.check_access('read')
+        return ptype
+
     def _sab_check_cabinet_outgoing_stock(self):
         expected = defaultdict(int)
         for line in self.move_line_ids:
@@ -617,6 +629,7 @@ class StockPickingCabinetDelivery(models.Model):
                                 or move.move_orig_ids or move.move_dest_ids or move.rule_id or move.origin_returned_move_id
                                 or move.procure_method != 'make_to_stock' or not _cabinet_reservation_is_exact(move, picking)):
                             raise ValidationError(_('Nur eindeutige vollständig reservierte Fertigprodukte sind buchbar.'))
+                    picking._sab_cabinet_return_type()
                     picking._sab_check_cabinet_outgoing_stock()
                 expected = {m.id: dispatch_quantity(m.product_uom_qty) for m in moves}
                 token = _POSTING.set(frozenset(moves.ids))
@@ -661,11 +674,7 @@ class StockPickingCabinetDelivery(models.Model):
                     picking = env['stock.picking'].browse(active.id)
                     picking.check_access('read')
                     return original._sab_open_cabinet_picking(picking)
-                ptype = original.picking_type_id.return_picking_type_id
-                if (not ptype or not ptype.active or ptype.code != 'incoming' or ptype.company_id != original.company_id
-                        or ptype.warehouse_id != original.picking_type_id.warehouse_id
-                        or ptype.default_location_dest_id != original.location_id):
-                    raise ValidationError(_('Keine eindeutige native Rücknahmeroute ins ursprüngliche Lager vorhanden.'))
+                ptype = original._sab_cabinet_return_type()
                 commands = []
                 for move in original.move_ids:
                     if (move.state != 'done' or not dispatch_quantity(move.quantity)

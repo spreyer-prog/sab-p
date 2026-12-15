@@ -713,6 +713,15 @@ class TestCabinetFirstBom(TransactionCase):
         outgoing.action_sab_reserve_cabinets()
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             outgoing.button_validate()
+        original_return_type = warehouse.out_type_id.return_picking_type_id
+        self.assertTrue(original_return_type)
+        warehouse.out_type_id.return_picking_type_id = False
+        with self.assertRaisesRegex(ValidationError, 'Rücknahmeroute'), self.env.cr.savepoint():
+            outgoing.action_sab_book_cabinets()
+        self.assertEqual(outgoing.state, 'assigned')
+        self.assertFalse(outgoing.sab_dispatch_booked_at)
+        self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 4)
+        warehouse.out_type_id.return_picking_type_id = original_return_type
         outgoing.action_sab_book_cabinets()
         self.assertEqual(outgoing.state, 'done')
         self.assertTrue(outgoing.sab_dispatch_booked_at)
