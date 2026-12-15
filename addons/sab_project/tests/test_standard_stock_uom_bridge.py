@@ -295,6 +295,46 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(line.product_qty, 1)
         self._assert_basis(cabinet, basis)
 
+    def test_project_overview_rejects_stale_native_receipt_without_done_moves(self):
+        cabinet, package, requirement, order, reference, basis = self._pack_order(
+            quantity=6, pack_size=1, use_reference_unit=True)
+        line = order.order_line
+        project = requirement.project_id
+        self._assert_project_purchase_progress(requirement, ordered=6, received=0,
+                                               available=0, price=25)
+        self.assertEqual(line.qty_received_method, "stock_moves")
+        self.assertFalse(line.move_ids.filtered(lambda move: move.state == "done"))
+        self.env.flush_all()
+        # Deliberately corrupt only a freshly generated synthetic test row,
+        # not any booked stock movement. No operational repair is attempted.
+        self.env.cr.execute(
+            "UPDATE purchase_order_line SET qty_received = %s WHERE id = %s",
+            [2.0, line.id])
+        self.env.invalidate_all(flush=False)
+        try:
+            self.assertEqual(line.qty_received, 2)
+            self.assertTrue(line.sab_receipt_quantity_issue)
+            self.assertTrue(requirement.sab_native_quantity_issue)
+            self.assertEqual(requirement.stock_status, "ordered")
+            self.assertEqual(project.sab_native_purchase_issue_count, 1)
+            self.assertEqual(project.sab_material_received_quantity, 0)
+            self.assertEqual(project.sab_material_ordered_quantity, 0)
+            self.assertIn("Mengenprüfung erforderlich", package.sab_material_summary)
+            self.assertIn("Mengenprüfung erforderlich", self.sale_order.sab_material_matrix_html)
+            self.assertTrue(requirement.with_user(self.procurement_user).sab_native_quantity_issue)
+            self.assertFalse(order.invoice_ids)
+        finally:
+            self.env.cr.execute(
+                "UPDATE purchase_order_line SET qty_received = 0 WHERE id = %s",
+                [line.id])
+            self.env.invalidate_all(flush=False)
+        self._assert_project_purchase_progress(requirement, ordered=6, received=0,
+                                               available=0, price=25)
+        self.assertFalse(requirement.with_user(self.procurement_user).sab_native_quantity_issue)
+        self.assertNotIn("Mengenprüfung erforderlich", package.sab_material_summary)
+        self.assertNotIn("Mengenprüfung erforderlich", self.sale_order.sab_material_matrix_html)
+        self._assert_basis(cabinet, basis)
+
     def test_large_pack_receipt_status_does_not_close_remaining_piece(self):
         # A native commercial quantity can round 249/250 to one pack.
         # The material state must still follow actual completed stock moves.
@@ -314,6 +354,8 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(line.sab_receipt_received_stock_qty, 249)
         self.assertEqual(line.sab_receipt_open_stock_qty, 1)
         self.assertEqual(line.sab_receipt_line_status, "partial")
+        self._assert_project_purchase_progress(requirement, ordered=1, received=249,
+                                               available=249, price=25)
         self.assertTrue(order.sab_receipt_has_open_qty)
         self.assertFalse(order.sab_receipt_recovery_needed)
         self.assertEqual(line.with_user(self.procurement_user)._sab_check_receipt_overview_action(), order)

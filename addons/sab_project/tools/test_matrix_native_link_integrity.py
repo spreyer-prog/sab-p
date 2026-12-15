@@ -58,7 +58,7 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
             line._sab_material_row = lambda: {'odoo_product_id': 1, 'unit': 'pcs'}
             req = Record(bom_line_id=line, state='open', quantity=2, shortage_quantity=0,
                          odoo_product_id=self.product, supplier_id=self.supplier,
-                         purchase_order_line_id=False)
+                         purchase_order_line_id=False, sab_native_quantity_issue=False)
             def check_units(*units):
                 if any(unit not in ('pcs', 'pack') for unit in units):
                     raise ValidationError('wrong dimension')
@@ -107,6 +107,19 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
     def test_cancelled_order_not_treated_as_an_invalid_active_link(self):
         self.reqs[0].odoo_purchase_line_id.order_id.state = 'cancel'
         self.reqs[0].odoo_purchase_line_id.sab_purchase_requirement_id = False
+        self.reqs[0].shortage_quantity = 2
+        self.assertEqual(self.cells()[2:], ['P002: 2026-12-14', '2', 'P002'])
+
+    def test_unreconciled_history_keeps_verified_order_references(self):
+        self.reqs[0].sab_native_quantity_issue = 'inconsistent receipt history'
+        self.assertEqual(self.cells()[2:], ['P001: 2026-12-14; P002: 2026-12-14',
+                                            'Mengenprüfung erforderlich', 'P001; P002'])
+        self.reqs[0].sab_native_quantity_issue = False
+        self.assertEqual(self.cells()[3], '0')
+
+    def test_cancelled_history_issue_does_not_hide_open_shortage(self):
+        self.reqs[0].sab_native_quantity_issue = 'old receipt issue'
+        self.reqs[0].odoo_purchase_line_id.order_id.state = 'cancel'
         self.reqs[0].shortage_quantity = 2
         self.assertEqual(self.cells()[2:], ['P002: 2026-12-14', '2', 'P002'])
 

@@ -2,7 +2,7 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 
-from .sab_odoo_purchase_project_status import _verified_native_requirement_quantities
+from .sab_odoo_purchase_project_status import _reconciled_native_requirement_quantities
 
 
 def _assert_bound_material_line(line):
@@ -60,7 +60,7 @@ def _requirement_display_quantities(requirement):
         if line.sab_purchase_requirement_id != requirement:
             raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
         _assert_bound_material_line(line)
-        ordered, received = _verified_native_requirement_quantities(requirement, line)
+        ordered, received = _reconciled_native_requirement_quantities(requirement, line)
     except ValidationError as error:
         # A historical inconsistent link must remain inspectable. Do not
         # repair it, count it as valid zero, or prevent opening the record.
@@ -124,6 +124,7 @@ class SabPurchaseRequirementNativeDisplay(models.Model):
         'odoo_purchase_line_id.move_ids.to_refund', 'odoo_purchase_line_id.move_ids.origin_returned_move_id',
         'odoo_purchase_line_id.move_ids.location_id.usage', 'odoo_purchase_line_id.move_ids.location_dest_id.usage',
     )
+    @api.depends_context('uid', 'company')
     def _compute_sab_native_display_quantities(self):
         for requirement in self:
             ordered, received, issue = _requirement_display_quantities(requirement)

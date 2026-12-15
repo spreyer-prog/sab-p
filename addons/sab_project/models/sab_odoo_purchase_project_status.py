@@ -1,7 +1,7 @@
 from math import isfinite
 
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.float_utils import float_round
 
 from .sab_procurement_progress import procurement_progress_percent
@@ -120,9 +120,38 @@ def _verified_native_requirement_quantities(requirement, line, *, round_quantity
     return ordered, received
 
 
-def _native_requirement_receipt_status(requirement, line):
+def _reconciled_native_requirement_quantities(requirement, line, *, round_quantity=True):
+    """Use the same reconciled stock history as the operational receipt entry."""
+    if line.display_type or not line.product_id or line.sab_purchase_requirement_id != requirement:
+        raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
+    if not all(isfinite(qty) and qty >= 0 for qty in (line.product_qty, line.qty_received)):
+        raise ValidationError(_("Die Bestellposition hat ungültige Bestell- oder Empfangsmengen."))
+    if line.qty_received_method == 'stock_moves':
+        if line.product_id != requirement.odoo_product_id:
+            raise ValidationError(_("Die Bestellposition gehört nicht zum Artikel des Materialbedarfs."))
+        target = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+        try:
+            stock_unit, ordered_stock, received_stock = _entry_stock_quantities(line)
+        except AccessError as error:
+            raise ValidationError(_("Die Lagerhistorie ist für diese Anzeige nicht vollständig einsehbar.")) from error
+        _check_entry_unit(stock_unit, target)
+        ordered, received = (stock_unit._compute_quantity(
+            amount, target, rounding_method="HALF-UP", round=False,
+        ) for amount in (ordered_stock, received_stock))
+        if round_quantity:
+            ordered = _entry_rounded_quantity(ordered, target)
+            received = _entry_rounded_quantity(received, target)
+    else:
+        ordered, received = _native_requirement_quantities(requirement, line, round_quantity=round_quantity)
+    if not isfinite(ordered) or ordered < 0 or not isfinite(received) or received < 0:
+        raise ValidationError(_("Die Bestellposition hat ungültige Bestell- oder Empfangsmengen."))
+    return ordered, received
+
+
+def _native_requirement_receipt_status(requirement, line, *, reconcile_history=False):
     """Determine receipt status from unrounded quantities in the requirement unit."""
-    ordered, received = _verified_native_requirement_quantities(requirement, line, round_quantity=False)
+    quantities = _reconciled_native_requirement_quantities if reconcile_history else _verified_native_requirement_quantities
+    ordered, received = quantities(requirement, line, round_quantity=False)
     if ordered > 1e-9 and received >= ordered - 1e-9:
         return 'received'
     if received > 1e-9:
@@ -133,7 +162,7 @@ def _native_requirement_receipt_status(requirement, line):
 def _native_requirement_display_receipt_status(requirement, line):
     """Do not claim delivery on an invalid link; preserve the separate issue indicator."""
     try:
-        return _native_requirement_receipt_status(requirement, line)
+        return _native_requirement_receipt_status(requirement, line, reconcile_history=True)
     except ValidationError:
         return 'ordered'
 
@@ -141,7 +170,7 @@ def _native_requirement_display_receipt_status(requirement, line):
 def _project_native_purchase_progress(requirement, line, required):
     """Invalid links contribute no commercial progress; report the issue."""
     try:
-        ordered, received = _verified_native_requirement_quantities(requirement, line)
+        ordered, received = _reconciled_native_requirement_quantities(requirement, line)
     except ValidationError as error:
         return 0.0, 0.0, str(error)
     received = max(received, 0.0)
@@ -196,6 +225,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         "sab_purchase_requirement_ids.purchase_order_line_id.quantity_received",
         "sab_purchase_requirement_ids.purchase_order_id.state",
     )
+    @api.depends_context('uid', 'company')
     def _compute_procurement_overview(self):
         super()._compute_procurement_overview()
         for project in self:

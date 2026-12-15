@@ -39,7 +39,9 @@ def procurement_cells(current_ids, details, optional=False):
         orders.append(UNKNOWN)
         dates.append(UNKNOWN)
     shortages = [row.get('shortage') for row in rows]
-    if optional and all(value is None for value in shortages):
+    if any(row.get('quantity_issue') for row in rows):
+        shortage = 'Mengenprüfung erforderlich'
+    elif optional and all(value is None for value in shortages):
         shortage = 'Nicht disponiert'
     elif any(value is None for value in shortages):
         shortage = UNKNOWN
@@ -160,6 +162,11 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
                                 continue
                             refs.add((native.order_id.name,
                                       str(native.date_planned.date()) if native.date_planned else ''))
+                            if req.sab_native_quantity_issue:
+                                # Keep the verified order/date, but do not claim
+                                # a reliable shortage while its history is unclear.
+                                exact = False
+                                detail['quantity_issue'] = True
                     legacy = req.purchase_order_line_id
                     if legacy:
                         legacy.check_access('read')

@@ -102,6 +102,7 @@ class SaleOrderSabBomNavigation(models.Model):
                  "sab_bom_ids.purchase_requirement_ids.state",
                  "sab_bom_ids.purchase_requirement_ids.quantity",
                  "sab_bom_ids.purchase_requirement_ids.shortage_quantity",
+                 "sab_bom_ids.purchase_requirement_ids.sab_native_quantity_issue",
                  "sab_bom_ids.purchase_requirement_ids.supplier_id.name",
                  "sab_bom_ids.purchase_requirement_ids.odoo_purchase_line_id",
                  "sab_bom_ids.purchase_requirement_ids.unit",

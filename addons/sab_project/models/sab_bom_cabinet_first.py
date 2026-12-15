@@ -215,6 +215,7 @@ class BomCabinetFirst(models.Model):
                  'purchase_requirement_ids.state',
                  'purchase_requirement_ids.quantity',
                  'purchase_requirement_ids.shortage_quantity',
+                 'purchase_requirement_ids.sab_native_quantity_issue',
                  'purchase_requirement_ids.supplier_id.name',
                  'purchase_requirement_ids.odoo_purchase_line_id',
                  'purchase_requirement_ids.unit',
