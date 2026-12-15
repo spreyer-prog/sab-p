@@ -1170,7 +1170,19 @@ class SabCabinetReturnWizard(models.TransientModel):
     def create(self, vals_list):
         if any('picking_id' in vals for vals in vals_list) or self.default_get(['picking_id']).get('picking_id'):
             raise ValidationError(_('Rücknahme kann nicht vorgegeben werden.'))
-        return super().create(vals_list)
+        records = super().create(vals_list)
+        records._check_return_original()
+        return records
+
+    def _check_return_original(self):
+        for wizard in self:
+            original = wizard.original_id
+            original._sab_check_cabinet_booking_role()
+            if original.company_id != wizard.env.company or not original.sab_dispatch_order_id:
+                raise AccessError(_('Nur SAB-P-Lieferungen der aktiven Firma sind zulässig.'))
+            if (original.state != 'done' or original.return_id or not original.sab_dispatch_booked_at
+                    or not original.sab_dispatch_booked_by_id):
+                raise ValidationError(_('Nur gebuchte SAB-P-Auslieferungen können zurückgenommen werden.'))
 
     def write(self, vals):
         if set(vals) & {'original_id', 'picking_id'}:
@@ -1191,10 +1203,8 @@ class SabCabinetReturnWizard(models.TransientModel):
                 env.cr.fetchall()
                 env.invalidate_all(flush=False)
                 self.check_access('write')
+                self._check_return_original()
                 original = self.original_id
-                original._sab_check_cabinet_booking_role()
-                if original.company_id != env.company or not original.sab_dispatch_order_id:
-                    raise AccessError(_('Nur SAB-P-Lieferungen der aktiven Firma sind zulässig.'))
                 if self.picking_id:
                     self.picking_id.check_access('read')
                     return original._sab_open_cabinet_picking(self.picking_id)
@@ -1215,10 +1225,31 @@ class SabCabinetReturnWizardLine(models.TransientModel):
 
     wizard_id = fields.Many2one('sab.cabinet.return.wizard', required=True, ondelete='cascade')
     origin_move_id = fields.Many2one('stock.move', required=True, readonly=True)
-    cabinet_label = fields.Char(related='origin_move_id.sab_dispatch_cabinet_label', readonly=True)
-    delivered_quantity = fields.Float(related='origin_move_id.quantity', readonly=True)
+    cabinet_label = fields.Char(related='origin_move_id.sab_dispatch_cabinet_label', readonly=True, compute_sudo=False)
+    delivered_quantity = fields.Float(related='origin_move_id.quantity', readonly=True, compute_sudo=False)
     remaining_quantity = fields.Integer(string='Noch rücknehmbar', readonly=True)
     quantity = fields.Float(string='Jetzt zurücknehmen', default=0)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        records = super().create(vals_list)
+        records._check_return_line_origin()
+        return records
+
+    def _check_return_line_origin(self):
+        for line in self:
+            line.wizard_id._check_return_original()
+            line.origin_move_id.check_access('read')
+            if line.origin_move_id.picking_id != line.wizard_id.original_id:
+                raise ValidationError(_('Rücknahmeposition gehört nicht zum ursprünglichen Lieferschein.'))
+
+    def write(self, vals):
+        for key in ('wizard_id', 'origin_move_id', 'remaining_quantity'):
+            if key in vals and any((record[key].id if key != 'remaining_quantity' else record[key]) != vals[key]
+                                   for record in self):
+                raise ValidationError(_('Ursprüngliche Rücknahmeposition und angezeigte Restmenge dürfen nicht geändert werden.'))
+        self._check_return_line_origin()
+        return super().write(vals)
 
 
 class ProjectCabinetDelivery(models.Model):

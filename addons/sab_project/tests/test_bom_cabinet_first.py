@@ -788,9 +788,13 @@ class TestCabinetFirstBom(TransactionCase):
             with self.assertRaises(AccessError), self.env.cr.savepoint():
                 batch_picking.with_user(single_role).action_sab_open_partial_cabinet_return()
         forged = return_wizard()
-        forged.line_ids[0].write({'origin_move_id': last_picking.move_ids.id, 'quantity': 1})
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            forged.action_prepare_return()
+            forged.line_ids[0].write({'origin_move_id': last_picking.move_ids.id, 'quantity': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['sab.cabinet.return.wizard.line'].create({
+                'wizard_id': forged.id, 'origin_move_id': last_picking.move_ids.id, 'quantity': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            forged.line_ids[0].write({'remaining_quantity': 99})
         partial = return_wizard()
         stale_return = return_wizard()
         partial.line_ids.filtered(lambda l: l.cabinet_label == 'UV1').quantity = 1
