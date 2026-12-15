@@ -313,6 +313,10 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.env.invalidate_all(flush=False)
         try:
             self.assertEqual(line.qty_received, 2)
+            # Direct SQL bypasses the ORM's dependency scheduling for the
+            # stored overview. Recompute just that synthetic record explicitly.
+            line._compute_sab_receipt_overview()
+            self.assertEqual(line.qty_received, 2)
             self.assertTrue(line.sab_receipt_quantity_issue)
             self.assertTrue(requirement.sab_native_quantity_issue)
             self.assertEqual(requirement.stock_status, "ordered")
@@ -328,6 +332,8 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
                 "UPDATE purchase_order_line SET qty_received = 0 WHERE id = %s",
                 [line.id])
             self.env.invalidate_all(flush=False)
+            line._compute_sab_receipt_overview()
+        self.assertFalse(line.sab_receipt_quantity_issue)
         self._assert_project_purchase_progress(requirement, ordered=6, received=0,
                                                available=0, price=25)
         self.assertFalse(requirement.with_user(self.procurement_user).sab_native_quantity_issue)
