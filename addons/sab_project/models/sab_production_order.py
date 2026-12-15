@@ -1,5 +1,7 @@
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
+from psycopg2.errors import LockNotAvailable
+from .sab_production_dispatch import APPROVAL_FIELDS, dispatch_state, lock_dispatch_rows
 
 
 DEFAULT_PRODUCTION_STEPS = [
@@ -34,6 +36,74 @@ class SabProductionOrder(models.Model):
     progress_percent = fields.Float(string="Fortschritt (%)", compute="_compute_progress", store=True)
     note = fields.Html(string="Fertigungshinweise")
 
+
+    sab_dispatch_approved_at = fields.Datetime(string="Auslieferungsfreigabe am", readonly=True, copy=False, groups="project.group_project_manager")
+    sab_dispatch_approved_by_id = fields.Many2one("res.users", string="Auslieferungsfreigabe durch", readonly=True, copy=False, ondelete="restrict", groups="project.group_project_manager")
+    sab_dispatch_state = fields.Selection([
+        ("blocked", "Nicht freigabefähig"), ("ready", "Freigabe ausstehend"),
+        ("released", "Auslieferungsfreigabe erteilt"),
+    ], string="Auslieferungsfreigabe", compute="_compute_sab_dispatch_state", groups="project.group_project_manager")
+
+    @api.depends("state", "finished_at", "step_ids.state", "step_ids.finished_at",
+                 "bom_id.state", "bom_id.bom_scope", "bom_id.cabinet_line_id.line_type",
+                 "bom_id.cabinet_line_id.order_id", "bom_id.order_id", "bom_id.project_id",
+                 "order_id.state", "order_id.company_id", "order_id.sab_project_id",
+                 "order_id.sab_purchase_ntg_review", "project_id.company_id",
+                 "sab_dispatch_approved_at", "sab_dispatch_approved_by_id")
+    @api.depends_context("company")
+    def _compute_sab_dispatch_state(self):
+        for production in self:
+            production.sab_dispatch_state = dispatch_state(production)
+
+    def action_sab_release_for_dispatch(self):
+        """Explicit decision on one finished cabinet; never book or send a delivery."""
+        self.ensure_one()
+        if not self.env.user.has_group("project.group_project_manager"):
+            raise AccessError(_("Nur die Projektleitung darf die Auslieferung freigeben."))
+        self.check_access("write")
+        env = self.env
+        env.flush_all()
+        try:
+            with env.cr.savepoint(flush=False):
+                lock_dispatch_rows(env.cr, "sab_production_order", self.ids)
+                env.invalidate_all(flush=False)
+                self.check_access("write")
+                bom, order, project = self.bom_id, self.order_id, self.project_id
+                cabinet, steps = bom.cabinet_line_id, self.step_ids
+                scope = (("sale_order", order), ("project_project", project),
+                         ("sab_project_bom", bom), ("sab_offer_calculation_line", cabinet),
+                         ("sab_production_step", steps))
+                for table, records in scope:
+                    records.check_access("read")
+                    lock_dispatch_rows(env.cr, table, records.ids)
+                env.invalidate_all(flush=False)
+                self.check_access("write")
+                if (self.bom_id != bom or self.order_id != order or self.project_id != project
+                        or self.bom_id.cabinet_line_id != cabinet or self.step_ids != steps):
+                    raise ValidationError(_("Zuordnung wurde zwischenzeitlich geändert. Bitte neu öffnen."))
+                for _table, records in scope:
+                    records.check_access("read")
+                status = dispatch_state(self)
+                if status == "released":
+                    return True
+                if status != "ready":
+                    raise ValidationError(_("Nur fertiggestellte Verteiler mit abgeschlossenen Fertigungsschritten, freigegebener Stückliste und verbindlichem Kundenauftrag der aktiven Firma können zur Auslieferung freigegeben werden."))
+                # Bypass only this class's approval-field write guard, not ORM rights.
+                return super(SabProductionOrder, self).write({
+                    "sab_dispatch_approved_at": fields.Datetime.now(),
+                    "sab_dispatch_approved_by_id": env.user.id,
+                })
+        except LockNotAvailable as exc:
+            raise ValidationError(_("Auslieferungsfreigabe wird gleichzeitig bearbeitet. Bitte erneut öffnen.")) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    def unlink(self):
+        self.check_access("unlink")
+        if any(record.sab_dispatch_approved_at or record.sab_dispatch_approved_by_id for record in self):
+            raise ValidationError(_("Eine dokumentierte Auslieferungsfreigabe darf nicht gelöscht werden."))
+        return super().unlink()
+
     _bom_unique = models.Constraint("UNIQUE(bom_id)", "Für diese Stückliste existiert bereits ein Fertigungsauftrag.")
 
     @api.depends("step_ids.state", "state")
@@ -47,6 +117,9 @@ class SabProductionOrder(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        if (any(APPROVAL_FIELDS.intersection(vals) for vals in vals_list)
+                or any("default_" + name in self.env.context for name in APPROVAL_FIELDS)):
+            raise ValidationError(_("Auslieferungsfreigaben werden ausschließlich über die Freigabeaktion erteilt."))
         prepared = []
         for incoming in vals_list:
             vals = dict(incoming)
@@ -86,6 +159,8 @@ class SabProductionOrder(models.Model):
         return True
 
     def write(self, vals):
+        if APPROVAL_FIELDS.intersection(vals):
+            raise ValidationError(_("Auslieferungsfreigaben werden ausschließlich über die Freigabeaktion erteilt."))
         if any(record.state == "done" for record in self) and set(vals) - {"responsible_user_id", "note"}:
             raise ValidationError(_("Ein abgeschlossener Fertigungsauftrag ist gesperrt."))
         return super().write(vals)

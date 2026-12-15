@@ -671,3 +671,8 @@ Schnelltests des Testkorrektur-SHA `d0c8cf5436a716d89b157474d96929fddd796c0d`: [
 ### 15.12.2026 – 19.0.5.178.111: einheitliches Mengenraster im direkten Wareneingang
 
 Ausgang `d99efab11c6e5fbb3fec818c14b463f7bde03959`: Schnelltests 49485932645 und Community 49485932549 success (1228/1234 Python, 6 übersprungen; 370 native Tests; 5 PostgreSQL-Prüfungen; 2 Mindestbestandsproben). Separate native Bestellaggregation weiterhin 7 statt 3. Gemeinsames begrenztes Mengenraster für Buchungsart, Übermengenanzeige, Mengenprüfung und Verteilung direkter Bewegungen; echte Übermengen/ungültige Einheiten weiter gesperrt. 13 lokale Kandidatenprüfungen erfolgreich (Ausgang: 6 Failures, 2 Errors). Native Meterrollen-Teil-/Restregression ergänzt, Kandidaten-CI und Odoo.sh/GUI offen. [Paketnachweis](RECEIPT_ENTRY_GRID_19.0.5.178.111.md).
+
+
+### 15.12.2026 – 19.0.5.178.112: operative Auslieferungsfreigabe (Teilpaket Punkt 5)
+
+Projektliste/-detail öffnet die Verteiler-Fertigungsaufträge mit geprüftem Freigabestatus. Projektleitung erteilt die ausdrückliche Auslieferungsfreigabe mit Benutzer/Zeitpunkt unter Rollen- und Zeilensperren; keine Buchung, kein Versand, kein Kundenlieferschein. 11 isolierte lokale Prüfungen erfolgreich, zwei native Regressionen ergänzt. Kandidaten-CI, Odoo.sh und GUI offen. Native Lieferidentität, Mengen, Teil-/Sammellieferungen und PDF bleiben offen; Bestellaggregation weiterhin 7 statt 3. [Paketnachweis](CABINET_DISPATCH_RELEASE_19.0.5.178.112.md).

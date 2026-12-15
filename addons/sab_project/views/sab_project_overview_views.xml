@@ -47,6 +47,7 @@
                 <field name="sab_inquiry_type_id" string="Art der Anfrage" optional="show"/>
                 <field name="sab_technology_id" string="Technik" optional="show"/>
                 <field name="sab_service_type_id" string="Leistungsart" optional="show"/>
+                <button name="action_view_sab_dispatch_releases" type="object" string="Auslieferungsfreigaben" icon="fa-truck" groups="project.group_project_manager"/>
                 <button name="action_view_sab_switchboards"
                         type="object"
                         string="Verteiler öffnen"

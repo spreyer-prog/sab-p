@@ -363,3 +363,67 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(bom.state, 'draft')
         bom.action_release()
         self.assertEqual(bom.state, 'released')
+
+    def test_dispatch_release_requires_actual_finished_cabinet(self):
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2')); boms = self.cabinets(order); boms.action_release()
+        Production = self.env['sab.production.order']
+        first = Production.browse(boms[0].action_create_production_order()['res_id'])
+        second = Production.browse(boms[1].action_create_production_order()['res_id'])
+        self.assertEqual(first.sab_dispatch_state, 'blocked')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_release_for_dispatch()
+        first.step_ids.sorted('sequence')[0].action_done()
+        for step in first.step_ids.filtered(lambda row: row.state != 'done'):
+            step.action_skip()
+        first.action_mark_done()
+        self.assertEqual(first.sab_dispatch_state, 'ready')
+        self.assertFalse(first.sab_dispatch_approved_at)
+        models = ('stock.picking', 'stock.move', 'account.move', 'purchase.order')
+        before = {name: self.env[name].search_count([]) for name in models}
+        quote_before = order.read(['state', 'amount_total'])[0]
+        first.action_sab_release_for_dispatch()
+        self.assertEqual(first.sab_dispatch_state, 'released')
+        self.assertEqual(first.sab_dispatch_approved_by_id, self.env.user)
+        approval = first.sab_dispatch_approved_at
+        self.assertTrue(approval)
+        first.action_sab_release_for_dispatch()
+        self.assertEqual(first.sab_dispatch_approved_at, approval)
+        self.assertEqual(second.sab_dispatch_state, 'blocked')
+        self.assertFalse(second.sab_dispatch_approved_at)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_sab_release_for_dispatch()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.unlink()
+        action = self.project.action_view_sab_dispatch_releases()
+        self.assertEqual(action['res_model'], 'sab.production.order')
+        self.assertEqual(set(Production.search(action['domain']).ids), set((first | second).ids))
+        self.assertFalse(action['context']['create'])
+        self.assertEqual({name: self.env[name].search_count([]) for name in models}, before)
+        self.assertEqual(order.read(['state', 'amount_total'])[0], quote_before)
+
+    def test_dispatch_release_fields_cannot_be_forged_and_employee_cannot_approve(self):
+        from odoo.exceptions import AccessError
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        bom = self.cabinets(self.order(names=('UV-SYN',)))[0]; bom.action_release()
+        Production = self.env['sab.production.order']
+        vals = {'name': 'SYN forged', 'bom_id': bom.id}
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.create(dict(vals, sab_dispatch_approved_by_id=self.env.user.id))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.with_context(default_sab_dispatch_approved_by_id=self.env.user.id).create(vals)
+        production = Production.browse(bom.action_create_production_order()['res_id'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production.write({'sab_dispatch_approved_by_id': self.env.user.id})
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN Versand Mitarbeiter', 'login': 'syn.dispatch.employee@example.invalid',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('sab_project.group_sab_employee').id])],
+        })
+        self.assertFalse(user.has_group('project.group_project_manager'))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            production.with_user(user).action_sab_release_for_dispatch()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.project.with_user(user).action_view_sab_dispatch_releases()
+        self.assertFalse(production.sab_dispatch_approved_at)
+        self.assertFalse(production.sab_dispatch_approved_by_id)

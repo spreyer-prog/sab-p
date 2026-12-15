@@ -1,11 +1,25 @@
 from datetime import date
 
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 
 class ProjectProject(models.Model):
     _inherit = "project.project"
+
+    def action_view_sab_dispatch_releases(self):
+        self.ensure_one()
+        if not self.env.user.has_group("project.group_project_manager"):
+            raise AccessError(_("Nur die Projektleitung darf Auslieferungsfreigaben bearbeiten."))
+        self.check_access("read")
+        return {"type": "ir.actions.act_window", "name": _("Auslieferungsfreigaben"),
+                "res_model": "sab.production.order", "view_mode": "list,form",
+                "views": [(self.env.ref("sab_project.view_sab_production_order_list").id, "list"),
+                          (self.env.ref("sab_project.view_sab_production_order_form").id, "form")],
+                "domain": [("project_id", "=", self.id), ("bom_id.bom_scope", "=", "cabinet"),
+                           ("order_id.sab_project_id", "=", self.id),
+                           ("order_id.company_id", "=", self.env.company.id)],
+                "context": {"create": False}, "target": "current"}
 
     sab_status = fields.Selection(
         selection=[
