@@ -26,6 +26,8 @@ class DraftAccounting(unittest.TestCase):
         self.assertEqual(self.totals(3, [('draft', 1, 0)]), (1, 0, 2, False))
         self.assertEqual(self.totals(3, [('draft', 1, 0), ('draft', 2, 0)]), (3, 0, 0, False))
         self.assertEqual(self.totals(3, [('cancel', 1, 0), ('draft', 2, 0)]), (2, 0, 1, False))
+        self.assertEqual(self.totals(3, [('assigned', 2, 2), ('draft', 1, 0)]), (3, 0, 0, False))
+        self.assertEqual(self.totals(3, [('assigned', 2, 1)]), (0, 0, 0, True))
 
     def test_unreleased_or_overallocated(self):
         self.assertEqual(self.totals(0, []), (0, 0, 0, False))
@@ -104,7 +106,8 @@ class DraftGuard(unittest.TestCase):
                            body=[node for node in original.body if isinstance(node, ast.FunctionDef) and node.name in ('write', '_action_cancel')])
         cancellation = ContextVar('test_cancel', default=False)
         namespace = {'Native': Native, 'ValidationError': Blocked, '_': lambda text: text,
-                     '_CREATION': ContextVar('test_create', default=False), '_CANCELLATION': cancellation}
+                     '_CREATION': ContextVar('test_create', default=False), '_CANCELLATION': cancellation,
+                     '_RESERVATION': ContextVar('test_reservation', default=frozenset())}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(path), 'exec'), namespace)
         move = namespace['CandidateMove']()
         for vals in ({'picked': False}, {'state': 'cancel'}, {'quantity': 1}):
@@ -269,6 +272,75 @@ class ExistingDraftReview(unittest.TestCase):
     def test_wrong_unit(self):
         self.move.product_uom = 'pack'
         self.assertIn('Fertigprodukt', self.check(self.p))
+
+
+
+class ExactNativeReservation(unittest.TestCase):
+    def setUp(self):
+        from contextvars import ContextVar
+        from types import SimpleNamespace as N
+        self.N = N
+        tree = ast.parse((ROOT / 'models/sab_cabinet_delivery.py').read_text(encoding='utf-8'))
+        ns = {'_RESERVATION': ContextVar('test_scope', default=frozenset()), 'math': math}
+        load_defs(ROOT / 'models/sab_production_dispatch.py', {'dispatch_quantity'}, ns)
+        methods = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                   and node.name in ('_reservation_covers', '_cabinet_reservation_is_exact')]
+        exec(compile(ast.Module(body=methods, type_ignores=[]), 'reservation.py', 'exec'), ns)
+        self.exact, self.covers, self.scope = (ns['_cabinet_reservation_is_exact'], ns['_reservation_covers'], ns['_RESERVATION'])
+        source = N(usage='internal', company_id=1, _child_of=lambda source: True)
+        self.p = N(company_id=1, location_id=source, location_dest_id=8)
+        self.m = N(product_uom_qty=2, state='assigned', picked=False, quantity=2, product_id=5,
+                   product_uom=6, move_line_ids=[])
+        self.line = N(quantity=2, picked=False, owner_id=False, lot_id=False, package_id=False,
+                      result_package_id=False, company_id=1, move_id=self.m, picking_id=self.p,
+                      product_id=5, product_uom_id=6, location_id=source, location_dest_id=8)
+        self.m.move_line_ids.append(self.line)
+
+    def test_exact(self):
+        self.assertTrue(self.exact(self.m, self.p))
+
+    def test_invalid_moves(self):
+        for key, value in [('state', 'confirmed'), ('picked', True), ('quantity', 1),
+                           ('quantity', 2.1), ('product_uom_qty', 0)]:
+            old = getattr(self.m, key)
+            setattr(self.m, key, value)
+            with self.subTest(key=key, value=value):
+                self.assertFalse(self.exact(self.m, self.p))
+            setattr(self.m, key, old)
+
+    def test_scope_and_foreign_stock(self):
+        for key, value in [('owner_id', 12), ('lot_id', 3), ('package_id', 7), ('result_package_id', 9),
+                           ('company_id', 2), ('product_id', 4), ('product_uom_id', 7),
+                           ('location_dest_id', 9), ('quantity', 1), ('quantity', 2.5), ('picked', True),
+                           ('picking_id', False), ('move_id', False),
+                           ('location_id', self.N(usage='internal', company_id=1, _child_of=lambda _: False))]:
+            old = getattr(self.line, key)
+            setattr(self.line, key, value)
+            with self.subTest(key=key, value=value):
+                self.assertFalse(self.exact(self.m, self.p))
+            setattr(self.line, key, old)
+
+    def test_multiple_lines(self):
+        self.line.quantity = 1
+        self.m.move_line_ids.append(self.N(**vars(self.line)))
+        self.assertTrue(self.exact(self.m, self.p))
+        self.m.move_line_ids.append(self.N(**vars(self.line)))
+        self.assertFalse(self.exact(self.m, self.p))
+
+    def test_only_exact_scope_is_allowed(self):
+        class Records(list):
+            @property
+            def ids(self):
+                return list(self)
+        self.assertFalse(self.covers(Records([1])))
+        token = self.scope.set(frozenset([1, 2]))
+        try:
+            self.assertTrue(self.covers(Records([1])))
+            self.assertFalse(self.covers(Records([1, 3])))
+            self.assertFalse(self.covers(Records([])))
+        finally:
+            self.scope.reset(token)
+        self.assertFalse(self.covers(Records([1])))
 
 
 if __name__ == '__main__':

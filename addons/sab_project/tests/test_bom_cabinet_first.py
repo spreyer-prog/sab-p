@@ -654,3 +654,48 @@ class TestCabinetFirstBom(TransactionCase):
         finally:
             Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, -2)
 
+        # Explicit reservation, not delivery. A competitor cannot take the
+        # same firm-owned stock and two cabinet identities must never merge.
+        owner_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', order.partner_id.id)])
+        own_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', False)])
+        self.assertEqual(sum(own_quant.mapped('quantity')), 3)
+        self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
+        self.assertEqual(second_picking.state, 'assigned')
+        self.assertEqual(sum(own_quant.mapped('quantity')), 3)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
+        self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        third = new_wizard()
+        row(third, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        row(third, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        third_picking = self.env['stock.picking'].browse(third.action_create_delivery_draft()['res_id'])
+        with self.assertRaisesRegex(ValidationError, 'Fertigproduktbestand'), self.env.cr.savepoint():
+            third_picking.action_sab_reserve_cabinets()
+        self.assertEqual(third_picking.state, 'draft')
+        self.assertFalse(third_picking.move_line_ids)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 1)
+        third_picking.action_sab_reserve_cabinets()
+        self.assertEqual(third_picking.state, 'assigned')
+        self.assertEqual(len(third_picking.move_ids), 2)
+        self.assertEqual(set(third_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 4)
+        self.assertEqual(sum(own_quant.mapped('quantity')), 4)
+        self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
+        for operation in (third_picking.button_validate, third_picking.move_line_ids.unlink):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+        self.assertEqual(third_picking.state, 'assigned')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 4)
+        third_picking.action_cancel()
+        second_picking.action_cancel()
+        self.assertEqual(third_picking.state, 'cancel')
+        self.assertEqual(second_picking.state, 'cancel')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 0)
+        self.assertEqual(sum(own_quant.mapped('quantity')), 4)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 3)
+        self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
+
