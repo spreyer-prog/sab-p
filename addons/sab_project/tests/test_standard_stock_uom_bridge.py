@@ -343,6 +343,45 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertTrue(order.sab_receipt_has_open_qty)
         self.assertTrue(order.sab_receipt_recovery_needed)
         self.assertFalse(order.invoice_ids)
+        # Native pack counts still show a full pack although one item was returned.
+        old_moves = line.move_ids
+        old_history = {move.id: (move.state, move.quantity, move.product_uom_qty)
+                       for move in old_moves}
+        old_receipts = self._events(requirement, "receipt").ids
+        old_order_qty = line.product_qty
+        old_commercial_received = line.qty_received
+        buyer_order = order.with_user(self.procurement_user)
+        recovery = buyer_order.action_sab_recover_receipt()
+        reopened = self._incoming(order)
+        self.assertEqual(recovery["res_id"], reopened.id)
+        move = reopened.move_ids
+        self.assertEqual(len(move), 1)
+        self.assertEqual(move.product_uom, reference)
+        self.assertEqual(move.product_uom_qty, 1)
+        self.assertEqual(move.quantity, 0)
+        self.assertFalse(move.picked)
+        self.assertEqual(move.purchase_line_id, line)
+        self.assertEqual(move.sab_purchase_requirement_id, requirement)
+        self.assertEqual(line.product_qty, old_order_qty)
+        self.assertEqual(line.qty_received, old_commercial_received)
+        self.assertEqual(old_history, {m.id: (m.state, m.quantity, m.product_uom_qty)
+                                       for m in old_moves})
+        self.assertEqual(self._events(requirement, "receipt").ids, old_receipts)
+        self.assertFalse(order.invoice_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            buyer_order.action_sab_recover_receipt()
+        entry = self.env["sab.receipt.entry"].with_user(self.procurement_user).browse(
+            buyer_order.action_sab_receipt_entry()["res_id"])
+        self.assertEqual(entry.line_ids.open_qty, 1)
+        self.assertEqual(entry.line_ids.delivery_qty, 1)
+        entry.delivery_note = "SYN-EXACT-RECOVERY-RETURN"
+        entry.action_book_full()
+        self.assertEqual(line.sab_receipt_open_stock_qty, 0)
+        self.assertEqual(line.sab_receipt_received_stock_qty, 250)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 250)
+        self.assertEqual(old_history, {m.id: (m.state, m.quantity, m.product_uom_qty)
+                                       for m in old_moves})
+        self.assertFalse(order.invoice_ids)
         self._assert_basis(cabinet, basis)
 
     def test_two_small_pack_receipts_reconcile_native_per_move_rounding(self):
@@ -360,6 +399,20 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(len(entry.line_ids), 1)
         self.assertEqual(entry.line_ids.open_qty, 248)
         self.assertEqual(entry.line_ids.delivery_qty, 248)
+        # Synthetic missing backorder: use native cancellation, never rewrite
+        # any completed stock move or the native order quantity.
+        self._incoming(order).action_cancel()
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        before = line.move_ids
+        ordered = line.product_qty
+        order.with_user(self.procurement_user).action_sab_recover_receipt()
+        recovered = self._incoming(order).move_ids
+        self.assertEqual(len(recovered), 1)
+        self.assertNotIn(recovered, before)
+        self.assertEqual(recovered.product_uom, reference)
+        self.assertEqual(recovered.product_uom_qty, 248)
+        self.assertEqual(recovered.quantity, 0)
+        self.assertEqual(line.product_qty, ordered)
         self._receive(self._incoming(order), 248, reference)
         self.assertEqual(line.sab_receipt_line_status, "full")
         self.assertEqual(line.sab_receipt_received_stock_qty, 250)

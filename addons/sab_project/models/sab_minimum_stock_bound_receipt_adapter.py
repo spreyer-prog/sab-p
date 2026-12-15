@@ -95,7 +95,15 @@ def _history_moves(model, line_id):
     return moves
 
 
-def read_bound_native_receipt_history(warehouse, line):
+def _verified_recovery_reported_quantity(line, target, ordered):
+    from .sab_odoo_purchase_project_status import _entry_stock_quantities
+    unit, verified_ordered, received = _entry_stock_quantities(line)
+    if unit != target or _quantity(verified_ordered) != ordered:
+        raise ValueError('Exact recovery quantity does not match native order scope')
+    return _quantity(received)
+
+
+def read_bound_native_receipt_history(warehouse, line, *, exact_stock_quantity=False):
     """Reconcile a confirmed native line in one explicit one-step warehouse.
 
     Done moves use their actual quantity; open incoming moves use their planned
@@ -228,7 +236,11 @@ def read_bound_native_receipt_history(warehouse, line):
                                 origin_id if kind == 'return' else None))
 
     ordered = _reference_quantity(line.product_qty, line.product_uom_id, target)
-    reported = _reference_quantity(line.qty_received, line.product_uom_id, target)
+    # Only the explicit receipt recovery path requests this mode. The normal
+    # minimum-stock reader retains its existing stricter commercial check.
+    reported = (_verified_recovery_reported_quantity(line, target, ordered)
+                if exact_stock_quantity else
+                _reference_quantity(line.qty_received, line.product_uom_id, target))
     rows = tuple(rows)
     history = reconcile_bound_receipts(scope, line_id, ordered, reported, rows)
     return NativeBoundReceiptHistory(scope, line_id, order_id, history, rows)

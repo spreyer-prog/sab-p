@@ -3,6 +3,7 @@ import ast
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as N
+from unittest.mock import Mock, patch
 
 
 class ValidationError(Exception):
@@ -71,7 +72,7 @@ CLS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
            and n.name == "PurchaseOrderSabReceiptRecovery")
 METHODS = {n.name: n for n in CLS.body if isinstance(n, ast.FunctionDef)}
 namespace = {"ValidationError": ValidationError}
-for name in ("_sab_receipt_stock_lines", "_sab_validate_recovery_moves", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed"):
+for name in ("_sab_receipt_stock_lines", "_sab_validate_recovery_moves", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed", "_sab_exact_recovery_plan", "_sab_create_exact_recovery_moves"):
     node = METHODS[name]
     node.decorator_list = []
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
@@ -81,6 +82,8 @@ class Order(N):
     _sab_receipt_stock_lines = namespace["_sab_receipt_stock_lines"]
     _sab_validate_recovery_moves = namespace["_sab_validate_recovery_moves"]
     _sab_receipt_recovery_quantities = namespace["_sab_receipt_recovery_quantities"]
+    _sab_exact_recovery_plan = namespace["_sab_exact_recovery_plan"]
+    _sab_create_exact_recovery_moves = namespace["_sab_create_exact_recovery_moves"]
 
     def ensure_one(self):
         pass
@@ -102,6 +105,54 @@ def order(qty=4, received=1):
 
 
 class TestReceiptRecoveryScope(unittest.TestCase):
+    def test_exact_stock_plan_uses_verified_quantity_not_purchase_remainder(self):
+        rec = order(qty=1, received=1)
+        line = rec.order_line[0]
+        line.product_id.active = line.product_id.is_storable = True
+        line.product_id.tracking = "none"
+        with patch.dict(namespace, {"_receipt_overview_values": lambda line: (Unit(), 250, 249, 1, "partial")}):
+            self.assertEqual(rec._sab_exact_recovery_plan(rec.order_line), {1: 1})
+            line._get_qty_procurement = lambda: 2
+            with self.assertRaises(ValidationError):
+                rec._sab_exact_recovery_plan(rec.order_line)
+
+    def test_exact_stock_plan_refuses_tracking_and_already_complete(self):
+        rec = order(qty=1, received=1)
+        line = rec.order_line[0]
+        line.product_id.active = line.product_id.is_storable = True
+        line.product_id.tracking = "lot"
+        with patch.dict(namespace, {"_receipt_overview_values": lambda line: (Unit(), 250, 249, 1, "partial")}):
+            with self.assertRaises(ValidationError):
+                rec._sab_exact_recovery_plan(rec.order_line)
+        line.product_id.tracking = "none"
+        with patch.dict(namespace, {"_receipt_overview_values": lambda line: (Unit(), 250, 250, 0, "full")}):
+            with self.assertRaises(ValidationError):
+                rec._sab_exact_recovery_plan(rec.order_line)
+
+    def test_exact_native_creation_uses_stock_unit_and_never_books(self):
+        rec = order(qty=1, received=1)
+        line = rec.order_line[0]
+        unit = Unit()
+        line.product_id.uom_id = unit
+        line._get_stock_move_price_unit = Mock(return_value=25)
+        line._prepare_stock_move_vals = Mock(return_value={"product_uom_qty": 1})
+        rec.reference_ids = [100]
+        rec._prepare_picking = Mock(return_value={"origin": "SYN"})
+        picking, moves = Mock(), Mock()
+        moves._action_confirm.return_value = moves
+        rec.env["stock.picking"] = Mock()
+        rec.env["stock.picking"].create.return_value = picking
+        rec.env["stock.move"] = Mock()
+        rec.env["stock.move"].create.return_value = moves
+        rec._sab_create_exact_recovery_moves({1: 1})
+        line._prepare_stock_move_vals.assert_called_once_with(picking, 25, 1, unit)
+        rec.env["stock.move"].create.assert_called_once_with([{"product_uom_qty": 1}])
+        moves._action_confirm.assert_called_once_with(merge=False)
+        moves._action_assign.assert_called_once_with()
+        picking.action_confirm.assert_called_once_with()
+        self.assertFalse(picking.button_validate.called)
+        self.assertFalse(moves._action_done.called)
+
     def test_exact_remainder(self):
         self.assertEqual(order()._sab_receipt_recovery_quantities(), {1: 3})
 

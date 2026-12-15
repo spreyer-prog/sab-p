@@ -9,6 +9,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 import sys
 import unittest
+from unittest.mock import patch
 
 
 package = ModuleType('_sab_bound_receipt_adapter_test_models')
@@ -257,6 +258,24 @@ class TestBoundReceiptAdapter(unittest.TestCase):
         self.move(80, 'done', 2, actual=1, unit=self.box)
         self.move(81, 'confirmed', 1, unit=self.box)
         self.assert_history((3, 0, 3, 3, 0, 0))
+
+    def test_exact_recovery_history_preserves_default_and_validates_actual_returns(self):
+        self.box.factor = 250
+        self.line.product_uom_id = self.box
+        self.line.product_qty = self.line.qty_received = 1
+        original = self.move(80, "done", 250)
+        self.move(81, "done", 1, origin=original)
+        with self.assertRaises(ValueError):
+            self.read()
+        # The independent commercial per-move verifier supplies the exact
+        # physical amount; the complete-history reconciler still checks it.
+        with patch.object(m, "_verified_recovery_reported_quantity", return_value=F(249)):
+            result = m.read_bound_native_receipt_history(
+                self.warehouse, self.line, exact_stock_quantity=True)
+            self.assertEqual(tuple(result.history), (F(250), F(1), F(249), F(0), F(1), F(0)))
+        with patch.object(m, "_verified_recovery_reported_quantity", return_value=F(248)):
+            with self.assertRaises(ValueError):
+                m.read_bound_native_receipt_history(self.warehouse, self.line, exact_stock_quantity=True)
 
     def test_hidden_return_blocks_without_reading_hidden_record(self):
         self.line.qty_received = 10
