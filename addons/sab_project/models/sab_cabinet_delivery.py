@@ -780,6 +780,11 @@ class StockMoveCabinetDelivery(models.Model):
                 posting = bool(_POSTING.get()) and _posting_covers(self)
                 if posting and vals.get('picked') is True:
                     protected.discard('picked')
+                # Odoo _push_apply writes an empty unlink-command list even for a terminal move.
+                # This is not a permission to alter the movement graph.
+                if (posting and set(vals) == {'move_dest_ids'} and vals['move_dest_ids'] == []
+                        and not any(m.move_dest_ids for m in self)):
+                    protected.discard('move_dest_ids')
                 if reserving:
                     protected -= {'quantity', 'move_line_ids'}
                 if cancelling:

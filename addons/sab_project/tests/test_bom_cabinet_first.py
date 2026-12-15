@@ -713,6 +713,9 @@ class TestCabinetFirstBom(TransactionCase):
         outgoing.action_sab_reserve_cabinets()
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             outgoing.button_validate()
+        self.assertFalse(outgoing.move_ids.move_dest_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outgoing.move_ids.write({'move_dest_ids': []})
         original_return_type = warehouse.out_type_id.return_picking_type_id
         self.assertTrue(original_return_type)
         warehouse.out_type_id.return_picking_type_id = False
@@ -724,6 +727,9 @@ class TestCabinetFirstBom(TransactionCase):
         warehouse.out_type_id.return_picking_type_id = original_return_type
         outgoing.action_sab_book_cabinets()
         self.assertEqual(outgoing.state, 'done')
+        self.assertFalse(outgoing.move_ids.move_dest_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outgoing.move_ids.write({'move_dest_ids': []})
         self.assertTrue(outgoing.sab_dispatch_booked_at)
         self.assertEqual(outgoing.sab_dispatch_booked_by_id, self.env.user)
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)

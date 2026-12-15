@@ -418,7 +418,7 @@ class ScopedNativeCancellation(unittest.TestCase):
               '_POSTING': ContextVar('test_posting', default=frozenset()),
               '_blocked': blocked, 'ValidationError': Blocked, '_': lambda x: x,
               'NativeLine': NativeLine, 'NativeMove': NativeMove}
-        load_defs(path, {'_reservation_covers', '_cancellation_covers', '_cancellation_covers_lines'}, ns)
+        load_defs(path, {'_reservation_covers', '_cancellation_covers', '_cancellation_covers_lines', '_posting_covers'}, ns)
         for old, new, base, methods in (
                 ('StockMoveLineCabinetDelivery', 'CandidateLine', 'NativeLine', {'write', 'unlink'}),
                 ('StockMoveCabinetDelivery', 'CandidateMove', 'NativeMove', {'write', '_action_cancel'})):
@@ -429,11 +429,12 @@ class ScopedNativeCancellation(unittest.TestCase):
             exec(compile(ast.fix_missing_locations(ast.Module(body=[candidate], type_ignores=[])), str(path), 'exec'), ns)
         CandidateLine = ns['CandidateLine']
         self.Line, self.Move, self.scope, self.Blocked = CandidateLine, ns['CandidateMove'], scope, Blocked
+        self.posting_scope = ns['_POSTING']
 
         def fixture(i):
             picking = N(id=i, sab_dispatch_order_id=True)
             move = N(id=i, sab_dispatch_production_id=True, picking_id=picking,
-                     state='assigned', picked=False, lines=[])
+                     state='assigned', picked=False, lines=[], move_dest_ids=[])
             line = N(id=i+10, move_id=move, picking_id=picking,
                      picked=False, unlinked=False, quantity=2)
             move.lines = [line]
@@ -499,6 +500,52 @@ class ScopedNativeCancellation(unittest.TestCase):
         with self.assertRaises(self.Blocked):
             self.moves._action_cancel()
         self.assertFalse(self.scope.get())
+    
+
+    def test_native_terminal_push_cleanup(self):
+        token = self.posting_scope.set(frozenset([1]))
+        try:
+            self.m1.state = 'done'
+            self.assertTrue(self.moves.write({'move_dest_ids': []}))
+            self.assertEqual(self.m1.move_dest_ids, [])
+        finally:
+            self.posting_scope.reset(token)
+
+    def test_direct_empty_push_cleanup_denied(self):
+        with self.assertRaises(self.Blocked):
+            self.moves.write({'move_dest_ids': []})
+
+    def test_push_cleanup_cannot_touch_other_moves(self):
+        token = self.posting_scope.set(frozenset([1]))
+        try:
+            with self.assertRaises(self.Blocked):
+                self.Move([self.m1, self.m2]).write({'move_dest_ids': []})
+        finally:
+            self.posting_scope.reset(token)
+
+    def test_push_cleanup_cannot_touch_existing_links(self):
+        self.m1.move_dest_ids = [42]
+        token = self.posting_scope.set(frozenset([1]))
+        try:
+            with self.assertRaises(self.Blocked):
+                self.moves.write({'move_dest_ids': []})
+            self.assertEqual(self.m1.move_dest_ids, [42])
+        finally:
+            self.posting_scope.reset(token)
+
+    def test_push_cleanup_does_not_allow_graph_or_quantity_changes(self):
+        token = self.posting_scope.set(frozenset([1]))
+        try:
+            for vals in ({'move_dest_ids': [(4, 3, 0)]},
+                         {'move_dest_ids': [(3, 3, 0)]},
+                         {'move_dest_ids': [(5, 0, 0)]},
+                         {'move_dest_ids': False},
+                         {'move_dest_ids': [], 'quantity': 0},
+                         {'move_orig_ids': []}):
+                with self.subTest(vals=vals), self.assertRaises(self.Blocked):
+                    self.moves.write(vals)
+        finally:
+            self.posting_scope.reset(token)
 
 
 class PostedCabinetHistory(unittest.TestCase):
