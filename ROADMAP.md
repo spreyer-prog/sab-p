@@ -791,3 +791,5 @@ Ausgang `c8a6580ae9337c1caa26e53ae04b5339cd218fc7`: Schnelltests [49501043699](h
 ### 15.12.2026 – Kunden-Lieferentwürfe 19.0.5.178.115
 
 Native Lieferentwürfe aus der Projektmaske für freigegebene Verteiler, Teil-/Sammelentwürfe, Storno und expliziter Fertigproduktbezug. Tatsächliche Lagerbuchung bleibt gesperrt. Keine vollständige Abnahme; native Kandidaten-CI, PDF/GUI und tatsächliche Auslieferung/Retouren offen. [Umsetzung und Grenzen](docs/CABINET_DELIVERY_DRAFT_19.0.5.178.115.md).
+
+19.0.5.178.116: Native Storno-Aufrufsequenz des Lieferentwurfs abgesichert; fünf isolierte Regressionstests bestanden. Projekt-Nr. im Entwurfsreport ergänzt. Native Gesamtprüfung offen; siehe [Entwicklungsnachweis](docs/CABINET_DELIVERY_DRAFT_19.0.5.178.115.md).

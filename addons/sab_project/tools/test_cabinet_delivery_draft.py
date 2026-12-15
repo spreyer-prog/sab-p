@@ -75,5 +75,53 @@ class DraftGuard(unittest.TestCase):
                 self.assertEqual(getattr(namespace['Candidate'](False), name)(), 'native')
 
 
+    def test_native_cancel_clears_picked_without_opening_booking_fields(self):
+        from contextvars import ContextVar
+        from types import SimpleNamespace
+
+        class Native:
+            def __init__(self, linked=True):
+                self.linked = linked
+                self.env = {'stock.picking': SimpleNamespace(browse=lambda ids: SimpleNamespace(sab_dispatch_order_id=False))}
+                self.writes = []
+            def filtered(self, predicate):
+                return self.linked
+            def write(self, vals):
+                self.writes.append(vals)
+                return True
+            def _action_cancel(self):
+                # Actual Odoo 19 stock.move cancellation writes these values.
+                self.write({'picked': False})
+                self.write({'state': 'cancel'})
+                self.write({'move_orig_ids': [(5, 0, 0)], 'procure_method': 'make_to_stock'})
+                return True
+        class Blocked(Exception):
+            pass
+        path = ROOT / 'models/sab_cabinet_delivery.py'
+        original = next(node for node in ast.parse(path.read_text(encoding='utf-8')).body
+                        if isinstance(node, ast.ClassDef) and node.name == 'StockMoveCabinetDelivery')
+        cls = ast.ClassDef(name='CandidateMove', bases=[ast.Name(id='Native', ctx=ast.Load())], keywords=[], decorator_list=[],
+                           body=[node for node in original.body if isinstance(node, ast.FunctionDef) and node.name in ('write', '_action_cancel')])
+        cancellation = ContextVar('test_cancel', default=False)
+        namespace = {'Native': Native, 'ValidationError': Blocked, '_': lambda text: text,
+                     '_CREATION': ContextVar('test_create', default=False), '_CANCELLATION': cancellation}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(path), 'exec'), namespace)
+        move = namespace['CandidateMove']()
+        for vals in ({'picked': False}, {'state': 'cancel'}, {'quantity': 1}):
+            with self.assertRaises(Blocked):
+                move.write(vals)
+        self.assertTrue(move._action_cancel())
+        self.assertEqual(len(move.writes), 3)
+        self.assertFalse(cancellation.get())
+        token = cancellation.set(True)
+        try:
+            for vals in ({'picked': True}, {'state': 'done'}, {'quantity': 1}):
+                with self.assertRaises(Blocked):
+                    move.write(vals)
+        finally:
+            cancellation.reset(token)
+        self.assertTrue(namespace['CandidateMove'](False).write({'quantity': 1}))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -138,6 +138,9 @@ class StockMoveCabinetDelivery(models.Model):
                     'rule_id', 'procure_method', 'picking_type_id', 'is_inventory', 'scrapped', 'reference_ids'}
                 if _CANCELLATION.get():
                     protected -= {'move_orig_ids', 'procure_method'}
+                    # Native _action_cancel clears the picked flag before cancelling.
+                    if vals.get('picked') is False:
+                        protected.discard('picked')
                 if set(vals) & protected or ('state' in vals and not (_CANCELLATION.get() and vals['state'] == 'cancel')):
                     raise ValidationError(_('Lieferentwurf nicht bearbeiten; bei Bedarf stornieren und neu erstellen.'))
         return super().write(vals)

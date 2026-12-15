@@ -98,7 +98,7 @@
                         <t t-if="o.sab_dispatch_order_id and o.state == 'draft'">
                             <h2>Lieferschein – ENTWURF</h2>
                             <p><strong>Keine Auslieferungsbestätigung, keine Lagerbuchung.</strong></p>
-                            <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
+                            <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt-Nr.: <span t-field="o.sab_dispatch_project_id.sab_project_reference"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
                             <div t-field="o.partner_id" t-options="{'widget': 'contact', 'fields': ['name', 'address'], 'no_marker': True}"/>
                             <table class="table table-sm mt-4">
                                 <thead><tr><th>Verteiler / Schaltanlage</th><th class="text-end">Menge</th><th>Einheit</th></tr></thead>
