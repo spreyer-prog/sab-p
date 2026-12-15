@@ -189,7 +189,7 @@ class HistoryReview(unittest.TestCase):
 
     def test_empty_order_no_search(self):
         from types import SimpleNamespace
-        self.assertFalse(self.check(SimpleNamespace(ensure_one=lambda: None, order_id=False)))
+        self.assertFalse(self.check(SimpleNamespace(ensure_one=lambda: None, order_id=False, env={})))
 
 
 
