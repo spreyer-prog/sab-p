@@ -11,7 +11,7 @@ from .sab_bom_material_technical_audit import _technical_edit
 from .sab_material_logic import material_key, totals
 
 
-def _matrix_selection_cost(rows, operation, price):
+def _matrix_selection_cost(rows, operation, price, new_quantity=0.0):
     """Preview only the explicitly selected allocations, never the whole project."""
     result = dict(quantity=0.0, before=0.0, after=0.0, delta=0.0,
                   before_known=False, after_known=False, delta_known=False, optional=False)
@@ -29,9 +29,26 @@ def _matrix_selection_cost(rows, operation, price):
         value = totals([{**row, 'unit_purchase_price': price} for row in rows])
         result['after'] = value['optional' if result['optional'] else 'normal']
         result['after_known'] = True
+    elif (operation == 'quantity' and math.isfinite(new_quantity) and new_quantity > 0
+          and result['before_known']):
+        value = totals([{**row, 'quantity': new_quantity} for row in rows])
+        result['after'] = value['optional' if result['optional'] else 'normal']
+        result['after_known'] = True
     if result['before_known'] and result['after_known']:
         result['delta'] = float(Decimal(str(result['after'])) - Decimal(str(result['before'])))
         result['delta_known'] = True
+    return result
+
+
+def _matrix_selection_cabinet_preview(rows, operation, price, new_quantity):
+    """Keep distinct cabinets distinct, even if their display names coincide."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row['cabinet_id'], []).append(row)
+    result = []
+    for cabinet_id, selected in groups.items():
+        value = _matrix_selection_cost(selected, operation, price, new_quantity)
+        result.append((cabinet_id, selected[0].get('cabinet') or str(cabinet_id), value))
     return result
 
 
@@ -229,12 +246,18 @@ class MatrixTechnicalLine(models.Model):
     def action_sab_matrix_remove_selected(self):
         return self._sab_open_matrix_change('remove')
 
+    def action_sab_matrix_quantity_selected(self):
+        return self._sab_open_matrix_change('quantity')
+
     def _sab_open_matrix_change(self, operation):
         wizard = self.env['sab.matrix.technical.replace'].create({
             'line_ids': [Command.set(self.ids)], 'operation': operation,
         })
-        title = (_("Ausgewählte Zuordnungen entfernen") if operation == 'remove'
-                 else _("Ausgewählte Artikel austauschen"))
+        title = {
+            'remove': _("Ausgewählte Zuordnungen entfernen"),
+            'replace': _("Ausgewählte Artikel austauschen"),
+            'quantity': _("Mengen der ausgewählten Zuordnungen ändern"),
+        }[operation]
         return {'type': 'ir.actions.act_window', 'name': title,
                 'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.sab_matrix_technical_replace_form').id, 'form')],
@@ -245,9 +268,12 @@ class MatrixTechnicalReplace(models.TransientModel):
     _name = 'sab.matrix.technical.replace'
     _description = 'Technische Sammeländerung ausgewählter Materialzuordnungen'
 
-    operation = fields.Selection([('replace', 'Artikelaustausch'), ('remove', 'Positionen entfernen')],
+    operation = fields.Selection([('replace', 'Artikelaustausch'), ('remove', 'Positionen entfernen'),
+                                  ('quantity', 'Mengenänderung')],
                                  default='replace', required=True, readonly=True)
     confirm_removal = fields.Boolean(string='Ausgewählte Zuordnungen aus den Entwürfen entfernen')
+    new_quantity = fields.Float(string='Neue Menge je ausgewählter Zuordnung', digits=(16, 3))
+    confirm_quantity = fields.Boolean(string='Diese Menge ausdrücklich für jede ausgewählte Zuordnung setzen')
     line_ids = fields.Many2many('sab.project.bom.line', string='Ausgewählte Zuordnungen', readonly=True)
     source_fingerprint = fields.Json(readonly=True)
     product_id = fields.Many2one('product.product', string='Neuer Artikel', required=False)
@@ -261,12 +287,16 @@ class MatrixTechnicalReplace(models.TransientModel):
     selected_cost_before_known = fields.Boolean(compute='_compute_selected_costs')
     selected_cost_after_known = fields.Boolean(compute='_compute_selected_costs')
     selected_cost_delta_known = fields.Boolean(compute='_compute_selected_costs')
+    selected_cabinet_cost_preview = fields.Text(
+        string='Netto-EK je Verteiler (nur Auswahl; Auftragswährung)',
+        compute='_compute_selected_costs')
 
-    @api.depends('source_fingerprint', 'operation', 'unit_purchase_price')
+    @api.depends('source_fingerprint', 'operation', 'unit_purchase_price', 'new_quantity')
     def _compute_selected_costs(self):
         for wizard in self:
-            value = _matrix_selection_cost(wizard.source_fingerprint or [], wizard.operation,
-                                           wizard.unit_purchase_price)
+            rows = wizard.source_fingerprint or []
+            value = _matrix_selection_cost(rows, wizard.operation,
+                                           wizard.unit_purchase_price, wizard.new_quantity)
             wizard.selected_quantity = value['quantity']
             wizard.selected_optional = value['optional']
             wizard.selected_cost_before = value['before']
@@ -275,6 +305,17 @@ class MatrixTechnicalReplace(models.TransientModel):
             wizard.selected_cost_before_known = value['before_known']
             wizard.selected_cost_after_known = value['after_known']
             wizard.selected_cost_delta_known = value['delta_known']
+            def display(amount, known, signed=False):
+                return (format(amount, '+.4f' if signed else '.4f').replace('.', ',')
+                        if known else _("Nicht erfasst"))
+            preview = []
+            for cabinet_id, label, cost in _matrix_selection_cabinet_preview(
+                    rows, wizard.operation, wizard.unit_purchase_price, wizard.new_quantity):
+                preview.append('%s [%s]: %s → %s (Δ %s)' % (
+                    label, cabinet_id, display(cost['before'], cost['before_known']),
+                    display(cost['after'], cost['after_known']),
+                    display(cost['delta'], cost['delta_known'], signed=True)))
+            wizard.selected_cabinet_cost_preview = '\n'.join(preview)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -313,6 +354,18 @@ class MatrixTechnicalReplace(models.TransientModel):
             lines.unlink()
         return {'type': 'ir.actions.act_window_close'}
 
+    def _sab_apply_selected_quantity(self, lines, snapshot):
+        quantity = self.new_quantity
+        reason = (self.reason or '').strip()
+        if (self.operation != 'quantity' or not self.confirm_quantity
+                or not math.isfinite(quantity) or quantity <= 0 or not reason):
+            raise ValidationError(_("Bitte eine positive Menge je Zuordnung, einen Änderungsgrund und die Bestätigung eingeben."))
+        if all(row['quantity'] == quantity for row in snapshot):
+            raise ValidationError(_("Die ausgewählten Mengen sind bereits unverändert."))
+        with _technical_edit(self.env, lines.bom_id, _("Technik: Mengenänderung") + ': ' + reason):
+            lines.write({'quantity': quantity})
+        return {'type': 'ir.actions.act_window_close'}
+
     def action_apply(self):
         self.ensure_one()
         _engineer(self.env)
@@ -323,6 +376,8 @@ class MatrixTechnicalReplace(models.TransientModel):
             raise ValidationError(_("Die Materialauswahl wurde zwischenzeitlich geändert. Bitte Matrix neu laden."))
         if self.operation == 'remove':
             return self._sab_apply_selected_removal(lines)
+        if self.operation == 'quantity':
+            return self._sab_apply_selected_quantity(lines, snapshot)
         if self.operation != 'replace':
             raise ValidationError(_("Ungültige technische Sammelaktion."))
         product = self.product_id.exists()

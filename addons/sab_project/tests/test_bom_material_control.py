@@ -2212,6 +2212,63 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             lines.action_sab_matrix_replace_selected()
 
+    def test_matrix_selected_technical_quantity_preview_and_apply(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = (cabinets[0] | cabinets[2]).line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[0].line_ids.write({'quantity': 6, 'unit_purchase_price': 10})
+        cabinets[2].line_ids.write({'quantity': 2, 'unit_purchase_price': 15})
+        unchanged = cabinets[1].line_ids._sab_material_row()
+        key = material_key(lines[0]._sab_material_row())
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        self.assertIn('action_sab_matrix_quantity_selected',
+                      self.env['ir.ui.view'].browse(action['views'][0][0]).arch_db)
+        self.assertIn('action_sab_matrix_quantity_selected',
+                      self.env.ref('sab_project.sab_matrix_technical_line_form').arch_db)
+
+        def open_wizard():
+            result = lines.action_sab_matrix_quantity_selected()
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(wizard.operation, 'quantity')
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            wizard.write({'new_quantity': 8, 'reason': 'Geprüfter Mehrbedarf'})
+            return wizard
+
+        stale = open_wizard()
+        stale.confirm_quantity = True
+        lines[0].note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        wizard = open_wizard()
+        self.assertEqual(wizard.selected_cost_before, 90)
+        self.assertEqual(wizard.selected_cost_after, 200)
+        self.assertEqual(wizard.selected_cost_delta, 110)
+        self.assertIn('60,0000 → 80,0000', wizard.selected_cabinet_cost_preview)
+        self.assertIn('30,0000 → 120,0000', wizard.selected_cabinet_cost_preview)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_quantity = True
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.action_apply()
+        self.assertEqual(lines.mapped('quantity'), [8, 8])
+        self.assertCountEqual(lines.mapped('unit_purchase_price'), [10, 15])
+        self.assertEqual(cabinets[1].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for bom, cost in ((cabinets[0], 80), (cabinets[2], 120)):
+            self.assertEqual(bom.sab_material_revision, before[bom.id] + 1)
+            self.assertEqual(bom.sab_material_current_ek, cost)
+            self.assertIn('Geprüfter Mehrbedarf', bom.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertEqual(cabinets[1].sab_material_revision, before[cabinets[1].id])
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        for cabinet in (cabinets[0] | cabinets[2]):
+            self.assertEqual(tree.xpath('//a[@href=$href]/text()',
+                href='#sab-matrix/technical/%s/%s' % (cabinet.id, key)), ['8'])
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+
     def test_matrix_selected_technical_removal_preserves_scope_and_basis(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 
