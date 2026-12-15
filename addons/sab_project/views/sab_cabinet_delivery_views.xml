@@ -12,7 +12,7 @@
                     <field name="picking_type_id" required="1" domain="[('company_id', '=', company_id), ('code', '=', 'outgoing')]" options="{'no_create': True}"/>
                     <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
                 </group>
-                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Lagerbestand wird erst durch die separate Reservierungsaktion reserviert. Die Auslieferungsbuchung bleibt gesperrt.</div>
+                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Lagerbestand wird erst durch die separate Reservierungsaktion reserviert. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="available_quantity == 0" decoration-danger="review">
                         <field name="company_id" column_invisible="True"/>
@@ -45,21 +45,29 @@
                 <header>
                     <field name="sab_can_reserve_cabinets" invisible="1"/>
                     <button name="action_sab_reserve_cabinets" type="object" string="Fertigprodukte reservieren" class="btn-primary" invisible="state != 'draft' or not sab_can_reserve_cabinets"/>
-                    <button name="action_sab_print_cabinet_delivery_draft" type="object" string="Lieferschein-Entwurf drucken" invisible="state not in ('draft', 'assigned')"/>
+                    <button name="action_sab_book_cabinets" type="object" string="Auslieferung buchen" class="btn-primary" invisible="state != 'assigned' or return_id or not sab_can_reserve_cabinets" confirm="Sind alle ausgewählten Schaltanlagen tatsächlich ausgeliefert?"/>
+                    <button name="action_sab_book_cabinets" type="object" string="Rücknahme buchen" class="btn-primary" invisible="state != 'assigned' or not return_id or not sab_can_reserve_cabinets" confirm="Sind alle Schaltanlagen dieser Lieferung tatsächlich vollständig zurückgekommen?"/>
+                    <button name="action_sab_prepare_cabinet_return" type="object" string="Vollständige Rücknahme vorbereiten" invisible="state != 'done' or return_id or not sab_dispatch_booked_at or not sab_can_reserve_cabinets"/>
+                    <button name="action_sab_print_cabinet_delivery_draft" type="object" string="Lieferschein / Rücknahmeschein drucken" invisible="state not in ('draft', 'assigned', 'done')"/>
                     <button name="action_cancel" type="object" string="Entwurf stornieren" invisible="state not in ('draft', 'assigned')" confirm="Lieferentwurf stornieren und Mengen sowie Lagerreservierung wieder freigeben?"/>
-                    <field name="state" widget="statusbar" statusbar_visible="draft,assigned,cancel"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,assigned,done,cancel"/>
                 </header>
                 <sheet>
-                    <div class="alert alert-warning" role="alert">Keine tatsächliche Lieferung oder Lagerbuchung. Nur Vorbereitung, Lagerreservierung, Druck und Storno.</div>
+                    <div class="alert alert-warning" role="alert" invisible="state == 'done'">Noch keine tatsächliche Lagerbuchung. Erst die ausdrückliche Buchung bestätigt die Lieferung bzw. Rücknahme.</div>
+                    <div class="alert alert-success" role="status" invisible="state != 'done'">Native Lagerbuchung abgeschlossen.</div>
                     <group>
                         <field name="name"/>
+                        <field name="return_id"/>
+                        <field name="sab_dispatch_booked_at"/>
+                        <field name="sab_dispatch_booked_by_id"/>
                         <field name="sab_dispatch_project_id"/>
                         <field name="sab_dispatch_order_id"/>
                         <field name="partner_id" string="Lieferadresse"/>
                         <field name="scheduled_date"/>
                         <field name="picking_type_id"/>
                     </group>
-                    <div class="alert alert-info" role="status" invisible="state != 'assigned'">Fertigprodukte sind nativ reserviert. Noch nicht ausgeliefert oder gebucht.</div>
+                    <div class="alert alert-info" role="status" invisible="state != 'assigned' or return_id">Fertigprodukte sind nativ reserviert. Noch nicht ausgeliefert oder gebucht.</div>
+                    <div class="alert alert-info" role="status" invisible="state != 'assigned' or not return_id">Vollständige Rücknahme vorbereitet, noch nicht gebucht.</div>
                     <group string="Fertigproduktbestand" invisible="state != 'draft'" groups="stock.group_stock_user">
                         <div class="text-muted" colspan="2">Firmenbestand im gewählten Auslieferungslager, abzüglich nativer Reservierungen. Andere Lieferentwürfe reservieren keinen Bestand. Die Anzeige ist keine Lagerfreigabe.</div>
                         <field name="sab_dispatch_stock_overview" nolabel="1" colspan="2" readonly="1"/>
@@ -70,7 +78,7 @@
                             <field name="sab_dispatch_cabinet_label"/>
                             <field name="product_id"/>
                             <field name="product_uom_qty" string="Liefermenge im Entwurf"/>
-                            <field name="quantity" string="Nativ reserviert"/>
+                            <field name="quantity" string="Nativ erfasste Menge"/>
                             <field name="product_uom"/>
                         </list>
                     </field>
@@ -105,13 +113,21 @@
             <t t-foreach="docs" t-as="o">
                 <t t-call="web.external_layout">
                     <div class="page">
-                        <t t-set="review_reason" t-value="o.sab_cabinet_draft_review_reason()"/>
+                        <t t-set="review_reason" t-value="o.sab_cabinet_report_review_reason()"/>
                         <t t-if="not review_reason">
-                            <h2>Lieferschein – ENTWURF</h2>
-                            <p><strong>Keine Auslieferungsbestätigung, keine Lagerbuchung.</strong></p>
-                            <p t-if="o.state == 'assigned'">Fertigprodukte nativ reserviert.</p>
-                            <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt-Nr.: <span t-field="o.sab_dispatch_project_id.sab_project_reference"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
-                            <div t-field="o.partner_id" t-options="{'widget': 'contact', 'fields': ['name', 'address'], 'no_marker': True}"/>
+                            <t t-if="o.state == 'done'">
+                                <h2 t-if="o.return_id">Rücknahmeschein</h2><h2 t-else="">Lieferschein</h2>
+                                <p>Beleg-Nr.: <span t-field="o.name"/><br/>Gebucht: <span t-field="o.sab_dispatch_booked_at"/><br/>Auftrag: <span t-field="o.sab_dispatch_document_order"/><br/>Projekt: <span t-field="o.sab_dispatch_document_project"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_document_reference"/></p>
+                                <p t-if="o.return_id">Ursprünglicher Lieferschein: <span t-field="o.return_id.name"/></p>
+                                <div style="white-space: pre-line"><span t-field="o.sab_dispatch_document_address"/></div>
+                            </t>
+                            <t t-else="">
+                                <h2 t-if="o.return_id">Rücknahme – ENTWURF</h2><h2 t-else="">Lieferschein – ENTWURF</h2>
+                                <p><strong>Keine Auslieferungsbestätigung, keine Lagerbuchung.</strong></p>
+                                <p t-if="o.state == 'assigned' and not o.return_id">Fertigprodukte nativ reserviert.</p>
+                                <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt-Nr.: <span t-field="o.sab_dispatch_project_id.sab_project_reference"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
+                                <div t-field="o.partner_id" t-options="{'widget': 'contact', 'fields': ['name', 'address'], 'no_marker': True}"/>
+                            </t>
                             <table class="table table-sm mt-4">
                                 <thead><tr><th>Verteiler / Schaltanlage</th><th class="text-end">Menge</th><th>Einheit</th></tr></thead>
                                 <tbody><tr t-foreach="o.move_ids.filtered(lambda m: m.state != 'cancel')" t-as="move">

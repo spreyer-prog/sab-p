@@ -68,7 +68,8 @@ class DraftGuard(unittest.TestCase):
         names = ('action_confirm', 'action_assign', 'button_validate', '_action_done', 'copy_data')
         cls = ast.ClassDef(name='Candidate', bases=[ast.Name(id='Native', ctx=ast.Load())], keywords=[], decorator_list=[], body=[node for node in original.body if isinstance(node, ast.FunctionDef) and node.name in names])
         module = ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[]))
-        namespace = {'Native': Native, '_blocked': blocked}
+        from contextvars import ContextVar
+        namespace = {'Native': Native, '_blocked': blocked, '_POSTING': ContextVar('test_posting', default=frozenset())}
         exec(compile(module, str(path), 'exec'), namespace)
         for name in names:
             with self.subTest(name=name):
@@ -108,7 +109,8 @@ class DraftGuard(unittest.TestCase):
         cancellation = ContextVar('test_cancel', default=frozenset())
         namespace = {'Native': Native, 'ValidationError': Blocked, '_': lambda text: text,
                      '_CREATION': ContextVar('test_create', default=False), '_CANCELLATION': cancellation,
-                     '_RESERVATION': ContextVar('test_reservation', default=frozenset())}
+                     '_RESERVATION': ContextVar('test_reservation', default=frozenset()),
+                     '_POSTING': ContextVar('test_posting', default=frozenset())}
         load_defs(path, {'_cancellation_covers'}, namespace)
         exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(path), 'exec'), namespace)
         move = namespace['CandidateMove']()
@@ -413,6 +415,7 @@ class ScopedNativeCancellation(unittest.TestCase):
         scope = ContextVar('test_cancel', default=frozenset())
         ns = {'_CANCELLATION': scope, '_CREATION': ContextVar('test_create', default=False),
               '_RESERVATION': ContextVar('test_reserve', default=frozenset()),
+              '_POSTING': ContextVar('test_posting', default=frozenset()),
               '_blocked': blocked, 'ValidationError': Blocked, '_': lambda x: x,
               'NativeLine': NativeLine, 'NativeMove': NativeMove}
         load_defs(path, {'_reservation_covers', '_cancellation_covers', '_cancellation_covers_lines'}, ns)
@@ -496,6 +499,39 @@ class ScopedNativeCancellation(unittest.TestCase):
         with self.assertRaises(self.Blocked):
             self.moves._action_cancel()
         self.assertFalse(self.scope.get())
+
+
+class PostedCabinetHistory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        namespace = {'math': math}
+        load_defs(ROOT / 'models/sab_production_dispatch.py', {'dispatch_quantity'}, namespace)
+        load_defs(ROOT / 'models/sab_cabinet_delivery.py', {'cabinet_history_totals'}, namespace)
+        cls.totals = staticmethod(namespace['cabinet_history_totals'])
+
+    def test_outgoing_and_second_delivery(self):
+        self.assertEqual(self.totals(3, [(1,'done',2,2,True,0)]), (0,2,1,False))
+        self.assertEqual(self.totals(3, [(1,'done',2,2,True,0),(2,'assigned',1,1,False,0)]), (1,2,0,False))
+
+    def test_pending_return_never_reopens_quantity(self):
+        out = (1,'done',2,2,True,0)
+        self.assertEqual(self.totals(3,[out,(2,'assigned',2,2,False,1)]),(0,2,1,False))
+        self.assertEqual(self.totals(3,[out,(2,'done',2,2,True,1)]),(0,0,3,False))
+
+    def test_unknown_posting_fails_closed(self):
+        self.assertTrue(self.totals(3,[(1,'done',2,2,False,0)])[3])
+
+    def test_partial_or_duplicate_return_fails_closed(self):
+        out=(1,'done',2,2,True,0)
+        for rows in [[out,(2,'done',1,1,True,1)], [out,(2,'done',2,2,True,1),(3,'assigned',2,2,False,1)], [(2,'done',2,2,True,1)]]:
+            self.assertTrue(self.totals(3,rows)[3])
+            self.assertEqual(self.totals(3,rows)[2],0)
+
+    def test_cancelled_return_does_not_count(self):
+        self.assertEqual(self.totals(3,[(1,'done',2,2,True,0),(2,'cancel',2,0,False,1)]),(0,2,1,False))
+
+    def test_overdelivery_fails_closed(self):
+        self.assertEqual(self.totals(3,[(1,'done',2,2,True,0),(2,'draft',2,0,False,0)]),(2,2,0,True))
 
 
 if __name__ == '__main__':

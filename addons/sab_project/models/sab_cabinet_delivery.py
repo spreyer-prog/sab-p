@@ -1,4 +1,4 @@
-"""Native customer delivery drafts and explicit stock reservations; no posting."""
+"""Native customer delivery drafts, exact reservation, posting and full reversal."""
 from contextvars import ContextVar
 from collections import defaultdict
 from decimal import Decimal
@@ -13,6 +13,7 @@ from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dis
 _CREATION = ContextVar('sab_cabinet_delivery_creation', default=False)
 _CANCELLATION = ContextVar('sab_cabinet_delivery_cancellation', default=frozenset())
 _RESERVATION = ContextVar('sab_cabinet_delivery_reservation', default=frozenset())
+_POSTING = ContextVar('sab_cabinet_delivery_posting', default=frozenset())
 
 
 def whole_free_cabinet_quantity(quantity, reserved):
@@ -43,6 +44,98 @@ def draft_totals(approved, entries):
     if reserved + delivered > approved:
         review = True
     return reserved, delivered, 0 if review else max(approved - reserved - delivered, 0), review
+
+
+def cabinet_history_totals(approved, entries):
+    """Count verified postings and full reversals; pending returns never create capacity."""
+    reserved = delivered = 0
+    review = False
+    outgoing = {}
+    returns = []
+    seen = set()
+    for move_id, state, demand, actual, posted, origin_id in entries:
+        if state == 'cancel':
+            continue
+        qty = dispatch_quantity(demand)
+        if move_id in seen or not qty:
+            review = True
+            continue
+        seen.add(move_id)
+        if origin_id:
+            returns.append((origin_id, state, qty, actual, posted))
+            continue
+        if state == 'done' and posted and dispatch_quantity(actual) == qty:
+            outgoing[move_id] = qty
+            delivered += qty
+        elif not posted and ((state == 'draft' and not actual)
+                             or (state == 'assigned' and dispatch_quantity(actual) == qty)):
+            reserved += qty
+        else:
+            review = True
+    reversed_ids = set()
+    for origin_id, state, qty, actual, posted in returns:
+        if origin_id in reversed_ids or outgoing.get(origin_id) != qty:
+            review = True
+            continue
+        reversed_ids.add(origin_id)
+        if state == 'done' and posted and dispatch_quantity(actual) == qty:
+            delivered -= qty
+        elif not posted and ((state == 'draft' and not actual)
+                             or (state == 'assigned' and dispatch_quantity(actual) == qty)):
+            pass
+        else:
+            review = True
+    if reserved + delivered > approved or delivered < 0:
+        review = True
+    return reserved, delivered, 0 if review else max(approved - reserved - delivered, 0), review
+
+
+def _cabinet_history_totals(production, moves, approved):
+    active = moves.filtered(lambda m: m.state != 'cancel')
+    invalid = False
+    for move in active:
+        picking, origin = move.picking_id, move.origin_returned_move_id
+        if (not picking or picking.sab_dispatch_order_id != production.order_id
+                or move.company_id != production.order_id.company_id
+                or move.product_uom != move.product_id.uom_id
+                or move.returned_move_ids.filtered(lambda m: m.state != 'cancel') - active):
+            invalid = True
+        if origin:
+            if (origin not in active or origin.origin_returned_move_id or picking.return_id != origin.picking_id
+                    or move.product_id != origin.product_id or move.location_id != origin.location_dest_id
+                    or move.location_dest_id != origin.location_id):
+                invalid = True
+        elif picking.return_id or move.location_dest_id.usage != 'customer' or move.location_id.usage != 'internal':
+            invalid = True
+    entries = [(m.id, m.state, m.product_uom_qty, m.quantity,
+                bool(m.picking_id.sab_dispatch_booked_at and m.picking_id.sab_dispatch_booked_by_id),
+                m.origin_returned_move_id.id) for m in moves]
+    reserved, delivered, available, review = cabinet_history_totals(approved, entries)
+    return reserved, delivered, 0 if invalid else available, review or invalid
+
+
+def _posting_covers(moves):
+    return bool(moves) and set(moves.ids).issubset(_POSTING.get())
+
+
+def _cabinet_return_is_exact(move, picking):
+    qty = dispatch_quantity(move.product_uom_qty)
+    origin = move.origin_returned_move_id
+    if (not qty or not origin or origin.state != 'done' or origin.picking_id != picking.return_id
+            or dispatch_quantity(origin.quantity) != qty or move.product_id != origin.product_id
+            or move.state != 'assigned' or move.picked or dispatch_quantity(move.quantity) != qty):
+        return False
+    total = 0
+    for line in move.move_line_ids:
+        count = dispatch_quantity(line.quantity)
+        if (not count or line.picked or line.owner_id or line.lot_id or line.package_id or line.result_package_id
+                or line.company_id != picking.company_id or line.move_id != move or line.picking_id != picking
+                or line.product_id != move.product_id or line.product_uom_id != move.product_uom
+                or line.location_id != picking.location_id or line.location_id.usage != 'customer'
+                or line.location_dest_id != picking.location_dest_id):
+            return False
+        total += count
+    return total == qty
 
 
 def _reservation_covers(moves):
@@ -121,6 +214,12 @@ class StockPickingCabinetDelivery(models.Model):
     sab_dispatch_stock_overview = fields.Text(string='Fertigproduktbestand (Momentaufnahme)',
         compute='_compute_sab_dispatch_stock_overview', compute_sudo=False)
     sab_can_reserve_cabinets = fields.Boolean(compute='_compute_sab_can_reserve_cabinets')
+    sab_dispatch_booked_at = fields.Datetime(string='SAB-P gebucht am', readonly=True, copy=False)
+    sab_dispatch_booked_by_id = fields.Many2one('res.users', string='SAB-P gebucht durch', readonly=True, copy=False)
+    sab_dispatch_document_address = fields.Text(readonly=True, copy=False)
+    sab_dispatch_document_reference = fields.Char(readonly=True, copy=False)
+    sab_dispatch_document_project = fields.Char(readonly=True, copy=False)
+    sab_dispatch_document_order = fields.Char(readonly=True, copy=False)
 
     @api.depends_context('uid')
     def _compute_sab_can_reserve_cabinets(self):
@@ -131,12 +230,25 @@ class StockPickingCabinetDelivery(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not _CREATION.get() and (any('sab_dispatch_order_id' in v for v in vals_list)
-                or self.default_get(['sab_dispatch_order_id']).get('sab_dispatch_order_id')):
+        protected = {'sab_dispatch_order_id', 'sab_dispatch_booked_at', 'sab_dispatch_booked_by_id',
+                     'sab_dispatch_document_address', 'sab_dispatch_document_reference',
+                     'sab_dispatch_document_project', 'sab_dispatch_document_order'}
+        defaults = self.default_get(list(protected | {'return_id'}))
+        if not _CREATION.get() and (any(set(v) & protected for v in vals_list)
+                or any(defaults.get(key) for key in protected)
+                or any(self.browse(v.get('return_id', defaults.get('return_id')) or []).sab_dispatch_order_id for v in vals_list)):
             raise ValidationError(_('Lieferentwürfe werden ausschließlich aus dem Projekt erstellt.'))
         return super().create(vals_list)
 
     def write(self, vals):
+        metadata = {'sab_dispatch_booked_at', 'sab_dispatch_booked_by_id', 'sab_dispatch_document_address',
+                    'sab_dispatch_document_reference', 'sab_dispatch_document_project', 'sab_dispatch_document_order'}
+        if set(vals) & metadata and not (_POSTING.get() and _posting_covers(self.move_ids)):
+            raise ValidationError(_('Buchungsnachweis darf nur durch die Auslieferungsbuchung gesetzt werden.'))
+        if vals.get('return_id') and self.browse(vals['return_id']).sab_dispatch_order_id and not _CREATION.get():
+            _blocked()
+        if self.filtered('sab_dispatch_order_id') and set(vals) & {'owner_id', 'date_done'} and not (_POSTING.get() and _posting_covers(self.move_ids)):
+            raise ValidationError(_('Lieferumfang und Buchungsdatum dürfen nicht direkt geändert werden.'))
         if not _CREATION.get() and ('sab_dispatch_order_id' in vals or (
                 self.filtered('sab_dispatch_order_id') and set(vals) & {
                     'company_id', 'partner_id', 'picking_type_id', 'location_id', 'location_dest_id',
@@ -166,20 +278,25 @@ class StockPickingCabinetDelivery(models.Model):
         return super().action_assign()
 
     def button_validate(self):
-        if self.filtered('sab_dispatch_order_id'):
+        if self.filtered('sab_dispatch_order_id') and not (_POSTING.get() and _posting_covers(self.move_ids)):
             _blocked()
         return super().button_validate()
 
     def _action_done(self):
-        if self.filtered('sab_dispatch_order_id'):
+        if self.filtered('sab_dispatch_order_id') and not (_POSTING.get() and _posting_covers(self.move_ids)):
             _blocked()
         return super()._action_done()
+
+    def _send_confirmation_email(self):
+        return super(StockPickingCabinetDelivery, self.filtered(lambda p: not p.sab_dispatch_order_id))._send_confirmation_email()
 
     def sab_cabinet_draft_review_reason(self):
         """Recheck an existing draft before either print entry; never change stock."""
         self.ensure_one()
         self.check_access('read')
         order = self.sab_dispatch_order_id
+        if self.return_id and order:
+            return self._sab_cabinet_return_review_reason()
         if not order or self.state not in ('draft', 'assigned'):
             return _('Kein gültiger offener SAB-P-Lieferentwurf.')
         order.check_access('read')
@@ -212,8 +329,7 @@ class StockPickingCabinetDelivery(models.Model):
                 return _('Native Lagerreservierung ist nicht mehr vollständig und eindeutig.')
             history = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
             if (history.filtered(lambda m: m.state != 'cancel').product_id != product
-                    or draft_totals(production.sab_dispatch_approved_quantity,
-                        [(m.state, m.product_uom_qty, m.quantity) for m in history])[3]):
+                    or _cabinet_history_totals(production, history, production.sab_dispatch_approved_quantity)[3]):
                 return _('Liefermengen oder verknüpfte Lieferhistorie sind nicht mehr eindeutig.')
         return False
 
@@ -373,9 +489,246 @@ class StockPickingCabinetDelivery(models.Model):
             raise ValidationError(str(exc)) from exc
 
 
+    def _sab_lock_cabinet_booking_scope(self):
+        self.ensure_one()
+        env = self.env
+        env.flush_all()
+        order = self.sab_dispatch_order_id
+        pickings = self | self.return_id
+        moves = pickings.move_ids
+        productions = moves.sab_dispatch_production_id
+        if not order or not moves or not productions:
+            raise ValidationError(_('Lieferumfang fehlt.'))
+        pickings.check_access('write')
+        moves.check_access('write')
+        productions.check_access('read')
+        order.check_access('read')
+        if self.company_id != env.company or order.company_id != env.company:
+            raise AccessError(_('Nur Lieferungen der aktiven Firma sind zulässig.'))
+        lock_dispatch_rows(env.cr, 'sab_production_order', productions.ids)
+        lock_dispatch_rows(env.cr, 'sale_order', order.ids)
+        lock_dispatch_rows(env.cr, 'project_project', order.sab_project_id.ids)
+        boms = productions.bom_id
+        for table, records in [('sab_project_bom', boms),
+                               ('sab_offer_calculation_line', boms.cabinet_line_id),
+                               ('sab_production_step', productions.step_ids)]:
+            records.check_access('read')
+            lock_dispatch_rows(env.cr, table, records.ids)
+        for table, records in [('product_product', moves.product_id),
+                               ('product_template', moves.product_id.product_tmpl_id),
+                               ('stock_picking', pickings), ('stock_move', moves),
+                               ('stock_move_line', moves.move_line_ids)]:
+            ids = tuple(sorted(records.ids))
+            if ids:
+                env.cr.execute(f'SELECT id FROM {table} WHERE id IN %s ORDER BY id FOR UPDATE NOWAIT', [ids])
+                if tuple(row[0] for row in env.cr.fetchall()) != ids:
+                    raise ValidationError(_('Lieferumfang wurde geändert.'))
+        env.invalidate_all(flush=False)
+        if self.sab_dispatch_order_id != order or set((self | self.return_id).move_ids.ids) != set(moves.ids):
+            raise ValidationError(_('Lieferumfang wurde geändert. Bitte neu öffnen.'))
+
+    def _sab_check_cabinet_booking_role(self):
+        self.ensure_one()
+        self.check_access('write')
+        if not (self.env.user.has_group('project.group_project_manager')
+                and self.env.user.has_group('stock.group_stock_user')):
+            raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
+
+    def _sab_check_cabinet_outgoing_stock(self):
+        expected = defaultdict(int)
+        for line in self.move_line_ids:
+            expected[(line.product_id.id, line.location_id.id)] += dispatch_quantity(line.quantity)
+        for (product_id, location_id), qty in sorted(expected.items()):
+            quants = self.env['stock.quant'].search([('company_id', '=', self.company_id.id), ('product_id', '=', product_id),
+                ('location_id', '=', location_id), ('owner_id', '=', False), ('lot_id', '=', False), ('package_id', '=', False)])
+            ids = tuple(sorted(quants.ids))
+            if not ids:
+                raise ValidationError(_('Physischer Fertigproduktbestand fehlt.'))
+            self.env.cr.execute('SELECT id FROM stock_quant WHERE id IN %s ORDER BY id FOR UPDATE NOWAIT', [ids])
+            if tuple(row[0] for row in self.env.cr.fetchall()) != ids:
+                raise ValidationError(_('Physischer Fertigproduktbestand wurde geändert.'))
+            quants.invalidate_recordset(['quantity', 'reserved_quantity'], flush=False)
+            quantity, reserved = sum(quants.mapped('quantity')), sum(quants.mapped('reserved_quantity'))
+            if not math.isfinite(quantity) or not math.isfinite(reserved) or reserved < qty or quantity < reserved:
+                raise ValidationError(_('Physischer Fertigproduktbestand deckt die Reservierungen nicht.'))
+
+    def _sab_cabinet_return_review_reason(self):
+        self.ensure_one()
+        original = self.return_id
+        if (not original or original.return_id or original.state != 'done' or not original.sab_dispatch_booked_at
+                or not original.sab_dispatch_booked_by_id or self.state != 'assigned'
+                or self.sab_dispatch_order_id != original.sab_dispatch_order_id
+                or self.company_id != original.company_id or self.company_id != self.env.company
+                or self.partner_id != original.partner_id or self.owner_id
+                or self.location_id != original.location_dest_id or self.location_dest_id != original.location_id
+                or self.picking_type_id.code != 'incoming' or not self.picking_type_id.active
+                or self.picking_type_id.company_id != self.company_id
+                or self.picking_type_id.warehouse_id != original.picking_type_id.warehouse_id
+                or self.picking_type_id.default_location_dest_id != self.location_dest_id
+                or self.location_dest_id.usage != 'internal'):
+            return _('Die vollständige Rücknahme ist nicht eindeutig vorbereitet.')
+        original.check_access('read')
+        if (not self.move_ids or set(self.move_ids.origin_returned_move_id.ids) != set(original.move_ids.ids)
+                or len(self.move_ids) != len(original.move_ids)):
+            return _('Die Rücknahme muss alle ursprünglichen Lieferpositionen genau einmal enthalten.')
+        for move in self.move_ids:
+            origin = move.origin_returned_move_id
+            other = origin.sudo().returned_move_ids.filtered(lambda m: m.state != 'cancel') - move
+            if (other or move.sab_dispatch_production_id != origin.sab_dispatch_production_id
+                    or move.sab_dispatch_cabinet_label != origin.sab_dispatch_cabinet_label
+                    or move.product_uom != origin.product_uom or move.product_id.tracking != 'none'
+                    or move.product_id.company_id != self.company_id or not move.product_id.is_storable
+                    or move.move_orig_ids or move.move_dest_ids or move.rule_id
+                    or not _cabinet_return_is_exact(move, self)):
+                return _('Die Rücknahme stimmt nicht eindeutig mit der gebuchten Lieferung überein.')
+        return False
+
+    def action_sab_book_cabinets(self):
+        """Post the exact prepared native delivery or its exact full reversal."""
+        self._sab_check_cabinet_booking_role()
+        picking = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        env = picking.env
+        try:
+            with env.cr.savepoint():
+                picking._sab_lock_cabinet_booking_scope()
+                if picking.state == 'done' and picking.sab_dispatch_booked_at and picking.sab_dispatch_booked_by_id:
+                    return {'type': 'ir.actions.client', 'tag': 'reload'}
+                if picking.state != 'assigned' or picking.sab_dispatch_booked_at or picking.owner_id:
+                    raise ValidationError(_('Nur vollständig vorbereitete Lieferungen oder Rücknahmen sind buchbar.'))
+                reason = picking.sab_cabinet_draft_review_reason()
+                if reason:
+                    raise ValidationError(reason)
+                moves, order = picking.move_ids, picking.sab_dispatch_order_id
+                if not picking.return_id:
+                    warehouse = picking.picking_type_id.warehouse_id
+                    destination = order.partner_shipping_id.with_company(order.company_id).property_stock_customer
+                    if (not picking.picking_type_id.active or picking.picking_type_id.code != 'outgoing'
+                            or picking.picking_type_id.company_id != picking.company_id or not warehouse
+                            or warehouse.delivery_steps != 'ship_only' or picking.location_id != warehouse.lot_stock_id
+                            or picking.location_id != picking.picking_type_id.default_location_src_id
+                            or picking.location_id.company_id != picking.company_id or destination != picking.location_dest_id
+                            or destination.usage != 'customer'):
+                        raise ValidationError(_('Die native Auslieferungsroute ist nicht mehr gültig.'))
+                    for move in moves:
+                        production = move.sab_dispatch_production_id
+                        material = (production.bom_id.line_ids.mapped('odoo_product_id')
+                                    | production.bom_id.line_ids.mapped('product_id.odoo_product_id'))
+                        if (move.product_id in material or move.product_id == production.bom_id.cabinet_line_id.odoo_product_id
+                                or move.move_orig_ids or move.move_dest_ids or move.rule_id or move.origin_returned_move_id
+                                or move.procure_method != 'make_to_stock' or not _cabinet_reservation_is_exact(move, picking)):
+                            raise ValidationError(_('Nur eindeutige vollständig reservierte Fertigprodukte sind buchbar.'))
+                    picking._sab_check_cabinet_outgoing_stock()
+                expected = {m.id: dispatch_quantity(m.product_uom_qty) for m in moves}
+                token = _POSTING.set(frozenset(moves.ids))
+                try:
+                    picking.button_validate()
+                    env.flush_all()
+                    if (picking.state != 'done' or not picking.date_done or set(picking.move_ids.ids) != set(expected)
+                            or any(m.state != 'done' or dispatch_quantity(m.quantity) != expected[m.id]
+                                   or m.move_dest_ids for m in picking.move_ids)
+                            or env['stock.picking'].sudo().search_count([('backorder_id', '=', picking.id)])):
+                        raise ValidationError(_('Native Buchung war nicht vollständig. Es wurde nichts gebucht.'))
+                    picking.write({'sab_dispatch_booked_at': picking.date_done,
+                        'sab_dispatch_booked_by_id': env.user.id,
+                        'sab_dispatch_document_address': (picking.partner_id.name or '') + '\n' + picking.partner_id._display_address(),
+                        'sab_dispatch_document_reference': order.client_order_ref or '',
+                        'sab_dispatch_document_project': (order.sab_project_id.sab_project_reference or '') + ' ' + order.sab_project_id.name,
+                        'sab_dispatch_document_order': order.name})
+                finally:
+                    _POSTING.reset(token)
+                moves.sab_dispatch_production_id._sab_register_delivery_draft_generation()
+                return {'type': 'ir.actions.client', 'tag': 'reload'}
+        except LockNotAvailable as exc:
+            raise ValidationError(_('Lieferung wird gleichzeitig bearbeitet. Bitte erneut öffnen.')) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    def action_sab_prepare_cabinet_return(self):
+        """Prepare a full reversal, never modify or immediately book the original."""
+        self._sab_check_cabinet_booking_role()
+        original = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        env = original.env
+        try:
+            with env.cr.savepoint():
+                original._sab_lock_cabinet_booking_scope()
+                if (original.state != 'done' or original.return_id or not original.sab_dispatch_booked_at
+                        or not original.sab_dispatch_booked_by_id or not original.move_ids):
+                    raise ValidationError(_('Nur eine nachweislich gebuchte SAB-P-Auslieferung kann zurückgenommen werden.'))
+                active = env['stock.picking'].sudo().search([('return_id', '=', original.id), ('state', '!=', 'cancel')])
+                if active:
+                    if len(active) != 1 or active.sab_dispatch_order_id != original.sab_dispatch_order_id:
+                        raise ValidationError(_('Vorhandene Rücknahmen müssen geprüft werden.'))
+                    picking = env['stock.picking'].browse(active.id)
+                    picking.check_access('read')
+                    return original._sab_open_cabinet_picking(picking)
+                ptype = original.picking_type_id.return_picking_type_id
+                if (not ptype or not ptype.active or ptype.code != 'incoming' or ptype.company_id != original.company_id
+                        or ptype.warehouse_id != original.picking_type_id.warehouse_id
+                        or ptype.default_location_dest_id != original.location_id):
+                    raise ValidationError(_('Keine eindeutige native Rücknahmeroute ins ursprüngliche Lager vorhanden.'))
+                commands = []
+                for move in original.move_ids:
+                    if (move.state != 'done' or not dispatch_quantity(move.quantity)
+                            or dispatch_quantity(move.quantity) != dispatch_quantity(move.product_uom_qty)
+                            or move.sudo().returned_move_ids.filtered(lambda m: m.state != 'cancel')
+                            or move.product_id.tracking != 'none' or not move.product_id.is_storable
+                            or move.product_id.company_id != original.company_id or move.move_orig_ids or move.move_dest_ids):
+                        raise ValidationError(_('Nur die vollständige eindeutige ursprüngliche Liefermenge kann zurückgenommen werden.'))
+                    vals = {'product_id': move.product_id.id, 'product_uom_qty': move.quantity, 'product_uom': move.product_uom.id,
+                        'company_id': original.company_id.id, 'location_id': original.location_dest_id.id,
+                        'location_dest_id': original.location_id.id, 'origin_returned_move_id': move.id,
+                        'sab_dispatch_production_id': move.sab_dispatch_production_id.id,
+                        'sab_dispatch_cabinet_label': move.sab_dispatch_cabinet_label,
+                        'description_picking': move.sab_dispatch_cabinet_label, 'procure_method': 'make_to_stock'}
+                    if 'name' in env['stock.move']._fields:
+                        vals['name'] = move.sab_dispatch_cabinet_label
+                    commands.append(Command.create(vals))
+                token = _CREATION.set(True)
+                try:
+                    picking = env['stock.picking'].create({'company_id': original.company_id.id,
+                        'partner_id': original.partner_id.id, 'picking_type_id': ptype.id,
+                        'location_id': original.location_dest_id.id, 'location_dest_id': original.location_id.id,
+                        'origin': _('Rücknahme von %s') % original.name, 'return_id': original.id,
+                        'sab_dispatch_order_id': original.sab_dispatch_order_id.id, 'move_ids': commands})
+                finally:
+                    _CREATION.reset(token)
+                token = _RESERVATION.set(frozenset(picking.move_ids.ids))
+                try:
+                    picking.move_ids.with_context(bypass_entire_pack=True)._action_confirm(merge=False, create_proc=False)
+                    picking.move_ids.with_context(bypass_entire_pack=True)._action_assign()
+                    env.flush_all()
+                    reason = picking._sab_cabinet_return_review_reason()
+                    if reason:
+                        raise ValidationError(reason)
+                finally:
+                    _RESERVATION.reset(token)
+                original.move_ids.sab_dispatch_production_id._sab_register_delivery_draft_generation()
+                return original._sab_open_cabinet_picking(picking)
+        except LockNotAvailable as exc:
+            raise ValidationError(_('Lieferung wird gleichzeitig bearbeitet. Bitte erneut öffnen.')) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    def _sab_open_cabinet_picking(self, picking):
+        return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferung / Rücknahme'), 'res_model': 'stock.picking',
+            'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
+            'res_id': picking.id, 'target': 'current'}
+
+    def sab_cabinet_report_review_reason(self):
+        self.ensure_one()
+        if self.state != 'done':
+            return self.sab_cabinet_draft_review_reason()
+        self.check_access('read')
+        if (not self.sab_dispatch_order_id or not self.sab_dispatch_booked_at or not self.sab_dispatch_booked_by_id
+                or not self.sab_dispatch_document_order or not self.move_ids
+                or any(m.state != 'done' or not dispatch_quantity(m.quantity)
+                       or dispatch_quantity(m.quantity) != dispatch_quantity(m.product_uom_qty) for m in self.move_ids)):
+            return _('Kein nachgewiesen vollständig gebuchter SAB-P-Lieferschein.')
+        return False
+
     def action_sab_print_cabinet_delivery_draft(self):
         self.ensure_one()
-        reason = self.sab_cabinet_draft_review_reason()
+        reason = self.sab_cabinet_report_review_reason()
         if reason:
             raise ValidationError(reason)
         return self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft').report_action(self)
@@ -391,10 +744,11 @@ class StockMoveCabinetDelivery(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         if not _CREATION.get():
-            defaults = self.default_get(['picking_id', 'sab_dispatch_production_id', 'sab_dispatch_cabinet_label'])
+            defaults = self.default_get(['picking_id', 'sab_dispatch_production_id', 'sab_dispatch_cabinet_label', 'origin_returned_move_id'])
             for vals in vals_list:
                 picking = self.env['stock.picking'].browse(vals.get('picking_id', defaults.get('picking_id')) or [])
-                if (picking.sab_dispatch_order_id or 'sab_dispatch_production_id' in vals
+                origin = self.browse(vals.get('origin_returned_move_id', defaults.get('origin_returned_move_id')) or [])
+                if (origin.sab_dispatch_production_id or picking.sab_dispatch_order_id or 'sab_dispatch_production_id' in vals
                         or 'sab_dispatch_cabinet_label' in vals or defaults.get('sab_dispatch_production_id')
                         or defaults.get('sab_dispatch_cabinet_label')):
                     raise ValidationError(_('Keine manuelle Position in einem SAB-P-Lieferentwurf.'))
@@ -404,7 +758,8 @@ class StockMoveCabinetDelivery(models.Model):
         if not _CREATION.get():
             target = self.env['stock.picking'].browse(vals.get('picking_id') or [])
             if ('sab_dispatch_production_id' in vals or 'sab_dispatch_cabinet_label' in vals
-                    or target.sab_dispatch_order_id):
+                    or target.sab_dispatch_order_id
+                    or (vals.get('origin_returned_move_id') and self.browse(vals['origin_returned_move_id']).sab_dispatch_production_id)):
                 raise ValidationError(_('Lieferverteiler und Lieferentwurf dürfen nicht direkt zugeordnet werden.'))
             if self.filtered(lambda m: m.sab_dispatch_production_id or m.picking_id.sab_dispatch_order_id):
                 protected = {'picking_id', 'product_id', 'product_uom', 'product_uom_qty', 'quantity', 'picked',
@@ -413,6 +768,9 @@ class StockMoveCabinetDelivery(models.Model):
                     'rule_id', 'procure_method', 'picking_type_id', 'is_inventory', 'scrapped', 'reference_ids'}
                 reserving = bool(_RESERVATION.get()) and _reservation_covers(self)
                 cancelling = _cancellation_covers(self)
+                posting = bool(_POSTING.get()) and _posting_covers(self)
+                if posting and vals.get('picked') is True:
+                    protected.discard('picked')
                 if reserving:
                     protected -= {'quantity', 'move_line_ids'}
                 if cancelling:
@@ -420,7 +778,7 @@ class StockMoveCabinetDelivery(models.Model):
                     # Native _action_cancel clears the picked flag before cancelling.
                     if vals.get('picked') is False:
                         protected.discard('picked')
-                permitted_states = set()
+                permitted_states = {'done'} if posting else set()
                 if reserving:
                     permitted_states.update(('confirmed', 'partially_available', 'assigned'))
                 if cancelling:
@@ -455,7 +813,7 @@ class StockMoveCabinetDelivery(models.Model):
         return super()._action_assign(*args, **kwargs)
 
     def _action_done(self, *args, **kwargs):
-        if self.filtered('sab_dispatch_production_id'):
+        if self.filtered('sab_dispatch_production_id') and not (_POSTING.get() and _posting_covers(self)):
             _blocked()
         return super()._action_done(*args, **kwargs)
 
@@ -489,7 +847,9 @@ class StockMoveLineCabinetDelivery(models.Model):
             # Native _inverse_picked clears the flag on reserved lines during cancellation.
             clearing_for_cancel = (set(vals) == {'picked'} and vals['picked'] is False
                                    and _cancellation_covers_lines(self))
-            if not clearing_for_cancel and (not _reservation_covers(self.move_id) or 'move_id' in vals or 'picking_id' in vals):
+            posting = (bool(_POSTING.get()) and _posting_covers(self.move_id)
+                       and (set(vals) == {'date'} or (set(vals) == {'picked'} and vals['picked'] is True)))
+            if not clearing_for_cancel and not posting and (not _reservation_covers(self.move_id) or 'move_id' in vals or 'picking_id' in vals):
                 _blocked()
         return super().write(vals)
 
@@ -548,7 +908,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         for production in productions:
             moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
             approved = production.sab_dispatch_approved_quantity if dispatch_state(production) == 'released' else 0
-            reserved, delivered, available, review = draft_totals(approved, [(m.state, m.product_uom_qty, m.quantity) for m in moves])
+            reserved, delivered, available, review = _cabinet_history_totals(production, moves, approved)
             products = moves.filtered(lambda m: m.state != 'cancel').product_id
             result.append(Command.create({'production_id': production.id, 'cabinet_name': production.sab_dispatch_cabinet_name,
                 'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
@@ -658,8 +1018,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                         raise ValidationError(_('Der gewählte Verteiler ist nicht zur Auslieferung freigegeben.'))
                     moves = env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
                     self._check_finished_product(production, product, moves)
-                    available, review = draft_totals(production.sab_dispatch_approved_quantity,
-                        [(m.state, m.product_uom_qty, m.quantity) for m in moves])[2:]
+                    available, review = _cabinet_history_totals(production, moves, production.sab_dispatch_approved_quantity)[2:]
                     if review or line.quantity > available:
                         raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
                     label = production.sab_dispatch_approved_cabinet_name
