@@ -74,6 +74,8 @@ class SaleOrderSabBomNavigation(models.Model):
                  "sab_bom_ids.line_ids.optional",
                  "sab_bom_ids.line_ids.note",
                  "sab_bom_ids.line_ids.sab_lv_position",
+                 "sab_bom_ids.line_ids.sab_bmk",
+                 "sab_bom_ids.line_ids.source_cabinet_line_id.sab_bmk",
                  "sab_bom_ids.line_ids.sab_material_removed",
                  "sab_bom_ids.sab_material_baseline",
                  "sab_bom_ids.sab_material_baseline_known",

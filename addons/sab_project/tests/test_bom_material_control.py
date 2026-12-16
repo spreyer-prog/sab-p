@@ -1805,6 +1805,34 @@ class TestMaterialControl(TransactionCase):
             })
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
 
+    def test_matrix_bmk_is_current_explicit_and_unambiguous(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        lines = cabinets.mapped('line_ids')
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+
+        def row(markup):
+            table = etree.HTML(str(markup)).xpath("//table[thead/tr/th='Fehlmenge']")[0]
+            return dict(zip(table.xpath('./thead/tr/th/text()'),
+                            [''.join(cell.itertext()) for cell in table.xpath('./tbody/tr[1]/td')]))
+
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], '–')
+        lines.write({'sab_bmk': '-Q1'})
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], '-Q1')
+        cabinets[1].line_ids.write({'sab_bmk': '-Q2'})
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], 'Nicht eindeutig')
+        cabinets[1].line_ids.write({'sab_bmk': False})
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], 'Nicht eindeutig')
+        cabinets[1].line_ids.write({'sab_bmk': '-Q1'})
+        package = self.package(order, cabinets)
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            current = row(markup)
+            self.assertEqual(current['BMK'], '-Q1')
+            self.assertEqual((current['UV1'], current['UV2']), ('6', '6'))
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        with self.assertRaises((ValidationError, AccessError)):
+            lines.write({'sab_bmk': '-Q3'})
+
     def test_matrix_procurement_columns_keep_live_allocation_links(self):
         order = self.order(names=('UV1', 'UV2'))
         cabinets = self.cabinets(order)

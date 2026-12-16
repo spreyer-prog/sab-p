@@ -13,7 +13,7 @@ ARTICLE_HEADER = ('Pos.', 'Artikel', 'LV / NTG', 'Optional', 'Einheit',
                   'Lieferant', 'Voraussichtlicher Liefertermin', 'Fehlmenge', 'Bestellung',
                   'Artikel-Ampel', 'Angebotsmenge', 'Ø Angebots-EK/Einheit',
                   'Ø aktueller EK/Einheit', 'Technikmenge', 'Ø Technik-EK/Einheit',
-                  'Δ Angebot (%)', 'Δ Technik (%)')
+                  'Δ Angebot (%)', 'Δ Technik (%)', 'BMK')
 COST_HEADER = ('Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK',
                'Δ Angebot', 'Technik-EK', 'Δ Technik', 'Δ Angebot (%)', 'Δ Technik (%)')
 

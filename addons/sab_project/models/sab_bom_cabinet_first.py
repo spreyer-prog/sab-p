@@ -193,6 +193,7 @@ class BomCabinetFirst(models.Model):
                  'line_ids.product_id.odoo_product_id', 'line_ids.odoo_product_id', 'line_ids.quantity',
                  'line_ids.unit', 'line_ids.optional', 'line_ids.sab_material_removed',
                  'line_ids.unit_purchase_price', 'line_ids.sab_lv_position', 'line_ids.note',
+                 'line_ids.sab_bmk', 'line_ids.source_cabinet_line_id.sab_bmk',
                  'line_ids.source_cabinet_bom_id', 'source_cabinet_bom_ids',
                  'source_cabinet_bom_ids.name', 'source_cabinet_bom_ids.cabinet_line_id.description',
                  'source_cabinet_bom_ids.sab_material_baseline', 'source_cabinet_bom_ids.sab_material_baseline_known',

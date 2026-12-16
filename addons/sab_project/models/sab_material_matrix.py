@@ -6,6 +6,7 @@ from markupsafe import Markup
 from .sab_material_logic import material_key, number, row_cost
 from .sab_material_matrix_procurement import procurement_cells
 from .sab_material_matrix_columns import matrix_signal_cell, reference_unit_cost, render_percent_delta
+from .sab_material_matrix_bmk import matrix_bmk
 
 
 def matrix_data(columns, current, offer=None, technical=None):
@@ -34,7 +35,7 @@ def matrix_data(columns, current, offer=None, technical=None):
                 "quantities": dict.fromkeys(ids, Decimal(0)), "unassigned": Decimal(0),
                 "costs": [Decimal(0), Decimal(0), Decimal(0)],
                 "stage_quantities": [Decimal(0), Decimal(0), Decimal(0)],
-                "missing": [False, False, False], "lv": set(), "notes": set(), "current_ids": [],
+                "missing": [False, False, False], "lv": set(), "notes": set(), "current_ids": [], "bmk_values": [],
             })
             bucket["costs"][stage] += cost
             bucket["stage_quantities"][stage] += qty
@@ -42,6 +43,7 @@ def matrix_data(columns, current, offer=None, technical=None):
                 bucket["missing"][stage] = True
             if stage == 0:
                 bucket["current_ids"].append(row.get("id"))
+                bucket["bmk_values"].append(row.get("bmk"))
                 cid = row.get("cabinet_id")
                 if cid in bucket["quantities"]:
                     bucket["quantities"][cid] += qty
@@ -71,7 +73,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
         headers += ["Artikelnummer", "Lieferant", "Voraussichtlicher Liefertermin", "Fehlmenge", "Bestellung",
                     "Artikel-Ampel", "Angebotsmenge", "Ø Angebots-EK/Einheit",
                     "Ø aktueller EK/Einheit", "Technikmenge", "Ø Technik-EK/Einheit"]
-    headers += ['Δ Angebot (%)', 'Δ Technik (%)']
+    headers += ['Δ Angebot (%)', 'Δ Technik (%)', 'BMK']
     headers += [name if labels[name] == 1 else "%s (#%s)" % (name, cid)
                 for cid, name in columns]
     has_unassigned = any(row["unassigned"] for row in rows)
@@ -119,7 +121,8 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                 qty(tech_qty) if tech_qty is not None else "Nicht erfasst",
                 reference_unit_cost(tech_qty, tech, currency),
             ]
-        cells += [render_percent_delta(now, base), render_percent_delta(now, tech)]
+        cells += [render_percent_delta(now, base), render_percent_delta(now, tech),
+                  matrix_bmk(row['bmk_values'])]
         if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:

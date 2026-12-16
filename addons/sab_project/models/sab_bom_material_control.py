@@ -470,6 +470,7 @@ class MaterialBomLine(models.Model):
     _inherit = 'sab.project.bom.line'
 
     sab_lv_position = fields.Char(string='LV / NTG (optional)', copy=True)
+    sab_bmk = fields.Char(string='Betriebsmittelkennzeichen (BMK)', copy=False)
     sab_source_calculation_line_id = fields.Many2one('sab.offer.calculation.line',
         string='Ursprüngliche Kalkulationsposition', readonly=True, copy=True, ondelete='restrict')
     sab_material_removed = fields.Boolean(string='Durch Revision entfallen', readonly=True, copy=False)
@@ -490,6 +491,7 @@ class MaterialBomLine(models.Model):
         native = self.odoo_product_id or self.product_id.odoo_product_id
         cabinet = self.bom_id if self.bom_id.bom_scope == 'cabinet' else self.source_cabinet_bom_id
         source = self.source_cabinet_line_id
+        bmk = ((source.sab_bmk if source else self.sab_bmk) or '').strip()
         # Inline form edits use virtual NewId records. Preserve the persisted
         # allocation identity for reference matching; genuinely new rows have
         # no reference until saved and must never leak a NewId into JSON.
@@ -500,7 +502,8 @@ class MaterialBomLine(models.Model):
             'cabinet_id': cabinet._origin.id or cabinet.id or False, 'cabinet': self.sab_cabinet_label,
             'lv': self.sab_lv_position or '', 'supplier_product_id': self.supplier_product_id.id or False,
             'source_id': source._origin.id or source.id or False,
-            'note': self.note or '', 'write_date': str(self.write_date or '')}
+            'note': self.note or '', 'write_date': str(self.write_date or ''),
+            **({'bmk': bmk} if bmk else {})}
 
     def _sab_validate_material_values(self):
         for line in self:
