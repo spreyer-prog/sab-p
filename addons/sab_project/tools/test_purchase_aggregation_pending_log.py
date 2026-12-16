@@ -44,3 +44,35 @@ class AggregationProbeEvidence(unittest.TestCase):
                             (self.log(failed=1, detail=detail + '\n' + self.checkpoint, checkpoint=False), 1)):
             with self.subTest(log=log), self.assertRaises(ValueError):
                 classify(log, status)
+
+
+class CrossProjectAggregationProbeEvidence(unittest.TestCase):
+    checkpoint = AggregationProbeEvidence.checkpoint
+    log = AggregationProbeEvidence.log
+    # Separate marker and exact test identity, never substitute cabinet evidence.
+    cross_test = 'TestSabCrossProjectAggregationPending.test_pending_cross_project_aggregation'
+    cross_checkpoint = 'INFO sab_ci odoo.test: SAB_CROSS_PROJECT_AGGREGATION_E2E: two-project-receipt-topup verified'
+    cross_failure = 'AssertionError: 2 != 1 : SAB_CROSS_PROJECT_AGGREGATION: expected 1, observed 2'
+
+    def cross_log(self, **kwargs):
+        kwargs.setdefault('start', self.cross_test)
+        return self.log(**kwargs).replace(self.checkpoint, self.cross_checkpoint)
+
+    def test_cross_project_pass_and_known_gap(self):
+        self.assertEqual(classify(self.cross_log(), 0, case='cross-project'), 'PASS')
+        self.assertEqual(classify(self.cross_log(failed=1, detail=self.cross_failure), 1, case='cross-project'), 'KNOWN_FAIL_2_INSTEAD_OF_1')
+
+    def test_cross_project_evidence_cannot_be_substituted(self):
+        for log, case in ((self.log(), 'cross-project'), (self.cross_log(), 'cabinet'), (self.cross_log(start=TEST), 'cross-project')):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                classify(log, 0, case=case)
+
+    def test_cross_project_lifecycle_and_exact_failure_required(self):
+        for log, status in ((self.cross_log(checkpoint=False), 0),
+                            (self.cross_log(failed=1, detail=self.cross_failure, checkpoint=False), 1),
+                            (self.cross_log(failed=1, detail=self.cross_failure.replace('observed 2', 'observed 3')), 1),
+                            (self.cross_log(failed=1, detail=self.cross_failure), 0),
+                            (self.cross_log(detail=self.cross_checkpoint), 0),
+                            (self.cross_log(errors=1), 1)):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                classify(log, status, case='cross-project')

@@ -22,7 +22,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
     test_multiple_suppliers_require_explicit_choice = None
     test_draft_purchase_proposal_accepts_manual_product_and_text_lines = None
 
-    def _shared_requirements(self):
+    def _shared_requirements(self, prices=(20.0, 20.0)):
         self.product_b.write({
             "minimum_stock_quantity": 5.0,
             "price_mode": "fixed",
@@ -41,7 +41,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         })
         records = []
         self._shared_cost_basis = {}
-        for project, quantity in ((self.project, 6.0), (second_project, 4.0)):
+        for (project, quantity), price in zip(((self.project, 6.0), (second_project, 4.0)), prices, strict=True):
             order = self.env["sale.order"].create({
                 "partner_id": self.customer.id,
                 "sab_project_id": project.id,
@@ -60,7 +60,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
             self.assertEqual(len(cabinet.line_ids), 1)
             cabinet.line_ids.write({
                 "supplier_product_id": self.supplier_a_product_b.id,
-                "unit_purchase_price": 20.0,
+                "unit_purchase_price": price,
             })
             review = self.env["sab.bom.material.review"].browse(
                 cabinet.action_review_material_costs()["res_id"])
@@ -107,12 +107,24 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertEqual(len(order), 1)
         self.assertEqual(order.state, "draft")
         lines = order.order_line.filtered(lambda line: not line.display_type)
-        self.assertEqual(len(lines), len(expected))
-        self.assertEqual(set(lines.mapped("sab_purchase_requirement_id").ids), set(expected.ids))
+        self.assertTrue(lines)
+        self.assertEqual(set(expected.mapped("odoo_purchase_line_id").ids), set(lines.ids))
+        linked = self.env["sab.purchase.requirement"].search([("odoo_purchase_line_id", "in", lines.ids)])
+        self.assertEqual(set(linked.ids), set(expected.ids))
         self.assertEqual(set(order.sab_project_ids.ids), set(expected.project_id.ids))
         for line in lines:
-            self.assertEqual(line.sab_purchase_requirement_id.odoo_purchase_line_id, line)
+            owners = linked.filtered(lambda r: r.odoo_purchase_line_id == line)
+            self.assertTrue(owners)
+            if len(owners) == 1:
+                self.assertEqual(line.sab_purchase_requirement_id, owners)
+            elif line.sab_purchase_requirement_id:
+                self.assertIn(line.sab_purchase_requirement_id, owners)
             self.assertEqual(line.product_id, self.product_b.odoo_product_id)
+            self.assertTrue(all(r.odoo_product_id == line.product_id for r in owners))
+            self.assertFalse(any(owners.mapped("sab_native_quantity_issue")))
+            self.assertAlmostEqual(line.product_qty, sum(owners.mapped("sab_native_ordered_requirement_qty")))
+            for owner in owners:
+                self.assertAlmostEqual(owner.sab_native_ordered_requirement_qty, owner.quantity_to_order)
         for identity, baseline in self._shared_cost_basis.items():
             cabinet = self.env["sab.project.bom"].browse(identity)
             cabinet.invalidate_recordset()
@@ -121,8 +133,23 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         return order
 
     def _ordered_by_requirement(self, order):
-        return {line.sab_purchase_requirement_id.id: line.product_qty
-                for line in order.order_line if not line.display_type}
+        lines = order.order_line.filtered(lambda line: not line.display_type)
+        requirements = self.env["sab.purchase.requirement"].search([("odoo_purchase_line_id", "in", lines.ids)])
+        self.assertFalse(any(requirements.mapped("sab_native_quantity_issue")))
+        self.assertAlmostEqual(sum(lines.mapped("product_qty")), sum(requirements.mapped("sab_native_ordered_requirement_qty")))
+        return {r.id: r.sab_native_ordered_requirement_qty for r in requirements}
+
+    def test_shared_product_different_reviewed_prices_stay_separate(self):
+        first, second = self._shared_requirements(prices=(20.0, 21.0))
+        self.assertEqual(first.unit_purchase_price, 20.0)
+        self.assertEqual(second.unit_purchase_price, 21.0)
+        order = self._native_order(first | second, first | second)
+        self.assertEqual(len(order.order_line.filtered(lambda row: not row.display_type)), 2)
+        self.assertNotEqual(first.odoo_purchase_line_id, second.odoo_purchase_line_id)
+        self.assertEqual(first.odoo_purchase_line_id.price_unit, 20.0)
+        self.assertEqual(second.odoo_purchase_line_id.price_unit, 21.0)
+        self.assertAlmostEqual(sum(order.order_line.mapped("price_subtotal")), 204.0)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0, second.id: 4.0})
 
     def test_shared_product_default_only_project_shortages(self):
         first, second = self._shared_requirements()
@@ -404,6 +431,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
 @tagged("-standard", "sab_minimum_stock_pending")
 class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     """Strict desired invariants; run separately as an explicit defect probe."""
+    test_shared_product_different_reviewed_prices_stay_separate = None
     test_shared_product_default_only_project_shortages = None
     test_shared_product_single_explicit_topup_keeps_project_links = None
     test_shared_product_manual_and_zero_selection_no_duplicate = None
@@ -439,3 +467,83 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
         self.assertNotEqual(order_a, order_b)
         total = sum(self._ordered_by_requirement(order_a).values()) + sum(self._ordered_by_requirement(order_b).values())
         self.assertEqual(total, 15.0, "SAB_SHARED_TOPUP_SEQUENTIAL: expected 15, observed %s" % total)
+
+@tagged("-standard", "-sab_minimum_stock_pending", "sab_cross_project_aggregation_pending")
+class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
+    """Independent native probe: 2 projects + shared minimum stock, 1 commercial line."""
+    test_pending_shared_topup_batch = None
+    test_pending_shared_topup_sequential_rfq = None
+
+    def test_pending_cross_project_aggregation(self):
+        import logging
+
+        first, second = self._shared_requirements()
+        requirements = first | second
+        first.write({"include_minimum_stock_replenishment": True})
+        requirements._sab_prepare_order_quantities(force=True)
+        original = {r.id: (r.project_id.id, r.source_cabinet_bom_id.id,
+                           r.unit_purchase_price, r.quantity) for r in requirements}
+        order = self._native_order(requirements, requirements)
+        lines = order.order_line.filtered(lambda row: not row.display_type)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 11.0, second.id: 4.0})
+        self.assertAlmostEqual(sum(lines.mapped("price_subtotal")), 300.0)
+        location = order.picking_type_id.warehouse_id.lot_stock_id
+        product = first.odoo_product_id.with_context(location=location.id)
+        baseline = product.qty_available
+        order.button_confirm()
+        if order.state == "to approve":
+            order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        self.assertEqual(order.sab_requirement_count, 2)
+        self.assertFalse(order.invoice_ids)
+
+        entry = self.env["sab.receipt.entry"].browse(order.action_sab_receipt_entry()["res_id"])
+        entry.delivery_note = "SYN-CROSS-PROJECT-PARTIAL"
+        remaining = 6.0
+        for row in entry.line_ids.sorted(lambda row: row.purchase_line_id.id):
+            row.delivery_qty = min(row.open_qty, remaining)
+            remaining -= row.delivery_qty
+        self.assertAlmostEqual(remaining, 0.0)
+        entry.action_book_partial()
+        self.env.invalidate_all()
+        self.assertAlmostEqual(sum(lines.mapped("qty_received")), 6.0)
+        self.assertAlmostEqual(sum(requirements.mapped("sab_native_received_requirement_qty")), 6.0)
+        self.assertFalse(any(requirements.mapped("sab_native_quantity_issue")))
+        self.assertAlmostEqual(product.qty_available, baseline + 6.0)
+        self.assertTrue(all(0 <= r.project_reserved_quantity <= r.quantity for r in requirements))
+        self.assertAlmostEqual(sum(requirements.mapped("project_reserved_quantity")), 6.0)
+        self.assertFalse(order.invoice_ids)
+
+        rest = self.env["sab.receipt.entry"].browse(order.action_sab_receipt_entry()["res_id"])
+        self.assertAlmostEqual(sum(rest.line_ids.mapped("open_qty")), 9.0)
+        self.assertTrue(all(row.open_qty > 0 and row.delivery_qty == row.open_qty for row in rest.line_ids))
+        rest.delivery_note = "SYN-CROSS-PROJECT-REST"
+        rest.action_book_full()
+        self.env.invalidate_all()
+        self.assertAlmostEqual(sum(lines.mapped("qty_received")), 15.0)
+        self.assertAlmostEqual(first.sab_native_received_requirement_qty, 11.0)
+        self.assertAlmostEqual(second.sab_native_received_requirement_qty, 4.0)
+        self.assertAlmostEqual(first.project_reserved_quantity, 6.0)
+        self.assertAlmostEqual(second.project_reserved_quantity, 4.0)
+        self.assertFalse(any(requirements.mapped("sab_native_quantity_issue")))
+        self.assertFalse(any(requirements.mapped("shortage_quantity")))
+        self.assertAlmostEqual(first.warehouse_available, 5.0)
+        self.assertAlmostEqual(second.warehouse_available, 5.0)
+        self.assertAlmostEqual(product.qty_available, baseline + 15.0)
+        done = order.picking_ids.filtered(lambda p: p.state == "done" and p.picking_type_id.code == "incoming")
+        assignments = done.sab_receipt_assignment_list_ids.line_ids
+        self.assertAlmostEqual(sum(assignments.mapped("quantity_project")), 10.0)
+        self.assertAlmostEqual(sum(assignments.mapped("quantity_free_stock")), 5.0)
+        for req in requirements:
+            allocated = assignments.filtered(lambda row: row.purchase_requirement_id == req)
+            self.assertAlmostEqual(sum(allocated.mapped("quantity_project")), req.quantity)
+        self.assertEqual({r.id: (r.project_id.id, r.source_cabinet_bom_id.id,
+                               r.unit_purchase_price, r.quantity) for r in requirements}, original)
+        for identity, baseline in self._shared_cost_basis.items():
+            cabinet = self.env["sab.project.bom"].browse(identity)
+            self.assertEqual((cabinet.sab_material_baseline, cabinet.sab_material_release_rows,
+                              cabinet.sab_material_calculated_ek, cabinet.sab_material_release_ek), baseline)
+        self.assertFalse(order.invoice_ids)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        logging.getLogger(__name__).info("SAB_CROSS_PROJECT_AGGREGATION_E2E: two-project-receipt-topup verified")
+        self.assertEqual(len(lines), 1, "SAB_CROSS_PROJECT_AGGREGATION: expected 1, observed %s" % len(lines))

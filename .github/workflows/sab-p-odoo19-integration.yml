@@ -104,6 +104,18 @@ jobs:
           python3 addons/sab_project/tools/check_purchase_aggregation_pending.py \
             integration-evidence/purchase-aggregation-probe.log "$aggregation_status" \
             | tee integration-evidence/purchase-aggregation-probe-result.txt
+          # Independently prove the cross-project 2-to-1 invariant with shared top-up.
+          cross_project_status=0
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 \
+            --test-tags 'sab_cross_project_aggregation_pending/sab_project:TestSabCrossProjectAggregationPending.test_pending_cross_project_aggregation' \
+            --log-level=info 2>&1 | tee integration-evidence/cross-project-aggregation-probe.log || cross_project_status=$?
+          python3 addons/sab_project/tools/check_purchase_aggregation_pending.py \
+            integration-evidence/cross-project-aggregation-probe.log "$cross_project_status" --case cross-project \
+            | tee integration-evidence/cross-project-aggregation-probe-result.txt
       - name: Testnachweis sichern
         if: always()
         uses: actions/upload-artifact@v4
