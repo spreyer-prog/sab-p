@@ -24,8 +24,25 @@ class Unit:
         a,b=rounded(a,self.rounding),rounded(b,self.rounding)
         return (a>b)-(a<b)
 
+# Execute the actual origin guard instead of bypassing it with a no-op mock.
+origin_path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_requirement.py'
+origin_tree = ast.parse(origin_path.read_text(encoding='utf-8'))
+origin_class, = [node for node in origin_tree.body
+                 if isinstance(node, ast.ClassDef) and node.name == 'SabPurchaseRequirement']
+origin_guard, = [node for node in origin_class.body
+                 if isinstance(node, ast.FunctionDef) and node.name == '_sab_check_bom_source']
+origin_ns = {'ValidationError': ValidationError, '_': lambda message: message}
+exec(compile(ast.Module(body=[origin_guard], type_ignores=[]), str(origin_path), 'exec'), origin_ns)
+
+
 class Requirement:
-    def __init__(self,product,unit): self.odoo_product_id,self.unit=product,unit
+    def __init__(self,product,unit):
+        self.odoo_product_id,self.unit=product,unit
+        self.bom_id=N(id=10)
+        self.bom_line_id=N(id=20,bom_id=self.bom_id)
+    def __iter__(self): return iter((self,))
+    def check_access(self,operation): assert operation=='read'
+    _sab_check_bom_source=origin_ns['_sab_check_bom_source']
     def _sab_check_stock_uoms(self,*units):
         if any(u.dimension!=self.unit.dimension or u.factor<=0 for u in units): raise ValidationError('Incompatible unit')
         return self.unit
@@ -120,6 +137,14 @@ class VerifiedHistory(unittest.TestCase):
         line=self.line(1,1,[self.move(249)],self.pack)
         self.assertEqual(ns['_project_native_purchase_progress'](self.req,line,250),(1,249,False))
         self.assertEqual(ns['_requirement_display_quantities'](self.req),(250,249,False))
+    def test_dashboard_and_display_reject_foreign_bom(self):
+        line=self.line(6,2,[self.move(2)])
+        self.req.bom_line_id.bom_id=N(id=11)
+        result=ns['_requirement_display_quantities'](self.req)
+        self.assertEqual(result[:2],(0,0))
+        self.assertIn('Stücklistenposition',result[2])
+        self.assertEqual(ns['_project_native_purchase_progress'](self.req,line,6),result)
+
     def test_nonrefundable_return_excluded(self):
         receipt=self.move(6);ret=self.move(2,origin=receipt,returned=True,refund=False)
         self.assertEqual(check(self.req,self.line(6,6,[receipt,ret])),(6,6))

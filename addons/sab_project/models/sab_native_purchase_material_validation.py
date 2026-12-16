@@ -149,6 +149,7 @@ class SabPurchaseRequirementNativeDisplay(models.Model):
         related='odoo_purchase_line_id.product_uom_id', string='Bestelleinheit', readonly=True)
 
     @api.depends(
+        'bom_id', 'bom_line_id.bom_id',
         'unit', 'odoo_product_id', 'odoo_purchase_line_id',
         'odoo_purchase_line_id.order_id.state', 'odoo_purchase_line_id.product_id',
         'odoo_purchase_line_id.sab_purchase_requirement_id', 'odoo_purchase_line_id.display_type',

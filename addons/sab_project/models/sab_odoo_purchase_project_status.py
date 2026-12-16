@@ -170,6 +170,7 @@ def _native_requirement_display_receipt_status(requirement, line):
 def _project_native_purchase_progress(requirement, line, required):
     """Invalid links contribute no commercial progress; report the issue."""
     try:
+        requirement._sab_check_bom_source()
         ordered, received = _reconciled_native_requirement_quantities(requirement, line)
     except ValidationError as error:
         return 0.0, 0.0, str(error)
@@ -192,6 +193,8 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         "sab_bom_ids.bom_scope",
         "sab_bom_ids.state",
         "sab_bom_ids.purchase_release_state",
+        "sab_purchase_requirement_ids.bom_id",
+        "sab_purchase_requirement_ids.bom_line_id.bom_id",
         "sab_purchase_requirement_ids.bom_id.bom_scope",
         "sab_purchase_requirement_ids.bom_id.state",
         "sab_purchase_requirement_ids.order_id",

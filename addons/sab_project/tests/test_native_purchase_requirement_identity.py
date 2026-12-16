@@ -2,6 +2,8 @@
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 
+from ..models.sab_odoo_purchase_project_status import _project_native_purchase_progress
+
 from .test_standard_purchase_selection_and_supplier_choice import (
     TestSabStandardPurchaseSelectionAndSupplierChoice,
 )
@@ -253,6 +255,9 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
             self.env.cr.execute('UPDATE sab_purchase_requirement SET bom_id = %s WHERE id = %s',
                                 [other.id, second.id])
             second.invalidate_recordset(['bom_id'], flush=False)
+            progress = _project_native_purchase_progress(second, order.order_line, second.quantity)
+            self.assertEqual(progress[:2], (0.0, 0.0))
+            self.assertIn('Stücklistenposition', progress[2])
             order._sab_check_open_order_dispatch()
         second.invalidate_recordset()
         with self.assertRaisesRegex(ValidationError, 'gehört nicht'), self.env.cr.savepoint():
