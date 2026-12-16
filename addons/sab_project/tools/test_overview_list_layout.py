@@ -96,7 +96,7 @@ class TestOverviewBrowser(unittest.TestCase):
             browser = pw.chromium.launch(executable_path=CHROMIUM, args=['--no-sandbox'])
             try:
                 for width in (1600, 900):
-                    for fields in (['sab_project_reference', 'name', 'partner_id', 'sab_status', 'sab_procurement_state', 'sab_material_available_percent', 'sab_material_procured_percent', 'sab_material_missing_percent'], ['sab_dashboard_project_reference', 'sab_dashboard_project_name', 'procurement_reference', 'source_cabinet_count', 'purchase_release_state', 'sab_material_available_percent', 'sab_material_missing_percent', 'picking_user_id']):
+                    for fields in (['sab_project_reference', 'name', 'partner_id', 'sab_status', 'sab_procurement_state', 'sab_material_available_percent', 'sab_material_procured_percent', 'sab_material_missing_percent'], ['sab_dashboard_project_reference', 'sab_dashboard_project_name', 'procurement_reference', 'source_cabinet_count', 'purchase_release_state', 'sab_material_available_percent', 'sab_material_missing_percent', 'picking_user_id'], ['sab_dashboard_project_reference', 'sab_dashboard_project_name', 'project_id', 'procurement_reference', 'source_cabinet_count', 'purchase_release_state', 'sab_material_available_percent', 'sab_material_missing_percent', 'picking_user_id']):
                         with self.subTest(width=width, fields=fields):
                             page = browser.new_page(viewport={'width': width, 'height': 800})
                             header = ''.join(f'<th data-name="{f}" style="width:45px">{f}</th>' for f in fields)
@@ -106,7 +106,10 @@ class TestOverviewBrowser(unittest.TestCase):
                             self.assertEqual(page.locator('.o_list_table').evaluate('el => getComputedStyle(el).tableLayout'), 'auto')
                             if 'sab_dashboard_project_name' in fields:
                                 name_cell = page.locator('td[name="sab_dashboard_project_name"]').first
-                                self.assertEqual(name_cell.evaluate('el => parseFloat(getComputedStyle(el).minWidth)'), 240)
+                                name_header = page.locator('th[data-name="sab_dashboard_project_name"]')
+                                for element in (name_cell, name_header):
+                                    self.assertEqual(element.evaluate('el => [getComputedStyle(el).minWidth, getComputedStyle(el).maxWidth]'), ['240px', '340px'])
+                                self.assertEqual(page.locator('td[name="procurement_reference"]').first.evaluate('el => getComputedStyle(el).minWidth'), '105px')
                             self.assertTrue(page.locator('.o_list_renderer').evaluate('el => el.scrollWidth >= el.clientWidth'))
                             if width == 900:
                                 self.assertTrue(page.locator('.o_list_renderer').evaluate('el => el.scrollWidth > el.clientWidth'))

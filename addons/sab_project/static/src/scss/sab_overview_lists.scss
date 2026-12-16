@@ -110,7 +110,7 @@
 }
 
 /* Keep the actual project name readable even with the optional link hidden. */
-.o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"]) :is(th[data-name="sab_dashboard_project_name"], td[data-name="sab_dashboard_project_name"], td[name="sab_dashboard_project_name"]) {
+.o_list_table:has(> thead th[data-name="procurement_reference"]):has(> thead th[data-name="purchase_release_state"]):has(> thead th[data-name="sab_dashboard_project_name"]) :is(th[data-name="sab_dashboard_project_name"], td[data-name="sab_dashboard_project_name"], td[name="sab_dashboard_project_name"]) {
     min-width: 240px;
     max-width: 340px;
     white-space: normal;
