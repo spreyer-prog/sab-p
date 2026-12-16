@@ -916,6 +916,40 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             ('odoo_stock_move_id', '=', move.id)])
         before = line.product_id.with_context(location=picking.location_dest_id.id).qty_available
 
+        # Simulate lost forward metadata with a surviving inverse demand.
+        # All three real entry points must reject it, not treat it as free stock.
+        for entry_point in ('open', 'wizard', 'native'):
+            with self.subTest(entry_point=entry_point):
+                with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():
+                    self.env.flush_all()
+                    self.env.cr.execute(
+                        'UPDATE purchase_order_line SET sab_purchase_requirement_id = NULL WHERE id = %s',
+                        [line.id])
+                    self.env.cr.execute(
+                        'UPDATE stock_move SET sab_purchase_requirement_id = NULL, sab_project_id = NULL, '
+                        'sab_procurement_bom_id = NULL, sab_source_cabinet_bom_id = NULL WHERE id = %s',
+                        [move.id])
+                    self.env.invalidate_all(flush=False)
+                    self.assertEqual(requirement.odoo_purchase_line_id, line)
+                    if entry_point == 'open':
+                        order.action_sab_receipt_entry()
+                    elif entry_point == 'wizard':
+                        wizard.action_book_full()
+                    else:
+                        picking.write({'sab_supplier_delivery_note_number': 'SYN-WE-ALLOCATION-GUARD',
+                                       'sab_supplier_delivery_note_date': fields.Date.today()})
+                        move.quantity = 6
+                        picking.button_validate()
+                self.env.invalidate_all(flush=False)
+                self.assertEqual(line.sab_purchase_requirement_id, requirement)
+                self.assertEqual(move.sab_purchase_requirement_id, requirement)
+                self.assertNotEqual(picking.state, 'done')
+                self.assertEqual(line.qty_received, 0)
+                self.assertEqual(self.env['sab.stock.movement'].search([
+                    ('odoo_stock_move_id', '=', move.id)]), ledger)
+                self.assertEqual(line.product_id.with_context(location=picking.location_dest_id.id).qty_available, before)
+                self.assertFalse(order.invoice_ids)
+
         # Fault injection into the unbooked synthetic move only.
         move.write({'sab_purchase_requirement_id': False})
         with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'), self.env.cr.savepoint():

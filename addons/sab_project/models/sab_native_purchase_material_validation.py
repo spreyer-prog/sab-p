@@ -72,6 +72,25 @@ def _assert_reciprocal_purchase_links(lines, reverse_requirements, active_bound_
             ))
 
 
+def _check_current_purchase_links(lines):
+    """Check both directions at approval, dispatch and direct receipt entry."""
+    if not lines:
+        return True
+    lines.check_access('read')
+    # Sudo is used only for the identity comparison, not for returning data
+    # or changing links. Include archived demands and other active orders.
+    reverse_requirements = lines.env['sab.purchase.requirement'].sudo().with_context(active_test=False).search([
+        ('odoo_purchase_line_id', 'in', lines.ids),
+    ])
+    requirement_ids = lines.mapped('sab_purchase_requirement_id').ids
+    active_bound_lines = lines.env['purchase.order.line'].sudo().with_context(active_test=False).search([
+        ('sab_purchase_requirement_id', 'in', requirement_ids),
+        ('order_id.state', '!=', 'cancel'),
+    ]) if requirement_ids else lines.env['purchase.order.line']
+    _assert_reciprocal_purchase_links(lines, reverse_requirements, active_bound_lines)
+    return True
+
+
 def _requirement_display_quantities(requirement):
     line = requirement.odoo_purchase_line_id
     if not line or line.order_id.state == 'cancel':
@@ -108,20 +127,7 @@ class PurchaseOrderSabMaterialValidation(models.Model):
         lines = pending.mapped('order_line')
         if not lines:
             return True
-        lines.check_access('read')
-        # The current native model supports exactly one material requirement per
-        # bound line. Query both directions, including archived requirements and
-        # conflicting active lines in another order. Sudo is restricted to this
-        # integrity check and never returns those records or their data to the user.
-        reverse_requirements = self.env['sab.purchase.requirement'].sudo().with_context(active_test=False).search([
-            ('odoo_purchase_line_id', 'in', lines.ids),
-        ])
-        requirement_ids = lines.mapped('sab_purchase_requirement_id').ids
-        active_bound_lines = self.env['purchase.order.line'].sudo().with_context(active_test=False).search([
-            ('sab_purchase_requirement_id', 'in', requirement_ids),
-            ('order_id.state', '!=', 'cancel'),
-        ]) if requirement_ids else self.env['purchase.order.line']
-        _assert_reciprocal_purchase_links(lines, reverse_requirements, active_bound_lines)
+        _check_current_purchase_links(lines)
         for line in lines:
             _assert_bound_supplier_line(line)
         return True

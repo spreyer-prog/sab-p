@@ -117,11 +117,15 @@ class StockMoveSabAssignmentBridge(models.Model):
     )
 
     def _sab_check_direct_purchase_assignment(self):
+        from .sab_native_purchase_material_validation import _check_current_purchase_links
+        _check_current_purchase_links(self.mapped('purchase_line_id'))
         for move in self:
             try:
                 check_direct_receipt_assignment(move)
             except ValueError as exc:
                 raise ValidationError(str(exc)) from exc
+            if move.sab_purchase_requirement_id:
+                move.sab_purchase_requirement_id._sab_check_bom_source()
 
     @api.model
     def _prepare_merge_moves_distinct_fields(self):
