@@ -111,6 +111,10 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
             if not values:
                 continue
             target = supplier_product.odoo_supplierinfo_id.sudo()
+            # This legacy pointer is shared across companies. Never move a
+            # global or foreign native price row into the active company.
+            if target and target.company_id.id != values["company_id"]:
+                target = SupplierInfo.browse()
             if not target:
                 target = SupplierInfo.search(
                     [
@@ -119,8 +123,13 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
                         ("product_code", "=", values["product_code"]),
                         ("company_id", "=", values["company_id"]),
                     ],
-                    limit=1,
+                    limit=2,
                 )
+                if len(target) > 1:
+                    raise ValidationError(_(
+                        "Der Lieferantenartikel hat mehrere native Preislistenzeilen "
+                        "in dieser Firma. Bitte die Zuordnung vor der Bestellung prüfen."
+                    ))
             if target:
                 target.write(values)
             else:

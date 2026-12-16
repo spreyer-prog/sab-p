@@ -44,3 +44,47 @@ class TestSabNativePurchaseCompanyScope(TestSabStandardPurchaseSelectionAndSuppl
         self.assertEqual(order.picking_type_id.warehouse_id.company_id, company)
         self.assertEqual(order.order_line.sab_purchase_requirement_id, requirement)
         self.assertEqual(order.order_line.product_qty, 3.0)
+
+    def test_native_supplierinfo_keeps_company_price_rows(self):
+        requirement = self._create_released_requirements()[1]
+        article = self.supplier_a_product_b
+        company = self.env.company
+        other = self.env["res.company"].create({"name": "SAB RFQ supplierinfo company B"})
+        # The article and vendor are shared synthetic master data.
+        product = article.odoo_product_id
+        product.product_tmpl_id.sudo().write({"company_id": False})
+        article.supplier_id.partner_id.sudo().write({"company_id": False})
+        article._sab_sync_supplierinfo()
+        first = article.odoo_supplierinfo_id.sudo()
+        self.assertEqual(first.company_id, company)
+        tracked = ["company_id", "currency_id", "partner_id", "product_id",
+                   "product_code", "price"]
+        before = first.read(tracked)
+
+        scoped = article.sudo().with_company(other)
+        scoped._sab_sync_supplierinfo()
+        article.invalidate_recordset(["odoo_supplierinfo_id"])
+        second = article.odoo_supplierinfo_id.sudo()
+        self.assertNotEqual(first, second)
+        self.assertEqual(second.company_id, other)
+        self.assertEqual(first.read(tracked), before)
+        second_before = second.read(tracked)
+
+        # The actual native RFQ path must find the original company row again.
+        action = requirement.action_create_standard_purchase_orders_from_selection()
+        order = self.env["purchase.order"].browse(action["domain"][0][2])
+        article.invalidate_recordset(["odoo_supplierinfo_id"])
+        self.assertEqual(article.odoo_supplierinfo_id, first)
+        self.assertEqual(second.read(tracked), second_before)
+        self.assertEqual(order.company_id, company)
+        self.assertEqual(order.order_line.product_qty, 3.0)
+        self.assertEqual(order.order_line.price_unit, 20.0)
+        self.assertEqual(order.order_line.sab_purchase_requirement_id, requirement)
+        self.assertEqual(order.order_line.name.splitlines()[-1], "Lieferanten-Art.-Nr.: A-PB")
+        domain = [
+            ("partner_id", "=", article.supplier_id.partner_id.id),
+            ("product_id", "=", product.id),
+            ("product_code", "=", article.supplier_article_number),
+            ("company_id", "in", [company.id, other.id]),
+        ]
+        self.assertEqual(self.env["product.supplierinfo"].sudo().search_count(domain), 2)
