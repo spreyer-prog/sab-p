@@ -238,6 +238,7 @@
             </xpath>
             <xpath expr="//field[@name='order_line']/list/control/create[@name='add_product_control']" position="attributes">
                 <attribute name="string">Produkt hinzufügen</attribute>
+                <attribute name="invisible" add="parent.sab_is_suite_order" separator=" or "/>
             </xpath>
             <xpath expr="//field[@name='order_line']/list/control/create[@name='add_section_control']" position="attributes">
                 <attribute name="string">Abschnitt hinzufügen</attribute>
@@ -247,6 +248,13 @@
             </xpath>
             <xpath expr="//field[@name='order_line']/list/control/button[@name='action_add_from_catalog']" position="attributes">
                 <attribute name="string">Katalog</attribute>
+                <attribute name="invisible" add="parent.sab_is_suite_order" separator=" or "/>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/control/button[@name='action_add_from_catalog']" position="after">
+                <button name="action_sab_add_material_from_list" string="Artikel ergänzen" type="object"
+                        class="px-4 btn-link" context="{'order_id': parent.id}"
+                        invisible="not parent.sab_is_suite_order or parent.state != 'draft'"
+                        groups="sab_project.group_sab_purchasing"/>
             </xpath>
             <xpath expr="//field[@name='order_line']/list/field[@name='product_id']" position="attributes">
                 <attribute name="string">Produkt</attribute>

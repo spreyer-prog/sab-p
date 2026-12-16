@@ -655,6 +655,54 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(sum(r.remaining for r in
                              read_confirmed_native_receipts(warehouse, product)), 6)
 
+    def test_native_catalog_requires_explicit_material_usage(self):
+        _cabinet, _total, _package, requirement, purchase_order = self._create_standard_purchase_order()
+        product = requirement.odoo_product_id
+        bound = requirement.odoo_purchase_line_id
+        before = (bound.product_qty, bound.price_unit, purchase_order.order_line.ids)
+        lines = self.env['purchase.order.line'].with_context(order_id=purchase_order.id)
+        for action in (purchase_order.action_add_from_catalog(),
+                       lines.action_add_from_catalog(),
+                       lines.action_sab_add_material_from_list()):
+            self.assertEqual(action['res_model'], 'sab.native.stock.extra')
+            self.assertEqual(action['target'], 'new')
+            wizard = self.env['sab.native.stock.extra'].browse(action['res_id'])
+            self.assertEqual(wizard.order_id, purchase_order)
+            self.assertFalse(wizard.usage)
+            self.assertFalse(wizard.article_id)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_add()
+            self.assertEqual((bound.product_qty, bound.price_unit, purchase_order.order_line.ids), before)
+        for quantity in (0, before[0] + 1):
+            with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
+                purchase_order._update_order_line_info(product.id, quantity)
+        self.assertEqual((bound.product_qty, bound.price_unit, purchase_order.order_line.ids), before)
+        self.assertFalse(purchase_order.picking_ids or purchase_order.invoice_ids)
+
+        # The form actually compiled by Odoo must keep note/section creation,
+        # hide both generic material controls and expose the existing dialog.
+        view = self.env['purchase.order'].get_view(
+            view_id=self.env.ref('purchase.purchase_order_form').id, view_type='form')
+        arch = etree.fromstring(view['arch'].encode())
+        control, = arch.xpath("//field[@name='order_line']/list/control")
+        for name in ('add_product_control', 'action_add_from_catalog'):
+            node, = control.xpath("./*[@name='%s']" % name)
+            self.assertIn('parent.sab_is_suite_order', node.get('invisible', ''))
+        entry, = control.xpath("./button[@name='action_sab_add_material_from_list']")
+        self.assertIn('not parent.sab_is_suite_order', entry.get('invisible', ''))
+        self.assertIn("parent.state != 'draft'", entry.get('invisible', ''))
+        self.assertTrue(control.xpath("./create[@name='add_section_control']"))
+        self.assertTrue(control.xpath("./create[@name='add_note_control']"))
+
+        # An ordinary native PO still uses the normal catalogue, including
+        # its native update method. Only synthetic draft records are involved.
+        normal = self.env['purchase.order'].create({'partner_id': self.supplier.partner_id.id})
+        self.assertFalse(normal.sab_is_suite_order)
+        self.assertEqual(normal.action_add_from_catalog()['res_model'], 'product.product')
+        normal._update_order_line_info(product.id, 2)
+        self.assertEqual(normal.order_line.product_id, product)
+        self.assertEqual(normal.order_line.product_qty, 2)
+
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields

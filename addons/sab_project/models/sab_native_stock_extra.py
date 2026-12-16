@@ -269,6 +269,22 @@ class PurchaseOrderSabFreeStock(models.Model):
         return {"type": "ir.actions.act_window", "name": _("Artikel ergänzen"),
                 "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new"}
 
+    def action_add_from_catalog(self):
+        self.ensure_one()
+        if self.sab_is_suite_order:
+            return self.action_sab_add_material()
+        return super().action_add_from_catalog()
+
+    def _update_order_line_info(self, product_id, quantity, *, section_id=False,
+                                child_field='order_line', **kwargs):
+        self.ensure_one()
+        if self.sab_is_suite_order:
+            self.check_access('write')
+            raise ValidationError(_('SAB-P-Materialverwendung muss ausdrücklich zugeordnet werden. '
+                                    'Bitte Artikel ergänzen oder die Gesamtstückliste verwenden.'))
+        return super()._update_order_line_info(product_id, quantity, section_id=section_id,
+                                               child_field=child_field, **kwargs)
+
     def _sab_check_bound_purchase_sources(self):
         result = super()._sab_check_bound_purchase_sources()
         for order in self.filtered(lambda row: row.sab_is_suite_order and row.state in ("draft", "sent", "to approve")):
@@ -292,6 +308,13 @@ class PurchaseOrderLineSabFreeStock(models.Model):
         [('project', 'Projektmaterial'), ('stock', 'Freier Lagerbestand'),
          ('unclassified', 'Ungeklärt')],
         string="Materialverwendung", compute="_compute_sab_material_usage_state", readonly=True)
+
+    def action_sab_add_material_from_list(self):
+        order = self.env['purchase.order'].browse(self.env.context.get('order_id'))
+        order.ensure_one()
+        if self and self.order_id != order:
+            raise ValidationError(_('Die Bestellpositionen gehören nicht zu diesem Bestellentwurf.'))
+        return order.action_sab_add_material()
 
     @api.depends("order_id.sab_is_suite_order", "order_id.sab_supplier_id",
                  "order_id.sab_project_ids", "order_id.sab_procurement_bom_ids",
