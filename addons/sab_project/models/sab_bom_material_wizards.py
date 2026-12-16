@@ -392,6 +392,7 @@ class MaterialEditLine(models.TransientModel):
     package_line_id = fields.Many2one('sab.project.bom.line', readonly=True, ondelete='restrict')
     cabinet_bom_id = fields.Many2one('sab.project.bom', string='Verteiler / Schrank', required=True)
     lv_position = fields.Char(string='LV / NTG (optional)')
+    bmk = fields.Char(string='Betriebsmittelkennzeichen (BMK)', compute='_compute_bmk', readonly=True)
     odoo_product_id = fields.Many2one('product.product', string='Produkt')
     legacy_product_id = fields.Many2one('sab.product', readonly=True)
     quantity = fields.Float(string='Teilmenge', required=True, digits=(16, 3), default=1)
@@ -425,6 +426,11 @@ class MaterialEditLine(models.TransientModel):
         self.ensure_one()
         return next((row for row in self.wizard_id.original_values or []
                      if row['id'] == self.package_line_id.id), {})
+
+    @api.depends('wizard_id.original_values', 'package_line_id')
+    def _compute_bmk(self):
+        for line in self:
+            line.bmk = line._original_row().get('bmk') or False
 
     def _preview_row(self):
         self.ensure_one()

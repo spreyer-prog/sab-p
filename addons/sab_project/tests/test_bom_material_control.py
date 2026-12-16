@@ -1819,6 +1819,12 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(row(order.sab_material_matrix_html)['BMK'], '–')
         lines.write({'sab_bmk': '-Q1'})
         self.assertEqual(row(order.sab_material_matrix_html)['BMK'], '-Q1')
+        for cabinet in cabinets:
+            audit = cabinet.sab_material_change_ids
+            self.assertEqual(len(audit), 1)
+            self.assertFalse(audit.before_values[0].get('bmk'))
+            self.assertEqual(audit.after_values[0]['bmk'], '-Q1')
+            self.assertEqual((audit.before_ek, audit.after_ek), (60, 60))
         cabinets[1].line_ids.write({'sab_bmk': '-Q2'})
         self.assertEqual(row(order.sab_material_matrix_html)['BMK'], 'Nicht eindeutig')
         cabinets[1].line_ids.write({'sab_bmk': False})
@@ -1830,8 +1836,27 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(current['BMK'], '-Q1')
             self.assertEqual((current['UV1'], current['UV2']), ('6', '6'))
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
-        with self.assertRaises((ValidationError, AccessError)):
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
             lines.write({'sab_bmk': '-Q3'})
+        self.assertEqual(lines.mapped('sab_bmk'), ['-Q1', '-Q1'])
+        arch = etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_project_bom_form').id,
+            view_type='form')['arch'].encode())
+        fields = arch.xpath("//field[@name='line_ids']/list/field[@name='sab_bmk']")
+        self.assertEqual(len(fields), 1)
+        self.assertEqual(fields[0].get('readonly'), "parent.state != 'draft'")
+        wizard = self.edit(package.sab_material_group_ids)
+        self.assertEqual(wizard.line_ids.mapped('bmk'), ['-Q1', '-Q1'])
+        new = self.env['sab.bom.material.edit.line'].new({'wizard_id': wizard.id,
+                                                        'cabinet_bom_id': cabinets[0].id})
+        self.assertFalse(new.bmk)
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0]).quantity = 9
+        self.apply(wizard)
+        current = row(package.sab_material_summary)
+        self.assertEqual((current['BMK'], current['UV1'], current['UV2']), ('-Q1', '9', '6'))
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
 
     def test_matrix_procurement_columns_keep_live_allocation_links(self):
         order = self.order(names=('UV1', 'UV2'))

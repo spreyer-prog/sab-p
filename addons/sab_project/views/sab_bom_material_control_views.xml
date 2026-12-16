@@ -140,6 +140,8 @@
                        decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
                 <field name="sab_purchase_max_quantity" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
                 <field name="sab_lv_position" optional="show"/>
+                <field name="sab_bmk" optional="show" readonly="parent.state != 'draft'"
+                       column_invisible="parent.bom_scope != 'cabinet'"/>
                 <field name="sab_material_removed" optional="hide" readonly="1"/>
             </xpath>
             <xpath expr="//field[@name='line_ids']/list/field[@name='unit_purchase_price']" position="attributes">
@@ -301,6 +303,7 @@
                                domain="[('id', 'in', parent.available_cabinet_ids)]"
                                options="{'no_create': True, 'no_create_edit': True}"/>
                         <field name="lv_position" readonly="package_line_id"/>
+                        <field name="bmk" readonly="1" optional="show"/>
                         <field name="odoo_product_id" options="{'no_create': True, 'no_create_edit': True}"/>
                         <field name="purchase_signal" widget="badge" optional="show"
                                decoration-success="purchase_signal == 'green'" decoration-warning="purchase_signal == 'yellow'" decoration-danger="purchase_signal == 'red'"/>
