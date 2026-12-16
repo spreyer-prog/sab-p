@@ -29,6 +29,9 @@ class Rows(list):
 class NativeInfo:
     def __init__(self, company):
         self.company_id = company
+        self.partner_id = SimpleNamespace(id=7)
+        self.product_id = SimpleNamespace(id=8)
+        self.product_code = '0001'
 
     def sudo(self):
         return self
@@ -112,6 +115,31 @@ class TestSupplierInfoCandidateCompanyScope(unittest.TestCase):
         self.article.valid_until = False
         self.article.supplier_article_number = ' '
         self.assertFalse(self.wizard._candidates(self.product, self.a))
+
+    def test_local_pointer_must_match_exact_partner_product_and_code(self):
+        self.article.odoo_supplierinfo_id = NativeInfo(self.a)
+        for field, wrong in [('partner_id', SimpleNamespace(id=99)),
+                             ('product_id', SimpleNamespace(id=99)),
+                             ('product_code', '1')]:
+            with self.subTest(field=field):
+                info = self.article.odoo_supplierinfo_id
+                original = getattr(info, field)
+                setattr(info, field, wrong)
+                self.assertFalse(self.wizard._candidates(self.product, self.a))
+                setattr(info, field, original)
+        self.assertEqual(self.wizard._candidates(self.product, self.a), [self.article])
+
+    def test_global_pointer_requires_unambiguous_local_target(self):
+        self.article.odoo_supplierinfo_id = NativeInfo(False)
+        self.rows.append(self.row.copy())
+        self.assertFalse(self.wizard._candidates(self.product, self.a))
+        self.rows.clear()
+        self.assertEqual(self.wizard._candidates(self.product, self.a), [self.article])
+
+    def test_explicit_exact_local_pointer_keeps_native_price_tiers_selectable(self):
+        self.article.odoo_supplierinfo_id = NativeInfo(self.a)
+        self.rows.append(self.row.copy())
+        self.assertEqual(self.wizard._candidates(self.product, self.a), [self.article])
 
 
 if __name__ == '__main__':

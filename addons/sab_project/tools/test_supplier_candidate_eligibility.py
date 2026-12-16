@@ -73,7 +73,8 @@ class TestSupplierCandidates(unittest.TestCase):
     def test_valid_global_and_company_supplier(self):
         global_row = article(valid_from=TODAY, valid_until=TODAY)
         company_row = article(supplier_id=NS(active=True, partner_id=NS(id=17, active=True, company_id=COMPANY)),
-                              odoo_supplierinfo_id=NativeInfo(company_id=COMPANY))
+                              odoo_supplierinfo_id=NativeInfo(company_id=COMPANY, partner_id=NS(id=17),
+                                                               product_id=NS(id=7), product_code='A-7'))
         self.assertEqual(self.choose([global_row, company_row]), [global_row, company_row])
 
     def test_inactive_supplier_or_contact_not_eligible(self):

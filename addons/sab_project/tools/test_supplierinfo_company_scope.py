@@ -27,6 +27,18 @@ class Info:
     def company_id(self):
         return SimpleNamespace(id=self.values['company_id'])
 
+    @property
+    def partner_id(self):
+        return SimpleNamespace(id=self.values['partner_id'])
+
+    @property
+    def product_id(self):
+        return SimpleNamespace(id=self.values['product_id'])
+
+    @property
+    def product_code(self):
+        return self.values['product_code']
+
     def sudo(self):
         return self
 
@@ -170,6 +182,41 @@ class TestSupplierInfoCompanyScope(unittest.TestCase):
         self.article.active = False
         self.assertTrue(sync(self.selection))
         self.assertFalse(self.model.rows)
+
+    def test_exact_explicit_link_preserves_other_price_tier(self):
+        sync(self.selection)
+        linked = self.article.odoo_supplierinfo_id
+        other = self.model.create({**self.article._sab_supplierinfo_values(), 'price': 99.0})
+        self.article._sab_supplierinfo_values = lambda: {**linked.values, 'price': 27.0}
+        sync(self.selection)
+        self.assertIs(self.article.odoo_supplierinfo_id, linked)
+        self.assertEqual(linked.values['price'], 27.0)
+        self.assertEqual(other.values['price'], 99.0)
+        self.assertEqual(other.writes, 0)
+
+    def test_reference_edit_cannot_overwrite_another_existing_identity(self):
+        sync(self.selection)
+        linked = self.article.odoo_supplierinfo_id
+        self.article._sab_supplierinfo_values = lambda: {**linked.values, 'product_code': '0002'}
+        other = self.model.create({**self.article._sab_supplierinfo_values(), 'price': 99.0})
+        before = (dict(linked.values), dict(other.values), linked.writes, other.writes)
+        with self.assertRaises(ValidationError):
+            sync(self.selection)
+        self.assertEqual((linked.values, other.values, linked.writes, other.writes), before)
+        self.assertIs(self.article.odoo_supplierinfo_id, linked)
+
+    def test_wrong_same_company_partner_or_product_pointer_is_not_repurposed(self):
+        for field in ('partner_id', 'product_id'):
+            with self.subTest(field=field):
+                self.model.rows.clear()
+                linked = self.model.create({**self.article._sab_supplierinfo_values(), field: 99})
+                self.article.odoo_supplierinfo_id = linked
+                before = dict(linked.values)
+                with self.assertRaises(ValidationError):
+                    sync(self.selection)
+                self.assertEqual(linked.values, before)
+                self.assertEqual(linked.writes, 0)
+                self.assertIs(self.article.odoo_supplierinfo_id, linked)
 
 
 if __name__ == '__main__':

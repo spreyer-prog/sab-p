@@ -97,3 +97,58 @@ class TestSabNativePurchaseCompanyScope(TestSabStandardPurchaseSelectionAndSuppl
             ("company_id", "in", [company.id, other.id]),
         ]
         self.assertEqual(self.env["product.supplierinfo"].sudo().search_count(domain), 2)
+
+    def test_native_supplierinfo_reference_collision_and_wrong_pointer(self):
+        requirement = self._create_released_requirements()[1]
+        article = self.supplier_a_product_b
+        company = self.env.company
+        article._sab_sync_supplierinfo()
+        original = article.odoo_supplierinfo_id.sudo()
+        other_product = self.supplier_a_product_a.odoo_supplierinfo_id.sudo()
+        values = article._sab_supplierinfo_values()
+        occupied = self.env['product.supplierinfo'].sudo().create({
+            **values, 'product_code': 'SYN-OCCUPIED-PB', 'price': 91.0,
+        })
+        tier = self.env['product.supplierinfo'].sudo().create({
+            **values, 'min_qty': 50.0, 'price': 17.0,
+        })
+        tracked = ['company_id', 'partner_id', 'product_id', 'product_code', 'price', 'min_qty']
+        rows = original | other_product | occupied | tier
+        before = rows.read(tracked)
+
+        # Existing exact link remains usable even with a separate native tier.
+        self.assertIn(article, self.env['sab.supplier.assignment.wizard']._candidates(
+            article.odoo_product_id, company))
+        article._sab_sync_supplierinfo()
+        self.assertEqual(rows.read(tracked), before)
+        with self.assertRaisesRegex(ValidationError, 'widersprüchliche'), self.env.cr.savepoint():
+            article.write({'supplier_article_number': 'SYN-OCCUPIED-PB'})
+        article.invalidate_recordset()
+        rows.invalidate_recordset()
+        self.assertEqual(article.supplier_article_number, 'A-PB')
+        self.assertEqual(rows.read(tracked), before)
+
+        # Deliberately corrupt only a synthetic pointer, not a historical order.
+        scoped = article.with_context(skip_sab_supplierinfo_sync=True)
+        scoped.write({'odoo_supplierinfo_id': other_product.id})
+        self.assertNotIn(article, self.env['sab.supplier.assignment.wizard']._candidates(
+            article.odoo_product_id, company))
+        order_model = self.env['purchase.order']
+        order_count = order_model.search_count([('sab_is_suite_order', '=', True)])
+        with self.assertRaisesRegex(ValidationError, 'anderen Lieferanten oder Artikel'), self.env.cr.savepoint():
+            requirement.action_create_standard_purchase_orders()
+        self.assertEqual(order_model.search_count([('sab_is_suite_order', '=', True)]), order_count)
+        self.assertFalse(requirement.odoo_purchase_line_id)
+        rows.invalidate_recordset()
+        self.assertEqual(rows.read(tracked), before)
+
+        scoped.write({'odoo_supplierinfo_id': original.id})
+        action = requirement.action_create_standard_purchase_orders()
+        order = order_model.browse(action['domain'][0][2])
+        self.assertEqual(len(order.order_line), 1)
+        self.assertEqual(order.order_line.price_unit, 20.0)
+        self.assertEqual(order.order_line.product_qty, 3.0)
+        self.assertEqual(order.order_line.sab_purchase_requirement_id, requirement)
+        self.assertEqual(order.order_line.name.splitlines()[-1], 'Lieferanten-Art.-Nr.: A-PB')
+        rows.invalidate_recordset()
+        self.assertEqual(rows.read(tracked), before)

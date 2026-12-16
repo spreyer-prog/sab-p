@@ -115,8 +115,18 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
             # global or foreign native price row into the active company.
             if target and target.company_id.id != values["company_id"]:
                 target = SupplierInfo.browse()
-            if not target:
-                target = SupplierInfo.search(
+            # A same-company pointer is not proof of the correct source.
+            # Never repurpose another vendor's or variant's native price row.
+            if target and (target.partner_id.id != values["partner_id"]
+                           or target.product_id.id != values["product_id"]):
+                raise ValidationError(_(
+                    "Die native Lieferantenpreiszeile gehört zu einem anderen "
+                    "Lieferanten oder Artikel. Bitte die Zuordnung prüfen."
+                ))
+            # Keep an explicit, exact link (including legitimate native
+            # price tiers). A code change must not take another row's identity.
+            if not target or (target.product_code or False) != (values["product_code"] or False):
+                matches = SupplierInfo.search(
                     [
                         ("partner_id", "=", values["partner_id"]),
                         ("product_id", "=", values["product_id"]),
@@ -125,11 +135,13 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
                     ],
                     limit=2,
                 )
-                if len(target) > 1:
+                if len(matches) > 1 or (target and matches):
                     raise ValidationError(_(
-                        "Der Lieferantenartikel hat mehrere native Preislistenzeilen "
-                        "in dieser Firma. Bitte die Zuordnung vor der Bestellung prüfen."
+                        "Der Lieferantenartikel hat mehrere oder widersprüchliche native "
+                        "Preislistenzeilen in dieser Firma. Bitte die Zuordnung vor der Bestellung prüfen."
                     ))
+                if not target:
+                    target = matches
             if target:
                 target.write(values)
             else:

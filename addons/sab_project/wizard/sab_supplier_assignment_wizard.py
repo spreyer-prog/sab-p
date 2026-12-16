@@ -254,19 +254,24 @@ class SabSupplierAssignmentWizard(models.TransientModel):
 
     @api.model
     def _supplierinfo_available_in_company(self, supplier, company):
-        # The SAB article is shared; the legacy pointer is only the last
-        # synchronized native row. Read its company identity, never its price.
+        # Mirror the native synchronization guard without reading prices or
+        # writing master data. A local pointer alone is not a valid match.
         info = supplier.odoo_supplierinfo_id.sudo()
-        if not info or not info.company_id or info.company_id == company:
-            return True
-        # A foreign-only link is not permission to use foreign price data.
-        # Resolve exactly one native price row in the requested company.
-        return self.env['product.supplierinfo'].search_count([
-            ('partner_id', '=', supplier.supplier_id.partner_id.id),
-            ('product_id', '=', supplier.odoo_product_id.id),
-            ('product_code', '=', supplier.supplier_article_number),
+        partner_id = supplier.supplier_id.partner_id.id
+        product_id = supplier.odoo_product_id.id
+        code = supplier.supplier_article_number
+        if info and info.company_id == company:
+            return (info.partner_id.id == partner_id and info.product_id.id == product_id
+                    and info.product_code == code)
+        count = self.env['product.supplierinfo'].search_count([
+            ('partner_id', '=', partner_id),
+            ('product_id', '=', product_id),
+            ('product_code', '=', code),
             ('company_id', '=', company.id),
-        ], limit=2) == 1
+        ], limit=2)
+        if not info or not info.company_id:
+            return count <= 1
+        return count == 1
 
     @api.model
     def _candidates(self, product, company, expected_uom=None):
