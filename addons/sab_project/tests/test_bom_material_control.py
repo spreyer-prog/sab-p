@@ -1127,6 +1127,22 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'open')
         self.assertEqual(order.sab_purchase_ntg_open_count, 1)
         self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+        # Synthetic corruption only: the physical source must still be a cabinet BOM.
+        with self.assertRaisesRegex(ValidationError, 'Zusatzmaterial und Einzelstückliste'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_project_bom SET bom_scope = 'procurement' WHERE id = %s",
+                                [source.source_cabinet_bom_id.id])
+            self.env.invalidate_all(flush=False)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertFalse(revision.sab_purchase_ntg_approved_at)
+        # A single-component snapshot must agree with the stored calculated EK.
+        with self.assertRaisesRegex(ValidationError, 'kalkulierte Material-EK'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET unit_material_purchase = %s WHERE id = %s",
+                                [20, line.id])
+            self.env.invalidate_all(flush=False)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertFalse(revision.sab_purchase_ntg_approved_at)
         commercial.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
         self.assertEqual(order.sab_purchase_ntg_documented_count, 1)
@@ -1147,6 +1163,16 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
         requirement = package.purchase_requirement_ids.filtered(lambda req: req.bom_line_id == source)
         self.assertEqual(len(requirement), 1)
+        with self.assertRaisesRegex(ValidationError, 'dokumentierte Nachtragsstand weicht ab'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET unit_material_purchase = %s WHERE id = %s",
+                                [20, line.id])
+            self.env.invalidate_all(flush=False)
+            self.assertEqual(revision.sab_purchase_ntg_overview_status, 'stale')
+            self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
         # Inject a discrepancy only in the synthetic test transaction, then roll back.
         with self.assertRaisesRegex(ValidationError, 'dokumentierte Nachtragsstand weicht ab'), self.env.cr.savepoint():
             requirement.write({'state': 'cancel'})

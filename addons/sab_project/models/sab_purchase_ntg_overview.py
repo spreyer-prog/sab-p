@@ -6,7 +6,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_ntg_approval import _approved_delta_row, _purchase_ntg_requirement_matches
 from .sab_purchase_ntg_billing import _no_bill_current, _purchase_ntg_source_snapshot, _SOURCE_DEPENDS
-from .sab_purchase_ntg_scope import review_has_active_material
+from .sab_purchase_ntg_scope import review_has_active_material, nonbilling_scope_aligned
 
 
 # No accounting write, sale-line creation, order confirmation or release here.
@@ -22,7 +22,8 @@ def _documented_approval_matches(review, origin):
             or review.partner_id != origin.partner_id or review.sab_purchase_ntg_no_bill_at
             or not isinstance(snapshot, dict) or snapshot.get('origin_id') != origin.id
             or snapshot.get('currency_id') != origin.currency_id.id
-            or snapshot.get('source') != _purchase_ntg_source_snapshot(review)):
+            or snapshot.get('source') != _purchase_ntg_source_snapshot(review)
+            or not nonbilling_scope_aligned(review)):
         return False
     entries = []
     try:

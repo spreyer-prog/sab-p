@@ -13,7 +13,8 @@ ctx = {'isfinite': isfinite, 'ValidationError': ValueError,
        '_no_bill_current': lambda review: review.no_bill_current,
        '_approved_delta_row': lambda source, line, component: source.current_entry,
        '_purchase_ntg_requirement_matches': lambda source, product: source.requirement_matches}
-ctx['review_has_active_material'] = run_path(str(path.with_name('sab_purchase_ntg_scope.py')))['review_has_active_material']
+scope = run_path(str(path.with_name('sab_purchase_ntg_scope.py')))
+ctx.update({key: scope[key] for key in ('review_has_active_material', 'nonbilling_scope_aligned')})
 names = {'_documented_approval_matches', '_review_overview_status', '_overview_totals', '_linked_posted_net'}
 nodes = [n for n in ast.parse(path.read_text(encoding='utf-8')).body
          if isinstance(n, ast.FunctionDef) and n.name in names]
@@ -42,12 +43,17 @@ class Overview(unittest.TestCase):
             no_bill_current=False, sab_purchase_ntg_approved_net=84.30, current_source=[[11, 2, 19]])
         self.line = Record(id=12, order_id=self.review, component_snapshot_ids=Record(id=13),
                            sab_purchase_ntg_origin_line_id=False)
-        cabinet = Record(order_id=self.order)
+        cabinet = Record(id=14, order_id=self.order, bom_scope='cabinet')
+        product = Record(id=1)
+        physical = Record(id=15, bom_id=cabinet, sab_material_removed=False,
+            sab_extra_material_usage='ntg', optional=False, odoo_product_id=product,
+            quantity=2, unit='pcs', unit_purchase_price=19)
         entry = {'material_id': 11, 'calculation_line_id': 12, 'lv_position': 'NTG 1', 'net': 84.30}
         self.source = Record(id=11, sab_material_removed=False, source_cabinet_bom_id=cabinet,
             bom_id=Record(order_id=self.order, bom_scope='procurement', source_cabinet_bom_ids=[cabinet]),
             sab_purchase_ntg_calculation_ids=self.line, current_entry=entry,
-            odoo_product_id=Record(id=1), requirement_matches=True)
+            odoo_product_id=product, requirement_matches=True, source_cabinet_line_id=physical,
+            sab_extra_material_usage='ntg', optional=False, quantity=2, unit='pcs', unit_purchase_price=19)
         self.review.sab_purchase_ntg_source_ids = [self.source]
         self.review.sab_calculation_line_ids = [Record(id=99, sab_purchase_ntg_origin_line_id=True), self.line]
         self.review.sab_purchase_ntg_approved_snapshot = {'origin_id': 7, 'currency_id': 1,
@@ -59,6 +65,37 @@ class Overview(unittest.TestCase):
 
     def test_material_scope_changed(self):
         self.review.current_source[0][1] = 3
+        net, counts = ctx['_overview_totals']([self.review], self.order)
+        self.assertEqual((net, counts['stale']), (0, 1))
+
+    def test_wrong_cabinet_scope(self):
+        self.source.source_cabinet_bom_id.bom_scope = 'procurement'
+        self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'stale')
+
+    def test_one_sided_removal_remains_unresolved(self):
+        physical = Record(**{**vars(self.source.source_cabinet_line_id), 'id': 24})
+        second = Record(**{**vars(self.source), 'id': 21, 'sab_material_removed': True,
+                          'source_cabinet_line_id': physical})
+        self.review.sab_purchase_ntg_source_ids.append(second)
+        self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'stale')
+        physical.sab_material_removed = True
+        self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'documented')
+
+    def test_two_distinct_materials_but_no_duplicate_physical(self):
+        physical = Record(**{**vars(self.source.source_cabinet_line_id), 'id': 24})
+        line = Record(id=22, order_id=self.review, component_snapshot_ids=Record(id=23),
+                      sab_purchase_ntg_origin_line_id=False)
+        entry = dict(material_id=21, calculation_line_id=22, lv_position='NTG 2', net=84.30)
+        second = Record(**{**vars(self.source), 'id': 21, 'source_cabinet_line_id': physical,
+                          'sab_purchase_ntg_calculation_ids': line, 'current_entry': entry})
+        self.review.sab_purchase_ntg_source_ids.append(second)
+        self.review.sab_calculation_line_ids.append(line)
+        self.review.current_source.append([21, 2, 19])
+        self.review.sab_purchase_ntg_approved_snapshot['source'] = copy.deepcopy(self.review.current_source)
+        self.review.sab_purchase_ntg_approved_snapshot['lines'].append(copy.deepcopy(entry))
+        self.review.sab_purchase_ntg_approved_net = 168.60
+        self.assertEqual(ctx['_overview_totals']([self.review], self.order)[0], 168.60)
+        second.source_cabinet_line_id = self.source.source_cabinet_line_id
         net, counts = ctx['_overview_totals']([self.review], self.order)
         self.assertEqual((net, counts['stale']), (0, 1))
 

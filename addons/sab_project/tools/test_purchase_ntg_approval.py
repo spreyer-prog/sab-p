@@ -36,7 +36,8 @@ class ApprovalSnapshot(unittest.TestCase):
                        line_type='item', parent_cabinet_id=NS(sab_purchase_ntg_origin_line_id=origin),
                        parent_section_id=False, is_ntg=True, sab_ntg_factor_v1=True, lv_position='NTG 1',
                        quantity=2, unit_recommended_net_price=42.15, recommended_net_price=84.30,
-                       currency_id=NS(round=lambda x: round(x, 2)), description='SYN Material', unit_total_minutes=18.5)
+                       currency_id=NS(round=lambda x: round(x, 2)), description='SYN Material', unit_total_minutes=18.5,
+                       unit_material_purchase=19, unit_auxiliary_purchase=0)
 
     def test_exact_delta(self):
         result = row(self.source, self.line, self.component)
@@ -49,6 +50,7 @@ class ApprovalSnapshot(unittest.TestCase):
     def test_component_ratio(self):
         self.component.quantity_per_unit = 2
         self.line.quantity = 1
+        self.line.unit_material_purchase = 38
         self.line.recommended_net_price = 42.15
         self.assertEqual(row(self.source, self.line, self.component)['material_quantity'], 2)
 
@@ -106,6 +108,17 @@ class ApprovalSnapshot(unittest.TestCase):
 
     def test_nonfinite_price(self):
         self.line.unit_recommended_net_price = float('nan')
+        with self.assertRaises(ValueError):
+            row(self.source, self.line, self.component)
+
+    def test_single_material_cost_mismatch(self):
+        for value in (20, float('nan'), float('inf')):
+            with self.subTest(value=value):
+                self.line.unit_material_purchase = value
+                with self.assertRaises(ValueError):
+                    row(self.source, self.line, self.component)
+        self.line.unit_material_purchase = 19
+        self.line.unit_auxiliary_purchase = 1
         with self.assertRaises(ValueError):
             row(self.source, self.line, self.component)
 

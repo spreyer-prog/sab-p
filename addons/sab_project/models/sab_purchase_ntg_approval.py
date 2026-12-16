@@ -9,6 +9,7 @@ from .sab_purchase_ntg_billing import (_acquire_billing_gates, _lock_ntg_source_
                                       _purchase_ntg_source_snapshot)
 from .sab_native_stock_extra import _check_purchase_ntg_review
 from .sab_purchase_ntg_calculation import _same_material_component_quantity
+from .sab_purchase_ntg_scope import nonbilling_scope_aligned
 
 _APPROVAL_WRITE = ContextVar('sab_purchase_ntg_approval_write', default=False)
 _REFERENCE = 'sab_purchase_ntg_approval_reference'
@@ -66,11 +67,13 @@ def _approved_delta_row(source, line, components):
             'net': line.recommended_net_price, 'minutes_per_unit': line.unit_total_minutes}
     # Retain the exact old single-component snapshot format. New multi-component
     # approvals also record the individual immutable snapshot quantities.
-    if len(components) > 1:
-        if (line.currency_id.round(line.unit_material_purchase) !=
+    if (not isfinite(line.unit_material_purchase)
+            or not isfinite(line.unit_auxiliary_purchase)
+            or line.currency_id.round(line.unit_material_purchase) !=
                 line.currency_id.round(source.unit_purchase_price * component_quantity)
-                or line.unit_auxiliary_purchase):
-            raise ValidationError(_('Der kalkulierte Material-EK stimmt nicht mit den Komponenten überein.'))
+            or line.unit_auxiliary_purchase):
+        raise ValidationError(_('Der kalkulierte Material-EK stimmt nicht mit den Komponenten überein.'))
+    if len(components) > 1:
         entry['component_quantities'] = [[component.id, component.quantity_per_unit]
                                          for component in sorted(components, key=lambda row: row.id)]
     return entry
@@ -149,6 +152,8 @@ class SaleOrderPurchaseNtgApproval(models.Model):
                 components.invalidate_recordset()
             rows = review.sab_purchase_ntg_source_ids
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+            if not nonbilling_scope_aligned(review):
+                raise ValidationError(_('Zusatzmaterial und Einzelstückliste stimmen nicht eindeutig überein.'))
             active = rows.filtered(lambda row: not row.sab_material_removed)
             if not active:
                 raise ValidationError(_('Kein aktives Zusatzmaterial vorhanden.'))
