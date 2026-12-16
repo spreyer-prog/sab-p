@@ -248,120 +248,121 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
 
     def action_create_standard_purchase_orders(self):
         self._sab_check_standard_purchase_user()
-        requirements = self._sab_standard_purchase_requirements()
-        picking_type_id = apply_native_shared_topup(requirements)
-        # Shared planning may reduce a stale minimum-only proposal to zero.
-        # Do not create a zero-quantity line, supplier order or allocation.
-        if picking_type_id:
-            requirements = requirements.filtered(lambda r: r.quantity_to_order > 0)
-            if not requirements:
-                raise ValidationError(_("Der Mindestbestand ist bereits gedeckt. Keine Bestellmenge offen; bitte Vorschläge aktualisieren."))
+        with self.env.cr.savepoint():
+            requirements = self._sab_standard_purchase_requirements()
+            picking_type_id = apply_native_shared_topup(requirements)
+            # Shared planning may reduce a stale minimum-only proposal to zero.
+            # Do not create a zero-quantity line, supplier order or allocation.
+            if picking_type_id:
+                requirements = requirements.filtered(lambda r: r.quantity_to_order > 0)
+                if not requirements:
+                    raise ValidationError(_("Der Mindestbestand ist bereits gedeckt. Keine Bestellmenge offen; bitte Vorschläge aktualisieren."))
 
-        grouped = defaultdict(lambda: self.env["sab.purchase.requirement"])
-        for requirement in requirements:
-            supplier = requirement.supplier_product_id.supplier_id
-            supplier._sab_ensure_partner()
-            requirement.supplier_product_id._sab_sync_supplierinfo()
-            grouped[supplier.id] |= requirement
+            grouped = defaultdict(lambda: self.env["sab.purchase.requirement"])
+            for requirement in requirements:
+                supplier = requirement.supplier_product_id.supplier_id
+                supplier._sab_ensure_partner()
+                requirement.supplier_product_id._sab_sync_supplierinfo()
+                grouped[supplier.id] |= requirement
 
-        created_orders = self.env["purchase.order"]
-        now = fields.Datetime.now()
-        for supplier_id, supplier_requirements in grouped.items():
-            supplier = self.env["sab.supplier"].browse(supplier_id)
-            partner = supplier.partner_id
-            project_refs = [
-                reference
-                for reference in supplier_requirements.mapped(
-                    "project_id.sab_project_reference"
-                )
-                if reference
-            ]
-            if not project_refs:
+            created_orders = self.env["purchase.order"]
+            now = fields.Datetime.now()
+            for supplier_id, supplier_requirements in grouped.items():
+                supplier = self.env["sab.supplier"].browse(supplier_id)
+                partner = supplier.partner_id
                 project_refs = [
-                    name
-                    for name in supplier_requirements.mapped(
-                        "project_id.display_name"
+                    reference
+                    for reference in supplier_requirements.mapped(
+                        "project_id.sab_project_reference"
                     )
-                    if name
+                    if reference
                 ]
-            project_refs = sorted(set(project_refs))
-            project_ids = supplier_requirements.mapped("project_id").ids
-            procurement_bom_ids = supplier_requirements.mapped("bom_id").ids
+                if not project_refs:
+                    project_refs = [
+                        name
+                        for name in supplier_requirements.mapped(
+                            "project_id.display_name"
+                        )
+                        if name
+                    ]
+                project_refs = sorted(set(project_refs))
+                project_ids = supplier_requirements.mapped("project_id").ids
+                procurement_bom_ids = supplier_requirements.mapped("bom_id").ids
 
-            line_commands = []
-            for requirement in supplier_requirements.sorted(
-                key=lambda record: (
-                    record.project_id.sab_project_reference or "",
-                    record.source_cabinet_bom_id.name
-                    if record.source_cabinet_bom_id
-                    else "",
-                    record.sequence,
-                    record.id,
-                )
-            ):
-                product = requirement.odoo_product_id
-                supplier_product = requirement.supplier_product_id
-                planned = now + timedelta(
-                    days=max(supplier_product.delivery_time_days or 0, 0)
-                )
-                description = requirement._sab_native_supplier_line_description(partner)
-                # The material editor explicitly accepts and audits zero EK.
-                # A truthiness fallback would silently replace that reviewed
-                # price while creating the order and break cost transparency.
-                if requirement.bom_id.sab_cabinet_first and requirement.bom_id.bom_scope == 'procurement':
-                    unit_price = requirement.unit_purchase_price
-                else:
-                    unit_price = (
-                        requirement.unit_purchase_price
-                        or supplier_product.net_purchase_price
-                        or product.standard_price
-                        or 0.0
+                line_commands = []
+                for requirement in supplier_requirements.sorted(
+                    key=lambda record: (
+                        record.project_id.sab_project_reference or "",
+                        record.source_cabinet_bom_id.name
+                        if record.source_cabinet_bom_id
+                        else "",
+                        record.sequence,
+                        record.id,
                     )
-                line_commands.append(
-                    Command.create(
-                        {
-                            "product_id": product.id,
-                            "name": description,
-                            "product_qty": requirement.quantity_to_order,
-                            "product_uom_id": (
-                                product.uom_po_id or product.uom_id
-                            ).id,
-                            "price_unit": unit_price,
-                            "discount": 0.0,
-                            "date_planned": planned,
-                            "sab_purchase_requirement_id": requirement.id,
-                        }
+                ):
+                    product = requirement.odoo_product_id
+                    supplier_product = requirement.supplier_product_id
+                    planned = now + timedelta(
+                        days=max(supplier_product.delivery_time_days or 0, 0)
                     )
+                    description = requirement._sab_native_supplier_line_description(partner)
+                    # The material editor explicitly accepts and audits zero EK.
+                    # A truthiness fallback would silently replace that reviewed
+                    # price while creating the order and break cost transparency.
+                    if requirement.bom_id.sab_cabinet_first and requirement.bom_id.bom_scope == 'procurement':
+                        unit_price = requirement.unit_purchase_price
+                    else:
+                        unit_price = (
+                            requirement.unit_purchase_price
+                            or supplier_product.net_purchase_price
+                            or product.standard_price
+                            or 0.0
+                        )
+                    line_commands.append(
+                        Command.create(
+                            {
+                                "product_id": product.id,
+                                "name": description,
+                                "product_qty": requirement.quantity_to_order,
+                                "product_uom_id": (
+                                    product.uom_po_id or product.uom_id
+                                ).id,
+                                "price_unit": unit_price,
+                                "discount": 0.0,
+                                "date_planned": planned,
+                                "sab_purchase_requirement_id": requirement.id,
+                            }
+                        )
+                    )
+
+                order = self.env["purchase.order"].create(
+                    {
+                        "company_id": self.env.company.id,
+                        **({"picking_type_id": picking_type_id, "dest_address_id": False}
+                           if picking_type_id else {}),
+                        "partner_id": partner.id,
+                        "origin": ", ".join(project_refs),
+                        "user_id": self.env.user.id,
+                        "sab_is_suite_order": True,
+                        "sab_supplier_id": supplier.id,
+                        "sab_project_ids": [Command.set(project_ids)],
+                        "sab_procurement_bom_ids": [
+                            Command.set(procurement_bom_ids)
+                        ],
+                        "order_line": line_commands,
+                    }
                 )
+                created_orders |= order
 
-            order = self.env["purchase.order"].create(
-                {
-                    "company_id": self.env.company.id,
-                    **({"picking_type_id": picking_type_id, "dest_address_id": False}
-                       if picking_type_id else {}),
-                    "partner_id": partner.id,
-                    "origin": ", ".join(project_refs),
-                    "user_id": self.env.user.id,
-                    "sab_is_suite_order": True,
-                    "sab_supplier_id": supplier.id,
-                    "sab_project_ids": [Command.set(project_ids)],
-                    "sab_procurement_bom_ids": [
-                        Command.set(procurement_bom_ids)
-                    ],
-                    "order_line": line_commands,
-                }
-            )
-            created_orders |= order
-
-        return {
-            "type": "ir.actions.act_window",
-            "name": _("SAB-P Bestellvorschläge"),
-            "res_model": "purchase.order",
-            "view_mode": "list,form",
-            "domain": [("id", "in", created_orders.ids)],
-            "context": {"create": False},
-            "target": "current",
-        }
+            return {
+                "type": "ir.actions.act_window",
+                "name": _("SAB-P Bestellvorschläge"),
+                "res_model": "purchase.order",
+                "view_mode": "list,form",
+                "domain": [("id", "in", created_orders.ids)],
+                "context": {"create": False},
+                "target": "current",
+            }
 
 
 class PurchaseOrderSabPurchaseRuntime(models.Model):

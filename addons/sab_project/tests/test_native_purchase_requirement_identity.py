@@ -279,3 +279,49 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(order.state, 'draft')
         self.assertFalse(order.picking_ids)
         self.assertTrue(order._sab_check_bound_purchase_sources())
+
+    def test_direct_native_batch_rolls_back_after_second_supplier_order(self):
+        """A caller catching a late validation error must not keep partial RFQs."""
+        from unittest.mock import patch
+
+        requirements = self._create_released_requirements()
+        first, second = requirements
+        first.write({
+            'supplier_product_id': self.supplier_b_product_a.id,
+            'unit_purchase_price': 9.0,
+        })
+        self.assertNotEqual(first.supplier_product_id.supplier_id,
+                            second.supplier_product_id.supplier_id)
+        orders = self.env['purchase.order']
+        domain = [('sab_is_suite_order', '=', True)]
+        before_orders = orders.search(domain).ids
+        tracked = ['odoo_purchase_line_id', 'quantity_to_order', 'state']
+        before_requirements = requirements.read(tracked)
+        original_create = type(orders).create
+        created = []
+
+        def create_then_fail(recordset, values):
+            result = original_create(recordset, values)
+            if result.filtered('sab_is_suite_order'):
+                created.extend(result.ids)
+                if len(created) == 2:
+                    raise ValidationError('synthetic late RFQ failure')
+            return result
+
+        # No caller-side savepoint: the operative entry must roll back itself.
+        with patch.object(type(orders), 'create', create_then_fail):
+            with self.assertRaisesRegex(ValidationError, 'synthetic late RFQ failure'):
+                requirements.action_create_standard_purchase_orders()
+        self.assertEqual(len(created), 2)
+        self.env.invalidate_all()
+        self.assertEqual(orders.search(domain).ids, before_orders)
+        self.assertFalse(orders.browse(created).exists())
+        self.assertEqual(requirements.read(tracked), before_requirements)
+        action = requirements.action_create_standard_purchase_orders()
+        result = orders.browse(action['domain'][0][2])
+        self.assertEqual(len(result), 2)
+        self.assertEqual(set(result.mapped('partner_id').ids),
+                         {self.supplier_a.partner_id.id, self.supplier_b.partner_id.id})
+        self.assertEqual(set(result.order_line.mapped('sab_purchase_requirement_id').ids),
+                         set(requirements.ids))
+        self.assertEqual(len(result.order_line), 2)
