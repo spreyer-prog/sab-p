@@ -70,8 +70,17 @@ class TestSabNativePurchaseCompanyScope(TestSabStandardPurchaseSelectionAndSuppl
         self.assertEqual(first.read(tracked), before)
         second_before = second.read(tracked)
 
+        # The shared article must remain selectable in A even when its
+        # last-synchronized pointer currently references B. This is read-only.
+        assignment = self.env["sab.supplier.assignment.wizard"]
+        self.assertIn(article, assignment._candidates(product, company))
+        self.assertEqual(article.odoo_supplierinfo_id, second)
+        self.assertEqual(first.read(tracked), before)
+        self.assertEqual(second.read(tracked), second_before)
+
         # The actual native RFQ path must find the original company row again.
         action = requirement.action_create_standard_purchase_orders_from_selection()
+        self.assertEqual(action["res_model"], "purchase.order")
         order = self.env["purchase.order"].browse(action["domain"][0][2])
         article.invalidate_recordset(["odoo_supplierinfo_id"])
         self.assertEqual(article.odoo_supplierinfo_id, first)

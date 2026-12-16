@@ -253,20 +253,40 @@ class SabSupplierAssignmentWizard(models.TransientModel):
         return values
 
     @api.model
+    def _supplierinfo_available_in_company(self, supplier, company):
+        # The SAB article is shared; the legacy pointer is only the last
+        # synchronized native row. Read its company identity, never its price.
+        info = supplier.odoo_supplierinfo_id.sudo()
+        if not info or not info.company_id or info.company_id == company:
+            return True
+        # A foreign-only link is not permission to use foreign price data.
+        # Resolve exactly one native price row in the requested company.
+        return self.env['product.supplierinfo'].search_count([
+            ('partner_id', '=', supplier.supplier_id.partner_id.id),
+            ('product_id', '=', supplier.odoo_product_id.id),
+            ('product_code', '=', supplier.supplier_article_number),
+            ('company_id', '=', company.id),
+        ], limit=2) == 1
+
+    @api.model
     def _candidates(self, product, company, expected_uom=None):
         """One eligibility rule for assignment and the native order selector."""
+        SupplierProduct = self.env['sab.supplier.product']
+        if (not company or company not in self.env.companies or not product.active
+                or (product.company_id and product.company_id != company)):
+            return SupplierProduct.browse()
         today = fields.Date.context_today(self)
         expected_uom = expected_uom or product.uom_id
-        return self.env['sab.supplier.product'].search([
+        return SupplierProduct.search([
             ('active', '=', True), ('odoo_product_id', '=', product.id),
             ('supplier_id.partner_id', '!=', False),
         ]).filtered(lambda s: s.supplier_id.active and s.supplier_id.partner_id.active
             and (not s.supplier_id.partner_id.company_id or s.supplier_id.partner_id.company_id == company)
-            and (not s.odoo_supplierinfo_id.company_id or s.odoo_supplierinfo_id.company_id == company)
             and (not s.valid_from or s.valid_from <= today)
             and (not s.valid_until or s.valid_until >= today)
             and bool((s.supplier_article_number or '').strip())
-            and s._sab_odoo_uom() == expected_uom)
+            and s._sab_odoo_uom() == expected_uom
+            and self._supplierinfo_available_in_company(s, company))
 
     @api.model
     def _snapshot(self, rows, values, company):
@@ -486,9 +506,8 @@ class SabSupplierAssignmentWizardLine(models.TransientModel):
             existing.check_access('read')
             if existing not in self.wizard_id._candidates(product, company) or existing.unit != self.unit:
                 raise ValidationError(_('Der vorhandene Lieferantenartikel ist für dieses Produkt, diese Einheit oder das heutige Datum nicht gültig.'))
-            info = existing.odoo_supplierinfo_id
-            if info and info.company_id and info.company_id != company:
-                raise ValidationError(_('Der Lieferantenartikel gehört zu einem anderen Unternehmen.'))
+            # _candidates already checks the exact company price row. The
+            # last-synchronized pointer alone is not the company identity.
             return None
         code = (self.supplier_article_number or '').strip()
         if not code:
