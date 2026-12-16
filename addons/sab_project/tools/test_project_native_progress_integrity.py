@@ -4,6 +4,7 @@ from math import isfinite
 from pathlib import Path
 from types import SimpleNamespace as N
 import unittest
+from unittest.mock import Mock
 
 
 class ValidationError(Exception):
@@ -29,11 +30,28 @@ scope = {'isfinite': isfinite, 'ValidationError': ValidationError,
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
 progress = scope['_project_native_purchase_progress']
 
+# Exercise the real origin guard, not a permissive replacement for it.
+requirement_source = source.with_name('sab_purchase_requirement.py')
+requirement_class, = [node for node in ast.parse(requirement_source.read_text(encoding='utf-8')).body
+                      if isinstance(node, ast.ClassDef) and node.name == 'SabPurchaseRequirement']
+origin_guard, = [node for node in requirement_class.body
+                 if isinstance(node, ast.FunctionDef) and node.name == '_sab_check_bom_source']
+exec(compile(ast.Module(body=[origin_guard], type_ignores=[]), str(requirement_source), 'exec'), scope)
+
+
+class Requirement(N):
+    _sab_check_bom_source = scope['_sab_check_bom_source']
+
+    def __iter__(self):
+        return iter((self,))
+
 
 class ProjectProgress(unittest.TestCase):
     def setUp(self):
         self.product = object()
-        self.req = N(odoo_product_id=self.product)
+        bom = N(id=10)
+        self.req = Requirement(odoo_product_id=self.product, bom_id=bom,
+                               bom_line_id=N(id=20, bom_id=bom), check_access=Mock())
         self.line = N(display_type=False, product_id=self.product,
                       sab_purchase_requirement_id=self.req, order_id=N(state='purchase'),
                       qty_received_method='manual', product_qty=6, qty_received=2,
@@ -44,6 +62,28 @@ class ProjectProgress(unittest.TestCase):
 
     def test_partial(self):
         self.assertEqual(self.check(), (4, 2, False))
+        self.req.check_access.assert_called_once_with('read')
+
+    def test_invalid_origin_contributes_no_progress(self):
+        self.req.bom_line_id.bom_id = N(id=11)
+        ordered, received, issue = self.check()
+        self.assertEqual((ordered, received), (0, 0))
+        self.assertIn('Stücklistenposition', issue)
+
+    def test_missing_origin_contributes_no_progress(self):
+        bom, line = self.req.bom_id, self.req.bom_line_id
+        for field in ('bom_id', 'bom_line_id'):
+            with self.subTest(field=field):
+                self.req.bom_id, self.req.bom_line_id = bom, line
+                setattr(self.req, field, False)
+                ordered, received, issue = self.check()
+                self.assertEqual((ordered, received), (0, 0))
+                self.assertIn('Stücklistenposition', issue)
+
+    def test_origin_access_error_not_swallowed(self):
+        self.req.check_access.side_effect = PermissionError('origin not visible')
+        with self.assertRaises(PermissionError):
+            self.check()
 
     def test_draft(self):
         self.line.order_id.state = 'draft'
