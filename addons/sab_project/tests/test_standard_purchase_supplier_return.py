@@ -156,3 +156,90 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertFalse(purchase_order.sab_receipt_recovery_needed)
         self.assertEqual(purchase_order.invoice_ids, invoices)
         self.assertEqual(return_release.quantity, 2.0)
+
+    def test_receipt_correction_native_booking_and_automatic_reopening(self):
+        from odoo import Command
+        from odoo.exceptions import AccessError
+
+        _cabinet, _total, _package, requirement, purchase_order = self._confirm_standard_purchase_order()
+        receipt = self._receive_full_purchase_order(purchase_order, 'LS-CORRECTION-SYNTHETIC')
+        line = purchase_order.order_line
+        original_move = receipt.move_ids
+        journal = self.env['sab.stock.movement'].search([('odoo_stock_move_id', '=', original_move.id)])
+        historical = [(row.id, row.quantity, row.movement_type) for row in journal]
+        warehouse_user = self.env['res.users'].sudo().create({
+            'name': 'Synthetische Lagerrolle Korrektur', 'login': 'correction-warehouse@example.invalid',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('sab_project.group_sab_warehouse').id])],
+        })
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            receipt.with_user(warehouse_user).action_sab_open_receipt_correction()
+        action = receipt.action_sab_open_receipt_correction()
+        wizard = self.env['stock.return.picking'].browse(action['res_id'])
+        self.assertEqual(action['views'][0][0], self.env.ref('sab_project.view_sab_receipt_correction').id)
+        self.assertEqual(wizard.picking_id, receipt)
+        self.assertEqual(wizard.product_return_moves.quantity, 0.0)
+        wizard.product_return_moves.quantity = 2.0
+        before_pickings = purchase_order.picking_ids
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_sab_book_receipt_correction()
+        wizard.sab_correction_reason = 'Synthetischer Erfassungsfehler'
+        wizard.product_return_moves.quantity = 7.0
+        with self.assertRaisesRegex(ValidationError, 'Korrekturmenge'), self.env.cr.savepoint():
+            wizard.action_sab_book_receipt_correction()
+        self.assertEqual(purchase_order.picking_ids, before_pickings)
+        self.assertEqual(line.qty_received, 6.0)
+        wizard.product_return_moves.quantity = 2.0
+        result = wizard.action_sab_book_receipt_correction()
+        correction = self.env['stock.picking'].browse(result['res_id'])
+        self.assertEqual(correction.state, 'done')
+        self.assertEqual(correction.return_id, receipt)
+        self.assertEqual(correction.sab_receipt_correction_source_id, receipt)
+        self.assertEqual(correction.sab_receipt_correction_reason, 'Synthetischer Erfassungsfehler')
+        self.assertEqual(correction.sab_receipt_correction_by_id, self.env.user)
+        self.assertTrue(correction.sab_receipt_correction_at)
+        self.assertEqual(correction.move_ids.origin_returned_move_id, original_move)
+        self.assertEqual(correction.move_ids.sab_purchase_requirement_id, requirement)
+        self.assertEqual(correction.move_ids.quantity, 2.0)
+        self.assertTrue(correction.move_ids.to_refund)
+        self.assertFalse(wizard.exists())
+        replacement = correction.sab_receipt_correction_replacement_id
+        self.assertTrue(replacement)
+        self.assertNotIn(replacement.state, ('done', 'cancel'))
+        self.assertEqual(replacement.move_ids.product_uom_qty, 2.0)
+        self.assertEqual(replacement.move_ids.quantity, 0.0)
+        self.assertEqual(line.qty_received, 4.0)
+        self.assertEqual(requirement.project_reserved_quantity, 4.0)
+        self.assertEqual(requirement.shortage_quantity, 2.0)
+        self.assertFalse(purchase_order.invoice_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            correction.write({'sab_receipt_correction_reason': 'Manipulierter Grund'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            replacement.action_sab_open_receipt_correction()
+
+        # A second correction of the same original access must account for
+        # the previous return and reuse the already existing replacement.
+        action = receipt.action_sab_open_receipt_correction()
+        second = self.env['stock.return.picking'].browse(action['res_id'])
+        second.sab_correction_reason = 'Weitere synthetische Korrektur'
+        second.product_return_moves.quantity = 5.0
+        with self.assertRaisesRegex(ValidationError, 'Korrekturmenge'), self.env.cr.savepoint():
+            second.action_sab_book_receipt_correction()
+        second.product_return_moves.quantity = 1.0
+        result = second.action_sab_book_receipt_correction()
+        second_correction = self.env['stock.picking'].browse(result['res_id'])
+        self.assertEqual(second_correction.sab_receipt_correction_replacement_id, replacement)
+        self.assertEqual(sum(replacement.move_ids.mapped('product_uom_qty')), 3.0)
+        self.assertEqual(line.qty_received, 3.0)
+        self.assertEqual(requirement.project_reserved_quantity, 3.0)
+        self.assertEqual(requirement.shortage_quantity, 3.0)
+        self.assertEqual(receipt.state, 'done')
+        self.assertEqual(original_move.quantity, 6.0)
+        self.assertEqual(line.product_qty, 6.0)
+        self.assertEqual([(row.id, row.quantity, row.movement_type) for row in journal], historical)
+        self.assertFalse(purchase_order.invoice_ids)
+        self.assertEqual(purchase_order.picking_ids.filtered(lambda p: p.state not in ('done', 'cancel')), replacement)
+        # The automatically opened remainder is an ordinary native receipt.
+        entry = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(entry.line_ids.open_qty, 3.0)
+        self.assertEqual(entry.line_ids.delivery_qty, 3.0)
