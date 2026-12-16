@@ -49,9 +49,12 @@ class SabPurchaseRequirement(models.Model):
             line = self.env["sab.project.bom.line"].browse(bom_line_id).exists()
             if not line:
                 raise ValidationError(_("Die Stücklistenposition existiert nicht."))
+            line.check_access("read")
             if line.bom_id.state != "released":
                 raise ValidationError(_("Einkaufsbedarf darf nur aus einer freigegebenen Stückliste erzeugt werden."))
-            vals.setdefault("bom_id", line.bom_id.id)
+            if "bom_id" in vals and vals["bom_id"] != line.bom_id.id:
+                raise ValidationError(_("Die Stücklistenposition gehört nicht zur angegebenen Materialanforderung."))
+            vals["bom_id"] = line.bom_id.id
             vals.setdefault("name", f"BED {line.bom_id.name} / {line.sequence}")
             vals.setdefault("quantity", line.quantity)
             vals.setdefault("supplier_product_id", line.supplier_product_id.id or False)
@@ -59,6 +62,26 @@ class SabPurchaseRequirement(models.Model):
             vals.setdefault("note", line.note)
             prepared.append(vals)
         return super().create(prepared)
+
+    def _sab_check_bom_source(self):
+        """Reject inconsistent historical origins at operational entry points."""
+        self.check_access("read")
+        for requirement in self:
+            if (not requirement.bom_id or not requirement.bom_line_id
+                    or requirement.bom_line_id.bom_id != requirement.bom_id):
+                raise ValidationError(_("Die Stücklistenposition gehört nicht zur angegebenen Materialanforderung."))
+        return True
+
+    def write(self, vals):
+        # A demand's original allocation cannot be moved to another project or
+        # cabinet by rewriting its source. Material edits update the same line.
+        if self and {"bom_id", "bom_line_id"}.intersection(vals):
+            self.check_access("write")
+            for requirement in self:
+                if any(name in vals and vals[name] != requirement[name].id
+                       for name in ("bom_id", "bom_line_id")):
+                    raise ValidationError(_("Die ursprüngliche Stücklistenzuordnung eines Einkaufsbedarfs darf nicht geändert werden."))
+        return super().write(vals)
 
     def action_mark_ordered(self):
         for record in self:

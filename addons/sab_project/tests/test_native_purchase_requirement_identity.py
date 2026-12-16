@@ -230,3 +230,47 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertFalse(order.picking_ids)
         self.assertEqual(second.odoo_purchase_line_id, order.order_line)
         self.assertFalse(first.odoo_purchase_line_id)
+
+    def test_pending_preflight_rejects_foreign_requirement_bom(self):
+        order, first, second = self._order_and_requirements()
+        source_bom = second.bom_id
+        other_project = self.env['project.project'].create({
+            'name': 'Synthetisches fremdes Projekt', 'partner_id': self.customer.id,
+        })
+        other_order = self.env['sale.order'].create({
+            'partner_id': self.customer.id, 'sab_project_id': other_project.id,
+            'sab_calculation_source': 'schematic',
+        })
+        other = self.env['sab.project.bom'].create({
+            'name': 'Synthetische fremde Materialanforderung',
+            'order_id': other_order.id,
+            'project_id': other_project.id,
+        })
+        # A historically inconsistent synthetic origin must not be approved,
+        # sent, or used to create another RFQ. Never repair it automatically.
+        with self.assertRaisesRegex(ValidationError, 'gehört nicht'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE sab_purchase_requirement SET bom_id = %s WHERE id = %s',
+                                [other.id, second.id])
+            second.invalidate_recordset(['bom_id'], flush=False)
+            order._sab_check_open_order_dispatch()
+        second.invalidate_recordset()
+        with self.assertRaisesRegex(ValidationError, 'gehört nicht'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE sab_purchase_requirement SET bom_id = %s WHERE id = %s',
+                                [other.id, second.id])
+            second.invalidate_recordset(['bom_id'], flush=False)
+            order.button_approve()
+        second.invalidate_recordset()
+        with self.assertRaisesRegex(ValidationError, 'gehört nicht'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE sab_purchase_requirement SET bom_id = %s WHERE id = %s',
+                                [other.id, first.id])
+            first.invalidate_recordset(['bom_id'], flush=False)
+            first._sab_check_native_purchase_company()
+        (first | second).invalidate_recordset()
+        order.invalidate_recordset()
+        self.assertEqual(second.bom_id, source_bom)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        self.assertTrue(order._sab_check_bound_purchase_sources())

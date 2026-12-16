@@ -50,3 +50,33 @@ class TestSabPurchaseRequirement(TransactionCase):
         self.assertEqual(requirement.state, "ordered")
         requirement.action_mark_received()
         self.assertEqual(requirement.state, "received")
+
+    def test_requirement_source_identity_is_immutable(self):
+        bom = self._bom()
+        bom.action_release()
+        bom.action_generate_purchase_requirements()
+        requirement = bom.purchase_requirement_ids
+        other_project = self.env["project.project"].create({
+            "name": "Synthetisches fremdes Projekt", "partner_id": self.partner.id,
+        })
+        other_order = self.env["sale.order"].create({
+            "partner_id": self.partner.id, "sab_project_id": other_project.id,
+        })
+        other = self.env["sab.project.bom"].create({
+            "name": "STL fremde Materialanforderung",
+            "order_id": other_order.id,
+            "project_id": other_project.id,
+        })
+        optional = bom.line_ids.filtered("optional")
+        with self.assertRaisesRegex(ValidationError, "gehört nicht"), self.env.cr.savepoint():
+            self.env["sab.purchase.requirement"].create({
+                "bom_line_id": optional.id, "bom_id": other.id,
+            })
+        for values in ({"bom_id": other.id}, {"bom_line_id": optional.id}):
+            with self.assertRaisesRegex(ValidationError, "darf nicht geändert"), self.env.cr.savepoint():
+                requirement.write(values)
+        requirement.invalidate_recordset()
+        self.assertEqual(requirement.bom_id, bom)
+        self.assertEqual(requirement.bom_line_id, bom.line_ids.filtered(lambda line: not line.optional))
+        requirement.write({"bom_id": bom.id, "bom_line_id": requirement.bom_line_id.id})
+        self.assertTrue(requirement._sab_check_bom_source())

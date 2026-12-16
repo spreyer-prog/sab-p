@@ -138,6 +138,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 _("Die Bestellvorgabe gehört zu einem anderen Unternehmen. "
                   "Bitte den Einkauf im aktuell ausgewählten Unternehmen öffnen.")
             )
+        self._sab_check_bom_source()
         for bom in self.mapped("bom_id"):
             order = bom._sab_purchase_workflow_order()
             if not order or order.company_id.id != company.id:

@@ -56,7 +56,7 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
                           odoo_product_id=self.product, supplier_product_id=Record(supplier_id=self.supplier),
                           bom_id=Record(purchase_release_state='released'))
             line._sab_material_row = lambda: {'odoo_product_id': 1, 'unit': 'pcs'}
-            req = Record(bom_line_id=line, state='open', quantity=2, shortage_quantity=0,
+            req = Record(bom_line_id=line, bom_id=line.bom_id, state='open', quantity=2, shortage_quantity=0,
                          odoo_product_id=self.product, supplier_id=self.supplier,
                          purchase_order_line_id=False, sab_native_quantity_issue=False)
             def check_units(*units):
@@ -122,6 +122,10 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
         self.reqs[0].odoo_purchase_line_id.order_id.state = 'cancel'
         self.reqs[0].shortage_quantity = 2
         self.assertEqual(self.cells()[2:], ['P002: 2026-12-14', '2', 'P002'])
+
+    def test_foreign_requirement_bom_cannot_supply_a_reference(self):
+        self.reqs[0].bom_id = Record(id=99)
+        self.assert_first_link_unknown()
 
 
 if __name__ == '__main__':

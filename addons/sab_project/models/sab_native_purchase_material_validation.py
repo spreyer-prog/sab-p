@@ -9,6 +9,7 @@ def _assert_bound_material_line(line):
     requirement = line.sab_purchase_requirement_id
     if not requirement:
         return
+    requirement._sab_check_bom_source()
     if line.display_type or not line.product_id or line.product_id != requirement.odoo_product_id:
         raise ValidationError(_(
             "Die Bestellposition gehört nicht zum Artikel des Materialbedarfs. "

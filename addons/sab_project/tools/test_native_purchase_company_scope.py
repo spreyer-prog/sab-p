@@ -25,13 +25,15 @@ def records(company_ids, default=None):
     ))) for identity in company_ids]
     return SimpleNamespace(env=SimpleNamespace(company=SimpleNamespace(id=1),
                            context={"default_company_id": default}),
-                           mapped=Mock(return_value=boms)), boms
+                           mapped=Mock(return_value=boms),
+                           _sab_check_bom_source=Mock(return_value=True)), boms
 
 
 class TestNativePurchaseCompanyScope(unittest.TestCase):
     def test_multiple_projects_same_company(self):
         selection, boms = records([1, 1])
         self.assertTrue(preflight(selection))
+        selection._sab_check_bom_source.assert_called_once_with()
         selection.mapped.assert_called_once_with("bom_id")
         for bom in boms:
             bom._sab_purchase_workflow_order.assert_called_once_with()
@@ -56,7 +58,15 @@ class TestNativePurchaseCompanyScope(unittest.TestCase):
         with self.assertRaises(ValidationError):
             preflight(selection)
         selection.mapped.assert_not_called()
+        selection._sab_check_bom_source.assert_not_called()
 
     def test_same_context_default_allowed(self):
         selection, _ = records([1], default=1)
         self.assertTrue(preflight(selection))
+
+    def test_foreign_requirement_origin_rejected_before_bom_scope(self):
+        selection, _ = records([1])
+        selection._sab_check_bom_source.side_effect = ValidationError("foreign source")
+        with self.assertRaisesRegex(ValidationError, "foreign source"):
+            preflight(selection)
+        selection.mapped.assert_not_called()

@@ -137,6 +137,12 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
                                                   rel_tol=0, abs_tol=1e-6):
                     exact = False
                 for req in reqs:
+                    if req.bom_id != allocation.bom_id:
+                        # Keep valid references from other cabinets, but never
+                        # attribute foreign demand or shortage to this row.
+                        exact = False
+                        orders_incomplete = True
+                        continue
                     supplier = req.supplier_id
                     if supplier:
                         suppliers.add(supplier.name)
