@@ -850,3 +850,8 @@ Ausgang `4bfc45280264dc30826897b74f03e2447bf6b52a`: Schnelltests [49902204614](h
 ### 16.12.2026 – 19.0.5.178.151
 
 Kandidat für explizite Wareneingangskorrektur mit nativer Gegenbewegung, Pflichtbegründung, Audit und transaktionaler Wiederöffnung des Restwareneingangs. 14 isolierte Prüfungen erfolgreich; neue native Regression und GUI-Abnahme offen. Ausgang .150: 1440 isolierte, 390 native Odoo-Tests, 5 PostgreSQL-Paralleltests und 2 Mindestbestandsprüfungen erfolgreich. Aggregationsdiagnosen bleiben 7 statt 3 und 2 statt 1. Details und Einschränkungen: [RECEIPT_CORRECTION_19.0.5.178.151.md](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/RECEIPT_CORRECTION_19.0.5.178.151.md). Keine vollständige Abnahme.
+
+
+### 17.12.2026 – 19.0.5.178.152: native ACL der Wareneingangskorrektur
+
+Ausgang `66728e643054573e03b8431fc725cb4943c0ac56`: Schnelltests 49927046840 erfolgreich (1454 Python-Tests); Community 49927046726 rot (0 failed, 1 error of 391), fehlende native Unlink-ACL des Retourendialogs. Eng begrenzte interne Bereinigung nur des eigenen transienten Dialogs nach gebuchter, eindeutig verknüpfter Gegenbewegung; keine neue ACL, keine Erhöhung von Buchungsrechten, bestehender Savepoint und Audit bleiben erhalten. Sechs isolierte lokale Kandidatenprüfungen erfolgreich, native Wiederholungsregression ergänzt; neue CI und Odoo.sh/GUI noch offen. Keine historische oder produktive Datenänderung, keine Bestellaggregation. [Nachweis](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/RECEIPT_CORRECTION_ACL_19.0.5.178.152.md).

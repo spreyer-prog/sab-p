@@ -197,9 +197,29 @@ class StockReturnPickingSabReceiptCorrection(models.TransientModel):
             entries.append((move.id, _stock_amount(row.quantity, row.uom_id, move.product_id.uom_id)))
         return _correction_amounts(rows, entries)
 
-    def action_sab_book_receipt_correction(self):
+    def _sab_check_correction_dialog_owner(self):
         self.ensure_one()
+        if not self.exists():
+            raise ValidationError('Dieser Korrekturdialog wurde bereits verarbeitet. Bitte neu öffnen.')
         self.check_access('write')
+        if self.create_uid.id != self.env.uid:
+            raise ValidationError('Nur der Ersteller darf diesen Korrekturdialog ausführen.')
+
+    def _sab_discard_completed_correction(self, correction):
+        self._sab_check_correction_dialog_owner()
+        correction.ensure_one()
+        correction.check_access('read')
+        if (correction.state != 'done' or not correction.sab_receipt_correction_at
+                or correction.return_id != self.picking_id
+                or correction.sab_receipt_correction_source_id != self.picking_id
+                or correction.sab_receipt_correction_by_id.id != self.env.uid):
+            raise ValidationError('Korrekturdialog darf erst nach eigener gebuchter Gegenbewegung entfernt werden.')
+        # Native return wizards have no unlink ACL for the purchasing user.
+        # Elevate only the already verified, single, owned transient record.
+        self.sudo().unlink()
+
+    def action_sab_book_receipt_correction(self):
+        self._sab_check_correction_dialog_owner()
         reason = (self.sab_correction_reason or '').strip()
         if not reason:
             raise ValidationError('Bitte einen nachvollziehbaren Korrekturgrund angeben.')
@@ -222,7 +242,8 @@ class StockReturnPickingSabReceiptCorrection(models.TransientModel):
                 lock_rows(env.cr, 'stock_move', old_moves.ids)
                 lock_rows(env.cr, 'stock_move_line', old_moves.move_line_ids.ids)
                 env.invalidate_all(flush=False)
-                if (not wizard.exists() or wizard.picking_id._sab_receipt_correction_order() != order
+                wizard._sab_check_correction_dialog_owner()
+                if (wizard.picking_id._sab_receipt_correction_order() != order
                         or old_pickings != order.picking_ids or old_moves != order.order_line.move_ids
                         or lines != order._sab_receipt_stock_lines()
                         or keys != {(order.company_id.id, line.product_id.id) for line in lines}):
@@ -300,7 +321,7 @@ class StockReturnPickingSabReceiptCorrection(models.TransientModel):
                 correction._sab_record_receipt_correction(reason, replacement)
                 order.message_post(body='SAB-P Wareneingangskorrektur %s: %s' % (correction.name, reason))
                 # A stale double click cannot re-use the completed transient.
-                wizard.unlink()
+                wizard._sab_discard_completed_correction(correction)
                 return {'type': 'ir.actions.act_window', 'name': 'Gebuchte Wareneingangskorrektur',
                         'res_model': 'stock.picking', 'res_id': correction.id,
                         'view_mode': 'form', 'target': 'current'}

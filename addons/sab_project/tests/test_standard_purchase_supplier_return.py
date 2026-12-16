@@ -179,6 +179,10 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(action['views'][0][0], self.env.ref('sab_project.view_sab_receipt_correction').id)
         self.assertEqual(wizard.picking_id, receipt)
         self.assertEqual(wizard.product_return_moves.quantity, 0.0)
+        # The real purchasing role cannot delete native return wizards.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            wizard.unlink()
+        self.assertTrue(wizard.exists())
         wizard.product_return_moves.quantity = 2.0
         before_pickings = purchase_order.picking_ids
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -203,6 +207,11 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(correction.move_ids.quantity, 2.0)
         self.assertTrue(correction.move_ids.to_refund)
         self.assertFalse(wizard.exists())
+        after_correction = purchase_order.picking_ids
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_sab_book_receipt_correction()
+        self.assertEqual(purchase_order.picking_ids, after_correction)
+        self.assertEqual(line.qty_received, 4.0)
         replacement = correction.sab_receipt_correction_replacement_id
         self.assertTrue(replacement)
         self.assertNotIn(replacement.state, ('done', 'cancel'))
