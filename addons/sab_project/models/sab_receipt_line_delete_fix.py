@@ -43,6 +43,47 @@ def _check_receipt_recovery_native_quantity(line):
         )
 
 
+def _same_unit_pending_receipt_quantity(line, moves, uom):
+    """Only exact same-unit open moves can be supplemented in an existing receipt."""
+    if line.product_uom_id != uom:
+        raise ValidationError('Teilweise fehlende Bewegungen mit Verpackungseinheit separat prüfen.')
+    total = 0.0
+    for move in moves:
+        if (move.product_uom != uom or move.product_id != line.product_id
+                or move.origin_returned_move_id or move.location_id.usage != 'supplier'):
+            raise ValidationError('Offene Bewegungen sind nicht eindeutig zugeordnet.')
+        quantity = _entry_rounded_quantity(move.product_uom_qty, uom)
+        if uom.compare(quantity, 0.0) <= 0:
+            raise ValidationError('Ungültige offene Bewegungsmenge.')
+        total += quantity
+    return _entry_rounded_quantity(total, uom)
+
+
+def _receipt_line_needs_recovery(line):
+    if line.sab_receipt_line_status not in ('open', 'partial'):
+        return False
+    active = line.move_ids.filtered(lambda move: move.state not in ('done', 'cancel'))
+    if not active:
+        return True
+    uom = line.product_id.uom_id
+    try:
+        pending = _same_unit_pending_receipt_quantity(line, active, uom)
+    except ValidationError:
+        return False
+    return uom.compare(pending, line.sab_receipt_open_stock_qty) < 0
+
+
+def _exact_receipt_gap(line, uom, remainder):
+    active = line.move_ids.filtered(lambda move: move.state not in ('done', 'cancel'))
+    pending = _same_unit_pending_receipt_quantity(line, active, uom) if active else 0.0
+    purchase_uom = line.product_uom_id
+    if purchase_uom.compare(line._get_qty_procurement(), line.qty_received + pending) != 0:
+        raise ValidationError('Bestell- und Lagerhistorie stimmen nicht eindeutig überein.')
+    if uom.compare(pending, remainder) > 0:
+        raise ValidationError('Offene Bewegungsmenge überschreitet die offene Bestellmenge.')
+    return _entry_rounded_quantity(remainder - pending, uom)
+
+
 class PurchaseOrderSabReceiptRecovery(models.Model):
     _inherit = "purchase.order"
 
@@ -61,7 +102,12 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
     )
 
     @api.depends("sab_is_suite_order", "state", "order_line.sab_receipt_line_status",
-                 "order_line.move_ids", "order_line.move_ids.state")
+                 "order_line.sab_receipt_open_stock_qty", "order_line.product_uom_id",
+                 "order_line.product_id.uom_id", "order_line.product_id.uom_id.rounding",
+                 "order_line.move_ids", "order_line.move_ids.state",
+                 "order_line.move_ids.product_uom_qty", "order_line.move_ids.product_uom",
+                 "order_line.move_ids.product_id", "order_line.move_ids.origin_returned_move_id",
+                 "order_line.move_ids.location_id.usage")
     def _compute_sab_receipt_recovery_needed(self):
         for order in self:
             lines = (order._sab_receipt_stock_lines()
@@ -71,8 +117,7 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
             order.sab_receipt_has_quantity_issue = any(
                 line.sab_receipt_line_status == "issue" for line in lines)
             order.sab_receipt_recovery_needed = any(
-                not line.move_ids.filtered(lambda m: m.state not in ("done", "cancel"))
-                for line in open_lines
+                _receipt_line_needs_recovery(line) for line in open_lines
             )
 
     def _sab_receipt_stock_lines(self):
@@ -137,8 +182,13 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                 or p.sab_supplier_delivery_note_number for p in active_pickings)):
             raise ValidationError("Mehrere, abweichende oder bereits erfasste offene Eingänge separat prüfen.")
         if exact_stock_quantity:
-            if active_pickings or moves.filtered(lambda move: move.state not in ("done", "cancel")):
-                raise ValidationError("Exakte Restwiederherstellung nur ohne bereits offenen Wareneingang möglich.")
+            # An existing direct picking is admitted only for a proven partial
+            # gap on an existing line, not as a general repair of open routes.
+            if active_pickings and not any(
+                    _receipt_line_needs_recovery(line)
+                    and line.move_ids.filtered(lambda move: move.state not in ("done", "cancel"))
+                    for line in lines):
+                raise ValidationError("Exakte Restwiederherstellung bei offenem Eingang nur für eine eindeutig fehlende Teilmenge möglich.")
             lines.check_access("read")
             moves.check_access("read")
             complete_count = self.env["stock.move"].with_context(active_test=False).sudo().search_count([
@@ -184,27 +234,28 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
             uom, _ordered, _received, remainder, state = _receipt_overview_values(line)
             purchase_uom = line.product_uom_id
             if (state == 'over' or purchase_uom.compare(line.qty_received, 0.0) < 0
-                    or purchase_uom.compare(line.qty_received, line.product_qty) > 0
-                    or purchase_uom.compare(line._get_qty_procurement(), line.qty_received) != 0):
+                    or purchase_uom.compare(line.qty_received, line.product_qty) > 0):
                 raise ValidationError('Bestell- und Lagerhistorie stimmen nicht eindeutig überein.')
-            if uom.compare(remainder, 0.0) > 0:
-                expected[line.id] = remainder
+            missing = _exact_receipt_gap(line, uom, remainder)
+            if uom.compare(missing, 0.0) > 0:
+                expected[line.id] = missing
         if not expected:
             raise ValidationError('Keine offene Liefermenge vorhanden.')
         return expected
 
-    def _sab_create_exact_recovery_moves(self, expected):
+    def _sab_create_exact_recovery_moves(self, expected, *, existing_picking=None):
         """Prepare native stock moves with exact stock-unit demand, never book."""
         if not self.reference_ids:
             raise ValidationError('Bestellreferenz fehlt: Restwareneingang separat prüfen.')
-        picking = self.env['stock.picking'].create(self._prepare_picking())
+        picking = existing_picking or self.env['stock.picking'].create(self._prepare_picking())
         values = [line._prepare_stock_move_vals(
             picking, line._get_stock_move_price_unit(), expected[line.id], line.product_id.uom_id,
         ) for line in self.order_line if line.id in expected]
         moves = self.env['stock.move'].create(values)
         moves = moves._action_confirm(merge=False)
         moves._action_assign()
-        picking.action_confirm()
+        if not existing_picking:
+            picking.action_confirm()
 
     def action_sab_recover_receipt(self):
         """Create only a missing native receipt; never reopen or validate old moves."""
@@ -235,7 +286,11 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                 env.invalidate_all(flush=False)
                 if old_pickings != order.picking_ids or old_moves != order.order_line.move_ids:
                     raise ValidationError("Wareneingänge wurden gleichzeitig geändert. Bitte erneut prüfen.")
-                exact_stock_quantity = False
+                exact_stock_quantity = any(
+                    _receipt_line_needs_recovery(line)
+                    and line.move_ids.filtered(lambda move: move.state not in ("done", "cancel"))
+                    for line in order._sab_receipt_stock_lines()
+                )
                 try:
                     for line in order._sab_receipt_stock_lines():
                         _check_receipt_recovery_native_quantity(line)
@@ -267,7 +322,9 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                     }
                 old_history = history()
                 if exact_stock_quantity:
-                    order._sab_create_exact_recovery_moves(expected)
+                    order._sab_create_exact_recovery_moves(
+                        expected, existing_picking=active_pickings or None,
+                    )
                 else:
                     order._create_picking()
                 env.flush_all()
@@ -432,16 +489,17 @@ class PurchaseOrderLineReceiptOverview(models.Model):
         related="order_id.sab_receipt_recovery_needed", readonly=True,
     )
     sab_receipt_line_recovery_needed = fields.Boolean(
-        string="Offene Menge ohne Bewegung", compute="_compute_sab_receipt_line_recovery_needed",
+        string="Fehlende offene Bewegungsmenge", compute="_compute_sab_receipt_line_recovery_needed",
     )
 
-    @api.depends("sab_receipt_line_status", "move_ids", "move_ids.state")
+    @api.depends("sab_receipt_line_status", "sab_receipt_open_stock_qty",
+                 "product_uom_id", "product_id.uom_id", "product_id.uom_id.rounding",
+                 "move_ids", "move_ids.state", "move_ids.product_uom_qty",
+                 "move_ids.product_uom", "move_ids.product_id",
+                 "move_ids.origin_returned_move_id", "move_ids.location_id.usage")
     def _compute_sab_receipt_line_recovery_needed(self):
         for line in self:
-            line.sab_receipt_line_recovery_needed = (
-                line.sab_receipt_line_status in ("open", "partial")
-                and not line.move_ids.filtered(lambda move: move.state not in ("done", "cancel"))
-            )
+            line.sab_receipt_line_recovery_needed = _receipt_line_needs_recovery(line)
 
     # Keep the older purchase-unit quantity for compatibility. The visible
     # overview uses the three consistent stock-unit quantities below.

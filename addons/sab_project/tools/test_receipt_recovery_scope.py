@@ -49,6 +49,10 @@ class StockMoveCount:
 
 class ReceiptLine(N):
     @property
+    def sab_receipt_open_stock_qty(self):
+        return max(self.product_qty - self.qty_received, 0.0)
+
+    @property
     def sab_receipt_line_status(self):
         comparison = self.product_uom_id.compare(self.qty_received, self.product_qty)
         if comparison == 0:
@@ -71,7 +75,12 @@ TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
 CLS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
            and n.name == "PurchaseOrderSabReceiptRecovery")
 METHODS = {n.name: n for n in CLS.body if isinstance(n, ast.FunctionDef)}
-namespace = {"ValidationError": ValidationError}
+namespace = {"ValidationError": ValidationError,
+             "_entry_rounded_quantity": lambda qty, uom: round(qty, 2)}
+for node in TREE.body:
+    if isinstance(node, ast.FunctionDef) and node.name in (
+            "_same_unit_pending_receipt_quantity", "_receipt_line_needs_recovery", "_exact_receipt_gap"):
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
 for name in ("_sab_receipt_stock_lines", "_sab_validate_recovery_moves", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed", "_sab_exact_recovery_plan", "_sab_create_exact_recovery_moves"):
     node = METHODS[name]
     node.decorator_list = []
@@ -100,6 +109,7 @@ def order(qty=4, received=1):
                 company_id=1, dest_address_id=False, partner_id=N(property_stock_supplier=source),
                 picking_type_id=N(code="incoming", warehouse_id=N(reception_steps="one_step", lot_stock_id=dest),
                                   default_location_dest_id=dest), order_line=Records([line]))
+    line.product_id.uom_id = line.product_uom_id
     rec.env = {"stock.move": StockMoveCount(rec)}
     return rec
 
@@ -192,6 +202,8 @@ class TestReceiptRecoveryScope(unittest.TestCase):
                  location_dest_id=rec.picking_type_id.default_location_dest_id,
                  origin_returned_move_id=False, picked=picked, move_orig_ids=[], move_dest_ids=[],
                  product_uom=Unit(), product_uom_qty=qty)
+        line.product_id.uom_id = line.product_uom_id
+        move.product_uom = line.product_uom_id
         line.move_ids.append(move)
         rec.order_line.append(line)
         rec.picking_ids.append(picking)
@@ -244,9 +256,51 @@ class TestReceiptRecoveryScope(unittest.TestCase):
         rec.picking_ids.append(N(state="assigned"))
         namespace["_compute_sab_receipt_recovery_needed"]([rec])
         self.assertTrue(rec.sab_receipt_recovery_needed)
-        rec.order_line[0].move_ids.append(N(state="assigned"))
+        line = rec.order_line[0]
+        line.move_ids.append(N(state="assigned", product_uom=line.product_uom_id,
+                               product_id=line.product_id, origin_returned_move_id=False,
+                               location_id=N(usage="supplier"), product_uom_qty=3))
         namespace["_compute_sab_receipt_recovery_needed"]([rec])
         self.assertFalse(rec.sab_receipt_recovery_needed)
+        line.move_ids[0].product_uom_qty = 1
+        namespace["_compute_sab_receipt_recovery_needed"]([rec])
+        self.assertTrue(rec.sab_receipt_recovery_needed)
+
+    def test_exact_gap_and_no_duplicate_pending(self):
+        rec = order(qty=6, received=2)
+        line = rec.order_line[0]
+        line.move_ids.append(N(state="assigned", product_uom=line.product_uom_id,
+                               product_id=line.product_id, origin_returned_move_id=False,
+                               location_id=N(usage="supplier"), product_uom_qty=2))
+        line._get_qty_procurement = lambda: 4
+        gap = namespace["_exact_receipt_gap"]
+        self.assertEqual(gap(line, line.product_uom_id, 4), 2)
+        line.move_ids[0].product_uom_qty = 4
+        line._get_qty_procurement = lambda: 6
+        self.assertEqual(gap(line, line.product_uom_id, 4), 0)
+        line.move_ids[0].product_uom_qty = 5
+        line._get_qty_procurement = lambda: 7
+        with self.assertRaises(ValidationError):
+            gap(line, line.product_uom_id, 4)
+
+    def test_exact_creation_reuses_existing_picking_without_confirming_old_moves(self):
+        rec = order()
+        line = rec.order_line[0]
+        line._get_stock_move_price_unit = Mock(return_value=20)
+        line._prepare_stock_move_vals = Mock(return_value={"product_uom_qty": 2})
+        rec.reference_ids = [100]
+        picking, moves = Mock(), Mock()
+        moves._action_confirm.return_value = moves
+        rec.env["stock.picking"] = Mock()
+        rec.env["stock.move"] = Mock()
+        rec.env["stock.move"].create.return_value = moves
+        rec._sab_create_exact_recovery_moves({1: 2}, existing_picking=picking)
+        self.assertFalse(rec.env["stock.picking"].create.called)
+        self.assertFalse(picking.action_confirm.called)
+        self.assertFalse(picking.button_validate.called)
+        line._prepare_stock_move_vals.assert_called_once_with(picking, 20, 2, line.product_id.uom_id)
+        moves._action_confirm.assert_called_once_with(merge=False)
+        moves._action_assign.assert_called_once_with()
 
     def test_completed_and_non_suite(self):
         a, b = order(received=4), order()

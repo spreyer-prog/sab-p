@@ -659,6 +659,61 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         with self.assertRaises(ValidationError):
             order.with_user(self.purchasing_user).action_sab_recover_receipt()
 
+    def test_recover_partial_gap_on_existing_receipt_line(self):
+        receipt = self._create_receipt([(self.product, 4.0, 20.0)])
+        order = receipt.move_ids.purchase_line_id.order_id
+        buyer_order = order.with_user(self.purchasing_user)
+        Wizard = self.env["sab.receipt.entry"].with_user(self.purchasing_user)
+        first = Wizard.browse(buyer_order.action_sab_receipt_entry()["res_id"])
+        first.delivery_note = "SYN-GAP-1"
+        first.line_ids.delivery_qty = 1
+        first.action_book_partial()
+        rest = order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel"))
+        self.assertEqual(len(rest), 1)
+        stale = Wizard.browse(buyer_order.action_sab_receipt_entry()["res_id"])
+        stale.delivery_note = "SYN-GAP-STALE"
+        existing = rest.move_ids
+        line = order.order_line
+        self.assertEqual(existing.product_uom_qty, 3)
+        # Synthetic open-move defect: two pieces of the existing rest demand
+        # are missing, while one piece still has a native open movement.
+        existing.write({"product_uom_qty": 1, "quantity": 0, "picked": False})
+        self.env.flush_all()
+        order.invalidate_recordset()
+        line.invalidate_recordset()
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        self.assertTrue(line.sab_receipt_line_recovery_needed)
+        before = (existing.state, existing.product_uom_qty, existing.quantity, existing.picked)
+        old_pickings = order.picking_ids
+        self.assertEqual(line.qty_received, 1)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            line.with_user(self.approver_user).action_sab_recover_receipt_from_overview()
+        action = line.with_user(self.purchasing_user).action_sab_recover_receipt_from_overview()
+        self.assertEqual(action["res_id"], rest.id)
+        self.assertEqual(order.picking_ids, old_pickings)
+        repaired = rest.move_ids - existing
+        self.assertEqual(len(repaired), 1)
+        self.assertEqual(repaired.product_uom_qty, 2)
+        self.assertEqual(repaired.quantity, 0)
+        self.assertEqual((existing.state, existing.product_uom_qty, existing.quantity, existing.picked), before)
+        self.assertEqual(line.qty_received, 1)
+        self.assertEqual(line.product_qty, 4)
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(receipt.move_ids.quantity, 1)
+        self.assertFalse(order.invoice_ids)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_book()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            buyer_order.action_sab_recover_receipt()
+        current = Wizard.browse(buyer_order.action_sab_receipt_entry()["res_id"])
+        self.assertEqual(current.line_ids.delivery_qty, 3)
+        current.delivery_note = "SYN-GAP-2"
+        current.action_book_full()
+        self.assertEqual(line.qty_received, 4)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        self.assertFalse(order.invoice_ids)
+
     def test_final_booking_boundary_requires_receipt_role(self):
         receipt = self._create_receipt()
         receipt.write({
