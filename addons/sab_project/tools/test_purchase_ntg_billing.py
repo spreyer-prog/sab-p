@@ -25,9 +25,20 @@ context.update({key: value for key, value in run_path(str(path.with_name('sab_pu
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 
+class Unit:
+    def __init__(self, factor=1, rounding=.01, root='piece'):
+        self.factor, self.rounding, self.root = factor, rounding, root
+
+    def _has_common_reference(self, target):
+        return self.root == target.root
+
+    def _compute_quantity(self, qty, target, round=False):
+        return qty * self.factor / target.factor
+
+
 class TestPurchaseNtgBilling(unittest.TestCase):
     def setUp(self):
-        self.uom = NS(rounding=0.01, _compute_quantity=lambda qty, target, round=False: qty)
+        self.uom = Unit()
         self.pending = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=1)
         self.posted = NS(move_type='out_invoice', state='posted', payment_state='not_paid', id=2)
         self.refund = NS(move_type='out_refund', state='posted', payment_state='not_paid', id=3)
@@ -72,7 +83,7 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.assertTrue(self.closes(pending=[self.pending, credit]))
 
     def test_native_uom_conversion(self):
-        pack = NS(_compute_quantity=lambda qty, target, round=False: qty * 5)
+        pack = Unit(factor=5)
         self.add(self.pending, 2, pack)
         self.assertTrue(self.closes())
 
@@ -164,9 +175,65 @@ class TestPurchaseNtgBilling(unittest.TestCase):
                     self.closes()
 
     def test_nonfinite_converted_quantity(self):
-        broken = NS(_compute_quantity=lambda *args, **kwargs: float('nan'))
+        broken = Unit()
+        broken._compute_quantity = lambda *args, **kwargs: float('nan')
         self.add(self.pending, 1, broken)
         with self.assertRaisesRegex(ValidationError, 'Ungültige umgerechnete'):
+            self.closes()
+
+    def test_wrong_unit_current(self):
+        self.add(self.pending, 4, Unit(root='meter'))
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'):
+            self.closes()
+
+    def test_wrong_unit_credit(self):
+        self.add(self.posted, 6)
+        self.add(self.pending, 4)
+        self.add(self.refund, 1, Unit(root='kg'))
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'):
+            self.closes()
+
+    def test_wrong_unit_history(self):
+        self.add(self.posted, 6, Unit(root='hour'))
+        self.add(self.pending, 4)
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'):
+            self.closes()
+
+    def test_unrelated_wrong_unit_draft_ignored(self):
+        self.add(self.pending, 4)
+        self.add(self.draft, 6, Unit(root='meter'))
+        self.assertFalse(self.closes())
+
+    def test_invalid_factors(self):
+        for factor in (0, -1, float('nan'), float('inf')):
+            with self.subTest(factor=factor):
+                self.line.invoice_lines = []
+                self.add(self.pending, 1, Unit(factor=factor))
+                with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'):
+                    self.closes()
+
+    def test_missing_unit(self):
+        self.add(self.pending, 4)
+        self.line.invoice_lines[-1].product_uom_id = False
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'):
+            self.closes()
+
+    def test_invalid_rounding(self):
+        self.add(self.pending, 4, Unit(rounding=0))
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'):
+            self.closes()
+
+    def test_invalid_contract_quantity(self):
+        self.line.product_uom_qty = float('nan')
+        self.add(self.pending, 4)
+        with self.assertRaisesRegex(ValidationError, 'Vertragsmenge'):
+            self.closes()
+
+    def test_sum_overflow(self):
+        self.add(self.posted, 1e308)
+        self.add(self.posted, 1e308)
+        self.add(self.pending, 1)
+        with self.assertRaisesRegex(ValidationError, 'kumulierte'):
             self.closes()
 
     def test_unrelated_invalid_draft_stays_excluded(self):

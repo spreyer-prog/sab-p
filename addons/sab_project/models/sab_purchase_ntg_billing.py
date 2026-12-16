@@ -51,6 +51,18 @@ def _pending_purchase_ntg(order):
         for review in order.sab_purchase_ntg_review_ids)
 
 
+def _check_invoice_quantity_units(source, target):
+    """Odoo 19 factor conversion alone does not prove a common dimension."""
+    if (not source or not target or not isfinite(source.factor) or not isfinite(target.factor)
+            or source.factor <= 0 or target.factor <= 0
+            or not isfinite(source.rounding) or not isfinite(target.rounding)
+            or source.rounding <= 0 or target.rounding <= 0
+            or (source != target and not source._has_common_reference(target))):
+        raise ValidationError(_(
+            'Nachtragsabrechnung gesperrt: Nicht kompatible oder ungültige Mengeneinheit '
+            'der Vertrags- oder Rechnungsposition. Bitte kaufmännisch klären.'))
+
+
 def _linked_invoice_quantities(line, pending):
     """Use exact native sale-line links; ignore unrelated unposted drafts."""
     posted = current = 0.0
@@ -80,6 +92,7 @@ def _linked_invoice_quantities(line, pending):
             raise ValidationError(_(
                 'Nachtragsabrechnung gesperrt: Negative oder ungültige '
                 'Rechnungsmengen bitte über einen eindeutigen Korrekturbeleg klären.'))
+        _check_invoice_quantity_units(entry.product_uom_id, line.product_uom_id)
         quantity = entry.product_uom_id._compute_quantity(
             entry.quantity, line.product_uom_id, round=False)
         if not isfinite(quantity) or quantity < 0:
@@ -88,6 +101,8 @@ def _linked_invoice_quantities(line, pending):
             current += quantity
         else:
             posted += quantity if move.move_type == 'out_invoice' else -quantity
+        if not isfinite(posted) or not isfinite(current):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge.'))
     return posted, current
 
 
@@ -103,10 +118,17 @@ def _closes_original_quantities(lines, pending):
     for line in lines:
         if line.display_type or line.is_downpayment:
             continue
+        if not isfinite(line.product_uom_qty):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige Vertragsmenge.'))
+        if line.product_uom_qty <= 0:
+            continue
+        _check_invoice_quantity_units(line.product_uom_id, line.product_uom_id)
         rounding = line.product_uom_id.rounding
         if float_compare(line.product_uom_qty, 0, precision_rounding=rounding) <= 0:
             continue
         posted, current = _linked_invoice_quantities(line, pending)
+        if not isfinite(posted + current):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge.'))
         has_current = float_compare(current, 0, precision_rounding=rounding) > 0
         if has_current and float_compare(posted + current, line.product_uom_qty,
                                          precision_rounding=rounding) > 0:

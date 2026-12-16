@@ -357,6 +357,21 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(first.state, 'draft')
         first_line.write({'sale_line_ids': [Command.unlink(other_line.id)]})
         self.assertEqual(first_line.sale_line_ids, order.order_line.filtered(lambda row: not row.display_type))
+        # Synthetic malformed draft: Odoo 19's factor conversion must not
+        # interpret meters as the contracted piece quantity. Use a rollback
+        # fixture so this reaches the actual posting boundary independently of
+        # any native ORM domain on the invoice UoM field.
+        contract_line = first_line.sale_line_ids
+        wrong_unit = self.env.ref('uom.product_uom_meter')
+        self.assertFalse(wrong_unit._has_common_reference(contract_line.product_uom_id))
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'), self.env.cr.savepoint():
+            first_line.flush_recordset(['product_uom_id'])
+            self.env.cr.execute('UPDATE account_move_line SET product_uom_id = %s WHERE id = %s',
+                                [wrong_unit.id, first_line.id])
+            first_line.invalidate_recordset(['product_uom_id'])
+            first.action_post()
+        self.assertEqual(first.state, 'draft')
+        self.assertEqual(first_line.product_uom_id, contract_line.product_uom_id)
         # An unrelated draft is not counted against an actual partial posting.
         first.action_post()
         self.assertEqual(first.state, 'posted')
