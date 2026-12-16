@@ -149,8 +149,9 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 )
         return True
 
-    def _sab_check_native_supplier_articles(self):
+    def _sab_check_native_supplier_articles(self, company=None):
         """Recheck the chosen supplier article immediately before ordering."""
+        company = company if company is not None else self.env.company
         today = fields.Date.today()
         for requirement in self:
             article = requirement.supplier_product_id
@@ -159,6 +160,23 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                 raise ValidationError(_(
                     "Der gewählte Lieferantenartikel ist inaktiv oder gehört nicht zum "
                     "bestellten Produkt. Bitte Lieferant neu zuordnen: %s"
+                ) % requirement.name)
+            supplier = article.supplier_id
+            partner = supplier.partner_id if supplier else False
+            if not supplier or not supplier.active or not partner or not partner.active:
+                raise ValidationError(_(
+                    "Der Lieferant oder Lieferantenkontakt ist inaktiv oder fehlt. "
+                    "Bitte Lieferant neu zuordnen: %s"
+                ) % requirement.name)
+            if not product or not product.active:
+                raise ValidationError(_(
+                    "Der bestellte Artikel ist inaktiv oder fehlt. Bitte Artikel prüfen: %s"
+                ) % requirement.name)
+            if ((product.company_id and product.company_id != company)
+                    or (partner.company_id and partner.company_id != company)):
+                raise ValidationError(_(
+                    "Artikel oder Lieferantenkontakt gehören zu einem anderen Unternehmen. "
+                    "Bitte Materialzuordnung prüfen: %s"
                 ) % requirement.name)
             if ((article.valid_from and article.valid_from > today)
                     or (article.valid_until and article.valid_until < today)):

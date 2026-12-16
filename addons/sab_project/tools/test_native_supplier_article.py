@@ -20,16 +20,27 @@ METHODS = [node for node in ast.walk(TREE) if isinstance(node, ast.FunctionDef)
            and node.name in {"_sab_check_native_supplier_articles",
                              "_sab_native_supplier_line_description"}]
 exec(compile(ast.Module(body=METHODS, type_ignores=[]), str(SOURCE), "exec"), SCOPE)
-preflight = SCOPE["_sab_check_native_supplier_articles"]
 description = SCOPE["_sab_native_supplier_line_description"]
+COMPANY = Record(id=1)
+OTHER_COMPANY = Record(id=2)
+
+
+class Requirements(list):
+    env = Record(company=COMPANY)
+
+
+def preflight(requirements, company=None):
+    return SCOPE["_sab_check_native_supplier_articles"](Requirements(requirements), company=company)
 
 
 def requirement(**overrides):
-    product = Record(id=1)
+    product = Record(id=1, active=True, company_id=False)
+    partner = Record(id=7, active=True, company_id=False)
+    supplier = Record(active=True, partner_id=partner)
     article = Record(active=True, odoo_product_id=product,
                      product_id=Record(odoo_product_id=product),
                      valid_from=False, valid_until=False,
-                     supplier_article_number="001SL1922A00")
+                     supplier_article_number="001SL1922A00", supplier_id=supplier)
     article.__dict__.update(overrides)
     return Record(name="BED UV1", odoo_product_id=product, supplier_product_id=article)
 
@@ -61,6 +72,35 @@ class TestNativeSupplierArticle(unittest.TestCase):
         for value in (False, "", "  "):
             with self.subTest(value=value), self.assertRaises(ValidationError):
                 preflight([requirement(supplier_article_number=value)])
+
+    def test_inactive_or_missing_supplier_and_contact(self):
+        for supplier in (False, Record(active=False, partner_id=Record(active=True)),
+                         Record(active=True, partner_id=False),
+                         Record(active=True, partner_id=Record(active=False))):
+            with self.subTest(supplier=supplier), self.assertRaisesRegex(ValidationError, "inaktiv oder fehlt"):
+                preflight([requirement(supplier_id=supplier)])
+
+    def test_inactive_product(self):
+        req = requirement()
+        req.odoo_product_id.active = False
+        with self.assertRaisesRegex(ValidationError, "Artikel ist inaktiv"):
+            preflight([req])
+
+    def test_foreign_product_or_partner(self):
+        for field in ("product", "partner"):
+            req = requirement()
+            record = req.odoo_product_id if field == "product" else req.supplier_product_id.supplier_id.partner_id
+            record.company_id = OTHER_COMPANY
+            with self.subTest(field=field), self.assertRaisesRegex(ValidationError, "anderen Unternehmen"):
+                preflight([req])
+
+    def test_explicit_order_company_not_active_company(self):
+        req = requirement()
+        req.odoo_product_id.company_id = OTHER_COMPANY
+        req.supplier_product_id.supplier_id.partner_id.company_id = OTHER_COMPANY
+        self.assertTrue(preflight([req], company=OTHER_COMPANY))
+        with self.assertRaises(ValidationError):
+            preflight([req])
 
     def test_supplier_context_removed_exact_reference_preserved(self):
         req = requirement()

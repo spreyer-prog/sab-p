@@ -223,6 +223,20 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
                     self.assertEqual(orders.search_count(domain), count)
                 finally:
                     article.write({field: original})
+        # A previously selected source can be archived after the selection.
+        for source in (article.supplier_id, article.supplier_id.partner_id,
+                       requirements[1].odoo_product_id):
+            with self.subTest(model=source._name):
+                source.write({"active": False})
+                try:
+                    with self.assertRaisesRegex(ValidationError, "inaktiv"), self.env.cr.savepoint():
+                        requirements.action_create_standard_purchase_orders()
+                    self.assertEqual(orders.search_count(domain), count)
+                    self.assertFalse(requirements.mapped("odoo_purchase_line_id"))
+                finally:
+                    source.write({"active": True})
+        requirements.invalidate_recordset()
+        self.assertEqual(requirements.read(tracked), before)
         # Both selected lines can be ordered normally after correcting the source.
         action = requirements.action_create_standard_purchase_orders()
         order = orders.browse(action["domain"][0][2])
@@ -265,6 +279,20 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         self.assertEqual(requirement.odoo_purchase_line_id, line)
         order.write({"partner_id": original_partner.id})
         line.write({"name": original_name})
+        supplier = requirement.supplier_product_id.supplier_id
+        for source in (supplier, supplier.partner_id):
+            with self.subTest(model=source._name):
+                source.write({"active": False})
+                try:
+                    with self.assertRaisesRegex(ValidationError, "inaktiv"), self.env.cr.savepoint():
+                        order._sab_check_open_order_dispatch()
+                    with self.assertRaisesRegex(ValidationError, "inaktiv"), self.env.cr.savepoint():
+                        order.button_approve()
+                    self.assertEqual(order.state, "draft")
+                    self.assertFalse(order.picking_ids)
+                    self.assertEqual(requirement.odoo_purchase_line_id, line)
+                finally:
+                    source.write({"active": True})
         order._sab_check_open_order_dispatch()
         order.button_approve()
         self.assertEqual(order.state, "purchase")

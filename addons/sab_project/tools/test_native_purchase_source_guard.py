@@ -25,7 +25,7 @@ class SupplierSourceTests(unittest.TestCase):
         self.requirement = N(name='SYN-1', supplier_product_id=self.article,
                              _sab_check_native_supplier_articles=Mock(),
                              _sab_expected_odoo_uom=lambda: 'pcs')
-        self.order = N(partner_id=self.partner, sab_supplier_id=self.supplier)
+        self.order = N(partner_id=self.partner, sab_supplier_id=self.supplier, company_id=N(id=2))
         self.line = N(sab_purchase_requirement_id=self.requirement, order_id=self.order,
                       name='Synthetic article\nLieferanten-Art.-Nr.: 1SL1922A00')
         self.material = Mock()
@@ -38,7 +38,7 @@ class SupplierSourceTests(unittest.TestCase):
     def test_correct_source(self):
         self.check()
         self.material.assert_called_once_with(self.line)
-        self.requirement._sab_check_native_supplier_articles.assert_called_once_with()
+        self.requirement._sab_check_native_supplier_articles.assert_called_once_with(company=self.order.company_id)
     def test_wrong_partner(self):
         self.order.partner_id = N(id=2); self.reject()
     def test_wrong_suite_supplier(self):
