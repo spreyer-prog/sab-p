@@ -15,9 +15,9 @@ from matrix_procurement_test_package.sab_material_matrix import render_matrix
 class MatrixProcurementTests(unittest.TestCase):
     def test_rendered_matrix_keeps_dynamic_column_alignment_and_escaping(self):
         rows = [dict(id=1, cabinet_id=1, odoo_product_id=11, product='Material',
-                     quantity=2, unit_purchase_price=10),
+                     quantity=2, unit_purchase_price=10, bmk='<Q1>'),
                 dict(id=2, cabinet_id=2, odoo_product_id=11, product='Material',
-                     quantity=3, unit_purchase_price=10),
+                     quantity=3, unit_purchase_price=10, bmk='<Q1>'),
                 dict(id=3, cabinet_id=99, odoo_product_id=12, product='Rest',
                      quantity=1, unit_purchase_price=10)]
         details = {1: {'article_numbers': ['A'], 'suppliers': ['<script>x</script>'],
@@ -27,16 +27,16 @@ class MatrixProcurementTests(unittest.TestCase):
         tree = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], rows,
                                                   rows, rows, procurement=details)))
         headers = tree.xpath('//th/text()')
-        self.assertEqual(headers[-16:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
+        self.assertEqual(headers[-17:], ['Artikelnummer', 'Lieferant', 'Voraussichtlicher Liefertermin',
                                         'Fehlmenge', 'Bestellung', 'Artikel-Ampel', 'Angebotsmenge',
                                         'Ø Angebots-EK/Einheit', 'Ø aktueller EK/Einheit', 'Technikmenge',
-                                        'Ø Technik-EK/Einheit', 'Δ Angebot (%)', 'Δ Technik (%)', 'UV1', 'UV2', 'Nicht zugeordnet'])
+                                        'Ø Technik-EK/Einheit', 'Δ Angebot (%)', 'Δ Technik (%)', 'BMK', 'UV1', 'UV2', 'Nicht zugeordnet'])
         cells = [td.text_content() for td in tree.xpath('//tbody/tr[1]/td')]
-        self.assertEqual(cells[-16:], ['A', '<script>x</script>; L',
+        self.assertEqual(cells[-17:], ['A', '<script>x</script>; L',
                                        'P001: 2026-12-11; P002: 2026-12-12',
                                        '3', 'P001; P002', 'Nicht erfasst', '5', '10.0000 EUR',
-                                       '10.0000 EUR', '5', '10.0000 EUR', '+0.00 %', '+0.00 %', '2', '3', '0'])
-        self.assertFalse(tree.xpath('//script'))
+                                       '10.0000 EUR', '5', '10.0000 EUR', '+0.00 %', '+0.00 %', '<Q1>', '2', '3', '0'])
+        self.assertFalse(tree.xpath('//script | //q1'))
         self.assertTrue(all(len(r.xpath('td')) == len(headers) for r in tree.xpath('//tbody/tr')))
 
     def test_live_rule_and_weighted_unit_cost_in_rendered_columns(self):
