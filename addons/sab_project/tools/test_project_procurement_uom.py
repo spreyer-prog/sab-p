@@ -46,6 +46,8 @@ class Move:
     def __init__(self, unit, quantity, state='done', returned=False, origin=None, refund=True, count=True, dropship=False, dropship_returned=False):
         self.product_uom = unit
         self.quantity = quantity
+        self.product_uom_qty = quantity
+        self.location_id = SimpleNamespace(usage='supplier')
         self.state = state
         self.origin_returned_move_id = origin
         self.to_refund = refund
@@ -261,8 +263,8 @@ class ExactReceiptOverview(unittest.TestCase):
         tree = ast.parse(path.read_text(encoding='utf-8'))
         names = {'_receipt_overview_values', '_check_receipt_recovery_native_quantity',
                  '_compute_sab_receipt_overview', '_compute_sab_receipt_recovery_needed',
-                 '_sab_check_receipt_overview_action', '_same_unit_pending_receipt_quantity',
-                 '_receipt_line_needs_recovery'}
+                 '_sab_check_receipt_overview_action', '_pending_receipt_quantities',
+                 '_receipt_line_needs_recovery', '_exact_receipt_gap'}
         nodes = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in names]
         assert {n.name for n in nodes} == names
         for n in nodes:
@@ -369,6 +371,45 @@ class ExactReceiptOverview(unittest.TestCase):
         pending.product_uom_qty = 4
         self.methods['_compute_sab_receipt_recovery_needed']([order])
         self.assertFalse(order.sab_receipt_recovery_needed)
+
+    def test_partial_pack_gap_detected_and_exactly_reconciled(self):
+        pending = Move(self.unit, 0, state='assigned')
+        pending.product_uom_qty = 100
+        line = self.line([Move(self.unit, 1), Move(self.unit, 1), pending], 0)
+        line._get_qty_procurement = lambda: .4
+        self.assert_overview(line, (250, 2, 248, 'partial'))
+        self.assertTrue(self.methods['_receipt_line_needs_recovery'](line))
+        self.assertEqual(self.methods['_exact_receipt_gap'](line, self.unit, 248), 148)
+        pending.product_uom_qty = 248
+        line._get_qty_procurement = lambda: .99
+        self.assertFalse(self.methods['_receipt_line_needs_recovery'](line))
+        self.assertEqual(self.methods['_exact_receipt_gap'](line, self.unit, 248), 0)
+
+    def test_mixed_open_units_and_per_move_purchase_rounding(self):
+        pending = Move(self.pack, .4, state='assigned')
+        tiny1, tiny2 = Move(self.unit, 1, state='assigned'), Move(self.unit, 1, state='assigned')
+        line = self.line([Move(self.unit, 2), pending, tiny1, tiny2], .01)
+        line._get_qty_procurement = lambda: .41
+        self.assertEqual(self.methods['_exact_receipt_gap'](line, self.unit, 248), 146)
+        line._get_qty_procurement = lambda: .42
+        with self.assertRaises(ValidationError):
+            self.methods['_exact_receipt_gap'](line, self.unit, 248)
+
+    def test_invalid_pending_pack_scope_remains_blocked(self):
+        pending = Move(self.unit, 100, state='assigned')
+        line = self.line([Move(self.unit, 2), pending], .01)
+        line._get_qty_procurement = lambda: .41
+        for changes in ({'product_uom': Unit(1, 'kg')}, {'product_uom_qty': 0},
+                        {'product_uom_qty': float('nan')}, {'product_uom_qty': 249},
+                        {'product_id': object()}, {'origin_returned_move_id': object()}):
+            with self.subTest(changes=changes):
+                old = {key: getattr(pending, key) for key in changes}
+                try:
+                    pending.__dict__.update(changes)
+                    with self.assertRaises(ValidationError):
+                        self.methods['_exact_receipt_gap'](line, self.unit, 248)
+                finally:
+                    pending.__dict__.update(old)
 
     def test_foreign_company_is_rejected(self):
         line = self.line([Move(self.unit, 249)], 1)

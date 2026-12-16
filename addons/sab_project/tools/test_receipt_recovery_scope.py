@@ -1,5 +1,6 @@
 """Isolated checks of the actual recovery scope; no Odoo runtime."""
 import ast
+from math import isfinite
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as N
@@ -63,10 +64,16 @@ class ReceiptLine(N):
 
 
 class Unit:
+    factor = 1.0
+    rounding = .01
+
+    def _has_common_reference(self, target):
+        return isinstance(target, Unit)
+
     def compare(self, a, b):
         return (round(a, 2) > round(b, 2)) - (round(a, 2) < round(b, 2))
 
-    def _compute_quantity(self, qty, uom, rounding_method=None):
+    def _compute_quantity(self, qty, uom, rounding_method=None, round=True):
         return qty
 
 
@@ -75,11 +82,15 @@ TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
 CLS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
            and n.name == "PurchaseOrderSabReceiptRecovery")
 METHODS = {n.name: n for n in CLS.body if isinstance(n, ast.FunctionDef)}
-namespace = {"ValidationError": ValidationError,
+namespace = {"ValidationError": ValidationError, "isfinite": isfinite,
              "_entry_rounded_quantity": lambda qty, uom: round(qty, 2)}
+unit_tree = ast.parse((SOURCE.parent / "sab_odoo_purchase_project_status.py").read_text())
+unit_check = next(node for node in unit_tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "_check_entry_unit")
+exec(compile(ast.Module(body=[unit_check], type_ignores=[]), str(SOURCE), "exec"), namespace)
 for node in TREE.body:
     if isinstance(node, ast.FunctionDef) and node.name in (
-            "_same_unit_pending_receipt_quantity", "_receipt_line_needs_recovery", "_exact_receipt_gap"):
+            "_pending_receipt_quantities", "_receipt_line_needs_recovery", "_exact_receipt_gap"):
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
 for name in ("_sab_receipt_stock_lines", "_sab_validate_recovery_moves", "_sab_receipt_recovery_quantities", "_compute_sab_receipt_recovery_needed", "_sab_exact_recovery_plan", "_sab_create_exact_recovery_moves"):
     node = METHODS[name]

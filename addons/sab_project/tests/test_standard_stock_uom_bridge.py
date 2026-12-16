@@ -476,6 +476,67 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertFalse(order.invoice_ids)
         self._assert_basis(cabinet, basis)
 
+    def test_partial_pack_gap_recovery_keeps_open_receipt_and_project_allocation(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            quantity=250, pack_size=250)
+        self._receive(self._incoming(order), 1, reference, backorder=True)
+        self._receive(self._incoming(order), 1, reference, backorder=True)
+        line = order.order_line
+        rest = self._incoming(order)
+        existing = rest.move_ids
+        self.assertEqual(len(existing), 1)
+        self.assertAlmostEqual(existing.product_uom._compute_quantity(
+            existing.product_uom_qty, reference, round=False), 248)
+        # Synthetic defect only in the open movement; keep completed history.
+        existing.write({
+            'product_uom_qty': reference._compute_quantity(100, existing.product_uom, round=False),
+            'quantity': 0, 'picked': False,
+        })
+        self.env.flush_all()
+        order.invalidate_recordset()
+        line.invalidate_recordset()
+        old_pickings = order.picking_ids
+        old_ordered = line.product_qty
+        old_moves = line.move_ids
+        old_history = {move.id: (move.state, move.product_uom_qty, move.quantity,
+                                move.picked, move.sab_purchase_requirement_id.id)
+                       for move in old_moves}
+        self.assertEqual(line.sab_receipt_open_stock_qty, 248)
+        self.assertTrue(line.sab_receipt_line_recovery_needed)
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 2)
+        buyer = order.with_user(self.procurement_user)
+        action = buyer.action_sab_recover_receipt()
+        self.assertEqual(action['res_id'], rest.id)
+        self.assertEqual(order.picking_ids, old_pickings)
+        repaired = rest.move_ids - existing
+        self.assertEqual(len(repaired), 1)
+        self.assertEqual(repaired.product_uom, reference)
+        self.assertEqual(repaired.product_uom_qty, 148)
+        self.assertEqual(repaired.quantity, 0)
+        self.assertEqual(repaired.sab_purchase_requirement_id, requirement)
+        self.assertEqual(old_history, {
+            move.id: (move.state, move.product_uom_qty, move.quantity,
+                      move.picked, move.sab_purchase_requirement_id.id)
+            for move in old_moves})
+        self.assertEqual(line.product_qty, old_ordered)
+        self.assertEqual(line.sab_receipt_received_stock_qty, 2)
+        self.assertFalse(order.sab_receipt_recovery_needed)
+        self.assertFalse(order.invoice_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            buyer.action_sab_recover_receipt()
+        action = buyer.action_sab_receipt_entry()
+        entry = self.env['sab.receipt.entry'].with_user(self.procurement_user).browse(action['res_id'])
+        self.assertEqual(len(entry.line_ids), 1)
+        self.assertEqual(entry.line_ids.delivery_qty, 248)
+        entry.delivery_note = 'SYN-PARTIAL-PACK-GAP'
+        entry.action_book_full()
+        self.assertEqual(line.sab_receipt_received_stock_qty, 250)
+        self.assertEqual(line.sab_receipt_open_stock_qty, 0)
+        self.assertAlmostEqual(requirement.project_reserved_quantity, 250)
+        self.assertFalse(order.invoice_ids)
+        self._assert_basis(cabinet, basis)
+
     def test_project_overview_pack_partial_and_return_in_requirement_units(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(discount=20)
         self._assert_project_purchase_progress(requirement, ordered=6, received=0, available=0, price=25)

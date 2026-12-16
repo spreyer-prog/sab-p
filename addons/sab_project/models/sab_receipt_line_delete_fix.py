@@ -1,9 +1,10 @@
+from math import isfinite
 from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 from psycopg2.errors import LockNotAvailable
 from .sab_purchase_signal_locking import lock_rows
 from .sab_minimum_stock_bound_receipt_adapter import read_bound_native_receipt_history
-from .sab_odoo_purchase_project_status import _entry_stock_quantities, _entry_rounded_quantity
+from .sab_odoo_purchase_project_status import _entry_stock_quantities, _entry_rounded_quantity, _check_entry_unit
 from odoo.tools.float_utils import float_round
 
 
@@ -43,20 +44,29 @@ def _check_receipt_recovery_native_quantity(line):
         )
 
 
-def _same_unit_pending_receipt_quantity(line, moves, uom):
-    """Only exact same-unit open moves can be supplemented in an existing receipt."""
-    if line.product_uom_id != uom:
-        raise ValidationError('Teilweise fehlende Bewegungen mit Verpackungseinheit separat prüfen.')
-    total = 0.0
+def _pending_receipt_quantities(line, moves, uom):
+    """Return exact stock demand and native per-move rounded purchase demand."""
+    purchase_uom = line.product_uom_id
+    _check_entry_unit(purchase_uom, uom)
+    stock_total = native_total = 0.0
     for move in moves:
-        if (move.product_uom != uom or move.product_id != line.product_id
-                or move.origin_returned_move_id or move.location_id.usage != 'supplier'):
+        if (move.product_id != line.product_id or move.origin_returned_move_id
+                or move.location_id.usage != 'supplier'):
             raise ValidationError('Offene Bewegungen sind nicht eindeutig zugeordnet.')
-        quantity = _entry_rounded_quantity(move.product_uom_qty, uom)
+        source = move.product_uom
+        _check_entry_unit(source, uom)
+        raw = move.product_uom_qty
+        if not isfinite(raw) or raw <= 0:
+            raise ValidationError('Ungültige offene Bewegungsmenge.')
+        quantity = _entry_rounded_quantity(float(source._compute_quantity(raw, uom, round=False)), uom)
         if uom.compare(quantity, 0.0) <= 0:
             raise ValidationError('Ungültige offene Bewegungsmenge.')
-        total += quantity
-    return _entry_rounded_quantity(total, uom)
+        native = float(source._compute_quantity(raw, purchase_uom, rounding_method='HALF-UP'))
+        if not isfinite(native) or native < 0:
+            raise ValidationError('Ungültige offene Bestellmenge.')
+        stock_total += quantity
+        native_total += native
+    return _entry_rounded_quantity(stock_total, uom), _entry_rounded_quantity(native_total, purchase_uom)
 
 
 def _receipt_line_needs_recovery(line):
@@ -67,7 +77,7 @@ def _receipt_line_needs_recovery(line):
         return True
     uom = line.product_id.uom_id
     try:
-        pending = _same_unit_pending_receipt_quantity(line, active, uom)
+        pending, _native_pending = _pending_receipt_quantities(line, active, uom)
     except ValidationError:
         return False
     return uom.compare(pending, line.sab_receipt_open_stock_qty) < 0
@@ -75,9 +85,9 @@ def _receipt_line_needs_recovery(line):
 
 def _exact_receipt_gap(line, uom, remainder):
     active = line.move_ids.filtered(lambda move: move.state not in ('done', 'cancel'))
-    pending = _same_unit_pending_receipt_quantity(line, active, uom) if active else 0.0
+    pending, native_pending = _pending_receipt_quantities(line, active, uom) if active else (0.0, 0.0)
     purchase_uom = line.product_uom_id
-    if purchase_uom.compare(line._get_qty_procurement(), line.qty_received + pending) != 0:
+    if purchase_uom.compare(line._get_qty_procurement(), line.qty_received + native_pending) != 0:
         raise ValidationError('Bestell- und Lagerhistorie stimmen nicht eindeutig überein.')
     if uom.compare(pending, remainder) > 0:
         raise ValidationError('Offene Bewegungsmenge überschreitet die offene Bestellmenge.')
@@ -103,9 +113,11 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
 
     @api.depends("sab_is_suite_order", "state", "order_line.sab_receipt_line_status",
                  "order_line.sab_receipt_open_stock_qty", "order_line.product_uom_id",
-                 "order_line.product_id.uom_id", "order_line.product_id.uom_id.rounding",
+                 "order_line.product_uom_id.factor", "order_line.product_uom_id.rounding",
+                 "order_line.product_id.uom_id", "order_line.product_id.uom_id.factor", "order_line.product_id.uom_id.rounding",
                  "order_line.move_ids", "order_line.move_ids.state",
                  "order_line.move_ids.product_uom_qty", "order_line.move_ids.product_uom",
+                 "order_line.move_ids.product_uom.factor", "order_line.move_ids.product_uom.rounding",
                  "order_line.move_ids.product_id", "order_line.move_ids.origin_returned_move_id",
                  "order_line.move_ids.location_id.usage")
     def _compute_sab_receipt_recovery_needed(self):
@@ -493,8 +505,10 @@ class PurchaseOrderLineReceiptOverview(models.Model):
     )
 
     @api.depends("sab_receipt_line_status", "sab_receipt_open_stock_qty",
-                 "product_uom_id", "product_id.uom_id", "product_id.uom_id.rounding",
+                 "product_uom_id", "product_uom_id.factor", "product_uom_id.rounding",
+                 "product_id.uom_id", "product_id.uom_id.factor", "product_id.uom_id.rounding",
                  "move_ids", "move_ids.state", "move_ids.product_uom_qty",
+                 "move_ids.product_uom.factor", "move_ids.product_uom.rounding",
                  "move_ids.product_uom", "move_ids.product_id",
                  "move_ids.origin_returned_move_id", "move_ids.location_id.usage")
     def _compute_sab_receipt_line_recovery_needed(self):
