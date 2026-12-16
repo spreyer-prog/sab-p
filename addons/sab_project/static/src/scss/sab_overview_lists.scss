@@ -50,9 +50,11 @@
 /* The material matrix is deliberately wider than the form. Keep the two
  * identifying columns visible while scrolling to the actual cabinet quantities. */
 .sab_material_matrix_scroll {
+    width: 100%;
     max-width: 100%;
     min-width: 0;
     overflow-x: auto;
+    container: sab-material-matrix / inline-size;
 }
 .sab_material_matrix_table {
     width: max-content;
@@ -91,6 +93,15 @@
 .sab_material_matrix_table th:nth-child(-n+2) {
     z-index: 3;
 }
+/* The usable form width can be smaller than the viewport, e.g. beside
+ * the project-position sidebar. Avoid covering every editable cabinet cell. */
+@container sab-material-matrix (max-width: 600px) {
+    .sab_material_matrix_table :is(th, td):nth-child(-n+2) {
+        position: static;
+        box-shadow: none;
+    }
+}
+/* Fallback for narrow viewports without container-query support. */
 @media (max-width: 600px) {
     .sab_material_matrix_table :is(th, td):nth-child(-n+2) {
         position: static;

@@ -15,8 +15,8 @@ permissions:
 jobs:
   python-regressions:
     name: Python Syntax & isolierte Regressionen (kein Odoo.sh-Ersatz)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Quellcode auschecken
         uses: actions/checkout@v4
@@ -26,6 +26,29 @@ jobs:
           python-version: '3.11'
       - name: Test-Abhaengigkeiten installieren
         run: python -m pip install 'lxml>=5,<7' 'MarkupSafe>=2,<4' 'XlsxWriter>=3,<4' 'openpyxl>=3,<4'
+      - name: Chromium fuer isolierte Layouttests installieren
+        run: |
+          python -m pip install 'playwright==1.57.0'
+          python -m playwright install --with-deps chromium
+          mkdir -p "$RUNNER_TEMP/sab-browser-bin"
+          browser_path="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          test -x "$browser_path"
+          ln -s "$browser_path" "$RUNNER_TEMP/sab-browser-bin/chromium"
+          echo "$RUNNER_TEMP/sab-browser-bin" >> "$GITHUB_PATH"
+      - name: Browserstart zwingend pruefen (kein Odoo.sh-Ersatz)
+        run: |
+          python - <<'PYCODE'
+          import shutil
+          from playwright.sync_api import sync_playwright
+          browser_path = shutil.which('chromium')
+          assert browser_path, 'Chromium fehlt; Layouttests duerfen nicht uebersprungen werden.'
+          with sync_playwright() as pw:
+              browser = pw.chromium.launch(executable_path=browser_path, args=['--no-sandbox'])
+              page = browser.new_page()
+              page.set_content('<p>synthetic</p>')
+              assert page.locator('p').text_content() == 'synthetic'
+              browser.close()
+          PYCODE
       - name: Python-Syntaxpruefung aller SAB-P-Dateien
         run: python -m compileall -q addons/sab_project
       - name: Isolierte Regressionstests
