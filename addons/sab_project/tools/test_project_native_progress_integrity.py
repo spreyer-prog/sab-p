@@ -55,7 +55,8 @@ class ProjectProgress(unittest.TestCase):
         self.line = N(display_type=False, product_id=self.product,
                       sab_purchase_requirement_id=self.req, order_id=N(state='purchase'),
                       qty_received_method='manual', product_qty=6, qty_received=2,
-                      error=None, quantities=(6, 2))
+                      error=None, quantities=(6, 2),
+                      _sab_check_current_material_identity=Mock())
 
     def check(self):
         return progress(self.req, self.line, 6)
@@ -93,6 +94,14 @@ class ProjectProgress(unittest.TestCase):
     def test_overdelivery(self):
         self.line.quantities = (6, 8)
         self.assertEqual(self.check(), (0, 6, False))
+
+    def test_reciprocal_identity_issue_excludes_commercial_progress(self):
+        self.line._sab_check_current_material_identity.side_effect = ValidationError(
+            'Keine eindeutige Materialzuordnung')
+        self.assertEqual(self.check(), (0, 0, 'Keine eindeutige Materialzuordnung'))
+        self.line._sab_check_current_material_identity.assert_called_once_with()
+        self.line._sab_check_current_material_identity.side_effect = None
+        self.assertEqual(self.check(), (4, 2, False))
 
     def test_wrong_requirement(self):
         self.line.sab_purchase_requirement_id = object()

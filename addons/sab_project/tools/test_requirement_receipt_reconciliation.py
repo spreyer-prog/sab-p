@@ -61,6 +61,9 @@ class Line:
         self.sab_purchase_requirement_id=req;self.display_type=False;self.product_id=req.odoo_product_id
         self.product_uom_id=unit;self.product_qty=ordered;self.qty_received=reported;self.moves=moves;self.qty_received_method=method
         self.order_id=N(state='purchase');req.odoo_purchase_line_id=self
+    def _sab_check_current_material_identity(self):
+        if getattr(self, 'identity_error', False):
+            raise ValidationError('Keine eindeutige Materialzuordnung')
     def with_context(self,**kw): assert kw=={'accrual_entry_date':False};return self
     def _get_po_line_moves(self): return self.moves
 
@@ -137,6 +140,16 @@ class VerifiedHistory(unittest.TestCase):
         line=self.line(1,1,[self.move(249)],self.pack)
         self.assertEqual(ns['_project_native_purchase_progress'](self.req,line,250),(1,249,False))
         self.assertEqual(ns['_requirement_display_quantities'](self.req),(250,249,False))
+    def test_dashboard_and_display_reject_nonreciprocal_purchase(self):
+        line=self.line(6,2,[self.move(2)])
+        line.identity_error=True
+        expected=(0,0,'Keine eindeutige Materialzuordnung')
+        self.assertEqual(ns['_project_native_purchase_progress'](self.req,line,6),expected)
+        self.assertEqual(ns['_requirement_display_quantities'](self.req),expected)
+        line.identity_error=False
+        self.assertEqual(ns['_project_native_purchase_progress'](self.req,line,6),(4,2,False))
+        self.assertEqual(ns['_requirement_display_quantities'](self.req),(6,2,False))
+
     def test_dashboard_and_display_reject_foreign_bom(self):
         line=self.line(6,2,[self.move(2)])
         self.req.bom_line_id.bom_id=N(id=11)

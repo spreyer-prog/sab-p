@@ -99,6 +99,7 @@ def _requirement_display_quantities(requirement):
         if line.sab_purchase_requirement_id != requirement:
             raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
         _assert_bound_material_line(line)
+        line._sab_check_current_material_identity()
         ordered, received = _reconciled_native_requirement_quantities(requirement, line)
     except ValidationError as error:
         # A historical inconsistent link must remain inspectable. Do not
@@ -109,6 +110,10 @@ def _requirement_display_quantities(requirement):
 
 class PurchaseOrderLineSabMaterialValidation(models.Model):
     _inherit = 'purchase.order.line'
+
+    def _sab_check_current_material_identity(self):
+        """Read-only identity check shared by operational and display paths."""
+        return _check_current_purchase_links(self)
 
     @api.constrains('sab_purchase_requirement_id', 'product_id', 'product_uom_id', 'display_type')
     def _sab_check_bound_material_line(self):

@@ -51,7 +51,8 @@ class TestNativeMaterialValidation(unittest.TestCase):
         self.requirement = Requirement(odoo_product_id=self.product, _sab_check_stock_uoms=Mock(),
                                        bom_id=bom, bom_line_id=NS(id=20, bom_id=bom))
         self.line = NS(sab_purchase_requirement_id=self.requirement, display_type=False,
-                       product_id=self.product, product_uom_id='pack', order_id=NS(state='purchase'))
+                       product_id=self.product, product_uom_id='pack', order_id=NS(state='purchase'),
+                       _sab_check_current_material_identity=Mock())
         self.requirement.odoo_purchase_line_id = self.line
 
     def test_valid_pack_checks_both_units(self):
@@ -90,6 +91,14 @@ class TestNativeMaterialValidation(unittest.TestCase):
     def test_display_reuses_exact_conversion(self):
         self.assertEqual(display(self.requirement), (6, 4, False))
         convert.assert_called_once_with(self.requirement, self.line)
+
+    def test_duplicate_reciprocal_identity_is_not_valid_received_quantity(self):
+        self.line._sab_check_current_material_identity.side_effect = ValidationError(
+            'Keine eindeutige Materialzuordnung')
+        self.assertEqual(display(self.requirement), (0, 0, 'Keine eindeutige Materialzuordnung'))
+        convert.assert_not_called()
+        self.line._sab_check_current_material_identity.side_effect = None
+        self.assertEqual(display(self.requirement), (6, 4, False))
 
     def test_cancelled_line_not_counted(self):
         self.line.order_id.state = 'cancel'

@@ -177,6 +177,20 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(order.state, 'draft')
         self.assertFalse(order.picking_ids)
 
+    def _assert_identity_issue_in_material_views(self, requirement):
+        from ..models.sab_native_purchase_material_validation import _requirement_display_quantities
+        from ..models.sab_material_matrix_procurement import collect_procurement_details, procurement_cells
+
+        line = requirement.odoo_purchase_line_id
+        for ordered, received, issue in (
+                _requirement_display_quantities(requirement),
+                _project_native_purchase_progress(requirement, line, requirement.quantity)):
+            self.assertEqual((ordered, received), (0.0, 0.0))
+            self.assertIn('eindeutige Materialzuordnung', issue)
+        details = collect_procurement_details(requirement.bom_line_id, requirement.bom_id.line_ids)
+        cells = procurement_cells(requirement.bom_line_id.ids, details)
+        self.assertEqual(cells[2:], ['Nicht erfasst', 'Nicht erfasst', 'Nicht erfasst'])
+
     def test_pending_preflight_rejects_missing_or_extra_inverse(self):
         order, first, second = self._order_and_requirements()
         line = order.order_line
@@ -190,6 +204,8 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
                         'UPDATE sab_purchase_requirement SET odoo_purchase_line_id = %s WHERE id = %s',
                         [target, requirement.id])
                     (first | second).invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+                    if target:
+                        self._assert_identity_issue_in_material_views(second)
                     order._sab_check_bound_purchase_sources()
                 (first | second).invalidate_recordset(['odoo_purchase_line_id'], flush=False)
                 self.assertTrue(order._sab_check_bound_purchase_sources())
@@ -224,6 +240,7 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
             self.env.cr.execute('UPDATE purchase_order_line SET sab_purchase_requirement_id = %s WHERE id = %s',
                                 [second.id, duplicate.id])
             duplicate.invalidate_recordset(['sab_purchase_requirement_id'], flush=False)
+            self._assert_identity_issue_in_material_views(second)
             order._sab_check_bound_purchase_sources()
         duplicate.invalidate_recordset()
         self.assertFalse(duplicate.sab_purchase_requirement_id)

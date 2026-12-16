@@ -171,6 +171,7 @@ def _project_native_purchase_progress(requirement, line, required):
     """Invalid links contribute no commercial progress; report the issue."""
     try:
         requirement._sab_check_bom_source()
+        line._sab_check_current_material_identity()
         ordered, received = _reconciled_native_requirement_quantities(requirement, line)
     except ValidationError as error:
         return 0.0, 0.0, str(error)

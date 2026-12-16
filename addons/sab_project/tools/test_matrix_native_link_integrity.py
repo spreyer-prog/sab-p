@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 package = types.ModuleType('matrix_native_link_integrity_package')
 package.__path__ = [str(Path(__file__).resolve().parents[1] / 'models')]
@@ -66,7 +66,8 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
             req.odoo_purchase_line_id = Record(
                 sab_purchase_requirement_id=req, product_id=self.product, product_uom_id='pcs',
                 display_type=False, order_id=Record(name='P00%s' % index, state='purchase'),
-                date_planned=datetime(2026, 12, 14))
+                date_planned=datetime(2026, 12, 14),
+                _sab_check_current_material_identity=Mock())
             line.requirements = [req]
             self.lines.append(line)
             self.reqs.append(req)
@@ -87,6 +88,14 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
     def test_other_requirement_cannot_supply_a_reference(self):
         self.reqs[0].odoo_purchase_line_id.sab_purchase_requirement_id = self.reqs[1]
         self.assert_first_link_unknown()
+
+    def test_nonreciprocal_order_cannot_supply_a_reference(self):
+        check = self.reqs[0].odoo_purchase_line_id._sab_check_current_material_identity
+        check.side_effect = ValidationError('Keine eindeutige Materialzuordnung')
+        self.assert_first_link_unknown()
+        check.side_effect = None
+        self.assertEqual(self.cells()[2:], ['P001: 2026-12-14; P002: 2026-12-14',
+                                            '0', 'P001; P002'])
 
     def test_wrong_product_cannot_supply_a_reference(self):
         self.reqs[0].odoo_purchase_line_id.product_id = Record(id=99, uom_id='pcs')

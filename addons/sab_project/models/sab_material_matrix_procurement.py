@@ -159,6 +159,7 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
                                         or native.product_id != req.odoo_product_id):
                                     raise ValidationError('Bestellzuordnung nicht eindeutig.')
                                 req._sab_check_stock_uoms(native.product_uom_id, native.product_id.uom_id)
+                                native._sab_check_current_material_identity()
                             except ValidationError:
                                 # A stale link must not make a different article or
                                 # incompatible quantity look ordered or covered.
