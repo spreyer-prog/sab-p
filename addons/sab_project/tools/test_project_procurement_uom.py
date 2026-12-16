@@ -261,7 +261,8 @@ class ExactReceiptOverview(unittest.TestCase):
         tree = ast.parse(path.read_text(encoding='utf-8'))
         names = {'_receipt_overview_values', '_check_receipt_recovery_native_quantity',
                  '_compute_sab_receipt_overview', '_compute_sab_receipt_recovery_needed',
-                 '_sab_check_receipt_overview_action'}
+                 '_sab_check_receipt_overview_action', '_same_unit_pending_receipt_quantity',
+                 '_receipt_line_needs_recovery'}
         nodes = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in names]
         assert {n.name for n in nodes} == names
         for n in nodes:
@@ -275,8 +276,8 @@ class ExactReceiptOverview(unittest.TestCase):
         self.product = SimpleNamespace(uom_id=self.unit, type='consu')
         self.company = object()
 
-    def line(self, moves, reported, ordered=1):
-        line = Line(self.product, self.pack, ordered, reported, moves)
+    def line(self, moves, reported, ordered=1, purchase_uom=None):
+        line = Line(self.product, purchase_uom or self.pack, ordered, reported, moves)
         line.display_type = False
         line.order_id = SimpleNamespace(sab_is_suite_order=True, state='purchase',
                                         company_id=self.company, check_access=lambda mode: None,
@@ -352,6 +353,22 @@ class ExactReceiptOverview(unittest.TestCase):
         self.methods['_compute_sab_receipt_recovery_needed']([order])
         self.assertTrue(order.sab_receipt_has_quantity_issue)
         self.assertFalse(order.sab_receipt_has_open_qty)
+
+    def test_same_unit_partial_open_move_gap_is_visible(self):
+        pending = Move(self.unit, 0, state='assigned')
+        pending.product_uom_qty = 2
+        pending.location_id = SimpleNamespace(usage='supplier')
+        line = self.line([Move(self.unit, 2), pending], 2, ordered=6,
+                         purchase_uom=self.unit)
+        order = line.order_id
+        order._sab_receipt_stock_lines = lambda: [line]
+        self.methods['_compute_sab_receipt_recovery_needed']([order])
+        self.assertTrue(order.sab_receipt_has_open_qty)
+        self.assertTrue(order.sab_receipt_recovery_needed)
+        self.assertFalse(order.sab_receipt_has_quantity_issue)
+        pending.product_uom_qty = 4
+        self.methods['_compute_sab_receipt_recovery_needed']([order])
+        self.assertFalse(order.sab_receipt_recovery_needed)
 
     def test_foreign_company_is_rejected(self):
         line = self.line([Move(self.unit, 249)], 1)
