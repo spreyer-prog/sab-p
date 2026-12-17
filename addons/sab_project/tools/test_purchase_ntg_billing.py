@@ -25,6 +25,11 @@ context.update({key: value for key, value in run_path(str(path.with_name('sab_pu
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 
+class Currency:
+    def compare_amounts(self, a, b):
+        return compare(a, b, .01)
+
+
 class Unit:
     def __init__(self, factor=1, rounding=.01, root='piece'):
         self.factor, self.rounding, self.root = factor, rounding, root
@@ -39,20 +44,23 @@ class Unit:
 class TestPurchaseNtgBilling(unittest.TestCase):
     def setUp(self):
         self.uom = Unit()
+        self.currency = Currency()
         self.pending = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=1)
         self.posted = NS(move_type='out_invoice', state='posted', payment_state='not_paid', id=2)
         self.refund = NS(move_type='out_refund', state='posted', payment_state='not_paid', id=3)
         self.draft = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=4)
         for move in (self.pending, self.posted, self.refund, self.draft):
             move.company_id = 1
-            move.currency_id = 2
+            move.currency_id = self.currency
         self.line = NS(id=10, display_type=False, is_downpayment=False, product_uom_qty=10,
-                       product_id=7, order_id=NS(company_id=1, currency_id=2),
-                       product_uom_id=self.uom, invoice_lines=[])
+                       product_id=7, order_id=NS(company_id=1, currency_id=self.currency),
+                       product_uom_id=self.uom, price_subtotal=1000, invoice_lines=[])
 
-    def add(self, move, qty, uom=None, sale_line_ids=None, product_id=7):
+    def add(self, move, qty, uom=None, sale_line_ids=None, product_id=7, net=None):
+        if net is None:
+            net = qty * 100 if isfinite(qty * 100) else 0
         self.line.invoice_lines.append(NS(move_id=move, quantity=qty, product_uom_id=uom or self.uom,
-            product_id=product_id,
+            price_subtotal=net, product_id=product_id,
             sale_line_ids=NS(ids=[self.line.id] if sale_line_ids is None else sale_line_ids)))
 
     def closes(self, *others, pending=None):
@@ -240,6 +248,57 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.add(self.pending, 4)
         self.add(self.draft, -3, product_id=8)
         self.assertFalse(self.closes())
+
+    def test_partial_quantity_charging_full_contract_is_closing(self):
+        self.add(self.pending, 4, net=1000)
+        self.assertTrue(self.closes())
+
+    def test_excess_net_at_partial_quantity(self):
+        self.add(self.pending, 4, net=1000.01)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'):
+            self.closes()
+
+    def test_net_cumulative_overbilling(self):
+        self.add(self.posted, 2, net=900)
+        self.add(self.pending, 1, net=101)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'):
+            self.closes()
+
+    def test_posted_credit_reopens_net(self):
+        self.add(self.posted, 6, net=900)
+        self.add(self.refund, 1, net=200)
+        self.add(self.pending, 1, net=200)
+        self.assertFalse(self.closes())
+
+    def test_unrelated_draft_net_ignored(self):
+        self.add(self.draft, 6, net=1000)
+        self.add(self.pending, 1, net=100)
+        self.assertFalse(self.closes())
+
+    def test_zero_contract_net_cannot_charge_positive(self):
+        self.line.price_subtotal = 0
+        self.add(self.pending, 1, net=1)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'):
+            self.closes()
+
+    def test_invalid_net(self):
+        for net in (-1, float('nan'), float('inf')):
+            with self.subTest(net=net):
+                self.line.invoice_lines = []
+                self.add(self.pending, 1, net=net)
+                with self.assertRaisesRegex(ValidationError, 'Nettobetrag der Rechnungsposition'):
+                    self.closes()
+
+    def test_quantity_closure_despite_discount(self):
+        self.add(self.pending, 10, net=900)
+        self.assertTrue(self.closes())
+
+    def test_pending_credit_does_not_offset_net(self):
+        credit = NS(**{**vars(self.pending), 'id': 5, 'move_type': 'out_refund'})
+        self.add(self.pending, 4, net=1001)
+        self.add(credit, 1, net=200)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'):
+            self.closes(pending=[self.pending, credit])
 
     def test_pending_and_cancelled_review(self):
         source = NS(sab_material_removed=False, source_cabinet_line_id=False)

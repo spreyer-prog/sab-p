@@ -64,8 +64,8 @@ def _check_invoice_quantity_units(source, target):
 
 
 def _linked_invoice_quantities(line, pending):
-    """Use exact native sale-line links; ignore unrelated unposted drafts."""
-    posted = current = 0.0
+    """Use exact native sale-line links for quantities and net subtotals."""
+    posted = current = posted_net = current_net = 0.0
     for entry in line.invoice_lines:
         move = entry.move_id
         is_current = move in pending and move.move_type == 'out_invoice'
@@ -97,24 +97,31 @@ def _linked_invoice_quantities(line, pending):
             entry.quantity, line.product_uom_id, round=False)
         if not isfinite(quantity) or quantity < 0:
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige umgerechnete Rechnungsmenge.'))
+        net = entry.price_subtotal
+        if not isfinite(net) or (line.price_subtotal >= 0 and net < 0):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Nettobetrag der Rechnungsposition.'))
         if is_current:
             current += quantity
+            current_net += net
         else:
-            posted += quantity if move.move_type == 'out_invoice' else -quantity
-        if not isfinite(posted) or not isfinite(current):
-            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge.'))
-    return posted, current
+            sign = 1 if move.move_type == 'out_invoice' else -1
+            posted += sign * quantity
+            posted_net += sign * net
+        if not all(isfinite(v) for v in (posted, current, posted_net, current_net)):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge oder Nettobetrag.'))
+    return posted, current, posted_net, current_net
 
 
 def _closes_original_quantities(lines, pending):
-    """Conservative quantity-based closing invoice, not native `final` flag.
+    """Recognize closure by contractual quantities OR complete net billing.
 
-    Native down payments have separate lines; a genuine partial invoice leaves
-    at least one positive contractual quantity open. Same-batch credits cannot
-    offset a new invoice before they have actually posted.
+    Native down payments have separate lines. A draft cannot evade the closing
+    gate by reducing quantity while charging the whole contract value. Credits
+    offset only after posting. Negative contract lines retain the existing
+    quantity guard; they are not silently netted against other contract rows.
     """
-    positive = False
-    all_closed = True
+    positive = positive_net = False
+    all_closed = all_net_closed = True
     for line in lines:
         if line.display_type or line.is_downpayment:
             continue
@@ -126,9 +133,12 @@ def _closes_original_quantities(lines, pending):
         rounding = line.product_uom_id.rounding
         if float_compare(line.product_uom_qty, 0, precision_rounding=rounding) <= 0:
             continue
-        posted, current = _linked_invoice_quantities(line, pending)
-        if not isfinite(posted + current):
-            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge.'))
+        contract_net = line.price_subtotal
+        if not isfinite(contract_net):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Vertragsnettobetrag.'))
+        posted, current, posted_net, current_net = _linked_invoice_quantities(line, pending)
+        if not isfinite(posted + current) or not isfinite(posted_net + current_net):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge oder Nettobetrag.'))
         has_current = float_compare(current, 0, precision_rounding=rounding) > 0
         if has_current and float_compare(posted + current, line.product_uom_qty,
                                          precision_rounding=rounding) > 0:
@@ -140,7 +150,18 @@ def _closes_original_quantities(lines, pending):
         if float_compare(posted + current, line.product_uom_qty,
                          precision_rounding=rounding) < 0:
             all_closed = False
-    return positive and all_closed
+        currency = line.order_id.currency_id
+        if contract_net < 0:
+            all_net_closed = False
+            continue
+        if current_net > 0 and currency.compare_amounts(posted_net + current_net, contract_net) > 0:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Eine Vertragsposition würde über den beauftragten Nettobetrag '
+                'hinaus abgerechnet. Bitte die verbindliche Vertragsgrundlage klären.'))
+        positive_net = positive_net or current_net > 0
+        if currency.compare_amounts(posted_net + current_net, contract_net) < 0:
+            all_net_closed = False
+    return (positive and all_closed) or (positive_net and all_net_closed)
 
 
 def _acquire_billing_gates(cr, order_ids):

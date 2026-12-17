@@ -372,6 +372,19 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             first.action_post()
         self.assertEqual(first.state, 'draft')
         self.assertEqual(first_line.product_uom_id, contract_line.product_uom_id)
+        # A partial quantity may not conceal a complete or excessive net bill.
+        # Both drafts use actual native account.move.line subtotals.
+        first_line.price_unit = 250
+        self.assertEqual(first_line.price_subtotal, 1000)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            first.action_post()
+        self.assertEqual(first.state, 'draft')
+        first_line.price_unit = 300
+        self.assertEqual(first_line.price_subtotal, 1200)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'), self.env.cr.savepoint():
+            first.action_post()
+        self.assertEqual(first.state, 'draft')
+        first_line.price_unit = 100
         # An unrelated draft is not counted against an actual partial posting.
         first.action_post()
         self.assertEqual(first.state, 'posted')
@@ -430,6 +443,17 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             invoice._post(soft=False)
         self.assertEqual(invoice.state, 'draft')
         invoice_a.quantity = 4
+        invoice_a.price_unit = 300
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'), self.env.cr.savepoint():
+            invoice.action_post()
+        self.assertEqual(invoice.state, 'draft')
+        invoice_a.price_unit = 250
+        invoice_b.price_unit = 200
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            invoice.action_post()
+        self.assertEqual(invoice.state, 'draft')
+        invoice_a.price_unit = 100
+        invoice_b.price_unit = 100
         invoice.action_post()
         self.assertEqual(invoice.state, 'posted')
         self.assertEqual(multi.sab_purchase_ntg_posted_net, 500)
