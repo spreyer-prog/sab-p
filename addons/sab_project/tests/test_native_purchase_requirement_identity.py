@@ -342,3 +342,46 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(set(result.order_line.mapped('sab_purchase_requirement_id').ids),
                          set(requirements.ids))
         self.assertEqual(len(result.order_line), 2)
+
+    def test_merge_preflight_rejects_broken_target_before_relocation(self):
+        from unittest.mock import patch
+        from ..models import sab_purchase_bulk_and_merge as merge_module
+
+        target, first, second = self._order_and_requirements()
+        action = first.action_create_standard_purchase_orders()
+        source = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(source), 1)
+        self.assertLess(target.id, source.id)
+        self.assertEqual(merge_module._sab_merge_group_key(target),
+                         merge_module._sab_merge_group_key(source))
+        target_line, source_line = target.order_line, source.order_line
+        self.assertEqual(second.odoo_purchase_line_id, target_line)
+        self.assertEqual(first.odoo_purchase_line_id, source_line)
+        orders = target | source
+        with patch.object(merge_module, 'relocate_nonstock_draft_lines',
+                          wraps=merge_module.relocate_nonstock_draft_lines) as relocate:
+            # Synthetic inconsistent target only; the valid source must not
+            # be moved and no order cancelled before the rejection.
+            with self.assertRaisesRegex(ValidationError, 'eindeutige Materialzuordnung'), self.env.cr.savepoint():
+                self.env.flush_all()
+                self.env.cr.execute('UPDATE sab_purchase_requirement SET odoo_purchase_line_id = NULL WHERE id = %s',
+                                    [second.id])
+                second.invalidate_recordset(['odoo_purchase_line_id'], flush=False)
+                orders.action_sab_merge_selected_orders()
+            relocate.assert_not_called()
+        orders.invalidate_recordset()
+        (first | second).invalidate_recordset()
+        self.assertEqual(target.order_line, target_line)
+        self.assertEqual(source.order_line, source_line)
+        self.assertEqual(orders.mapped('state'), ['draft', 'draft'])
+        self.assertFalse(orders.picking_ids)
+        self.assertEqual(second.odoo_purchase_line_id, target_line)
+        # A valid retry still merges both headers, preserving both identities.
+        result = orders.action_sab_merge_selected_orders()
+        self.assertEqual(result['domain'][0][2], [target.id])
+        self.assertEqual(set(target.order_line.ids), set((target_line | source_line).ids))
+        self.assertFalse(source.order_line)
+        self.assertEqual(source.state, 'cancel')
+        self.assertEqual(first.odoo_purchase_line_id, source_line)
+        self.assertEqual(second.odoo_purchase_line_id, target_line)
+        self.assertFalse(orders.picking_ids)

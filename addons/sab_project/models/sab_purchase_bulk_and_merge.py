@@ -35,6 +35,18 @@ def _sab_assert_merge_group(orders):
         ))
 
 
+def _sab_assert_merge_group_material(orders):
+    """Validate the entire group, including the target, before any relocation."""
+    lines = orders.order_line
+    lines._sab_check_current_material_identity()
+    lines._sab_check_bound_material_line()
+    if any(line.move_ids or line.invoice_lines or line.qty_received or line.qty_invoiced
+           for line in lines):
+        raise ValidationError(_(
+            "Bestellvorschläge mit Lager- oder Rechnungshistorie dürfen nicht zusammengeführt werden."
+        ))
+
+
 class PurchaseOrderSabBulkAndMerge(models.Model):
     _inherit = "purchase.order"
 
@@ -64,6 +76,8 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
         # RFQ is external history, not a draft which may be cancelled/reset.
         for supplier_orders in grouped.values():
             _sab_assert_merge_group(supplier_orders)
+            if len(supplier_orders) > 1:
+                _sab_assert_merge_group_material(supplier_orders)
 
         # Roll back the complete batch if any native relocation fails.
         with self.env.cr.savepoint():
@@ -108,6 +122,15 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                         for part in (source.origin or "").split(",")
                         if part.strip()
                     )
+                    source.invalidate_recordset(["order_line"])
+                    if source.order_line:
+                        raise ValidationError(_("Nicht alle Bestellpositionen wurden übertragen. Zusammenführung abgebrochen."))
+
+                target.invalidate_recordset(["order_line"])
+                _sab_assert_merge_group_material(target)
+                # Cancel only emptied, history-free sources after the complete
+                # target identity has been verified inside the same savepoint.
+                for source in sources:
                     source.button_cancel()
 
                 target.write(
