@@ -35,6 +35,8 @@ class Row(SimpleNamespace):
     def _sab_check_free_stock_line(self):
         pass
     def unlink(self):
+        if getattr(self, "fail_unlink", False):
+            raise ValueError("synthetic unlink failure")
         self.order_id.order_line.remove(self)
 
 
@@ -55,7 +57,7 @@ class TestFreeStockAggregation(unittest.TestCase):
                     row.__dict__.update(values)
                 self.order.order_line[:] = [row for row, _ in originals]
                 raise
-        values = dict(order_id=self.order, display_type=False, sab_free_stock_article_id=1,
+        values = dict(id=len(self.order.order_line) + 1, order_id=self.order, display_type=False, sab_free_stock_article_id=1,
                       sab_purchase_requirement_id=False, product_id=2, product_uom_id=3,
                       date_planned=planned, move_ids=[], invoice_lines=[], qty_received=0,
                       qty_invoiced=0, product_qty=qty, price_unit=25, discount=0,
@@ -93,6 +95,45 @@ class TestFreeStockAggregation(unittest.TestCase):
         self.add(1, datetime(2026, 12, 16, 9))
         self.assertIs(module.consolidate_new_free_stock_line(self.new), self.new)
         self.assertEqual(len(self.order.order_line), 3)
+
+    def test_explicit_relocation_merges_all_exact_compatible_rows(self):
+        self.new.date_planned = self.old.date_planned
+        duplicate = self.add(4, self.old.date_planned)
+        different_time = self.add(1, datetime(2026, 12, 16, 9))
+        different_price = self.add(1, self.old.date_planned, price_unit=26)
+        result = module.consolidate_new_free_stock_line(self.new, same_timestamp=True)
+        self.assertIs(result, self.old)
+        self.assertEqual(self.old.product_qty, 9)
+        self.assertEqual(self.old.date_planned, datetime(2026, 12, 16, 8))
+        self.assertEqual([row.id for row in self.order.order_line],
+                         [self.old.id, different_time.id, different_price.id])
+        self.assertEqual((different_time.product_qty, different_price.product_qty), (1, 1))
+
+    def test_explicit_relocation_rolls_back_all_rows_on_unlink_failure(self):
+        self.new.date_planned = self.old.date_planned
+        self.add(4, self.old.date_planned)
+        self.new.fail_unlink = True
+        with self.assertRaisesRegex(ValueError, 'synthetic unlink failure'):
+            module.consolidate_new_free_stock_line(self.new, same_timestamp=True)
+        self.assertEqual([row.product_qty for row in self.order.order_line], [2, 3, 4])
+        self.assertEqual(len(self.order.order_line), 3)
+
+    def test_explicit_relocation_preserves_group_on_price_change(self):
+        self.new.date_planned = self.old.date_planned
+        self.add(4, self.old.date_planned)
+        self.old.change_price = True
+        self.assertIs(module.consolidate_new_free_stock_line(self.new, same_timestamp=True), self.new)
+        self.assertEqual([row.product_qty for row in self.order.order_line], [2, 3, 4])
+        self.assertEqual(self.old.price_unit, 25)
+
+    def test_explicit_relocation_preserves_group_on_monetary_rounding_difference(self):
+        self.new.date_planned = self.old.date_planned
+        third = self.add(4, self.old.date_planned)
+        for row in (self.old, self.new, third):
+            row._fields.add('price_subtotal')
+            row.price_subtotal = 0.01
+        self.assertIs(module.consolidate_new_free_stock_line(self.new, same_timestamp=True), self.new)
+        self.assertEqual([row.product_qty for row in self.order.order_line], [2, 3, 4])
 
     def test_recomputed_price_rolls_back_merge(self):
         self.old.change_price = True

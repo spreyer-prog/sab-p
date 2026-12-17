@@ -37,10 +37,11 @@ class _IncompatibleAfterWrite(Exception):
 def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     """Called under the existing order/member gates.
 
-    Never merge project material, confirmed orders, or pre-existing duplicates.
+    Never merge project material or orders with dispatch/booking history.
+    Ordinary additions still require one unambiguous existing candidate.
+    During explicit draft relocation the exact delivery timestamp is required;
+    consolidate the complete compatible group, including existing duplicates.
     If native computation changes commercial terms, roll back only the merge.
-    Existing drafts may have manually chosen dates: require exact time for
-    relocation, not merely the same delivery day as with a new wizard row.
     """
     new_line.ensure_one()
     key = _key(new_line)
@@ -50,17 +51,27 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     candidates = (order.order_line - new_line).filtered(
         lambda row: _key(row) == key
         and (not same_timestamp or row.date_planned == new_line.date_planned))
-    if len(candidates) != 1:
+    if len(candidates) == 1:
+        target = candidates
+        absorbed = [new_line]
+    elif same_timestamp and len(candidates) > 1:
+        # Deterministic survivor of the exact reviewed group. The caller has
+        # locked the complete unsubmitted draft group before relocation.
+        target, *other_candidates = sorted(candidates, key=lambda row: row.id)
+        absorbed = other_candidates + [new_line]
+    else:
         return new_line
-    target = candidates
     planned = target.date_planned
-    amounts = {name: getattr(target, name) + getattr(new_line, name)
+    group = [target, *absorbed]
+    amounts = {name: sum(getattr(row, name) for row in group)
                for name in _AMOUNTS if name in target._fields}
-    total = target.product_qty + new_line.product_qty
+    total = sum(row.product_qty for row in group)
     if (not isfinite(total) or not isclose(total, round(total, 3), rel_tol=0, abs_tol=1e-8)):
         return new_line
     try:
         with new_line.env.cr.savepoint():
+            for row in group:
+                row._sab_check_free_stock_line()
             target.write({'product_qty': round(total, 3), 'price_unit': target.price_unit,
                           'discount': target.discount, 'date_planned': planned})
             target.flush_recordset()
@@ -70,7 +81,8 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
                            for name, amount in amounts.items())):
                 raise _IncompatibleAfterWrite()
             target._sab_check_free_stock_line()
-            new_line.unlink()
+            for row in absorbed:
+                row.unlink()
     except _IncompatibleAfterWrite:
         return new_line
     return target

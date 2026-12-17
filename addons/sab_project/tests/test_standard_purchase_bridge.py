@@ -978,6 +978,21 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(free.date_planned, planned)
         self.assertEqual(free.product_qty, 3)
 
+        # A separately reviewed draft row may become exactly compatible.
+        # Explicit supplier consolidation must merge the entire compatible
+        # group; an ordinary addition must not guess among ambiguous rows.
+        duplicate = self.env["sab.native.stock.extra"].browse(
+            purchase_order.action_sab_add_free_stock()["res_id"])
+        duplicate.write({"article_id": self.supplier_product.id, "quantity": 1, "price_unit": 26})
+        duplicate.action_add()
+        duplicate_line = duplicate.result_line_id
+        self.assertNotEqual(duplicate_line, free)
+        duplicate_line.write({"price_unit": 25, "date_planned": planned})
+        duplicate_line.flush_recordset()
+        self.assertEqual(duplicate_line.price_unit, free.price_unit)
+        self.assertEqual(duplicate_line.date_planned, planned)
+        self.assertEqual(len(purchase_order.order_line), 3)
+
         # A second unsubmitted RFQ with an explicitly classified free-stock
         # line must not make the supplier merge fail at the identity guard.
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
@@ -990,7 +1005,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         source_wizard = self.env["sab.native.stock.extra"].browse(
             source.action_sab_add_free_stock()["res_id"])
         source_wizard.write({"article_id": self.supplier_product.id,
-                             "quantity": 2, "price_unit": 25})
+                             "quantity": 1, "price_unit": 25})
         source_wizard.action_add()
         source_line = source_wizard.result_line_id
         source_line.date_planned = planned
@@ -1009,7 +1024,13 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertFalse(source.order_line)
         self.assertGreater(source.sab_purchase_membership_revision, source_revision)
         self.assertGreater(purchase_order.sab_purchase_membership_revision, target_revision)
+        self.assertFalse(duplicate_line.exists())
+        self.assertFalse(source_line.exists())
+        self.assertEqual(len(purchase_order.order_line), 2)
+        duplicate.action_add()
+        source_wizard.action_add()
         self.assertEqual(free.product_qty, 5)
+        self.assertEqual(len(purchase_order.order_line), 2)
         self.assertEqual(free.date_planned, planned)
         self.assertEqual(free.price_unit, 25)
         self.assertEqual(requirement.odoo_purchase_line_id.order_id, purchase_order)
