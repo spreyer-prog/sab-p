@@ -60,6 +60,19 @@ class MatrixCostsTests(unittest.TestCase):
         self.assertFalse(tree.xpath('//uv'))
         self.assertTrue(all(len(r.xpath('td')) == 9 for r in tree.xpath('//tbody/tr')))
 
+    def test_direct_review_links_keep_cost_table_unchanged(self):
+        columns = [(1, '<UV>'), (2, '<UV>'), (3, 'UV3')]
+        current = [row(1), row(2), row(3, 9)]
+        refs = {cid: ([row(cid)], None) for cid, _ in columns}
+        before = html.fromstring(str(render_cabinet_costs(columns, current, current, None, refs)))
+        after = html.fromstring(str(render_cabinet_costs(
+            columns, current, current, None, refs, review_cabinet_ids=[1, 3, 99])))
+        self.assertFalse(before.xpath('//a'))
+        self.assertEqual(after.xpath('//a/@href'), ['#sab-matrix/review/1', '#sab-matrix/review/3'])
+        self.assertIn('<UV> (#1)', after.xpath('//a/text()')[0])
+        self.assertFalse(after.xpath('//uv'))
+        self.assertEqual(before.xpath('//table//text()'), after.xpath('//table//text()'))
+
     def test_duplicate_scope_identity(self):
         with self.assertRaises(ValueError):
             cabinet_costs([(1, 'UV'), (1, 'UV')], [], [], [], {})

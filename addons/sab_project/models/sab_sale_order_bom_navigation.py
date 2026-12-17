@@ -63,7 +63,7 @@ class SaleOrderSabBomNavigation(models.Model):
             order.sab_matrix_cabinet_ids = boms.filtered(lambda b: b.bom_scope == "cabinet")
             order.sab_matrix_package_ids = boms.filtered(lambda b: b.bom_scope == "procurement")
 
-    @api.depends("sab_bom_ids", "sab_bom_ids.bom_scope", "sab_bom_ids.state",
+    @api.depends("state", "sab_bom_ids", "sab_bom_ids.bom_scope", "sab_bom_ids.state",
                  "sab_bom_ids.sab_cabinet_first", "sab_bom_ids.cabinet_line_id.description",
                  "sab_bom_ids.name", "sab_bom_ids.line_ids",
                  "sab_bom_ids.line_ids.quantity",
@@ -153,18 +153,21 @@ class SaleOrderSabBomNavigation(models.Model):
                                        for cid in group.line_ids.source_cabinet_bom_id.ids}
                 except AccessError:
                     purchase_keys = purchase_scopes = set()
+                editable_cabinet_ids = (cabinets.filtered(
+                    lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
+                    if (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                        or self.env.user.has_group('project.group_project_manager')) else ())
                 order.sab_material_matrix_html = render_matrix(
                     columns, rows, offer, tech, order.company_id.currency_id.name,
                     procurement=procurement, purchase_keys=purchase_keys, purchase_scopes=purchase_scopes,
-                    edit_cabinets=cabinets.filtered(lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
-                    if (self.env.is_superuser() or self.env.user.has_group('base.group_system')
-                        or self.env.user.has_group('project.group_project_manager')) else ())
+                    edit_cabinets=editable_cabinet_ids)
                 references = {
                     b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
                            (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
                     for b in cabinets}
                 order.sab_material_matrix_html += render_cabinet_costs(
-                    columns, rows, offer, tech, references, order.company_id.currency_id.name)
+                    columns, rows, offer, tech, references, order.company_id.currency_id.name,
+                    review_cabinet_ids=editable_cabinet_ids if order.state in ('sale', 'done') else ())
                 order.sab_material_matrix_html += render_article_cabinet_costs(
                     columns, rows, offer, tech, references, order.company_id.currency_id.name)
             except ValueError as exc:

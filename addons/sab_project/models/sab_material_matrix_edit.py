@@ -66,6 +66,15 @@ class MatrixTechnicalEdit(models.Model):
         cabinets.check_access("write")
         return cabinets
 
+    def action_sab_matrix_review(self, cabinet_id):
+        if type(cabinet_id) is not int or cabinet_id <= 0:
+            raise ValidationError(_("Bitte einen eindeutigen Verteiler auswählen."))
+        cabinets = self._sab_matrix_editable_cabinets()
+        cabinet = cabinets.filtered(lambda b: b.id == cabinet_id and b.order_id == self)
+        if len(cabinet) != 1:
+            raise ValidationError(_("Dieser Verteiler steht nicht zur technischen Freigabe zur Verfügung."))
+        return cabinet.action_review_material_costs()
+
     def _sab_matrix_technical_action(self, cabinets, lines=None):
         self.ensure_one()
         form = self.env.ref("sab_project.sab_matrix_technical_line_form")

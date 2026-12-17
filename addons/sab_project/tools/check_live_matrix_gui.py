@@ -128,11 +128,13 @@ def run_browser(base, fixture_path, evidence):
                 assert bom['sab_material_revision'] == r['revision'] + (1 if i == 2 else 0)
             page.screenshot(path=str(evidence / 'matrix-gui-quantity.png'), full_page=True)
             print('LIVE_MATRIX_GUI_QUANTITY_PASS: UV1=6 UV2=6 UV3=9, baseline=180 current=210, audit revision +1')
-            # Release only UV3 through the actual matrix row action and cost dialog.
-            cabinet_row = page.locator('.o_field_widget[name="sab_matrix_cabinet_ids"] tr.o_data_row').filter(
-                has_text=re.compile(r'UV3\b'))
-            expect(cabinet_row).to_have_count(1)
-            cabinet_row.locator('button[name="action_review_material_costs"]:visible').click()
+            # Release only UV3 from the real cabinet-cost section of the matrix.
+            def review_link(row):
+                return page.locator(f'a[href="#sab-matrix/review/{row["bom"]}"]')
+            for row in rows:
+                expect(review_link(row)).to_be_visible()
+            expect(review_link(rows[2])).to_contain_text('UV3')
+            review_link(rows[2]).click()
             review = page.locator('.modal:visible').last
             expect(review.locator('.o_field_widget[name="calculated_ek"]:visible')).to_contain_text(re.compile(r'60[.,]00'))
             expect(review.locator('.o_field_widget[name="current_ek"]:visible')).to_contain_text(re.compile(r'90[.,]00'))
@@ -153,6 +155,9 @@ def run_browser(base, fixture_path, evidence):
                     assert bom['sab_material_reviewed_by_id'][0] == fixture['uid']
                 else:
                     assert not bom['sab_material_release_rows_known']
+            expect(review_link(rows[2])).to_have_count(0)
+            for row in rows[:2]:
+                expect(review_link(row)).to_be_visible()
             page.screenshot(path=str(evidence / 'matrix-gui-success.png'), full_page=True)
             print('LIVE_MATRIX_GUI_PASS: UV1=6 UV2=6 UV3=9, baseline=180 current=210, UV3 technical release=90, UV1/UV2 draft')
         except Exception:

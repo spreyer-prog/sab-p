@@ -980,3 +980,7 @@ Ausgang `2b05791c5c09a5db06d18c0abba52f3a0d612a26`: Schnelltests 49970617709 und
 ### 17.12.2026 – 19.0.5.178.156: Freigabedialog / Transient-Cache
 
 Ausgang `8084b714d21cfcd74f1afba2e21d9e4f6b2968f2`: Schnelltests [49979313606](https://github.com/spreyer-prog/sab-p/actions/runs/49979313606) success, 1487 Python; Community [49979313563](https://github.com/spreyer-prog/sab-p/actions/runs/49979313563) rot (1 failed, 0 errors of 394), tatsächlicher Fehler `current_price_complete` bleibt nach Preisänderung im gleichen Transient-Cache True. Odoo-19-Quellcode bestätigt absichtliche Abhängigkeitsgrenze. Operativer Browser-Lesepfad aktualisiert zusammengehörige Anzeigefelder, veralteter Prüfstand warnt und sperrt Freigabe; serverseitig unveränderter Fingerprint und aktuelle Preisbasis statt transientem Cache. Acht isolierte lokale Kandidatenprüfungen erfolgreich (Ausgang zwei Failures/drei Errors); native Regression und View-Test ergänzt, Kandidaten-CI und echte GUI-Freigabe offen. Keine historische/produktive Änderung. Aggregation und revisionsübergreifende Abrechnung bleiben offen. [Nachweis](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/MATERIAL_REVIEW_REFRESH_19.0.5.178.156.md).
+
+
+### 17.12.2026 – 19.0.5.178.157
+Direkte technische Kostenprüfung/Freigabe je Verteiler in der Materialmatrix, bestehender Freigabeprozess wiederverwendet. Native/GUI-Abnahme des neuen Commits offen. [Paketnachweis](docs/MATERIAL_MATRIX_DIRECT_REVIEW_19.0.5.178.157.md).

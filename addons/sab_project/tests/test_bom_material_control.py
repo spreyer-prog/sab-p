@@ -2140,6 +2140,35 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(scoped.line_ids.cabinet_bom_id, cabinet)
         self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
 
+    def test_matrix_direct_technical_review_preserves_scope(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        foreign = self.cabinets(self.order(names=('Other',)))
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[2].line_ids.quantity = 9
+
+        def links():
+            return etree.HTML(str(order.sab_material_matrix_html)).xpath(
+                '//a[starts-with(@href, "#sab-matrix/review/")]/@href')
+
+        self.assertEqual(links(), ['#sab-matrix/review/%s' % b.id for b in cabinets])
+        for invalid in (foreign.id, True, 0, str(cabinets[2].id)):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_review(invalid)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_matrix_review(cabinets[2].id)
+        action = order.action_sab_matrix_review(cabinets[2].id)
+        self.assertEqual(action['target'], 'new')
+        review = self.env['sab.bom.material.review'].browse(action['res_id'])
+        self.assertEqual(review.bom_id, cabinets[2])
+        review.action_confirm()
+        self.assertEqual(cabinets.mapped('state'), ['draft', 'draft', 'released'])
+        self.assertEqual(cabinets[2].sab_material_release_ek, 90)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(links(), ['#sab-matrix/review/%s' % b.id for b in cabinets[:2]])
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_review(cabinets[2].id)
+
     def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

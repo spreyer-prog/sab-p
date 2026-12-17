@@ -18,6 +18,12 @@ export function parseMatrixLink(href) {
     return [match[1], cabinet, match[3]];
 }
 
+export function parseMatrixReviewLink(href) {
+    const match = /^#sab-matrix\/review\/([1-9]\d*)$/.exec(href || "");
+    const id = match ? Number(match[1]) : 0;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 export class SabMaterialMatrixField extends Component {
     static template = "sab_project.SabMaterialMatrixField";
     static props = { ...standardFieldProps };
@@ -39,13 +45,18 @@ export class SabMaterialMatrixField extends Component {
         if (!anchor) {
             return;
         }
-        const args = parseMatrixLink(anchor.getAttribute("href"));
-        if (!args) {
+        const href = anchor.getAttribute("href");
+        const args = parseMatrixLink(href);
+        const reviewCabinet = parseMatrixReviewLink(href);
+        const record = this.props.record;
+        if (!args && !reviewCabinet) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
-        const record = this.props.record;
+        if (reviewCabinet && record.resModel !== "sale.order") {
+            return;
+        }
         if (!record.resId || this.pending) {
             return;
         }
@@ -55,7 +66,9 @@ export class SabMaterialMatrixField extends Component {
                 this.notification.add(_t("Bitte zuerst die offenen Formularänderungen speichern oder verwerfen."), { type: "warning" });
                 return;
             }
-            const result = await this.orm.call(record.resModel, "action_sab_matrix_cell", [[record.resId], ...args]);
+            const result = reviewCabinet
+                ? await this.orm.call(record.resModel, "action_sab_matrix_review", [[record.resId], reviewCabinet])
+                : await this.orm.call(record.resModel, "action_sab_matrix_cell", [[record.resId], ...args]);
             await this.action.doAction(result, {
                 onClose: async () => {
                     // A closed editor must show committed costs, quantities and
