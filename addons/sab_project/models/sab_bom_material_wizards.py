@@ -29,8 +29,9 @@ class MaterialCostReview(models.TransientModel):
     offer_price_complete = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
     current_price_complete = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
     delta_price_complete = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
+    source_changed = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
 
-    @api.depends('bom_id', 'bom_id.bom_scope', 'bom_id.sab_cabinet_first',
+    @api.depends('bom_id', 'expected_fingerprint', 'bom_id.bom_scope', 'bom_id.sab_cabinet_first',
                  'bom_id.line_ids', 'bom_id.line_ids.quantity',
                  'bom_id.line_ids.unit_purchase_price', 'bom_id.line_ids.optional',
                  'bom_id.line_ids.sab_material_removed', 'bom_id.sab_material_baseline',
@@ -40,13 +41,28 @@ class MaterialCostReview(models.TransientModel):
     def _compute_review_price_visibility(self):
         for review in self:
             offer_known = current_known = False
+            changed = True
             if review.bom_id:
                 baseline_known, baseline = review.bom_id._sab_material_baseline_rows()
-                offer_known, current_known = review_cost_visibility(
-                    baseline, review.bom_id._sab_material_rows(), baseline_known)
+                rows = review.bom_id._sab_material_rows()
+                offer_known, current_known = review_cost_visibility(baseline, rows, baseline_known)
+                changed = fingerprint(rows) != review.expected_fingerprint
             review.offer_price_complete = offer_known
             review.current_price_complete = current_known
             review.delta_price_complete = offer_known and current_known
+            review.source_changed = changed
+
+    def web_read(self, specification):
+        # Odoo deliberately stops dependency triggers from persistent models
+        # to TransientModel. Re-reading this form must refresh its display,
+        # without replacing the original approval fingerprint or acknowledgement.
+        display_fields = ['calculated_ek', 'current_ek', 'delta', 'delta_percent',
+                          'comparison_known', 'percent_known', 'zero_price_count',
+                          'offer_price_complete', 'current_price_complete',
+                          'delta_price_complete', 'source_changed']
+        if set(display_fields).intersection(specification):
+            self.invalidate_recordset(display_fields)
+        return super().web_read(specification)
 
     def _check_reviewer(self, kind):
         if kind == 'purchase':
@@ -79,9 +95,11 @@ class MaterialCostReview(models.TransientModel):
         self.ensure_one()
         self._check_reviewer(self.release_kind)
         self.bom_id._sab_lock_technical_boms()
-        if fingerprint(self.bom_id._sab_material_rows()) != self.expected_fingerprint:
+        rows = self.bom_id._sab_material_rows()
+        if fingerprint(rows) != self.expected_fingerprint:
             raise ValidationError(_('Die Stückliste wurde inzwischen geändert. Bitte den Kostenvergleich neu öffnen.'))
-        if (self.zero_price_count or not self.comparison_known) and not self.acknowledge_unknown:
+        baseline_known, _baseline = self.bom_id._sab_material_baseline_rows()
+        if (totals(rows)['zero_prices'] or not baseline_known) and not self.acknowledge_unknown:
             raise ValidationError(_('Bitte die Hinweise zur fehlenden Preisbasis ausdrücklich bestätigen.'))
         if self.release_kind == 'purchase':
             return self.bom_id.action_release_for_purchase()

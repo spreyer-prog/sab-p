@@ -222,6 +222,11 @@
                 <field name="offer_price_complete" invisible="1"/>
                 <field name="current_price_complete" invisible="1"/>
                 <field name="delta_price_complete" invisible="1"/>
+                <field name="source_changed" invisible="1"/>
+                <div class="alert alert-warning" role="status" invisible="not source_changed">
+                    Die Stückliste wurde inzwischen geändert. Bitte diesen Vergleich schließen und neu öffnen.
+                    Die angezeigten aktuellen Beträge ersetzen nicht die ursprüngliche Freigabeprüfung.
+                </div>
                 <group col="4">
                     <field name="bom_id" colspan="4"/>
                     <field name="release_kind" readonly="1"/>
@@ -241,7 +246,7 @@
                     <field name="acknowledge_unknown"/>
                 </group>
                 <footer>
-                    <button name="action_confirm" type="object" string="Kosten geprüft – freigeben" class="btn-primary"/>
+                    <button name="action_confirm" type="object" string="Kosten geprüft – freigeben" class="btn-primary" invisible="source_changed"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

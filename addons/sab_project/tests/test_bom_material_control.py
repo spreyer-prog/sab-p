@@ -349,23 +349,59 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(review.current_price_complete)
         self.assertTrue(review.delta_price_complete)
         self.assertEqual((review.calculated_ek, review.current_ek), (60, 60))
+        spec = {name: {} for name in ('offer_price_complete', 'current_price_complete',
+            'delta_price_complete', 'source_changed', 'comparison_known', 'zero_price_count',
+            'calculated_ek', 'current_ek', 'delta')}
+        expected = review.expected_fingerprint
+        self.assertFalse(review.web_read(spec)[0]['source_changed'])
         cabinet.line_ids.unit_purchase_price = 0
-        self.assertTrue(review.offer_price_complete)
-        self.assertFalse(review.current_price_complete)
-        self.assertFalse(review.delta_price_complete)
-        self.assertTrue(review.comparison_known)
-        self.assertEqual(review.zero_price_count, 1)
+        self.assertEqual(cabinet.line_ids.unit_purchase_price, 0)
+        self.assertEqual(cabinet.sab_material_current_ek, 0)
+        # Odoo intentionally does not propagate persistent-model dependency
+        # triggers into an already cached transient. Exercise the real form
+        # re-read without clearing the ORM cache from the test.
+        displayed = review.web_read(spec)[0]
+        self.assertTrue(displayed['offer_price_complete'])
+        self.assertFalse(displayed['current_price_complete'])
+        self.assertFalse(displayed['delta_price_complete'])
+        self.assertTrue(displayed['comparison_known'])
+        self.assertEqual(displayed['zero_price_count'], 1)
+        self.assertTrue(displayed['source_changed'])
+        self.assertEqual(review.expected_fingerprint, expected)
+        review.acknowledge_unknown = True
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_confirm()
         fresh = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
-        self.assertFalse(fresh.delta_price_complete)
+        displayed = fresh.web_read(spec)[0]
+        self.assertFalse(displayed['delta_price_complete'])
+        self.assertFalse(displayed['source_changed'])
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             fresh.action_confirm()
         self.assertEqual(cabinet.state, 'draft')
         cabinet.line_ids.unit_purchase_price = 12
-        self.assertTrue(review.current_price_complete)
-        self.assertTrue(review.delta_price_complete)
-        self.assertEqual((review.calculated_ek, review.current_ek, review.delta), (60, 72, 12))
+        displayed = review.web_read(spec)[0]
+        self.assertTrue(displayed['current_price_complete'])
+        self.assertTrue(displayed['delta_price_complete'])
+        self.assertTrue(displayed['source_changed'])
+        self.assertEqual((displayed['calculated_ek'], displayed['current_ek'], displayed['delta']), (60, 72, 12))
         self.assertEqual(cabinet.sab_material_calculated_ek, 60)
         self.assertEqual(cabinet.state, 'draft')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            fresh.action_confirm()
+        latest = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
+        self.assertFalse(latest.web_read(spec)[0]['source_changed'])
+        latest.action_confirm()
+        self.assertEqual(cabinet.state, 'released')
+        self.assertEqual(cabinet.sab_material_release_ek, 72)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+
+    def test_release_review_stale_warning_in_compiled_view(self):
+        arch = etree.fromstring(self.env['sab.bom.material.review'].get_view(
+            view_id=self.env.ref('sab_project.sab_material_cost_review_form').id,
+            view_type='form')['arch'].encode())
+        self.assertTrue(arch.xpath("//field[@name='source_changed']"))
+        self.assertTrue(arch.xpath("//button[@name='action_confirm'][@invisible='source_changed']"))
+        self.assertTrue(arch.xpath("//div[@invisible='not source_changed']"))
 
     def test_21_quote_and_catalogue_are_not_changed_by_purchasing(self):
         order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
