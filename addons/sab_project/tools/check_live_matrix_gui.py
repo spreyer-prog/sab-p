@@ -242,8 +242,31 @@ def run_browser(base, fixture_path, evidence):
             assert package['state'] == 'released'
             assert len(package['line_ids']) == 1
             assert after[rows[2]['bom']]['sab_material_release_ek'] == 90
+            # The normal order and the matrix share model and record ID.
+            # Start a new browser page to avoid restoring an old SPA action
+            # stack after the wizard navigated to the procurement package.
+            page.close()
+            page = context.new_page()
+            page.set_default_timeout(30000)
             page.goto(f'/odoo/sale.order/{fixture["order"]}')
-            page.locator('button[name="action_open_sab_material_matrix"]:visible').click()
+            open_matrix = page.locator('button[name="action_open_sab_material_matrix"]:visible')
+            open_order = page.locator('button[name="action_sab_matrix_open_order"]:visible')
+            expect(open_matrix.or_(open_order)).to_have_count(1)
+            if open_order.is_visible():
+                open_order.click()
+            expect(open_matrix).to_be_visible()
+            open_matrix.click()
+            expect(page.locator('.sab_material_matrix_table:visible')).to_have_count(1)
+            # Exercise the new explicit round trip; do not skip the durable
+            # post-handover check if a different form was initially restored.
+            expect(open_order).to_be_visible()
+            open_order.click()
+            expect(open_matrix).to_be_visible()
+            open_matrix.click()
+            expect(page.locator('.sab_material_matrix_table:visible')).to_have_count(1)
+            for row in rows[:2]:
+                expect(review_link(row)).to_be_visible()
+            expect(review_link(rows[2])).to_have_count(0)
             expect(handover_link(rows[2])).to_have_count(0)
             print('LIVE_MATRIX_GUI_HANDOVER_PASS: UV3 only, quantity=9, immutable technical EK=90')
 

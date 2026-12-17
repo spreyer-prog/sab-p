@@ -195,6 +195,19 @@ class SaleOrderSabBomNavigation(models.Model):
                 "url": "/sab/material-matrix/order/%s/xlsx" % self.id,
                 "target": "download"}
 
+    def action_sab_matrix_open_order(self):
+        """Return to the normal order form, not the matrix of the same model/id."""
+        self.ensure_one()
+        if not self.env.user.has_group('base.group_user'):
+            raise AccessError(_("Der Auftrag ist nur für interne Benutzer verfügbar."))
+        self.check_access("read")
+        return {
+            "type": "ir.actions.act_window", "name": self.display_name,
+            "res_model": "sale.order", "res_id": self.id, "view_mode": "form",
+            "views": [(self.env.ref("sale.view_order_form").id, "form")],
+            "target": "current", "context": {"create": False},
+        }
+
     def action_open_sab_material_matrix(self):
         self.ensure_one()
         self.check_access("read")

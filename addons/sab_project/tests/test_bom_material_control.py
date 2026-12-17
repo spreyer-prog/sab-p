@@ -1817,6 +1817,24 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(order.sab_matrix_package_ids, package)
         self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
 
+        # The matrix and ordinary order use the same sale.order record but
+        # different primary forms. Navigation must select the ordinary form
+        # explicitly, including after procurement handover.
+        before_navigation = order.read(['state', 'amount_total', 'sab_bom_ids'])[0]
+        back = order.action_sab_matrix_open_order()
+        native_view = self.env.ref('sale.view_order_form')
+        self.assertEqual(back['views'], [(native_view.id, 'form')])
+        self.assertEqual(back['res_id'], order.id)
+        self.assertEqual(back['target'], 'current')
+        matrix = order.action_open_sab_material_matrix()
+        self.assertNotEqual(back['views'], matrix['views'])
+        self.assertEqual(matrix['res_id'], order.id)
+        self.assertEqual(order.read(['state', 'amount_total', 'sab_bom_ids'])[0], before_navigation)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_matrix_open_order()
+        arch = etree.fromstring(order.get_view(view_id=matrix['views'][0][0], view_type='form')['arch'].encode())
+        self.assertEqual(len(arch.xpath('//header/button[@name="action_sab_matrix_open_order"]')), 1)
+
         wizard = self.edit(package.sab_material_group_ids.filtered(
             lambda g: g.odoo_product_id == self.product.odoo_product_id))
         wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[1]).quantity = 8
