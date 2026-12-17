@@ -9,7 +9,7 @@ package.__path__ = [str(Path(__file__).resolve().parents[1] / 'models')]
 sys.modules[package.__name__] = package
 from material_cost_visibility_test_package.sab_material_cost_visibility import (
     has_unpriced_rows, known_amount, reference_price_missing,
-    visible_delta, visible_reference_amount,
+    visible_delta, visible_reference_amount, review_cost_visibility,
 )
 
 
@@ -60,6 +60,33 @@ class MaterialCostVisibilityTests(unittest.TestCase):
         self.assertEqual(visible_delta(60, 0), {'delta': 60, 'percent': None})
         self.assertFalse(has_unpriced_rows([row()]))
         self.assertEqual(visible_reference_amount(reference()), 60)
+
+    def test_release_review_known(self):
+        self.assertEqual(review_cost_visibility([row()], [row(qty=9)], True), (True, True))
+
+    def test_release_review_missing_current(self):
+        self.assertEqual(review_cost_visibility([row()], [row(price=0), row()], True), (True, False))
+
+    def test_release_review_missing_baseline(self):
+        self.assertEqual(review_cost_visibility([row(price=0)], [row()], True), (False, True))
+
+    def test_release_review_unknown_snapshot(self):
+        self.assertEqual(review_cost_visibility([], [row()], False), (False, True))
+
+    def test_release_review_optional(self):
+        rows = [row(), row(price=0, optional=True)]
+        self.assertEqual(review_cost_visibility(rows, rows, True), (True, True))
+
+    def test_release_review_removed_zero(self):
+        rows = [row(price=0, removed=True), row(qty=0, price=0)]
+        self.assertEqual(review_cost_visibility([row()], rows, True), (True, True))
+
+    def test_release_review_both_missing(self):
+        self.assertEqual(review_cost_visibility([row(price=0)], [row(price=0)], True), (False, False))
+
+    def test_release_review_invalid(self):
+        with self.assertRaises(ValueError):
+            review_cost_visibility([row()], [row(price=-1)], True)
 
 
 if __name__ == '__main__':

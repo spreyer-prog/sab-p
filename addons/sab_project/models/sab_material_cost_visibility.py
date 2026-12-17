@@ -12,6 +12,13 @@ def has_unpriced_rows(rows):
                                     for optional in (False, True))
 
 
+def review_cost_visibility(baseline, current, baseline_known):
+    """Only binding material is shown in the release cost dialog."""
+    offer = known_amount(baseline if baseline_known else None, False)
+    now = known_amount(current, False)
+    return offer is not None, now is not None
+
+
 def visible_delta(current, reference):
     if current is None or reference is None:
         return {'delta': None, 'percent': None}

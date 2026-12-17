@@ -126,8 +126,35 @@ def run_browser(base, fixture_path, evidence):
                 assert bom['sab_material_calculated_ek'] == 60
                 assert bom['sab_material_current_ek'] == (90 if i == 2 else 60)
                 assert bom['sab_material_revision'] == r['revision'] + (1 if i == 2 else 0)
+            page.screenshot(path=str(evidence / 'matrix-gui-quantity.png'), full_page=True)
+            print('LIVE_MATRIX_GUI_QUANTITY_PASS: UV1=6 UV2=6 UV3=9, baseline=180 current=210, audit revision +1')
+            # Release only UV3 through the actual matrix row action and cost dialog.
+            cabinet_row = page.locator('.o_field_widget[name="sab_matrix_cabinet_ids"] tr.o_data_row').filter(
+                has_text=re.compile(r'UV3\b'))
+            expect(cabinet_row).to_have_count(1)
+            cabinet_row.locator('button[name="action_review_material_costs"]:visible').click()
+            review = page.locator('.modal:visible').last
+            expect(review.locator('.o_field_widget[name="calculated_ek"]:visible')).to_contain_text(re.compile(r'60[.,]00'))
+            expect(review.locator('.o_field_widget[name="current_ek"]:visible')).to_contain_text(re.compile(r'90[.,]00'))
+            expect(review.locator('.o_field_widget[name="delta"]:visible')).to_contain_text(re.compile(r'30[.,]00'))
+            page.screenshot(path=str(evidence / 'matrix-gui-review.png'), full_page=True)
+            review.locator('button[name="action_confirm"]:visible').click()
+            expect(review).to_have_count(0)
+            released = read(context.request, 'sab.project.bom', [r['bom'] for r in rows], [
+                'state', 'sab_material_calculated_ek', 'sab_material_release_ek',
+                'sab_material_release_rows_known', 'sab_material_reviewed_by_id'])
+            for i, r in enumerate(rows):
+                bom = released[r['bom']]
+                assert bom['state'] == ('released' if i == 2 else 'draft')
+                assert bom['sab_material_calculated_ek'] == 60
+                if i == 2:
+                    assert bom['sab_material_release_ek'] == 90
+                    assert bom['sab_material_release_rows_known']
+                    assert bom['sab_material_reviewed_by_id'][0] == fixture['uid']
+                else:
+                    assert not bom['sab_material_release_rows_known']
             page.screenshot(path=str(evidence / 'matrix-gui-success.png'), full_page=True)
-            print('LIVE_MATRIX_GUI_PASS: UV1=6 UV2=6 UV3=9, baseline=180 current=210, audit revision +1')
+            print('LIVE_MATRIX_GUI_PASS: UV1=6 UV2=6 UV3=9, baseline=180 current=210, UV3 technical release=90, UV1/UV2 draft')
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

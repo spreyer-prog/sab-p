@@ -4,7 +4,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from .sab_bom_material_control import _SERVICE, _service, _purchaser, _engineer
-from .sab_material_cost_visibility import has_unpriced_rows
+from .sab_material_cost_visibility import has_unpriced_rows, review_cost_visibility
 from .sab_material_logic import (
     cost_delta, fingerprint, material_preview, material_reference, technical_change, totals, validate_change,
 )
@@ -25,6 +25,28 @@ class MaterialCostReview(models.TransientModel):
     acknowledge_unknown = fields.Boolean(string='Fehlende/Nullpreise bzw. fehlende Altbasis bewusst geprüft')
     expected_fingerprint = fields.Char(readonly=True)
     release_kind = fields.Selection([('technical', 'Technische Freigabe'), ('purchase', 'Einkaufsfreigabe')], default='technical', required=True, readonly=True)
+
+    offer_price_complete = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
+    current_price_complete = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
+    delta_price_complete = fields.Boolean(compute='_compute_review_price_visibility', compute_sudo=False)
+
+    @api.depends('bom_id', 'bom_id.bom_scope', 'bom_id.sab_cabinet_first',
+                 'bom_id.line_ids', 'bom_id.line_ids.quantity',
+                 'bom_id.line_ids.unit_purchase_price', 'bom_id.line_ids.optional',
+                 'bom_id.line_ids.sab_material_removed', 'bom_id.sab_material_baseline',
+                 'bom_id.sab_material_baseline_known', 'bom_id.source_cabinet_bom_ids',
+                 'bom_id.source_cabinet_bom_ids.sab_material_baseline',
+                 'bom_id.source_cabinet_bom_ids.sab_material_baseline_known')
+    def _compute_review_price_visibility(self):
+        for review in self:
+            offer_known = current_known = False
+            if review.bom_id:
+                baseline_known, baseline = review.bom_id._sab_material_baseline_rows()
+                offer_known, current_known = review_cost_visibility(
+                    baseline, review.bom_id._sab_material_rows(), baseline_known)
+            review.offer_price_complete = offer_known
+            review.current_price_complete = current_known
+            review.delta_price_complete = offer_known and current_known
 
     def _check_reviewer(self, kind):
         if kind == 'purchase':

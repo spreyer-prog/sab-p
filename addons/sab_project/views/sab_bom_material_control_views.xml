@@ -219,14 +219,20 @@
                 <field name="currency_id" invisible="1"/>
                 <field name="comparison_known" invisible="1"/>
                 <field name="percent_known" invisible="1"/>
+                <field name="offer_price_complete" invisible="1"/>
+                <field name="current_price_complete" invisible="1"/>
+                <field name="delta_price_complete" invisible="1"/>
                 <group col="4">
                     <field name="bom_id" colspan="4"/>
                     <field name="release_kind" readonly="1"/>
-                    <field name="calculated_ek" string="Ursprünglich kalkulierter Material-EK" invisible="not comparison_known"/>
-                    <field name="current_ek" string="Material-EK des freizugebenden Bedarfs"/>
-                    <field name="delta" string="Mehr- / Minderkosten" invisible="not comparison_known"/>
-                    <field name="delta_percent" string="Abweichung (%)" invisible="not percent_known"/>
+                    <field name="calculated_ek" string="Ursprünglich kalkulierter Material-EK" invisible="not offer_price_complete"/>
+                    <field name="current_ek" string="Material-EK des freizugebenden Bedarfs" invisible="not current_price_complete"/>
+                    <field name="delta" string="Mehr- / Minderkosten" invisible="not delta_price_complete"/>
+                    <field name="delta_percent" string="Abweichung (%)" invisible="not percent_known or not delta_price_complete"/>
                 </group>
+                <div class="alert alert-warning" role="status" invisible="offer_price_complete">Angebots-EK nicht vollständig erfasst.</div>
+                <div class="alert alert-warning" role="status" invisible="current_price_complete">Aktueller Material-EK nicht vollständig erfasst.</div>
+                <div class="text-muted" invisible="delta_price_complete">Mehr- / Minderkosten sind erst bei vollständiger Preisbasis bestimmbar.</div>
                 <div class="alert alert-info" role="status">Nur normale Materialpositionen, netto. Montage, Gewinnaufschläge,
                     Umsatzsteuer und optionales Material sind nicht Bestandteil dieses Vergleichs.</div>
                 <div class="alert alert-warning" invisible="comparison_known" role="status">Die unveränderliche Ausgangskalkulation wurde für diesen Altbestand nicht erfasst.</div>

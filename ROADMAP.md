@@ -972,3 +972,7 @@ Ausgang `8e8abfed4190b3ae8bc19652bbb5ccc40f61d3ad`: Schnelltests [49945962415](h
 
 ### 17.12.2026 – echte Community-GUI-Abnahme der Materialmatrix
 - Bestehenden Integrationsworkflow um Live-Browsertest der technischen Mengenänderung (UV3) mit persistenter Kosten-/Revisionskontrolle erweitert. Modulversion unverändert; Ergebnis des neuen CI-Laufs noch offen. [Nachweis und Grenzen](docs/LIVE_MATRIX_GUI_2026-12-17.md). Native Bestellaggregation und vollständige Abnahme bleiben offen.
+
+
+### 17.12.2026 – 19.0.5.178.155: Preisvollständigkeit im Materialfreigabedialog und Live-GUI-Technikfreigabe
+Ausgang `2b05791c5c09a5db06d18c0abba52f3a0d612a26`: Schnelltests 49970617709 und Community 49970617659 success (1479 Python, 393 native Odoo, 5 PostgreSQL, 2 Mindestbestandsproben PASS). Tatsächlich gelesener GUI-PASS für UV1=6/UV2=6/UV3=9, Angebots-EK 180, aktuell 210, Revision +1. Separate Aggregation weiterhin 7 statt 3 und 2 statt 1. Freigabedialog zeigt bei fehlenden verbindlichen Preisen keine irreführenden numerischen Einsparungen mehr; vorhandene Freigaberegeln unverändert. Acht lokale isolierte Prüfungen bestanden; native Regression und erweiterter echter Browserpfad für UV3-Kostenreview/Freigabe ergänzt, Kandidaten-CI und Enterprise/GUI offen. [Nachweis](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/MATERIAL_REVIEW_PRICE_VISIBILITY_19.0.5.178.155.md).

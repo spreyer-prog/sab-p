@@ -342,6 +342,31 @@ class TestMaterialControl(TransactionCase):
         review.acknowledge_unknown=True;review.action_confirm()
         self.assertEqual(cabinet.state,'released')
 
+    def test_release_review_price_visibility_tracks_binding_material(self):
+        cabinet = self.cabinets(self.order())[0]
+        review = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
+        self.assertTrue(review.offer_price_complete)
+        self.assertTrue(review.current_price_complete)
+        self.assertTrue(review.delta_price_complete)
+        self.assertEqual((review.calculated_ek, review.current_ek), (60, 60))
+        cabinet.line_ids.unit_purchase_price = 0
+        self.assertTrue(review.offer_price_complete)
+        self.assertFalse(review.current_price_complete)
+        self.assertFalse(review.delta_price_complete)
+        self.assertTrue(review.comparison_known)
+        self.assertEqual(review.zero_price_count, 1)
+        fresh = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
+        self.assertFalse(fresh.delta_price_complete)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            fresh.action_confirm()
+        self.assertEqual(cabinet.state, 'draft')
+        cabinet.line_ids.unit_purchase_price = 12
+        self.assertTrue(review.current_price_complete)
+        self.assertTrue(review.delta_price_complete)
+        self.assertEqual((review.calculated_ek, review.current_ek, review.delta), (60, 72, 12))
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinet.state, 'draft')
+
     def test_21_quote_and_catalogue_are_not_changed_by_purchasing(self):
         order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
         before=[(r.id,r.quantity,r.recommended_net_price,r.lv_position) for r in order.sab_calculation_line_ids]
