@@ -17,8 +17,9 @@ class SabSupplierProductOdooUomBridge(models.Model):
         return self.env.ref(xmlid)
 
     def _sab_sync_product_uom(self):
-        StockMove = self.env["stock.move"].sudo()
-        PurchaseLine = self.env["purchase.order.line"].sudo()
+        usage_models = tuple(self.env[name].sudo().with_context(active_test=False)
+                             for name in ("stock.move", "purchase.order.line", "stock.quant",
+                                          "sale.order.line", "account.move.line"))
         for supplier_product in self.filtered("active"):
             product = (
                 supplier_product.odoo_product_id
@@ -31,9 +32,11 @@ class SabSupplierProductOdooUomBridge(models.Model):
             if template.uom_id == target_uom:
                 continue
             # The UoM belongs to the template, so consider all its variants.
-            # Even an unconfirmed RFQ can already bind a reviewed quantity.
+            # Quants use the product's base unit, including inventory drafts
+            # without a stock move. Sales and invoice lines can already bind
+            # contractual quantities even if no procurement has started.
             domain = [("product_id.product_tmpl_id", "=", template.id)]
-            if StockMove.search_count(domain) or PurchaseLine.search_count(domain):
+            if any(model.search_count(domain, limit=1) for model in usage_models):
                 continue
             template.write({"uom_id": target_uom.id})
         return True
@@ -80,6 +83,24 @@ class SabSupplierProductOdooUomBridge(models.Model):
                     SELECT 1
                       FROM purchase_order_line purchase_line
                       JOIN product_product used_product ON used_product.id = purchase_line.product_id
+                     WHERE used_product.product_tmpl_id = template.id
+               )
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM stock_quant usage_row
+                      JOIN product_product used_product ON used_product.id = usage_row.product_id
+                     WHERE used_product.product_tmpl_id = template.id
+               )
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM sale_order_line usage_row
+                      JOIN product_product used_product ON used_product.id = usage_row.product_id
+                     WHERE used_product.product_tmpl_id = template.id
+               )
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM account_move_line usage_row
+                      JOIN product_product used_product ON used_product.id = usage_row.product_id
                      WHERE used_product.product_tmpl_id = template.id
                )
             """,

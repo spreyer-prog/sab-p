@@ -146,6 +146,77 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             }
         )
 
+    def _assert_used_product_unit_preserved(self):
+        product = self.product.odoo_product_id
+        unit = self.env.ref('uom.product_uom_unit')
+        self.assertEqual(product.uom_id, unit)
+        # Exercise only the actual unit-sync entry, not a supplier price sync.
+        # This is isolated synthetic data, not a repair of existing orders.
+        self.supplier_product.with_context(skip_sab_supplierinfo_sync=True).write({'unit': 'm'})
+        self.assertEqual(self.supplier_product._sab_odoo_uom(), self.env.ref('uom.product_uom_meter'))
+        self.supplier_product._sab_sync_product_uom()
+        product.invalidate_recordset(['uom_id'])
+        self.assertEqual(product.uom_id, unit)
+        return product
+
+    def test_supplier_unit_sync_keeps_quant_without_stock_move(self):
+        product = self.product.odoo_product_id.sudo()
+        product.product_tmpl_id.write({'is_storable': True})
+        warehouse = self.env['stock.warehouse'].sudo().search([
+            ('company_id', '=', self.env.company.id),
+        ], limit=1)
+        self.assertTrue(warehouse)
+        quant_model = self.env['stock.quant'].sudo()
+        quant_model._update_available_quantity(product, warehouse.lot_stock_id, quantity=3)
+        domain = [('product_id', '=', product.id)]
+        self.assertFalse(self.env['stock.move'].sudo().search_count(domain))
+        self.assertFalse(self.env['purchase.order.line'].sudo().search_count(domain))
+        quant = quant_model.search(domain + [('location_id', '=', warehouse.lot_stock_id.id)])
+        self.assertEqual(len(quant), 1)
+        self.assertEqual(quant.quantity, 3)
+        self._assert_used_product_unit_preserved()
+        quant.invalidate_recordset(['quantity', 'product_uom_id'])
+        self.assertEqual(quant.quantity, 3)
+        self.assertEqual(quant.product_uom_id, self.env.ref('uom.product_uom_unit'))
+
+    def test_supplier_unit_sync_keeps_native_draft_sale_unit(self):
+        product = self.product.odoo_product_id
+        order = self.env['sale.order'].sudo().create({
+            'partner_id': self.customer.id,
+            'order_line': [Command.create({'product_id': product.id, 'product_uom_qty': 2,
+                                           'price_unit': 50})],
+        })
+        line = order.order_line
+        unit = line.product_uom_id
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(self.env['stock.move'].sudo().search_count([('product_id', '=', product.id)]))
+        self._assert_used_product_unit_preserved()
+        self.assertEqual(line.product_uom_id, unit)
+        self.assertEqual(line.product_uom_qty, 2)
+        self.assertEqual(line.price_unit, 50)
+        self.assertEqual(order.state, 'draft')
+
+    def test_supplier_unit_sync_keeps_native_draft_bill_unit(self):
+        product = self.product.odoo_product_id
+        bill = self.env['account.move'].sudo().create({
+            'move_type': 'in_invoice', 'partner_id': self.supplier.partner_id.id,
+            'journal_id': self.company_data['default_journal_purchase'].id,
+            'invoice_line_ids': [Command.create({
+                'product_id': product.id, 'product_uom_id': product.uom_id.id,
+                'quantity': 2, 'price_unit': 25,
+                'account_id': self.company_data['default_account_expense'].id,
+            })],
+        })
+        line = bill.invoice_line_ids
+        self.assertEqual(len(line), 1)
+        self.assertFalse(line.purchase_line_id)
+        self.assertEqual(bill.state, 'draft')
+        self._assert_used_product_unit_preserved()
+        self.assertEqual(line.product_uom_id, self.env.ref('uom.product_uom_unit'))
+        self.assertEqual(line.quantity, 2)
+        self.assertEqual(line.price_unit, 25)
+        self.assertEqual(bill.state, 'draft')
+
     def _create_released_package(self, cabinet_released=False):
         cabinet_heading = self.env["sab.offer.calculation.line"].create(
             {

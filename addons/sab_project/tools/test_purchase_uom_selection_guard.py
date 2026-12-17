@@ -1,5 +1,6 @@
 """Run actual selection/synchronization methods with synthetic records, without Odoo."""
 import ast
+import sqlite3
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -38,15 +39,21 @@ class Model:
 
     def sudo(self): return self
 
-    def search_count(self, domain):
+    def with_context(self, **context):
+        return self
+
+    def search_count(self, domain, limit=None):
         self.domains.append(domain)
         return self.count
 
 
 class SupplierRows(list):
-    def __init__(self, rows, stock, purchase):
+    def __init__(self, rows, stock, purchase, **usage):
         super().__init__(rows)
-        self.env = {'stock.move': stock, 'purchase.order.line': purchase}
+        self.env = {'stock.move': stock, 'purchase.order.line': purchase,
+                    'stock.quant': usage.get('quant', Model(0)),
+                    'sale.order.line': usage.get('sale', Model(0)),
+                    'account.move.line': usage.get('invoice', Model(0))}
 
     def filtered(self, field): return [r for r in self if getattr(r, field)]
 
@@ -94,6 +101,54 @@ class PurchaseUomSelectionGuard(unittest.TestCase):
         sync(SupplierRows([self.supplier(self.m)], stock, purchase))
         self.assertEqual(self.template.writes, [])
         self.assertEqual(stock.domains, [[('product_id.product_tmpl_id', '=', 42)]])
+
+    def test_quant_sale_and_invoice_usage_prevent_base_unit_change(self):
+        for usage, model in (('quant', 'stock.quant'), ('sale', 'sale.order.line'),
+                             ('invoice', 'account.move.line')):
+            with self.subTest(usage=usage):
+                self.template.writes.clear()
+                bound = Model(1)
+                rows = SupplierRows([self.supplier(self.m)], Model(0), Model(0), **{usage: bound})
+                sync(rows)
+                self.assertEqual(self.template.writes, [])
+                self.assertEqual(rows.env[model].domains, [[('product_id.product_tmpl_id', '=', 42)]])
+
+    def test_init_sql_does_not_change_units_with_existing_usage(self):
+        # Execute the existing CTE in a synthetic SQLite database. This is a
+        # SQL behaviour check, not a PostgreSQL/Odoo upgrade test. AS is also
+        # valid PostgreSQL syntax; the substitution supports the old query.
+        path = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_uom_bridge.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        sql = next(n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                   and isinstance(n.value, str) and 'WITH source_units AS' in n.value)
+        sql = sql.replace('UPDATE product_template template', 'UPDATE product_template AS template')
+        sql = sql.replace('%s', '?')
+        tables = ('stock_move', 'purchase_order_line', 'stock_quant',
+                  'sale_order_line', 'account_move_line')
+        with sqlite3.connect(':memory:') as db:
+            db.executescript("""
+                CREATE TABLE product_template(id INTEGER PRIMARY KEY, uom_id INTEGER);
+                CREATE TABLE product_product(id INTEGER PRIMARY KEY, product_tmpl_id INTEGER);
+                CREATE TABLE sab_supplier_product(odoo_product_id INTEGER, unit TEXT, active INTEGER);
+            """)
+            for table in tables:
+                db.execute(f'CREATE TABLE {table}(product_id INTEGER)')
+            # Template 1 is unused, 2..6 are used by one of the five tables,
+            # 7 has conflicting active sources, 8 is used through a sibling variant.
+            for template in range(1, 9):
+                db.execute('INSERT INTO product_template VALUES (?, 1)', (template,))
+                db.execute('INSERT INTO product_product VALUES (?, ?)', (100 + template, template))
+                db.execute('INSERT INTO sab_supplier_product VALUES (?, \'m\', 1)', (100 + template,))
+            for template, table in enumerate(tables, start=2):
+                db.execute(f'INSERT INTO {table} VALUES (?)', (100 + template,))
+            db.execute("INSERT INTO sab_supplier_product VALUES (107, 'kg', 1)")
+            db.execute('INSERT INTO product_product VALUES (208, 8)')
+            db.execute('INSERT INTO stock_quant VALUES (208)')
+            db.execute(sql, (2, 3, 1))
+            observed = dict(db.execute('SELECT id, uom_id FROM product_template'))
+        for template in range(1, 9):
+            with self.subTest(template=template):
+                self.assertEqual(observed[template], 2 if template == 1 else 1)
 
     def test_unused_template_still_synchronizes(self):
         sync(SupplierRows([self.supplier(self.m)], Model(0), Model(0)))
