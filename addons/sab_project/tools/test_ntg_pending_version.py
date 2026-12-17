@@ -145,6 +145,19 @@ Binding = load_class('sab_offer_project_price_binding.py', 'SabOfferProjectPrice
                      BINDING_FIELDS=frozenset({'sab_project_price_bound'}), IDENTITY_FIELDS=frozenset({'is_ntg'}))
 
 
+class CreationBase:
+    def __init__(self):
+        self.env = {'sale.order': NS(browse=lambda id: NS(sab_project_id=bool(id == 1)))}
+
+    def create(self, vals):
+        return NS(values=vals, _sab_bind_project_prices=lambda **kw: False)
+
+
+Creation = load_class('sab_offer_project_price_binding.py', 'SabOfferProjectPriceBinding', {'create'},
+                      CreationBase, _IN_PRICE_CREATE=ContextVar('create_test', default=False),
+                      BINDING_FIELDS=frozenset({'sab_project_price_bound'}))
+
+
 class TestNtgPendingVersion(unittest.TestCase):
     def mapping(self, registry, current=(), released=0):
         obj = Mapping()
@@ -226,6 +239,59 @@ class TestNtgPendingVersion(unittest.TestCase):
         line.write({'quantity':4})
         self.assertFalse(line.applied_version)
         self.assertFalse(line.locked)
+
+
+    def test_manual_checkbox_with_stale_lv_matches_numbering(self):
+        dialog = Dialog()
+        dialog.env = {'sab.project.lv.mapping': NS(next_ntg_number=lambda p: 8)}
+        for mode in ('auto', 'pending', 'existing'):
+            with self.subTest(mode=mode):
+                vals = {'is_ntg': True, 'lv_position': ' 1.1.1 ', 'sab_position_choice': mode}
+                normalized = dialog._sab_apply_project_position(
+                    dict(vals, calculation_item_id=5), NS(sab_project_id=Project()))
+                self.assertEqual((normalized['lv_position'], normalized['is_ntg'],
+                                  normalized['sab_position_choice']), ('NTG 8', True, 'existing'))
+                line = Binding()
+                self.assertTrue(line.write(vals))
+                self.assertTrue(line.applied_version)
+                self.assertTrue(line.locked)
+
+    def test_existing_ntg_and_explicit_new_lv_not_promoted(self):
+        for vals in ({'is_ntg': True, 'lv_position': ' ntg 7 ', 'sab_position_choice': 'existing'},
+                     {'is_ntg': True, 'lv_position': '1.1.1', 'sab_position_choice': 'new_lv'}):
+            with self.subTest(vals=vals):
+                line = Binding()
+                self.assertTrue(line.write(vals))
+                self.assertFalse(line.applied_version)
+                self.assertFalse(line.locked)
+
+    def test_manual_checkbox_with_stale_code_checks_access(self):
+        line = Binding()
+        line.deny = True
+        with self.assertRaises(PermissionError):
+            line.write({'is_ntg': True, 'lv_position': '1.1.1', 'sab_position_choice': 'pending'})
+        self.assertFalse(line.sab_ntg_factor_v1)
+
+    def test_create_manual_ntg_with_copied_legacy_flag(self):
+        for mode in ('auto', 'pending', 'existing', 'new_ntg'):
+            with self.subTest(mode=mode):
+                vals = dict(order_id=1, calculation_item_id=5, sab_ntg_factor_v1=False,
+                            is_ntg=True, lv_position='1.1.1', sab_position_choice=mode)
+                before = vals.copy()
+                result = Creation().create([vals]).values[0]
+                self.assertTrue(result['sab_ntg_factor_v1'])
+                self.assertEqual(vals, before)
+
+    def test_create_preserves_historical_and_unrelated_versions(self):
+        for overrides in ({'lv_position': ' NTG 1 ', 'sab_position_choice': 'existing'},
+                          {'is_ntg': False}, {'sab_position_choice': 'new_lv'},
+                          {'parent_section_id': 7}, {'line_type': 'section'},
+                          {'order_id': 2}, {'calculation_item_id': False}):
+            with self.subTest(overrides=overrides):
+                vals = dict(order_id=1, calculation_item_id=5, sab_ntg_factor_v1=False,
+                            is_ntg=True, lv_position='1.1.1', sab_position_choice='pending')
+                vals.update(overrides)
+                self.assertFalse(Creation().create([vals]).values[0]['sab_ntg_factor_v1'])
 
 
 if __name__ == '__main__':

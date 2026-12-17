@@ -323,7 +323,22 @@ class SabOfferProjectPriceBinding(models.Model):
         prepared = [{k: v for k, v in vals.items() if k not in BINDING_FIELDS | {"unit_recommended_net_price", "recommended_net_price"}}
                     for vals in vals_list]
         for vals in prepared:
-            if vals.get("sab_position_choice") == "new_ntg":
+            # A copied unresolved legacy row can carry its old version flag
+            # even though the submitted checkbox requests a genuinely NEW NTG.
+            # Match the direct-item position normalizer, not inherited Bauteil
+            # positions or reuse of an already numbered historical NTG.
+            manual_new_ntg = (
+                "sab_ntg_factor_v1" in vals and not vals["sab_ntg_factor_v1"]
+                and vals.get("is_ntg") is True
+                and not (vals.get("lv_position") or "").strip().upper().startswith("NTG")
+                and vals.get("sab_position_choice") != "new_lv"
+                and vals.get("line_type", "item") == "item"
+                and not vals.get("parent_section_id")
+                and (vals.get("calculation_item_id") or vals.get("odoo_product_id"))
+                and vals.get("order_id")
+                and self.env["sale.order"].browse(vals["order_id"]).sab_project_id
+            )
+            if vals.get("sab_position_choice") == "new_ntg" or manual_new_ntg:
                 vals["sab_ntg_factor_v1"] = True
         token = _IN_PRICE_CREATE.set(True)
         try:
@@ -347,7 +362,7 @@ class SabOfferProjectPriceBinding(models.Model):
         # opening a quotation, reuse of an old NTG, or any bound row.
         new_ntg = (vals.get("sab_position_choice") == "new_ntg"
                    or (vals.get("is_ntg") is True
-                       and not (vals.get("lv_position") or "").strip()
+                       and not (vals.get("lv_position") or "").strip().upper().startswith("NTG")
                        and vals.get("sab_position_choice") != "new_lv"))
         if not technical and new_ntg:
             pending = self.filtered(lambda line: line._sab_can_enable_pending_ntg_factor())

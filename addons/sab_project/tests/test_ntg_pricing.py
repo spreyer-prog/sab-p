@@ -196,3 +196,77 @@ class TestSabNtgPricing(TransactionCase):
         self.assertEqual(second.lv_position, "NTG 2")
         self.assertEqual(second.unit_recommended_net_price, 108.76)
         self.assertEqual(registry.unit_price, 96.67)
+
+    def test_old_pending_manual_ntg_with_submitted_lv_code(self):
+        source = self.order()
+        original = self.line(source)
+        source.action_sab_release_offer()
+        Line = self.env["sab.offer.calculation.line"]
+        for offer_type in ("lv", "schematic"):
+            with self.subTest(offer_type=offer_type):
+                order = self.order(sab_calculation_source=offer_type)
+                if offer_type == "schematic":
+                    Line.create({"order_id": order.id, "line_type": "cabinet",
+                                 "description": "UV1", "sequence": 10})
+                    Line.create({"order_id": order.id, "line_type": "cabinet_end",
+                                 "sequence": 30})
+                target = self.line(order, lv_position=False, is_ntg=False,
+                                   sab_position_choice="pending", sab_ntg_factor_v1=False,
+                                   sequence=20)
+                self.assertFalse(target.lv_position)
+                self.assertFalse(target.sab_project_price_bound)
+                # A form/RPC write can carry the previous LV code together with
+                # the checked flag; the position normalizer treats it as NEW.
+                target.write({"is_ntg": True, "lv_position": original.lv_position,
+                              "sab_position_choice": "pending"})
+                self.assertTrue(target.is_ntg)
+                self.assertTrue(target.lv_position.startswith("NTG "))
+                self.assertTrue(target.sab_ntg_factor_v1)
+                self.assertEqual(target.unit_recommended_net_price, 96.67)
+                self.assertEqual(target.recommended_net_price, 290.01)
+                self.assertEqual(order.sab_recommended_net_price, 290.01)
+                self.assertEqual(order.sab_offer_subtotal, 290.01)
+                self.assertEqual(order.order_line.filtered(
+                    "sab_generated_from_calculation").filtered(
+                    lambda x: not x.display_type).price_unit, 96.67)
+                self.env.flush_all()
+                target.invalidate_recordset()
+                self.assertEqual(target.unit_recommended_net_price, 96.67)
+                self.assertEqual(original.unit_recommended_net_price, 80.56)
+                self.assertEqual(original.lv_position, "1.1.1")
+                copied_input = self.line(order, lv_position=original.lv_position,
+                                         is_ntg=True, sab_position_choice="pending",
+                                         sab_ntg_factor_v1=False, sequence=21)
+                self.assertTrue(copied_input.sab_ntg_factor_v1)
+                self.assertTrue(copied_input.is_ntg)
+                self.assertTrue(copied_input.lv_position.startswith("NTG "))
+                self.assertNotEqual(copied_input.lv_position, target.lv_position)
+                self.assertEqual(copied_input.unit_recommended_net_price, 96.67)
+                self.assertEqual(order.sab_recommended_net_price, 580.02)
+                self.assertEqual(order.sab_offer_subtotal, 580.02)
+                self.assertEqual(original.unit_recommended_net_price, 80.56)
+
+    def test_old_pending_checkbox_legacy_rounding_and_existing_ntg(self):
+        source = self.order(sab_price_rounding_version="legacy")
+        original = self.line(source)
+        old = self.line(source, lv_position="NTG 1", is_ntg=True,
+                        sab_position_choice="existing", sab_ntg_factor_v1=False)
+        source.action_sab_release_offer()
+        order = self.order()
+        reuse = self.line(order, lv_position=False, is_ntg=False,
+                          sab_position_choice="pending", sab_ntg_factor_v1=False)
+        reuse.write({"is_ntg": True, "lv_position": old.lv_position,
+                     "sab_position_choice": "existing"})
+        self.assertFalse(reuse.sab_ntg_factor_v1)
+        self.assertEqual(reuse.lv_position, "NTG 1")
+        self.assertAlmostEqual(reuse.unit_recommended_net_price, 80.56, places=2)
+        target = self.line(order, lv_position=False, is_ntg=False,
+                           sab_position_choice="pending", sab_ntg_factor_v1=False)
+        target.write({"is_ntg": True, "lv_position": original.lv_position,
+                      "sab_position_choice": "pending"})
+        self.assertTrue(target.sab_ntg_factor_v1)
+        self.assertNotEqual(target.lv_position, old.lv_position)
+        self.assertAlmostEqual(target.unit_recommended_net_price, 96.67, places=2)
+        self.assertAlmostEqual(old.unit_recommended_net_price, 80.56, places=2)
+        self.assertAlmostEqual(order.sab_recommended_net_price,
+                               reuse.recommended_net_price + target.recommended_net_price, places=2)
