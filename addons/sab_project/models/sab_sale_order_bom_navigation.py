@@ -153,10 +153,15 @@ class SaleOrderSabBomNavigation(models.Model):
                                        for cid in group.line_ids.source_cabinet_bom_id.ids}
                 except AccessError:
                     purchase_keys = purchase_scopes = set()
+                engineering_allowed = (order.state in ('sale', 'done') and (
+                    self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                    or self.env.user.has_group('project.group_project_manager')))
                 editable_cabinet_ids = (cabinets.filtered(
                     lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
-                    if (self.env.is_superuser() or self.env.user.has_group('base.group_system')
-                        or self.env.user.has_group('project.group_project_manager')) else ())
+                    if engineering_allowed else ())
+                handover_cabinet_ids = (cabinets.filtered(
+                    lambda b: b.state == 'released' and not b.sab_handover_package_id).ids
+                    if engineering_allowed else ())
                 order.sab_material_matrix_html = render_matrix(
                     columns, rows, offer, tech, order.company_id.currency_id.name,
                     procurement=procurement, purchase_keys=purchase_keys, purchase_scopes=purchase_scopes,
@@ -167,7 +172,8 @@ class SaleOrderSabBomNavigation(models.Model):
                     for b in cabinets}
                 order.sab_material_matrix_html += render_cabinet_costs(
                     columns, rows, offer, tech, references, order.company_id.currency_id.name,
-                    review_cabinet_ids=editable_cabinet_ids if order.state in ('sale', 'done') else ())
+                    review_cabinet_ids=editable_cabinet_ids,
+                    handover_cabinet_ids=handover_cabinet_ids)
                 order.sab_material_matrix_html += render_article_cabinet_costs(
                     columns, rows, offer, tech, references, order.company_id.currency_id.name)
             except ValueError as exc:

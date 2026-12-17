@@ -2171,6 +2171,35 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_review(cabinets[2].id)
 
+        def handover_links():
+            return etree.HTML(str(order.sab_material_matrix_html)).xpath(
+                '//a[starts-with(@href, "#sab-matrix/handover/")]/@href')
+
+        self.assertEqual(handover_links(), ['#sab-matrix/handover/%s' % cabinets[2].id])
+        for invalid in (foreign.id, cabinets[0].id, True, 0, str(cabinets[2].id)):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_handover(invalid)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_matrix_handover(cabinets[2].id)
+        action = order.action_sab_matrix_handover(cabinets[2].id)
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['views'], [(self.env.ref(
+            'sab_project.view_sab_procurement_package_wizard_form').id, 'form')])
+        self.assertEqual(action['context']['default_cabinet_bom_ids'], [Command.set(cabinets[2].ids)])
+        self.assertFalse(cabinets.mapped('sab_handover_package_id'))
+        wizard = self.env['sab.procurement.package.wizard'].with_context(
+            **action['context']).create({'order_id': order.id, 'sab_cabinet_first': True,
+                                         'cabinet_bom_ids': action['context']['default_cabinet_bom_ids']})
+        package = self.env['sab.project.bom'].browse(wizard.action_create_procurement_package()['res_id'])
+        self.assertEqual(package.source_cabinet_bom_ids, cabinets[2])
+        self.assertEqual(package.line_ids.source_cabinet_line_id, cabinets[2].line_ids)
+        self.assertEqual(package.line_ids.quantity, 9)
+        self.assertEqual(cabinets[2].sab_material_release_ek, 90)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertFalse(handover_links())
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_handover(cabinets[2].id)
+
     def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

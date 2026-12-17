@@ -1044,3 +1044,7 @@ Ausgang `8084b714d21cfcd74f1afba2e21d9e4f6b2968f2`: Schnelltests [49979313606](h
 
 ### 17.12.2026 – 19.0.5.178.158: direkte Materialmatrix-Dialoge
 Ausgang `2286c24dabe7db4dc488d86e817905df2c473d21`: Schnelltests 49996603383 success (1496 Python), Community 49996603156 rot; 396 reguläre native Tests erfolgreich und Live-Mengenprüfung PASS, sichtbarer UV3-Kostenvergleich nach Linkklick nicht erreicht. Odoo 19 Action-Service benötigt bei direktem ORM-Aufruf explizite views; fehlendes Attribut auch in Einkaufs- und Lieferantendialogen korrigiert, Rollen und Buchungsregeln unverändert. Vier lokale isolierte Methodenprüfungen bestanden; native Regression erweitert, Kandidaten-CI und GUI/Odoo.sh noch offen. Aggregationsdiagnosen weiterhin 7 statt 3 und 2 statt 1. [Nachweis](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/MATERIAL_MATRIX_DIALOG_ACTION_19.0.5.178.158.md).
+
+
+### 17.12.2026 – 19.0.5.178.159
+Direkter Übergabedialog je freigegebenem Verteiler aus der Materialmatrix; native Regression und reale Einkaufs-GUI-Prüfung ergänzt. Ausgang .158: Community-GUI-Technikfreigabe nachgewiesen; Aggregationsproben weiterhin 7 statt 3 und 2 statt 1. Neue native/GUI-Abnahme und Enterprise offen. Details: [Materialmatrix-Übergabe]( MATERIAL_MATRIX_HANDOVER_19.0.5.178.159.md).

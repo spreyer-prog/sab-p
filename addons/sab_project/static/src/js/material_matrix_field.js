@@ -24,6 +24,12 @@ export function parseMatrixReviewLink(href) {
     return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+export function parseMatrixHandoverLink(href) {
+    const match = /^#sab-matrix\/handover\/([1-9]\d*)$/.exec(href || "");
+    const id = match ? Number(match[1]) : 0;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 export class SabMaterialMatrixField extends Component {
     static template = "sab_project.SabMaterialMatrixField";
     static props = { ...standardFieldProps };
@@ -48,13 +54,14 @@ export class SabMaterialMatrixField extends Component {
         const href = anchor.getAttribute("href");
         const args = parseMatrixLink(href);
         const reviewCabinet = parseMatrixReviewLink(href);
+        const handoverCabinet = parseMatrixHandoverLink(href);
         const record = this.props.record;
-        if (!args && !reviewCabinet) {
+        if (!args && !reviewCabinet && !handoverCabinet) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
-        if (reviewCabinet && record.resModel !== "sale.order") {
+        if ((reviewCabinet || handoverCabinet) && record.resModel !== "sale.order") {
             return;
         }
         if (!record.resId || this.pending) {
@@ -68,7 +75,9 @@ export class SabMaterialMatrixField extends Component {
             }
             const result = reviewCabinet
                 ? await this.orm.call(record.resModel, "action_sab_matrix_review", [[record.resId], reviewCabinet])
-                : await this.orm.call(record.resModel, "action_sab_matrix_cell", [[record.resId], ...args]);
+                : handoverCabinet
+                    ? await this.orm.call(record.resModel, "action_sab_matrix_handover", [[record.resId], handoverCabinet])
+                    : await this.orm.call(record.resModel, "action_sab_matrix_cell", [[record.resId], ...args]);
             await this.action.doAction(result, {
                 onClose: async () => {
                     // A closed editor must show committed costs, quantities and

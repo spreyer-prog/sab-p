@@ -145,6 +145,8 @@ jobs:
             integration-evidence/matrix-gui-fixture.json integration-evidence \
             | tee integration-evidence/matrix-gui-result.txt
           grep -q '^LIVE_MATRIX_GUI_PASS:' integration-evidence/matrix-gui-result.txt
+          grep -q '^LIVE_MATRIX_GUI_HANDOVER_PASS:' integration-evidence/matrix-gui-result.txt
+          grep -q '^LIVE_MATRIX_GUI_BUYER_PASS:' integration-evidence/matrix-gui-result.txt
       - name: Testnachweis sichern
         if: always()
         uses: actions/upload-artifact@v4

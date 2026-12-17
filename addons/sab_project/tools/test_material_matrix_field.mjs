@@ -101,3 +101,25 @@ test("purchasing cabinet cell sends only the selected cabinet", async () => {
         "sale.order", "action_sab_matrix_cell", [[7], "purchase-cabinet", 3, "odoo:11:pcs:0"]]));
     assert.equal(calls[2], "reload");
 });
+
+test("handover uses only the explicitly selected cabinet and order", async () => {
+    const { widget, calls } = fixture();
+    await widget.onClick(event("#sab-matrix/handover/3"));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_handover", [[7], 3]]));
+    assert.equal(calls[2], "reload");
+});
+
+test("handover ignores invalid ids, other models and dirty forms", async () => {
+    const { widget, record, calls } = fixture();
+    for (const href of ["#sab-matrix/handover/0", "#sab-matrix/handover/03",
+        "#sab-matrix/handover/9007199254740992", "#sab-matrix/handover/3/x"]) {
+        await widget.onClick(event(href));
+    }
+    record.resModel = "sab.project.bom";
+    await widget.onClick(event("#sab-matrix/handover/3"));
+    assert.deepEqual(calls, []);
+    const dirty = fixture(true);
+    await dirty.widget.onClick(event("#sab-matrix/handover/3"));
+    assert.deepEqual(dirty.calls, ["warning"]);
+});

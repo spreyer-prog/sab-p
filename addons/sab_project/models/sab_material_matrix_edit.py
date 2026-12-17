@@ -75,6 +75,24 @@ class MatrixTechnicalEdit(models.Model):
             raise ValidationError(_("Dieser Verteiler steht nicht zur technischen Freigabe zur Verfügung."))
         return cabinet.action_review_material_costs()
 
+    def action_sab_matrix_handover(self, cabinet_id):
+        """Open the existing package wizard for one explicitly selected cabinet."""
+        self.ensure_one()
+        _engineer(self.env)
+        self.check_access("read")
+        if type(cabinet_id) is not int or cabinet_id <= 0 or self.state not in ("sale", "done"):
+            raise ValidationError(_("Bitte einen freigegebenen Verteiler eines bestätigten Auftrags auswählen."))
+        cabinet = self.sab_matrix_cabinet_ids.filtered(
+            lambda b: b.id == cabinet_id and b.order_id == self
+            and b.state == "released" and not b.sab_handover_package_id)
+        if len(cabinet) != 1:
+            raise ValidationError(_("Dieser Verteiler steht nicht zur Einkaufszusammenfassung zur Verfügung. Bitte Matrix neu laden."))
+        # Reuse the native selection/duplicate checks and existing wizard.
+        # The wizard checks the selected scope again under transaction locks.
+        action = cabinet.action_combine_released_cabinets()
+        action["views"] = [(self.env.ref("sab_project.view_sab_procurement_package_wizard_form").id, "form")]
+        return action
+
     def _sab_matrix_technical_action(self, cabinets, lines=None):
         self.ensure_one()
         form = self.env.ref("sab_project.sab_matrix_technical_line_form")

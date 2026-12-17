@@ -73,6 +73,18 @@ class MatrixCostsTests(unittest.TestCase):
         self.assertFalse(after.xpath('//uv'))
         self.assertEqual(before.xpath('//table//text()'), after.xpath('//table//text()'))
 
+    def test_handover_links_only_for_explicit_eligible_cabinets(self):
+        columns = [(1, '<UV>'), (2, '<UV>'), (3, 'UV3')]
+        current = [row(1), row(2), row(3)]
+        refs = {cid: ([row(cid)], None) for cid, _ in columns}
+        tree = html.fromstring(str(render_cabinet_costs(
+            columns, current, current, None, refs,
+            review_cabinet_ids=[1], handover_cabinet_ids=[1, 2, 99])))
+        self.assertEqual(tree.xpath('//a/@href'), ['#sab-matrix/review/1', '#sab-matrix/handover/2'])
+        self.assertIn('<UV> (#2)', tree.xpath('//a/text()')[1])
+        self.assertFalse(tree.xpath('//uv'))
+        self.assertEqual(len(tree.xpath('//table/tbody/tr')), 8)
+
     def test_duplicate_scope_identity(self):
         with self.assertRaises(ValueError):
             cabinet_costs([(1, 'UV'), (1, 'UV')], [], [], [], {})

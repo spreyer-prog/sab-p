@@ -66,18 +66,25 @@ def cabinet_costs(columns, current, offer, technical, references):
     return result
 
 
-def render_cabinet_review_actions(columns, review_cabinet_ids):
+def render_cabinet_review_actions(columns, review_cabinet_ids, handover_cabinet_ids=()):
     allowed = set(review_cabinet_ids)
+    handover = set(handover_cabinet_ids) - allowed
     labels = Counter(name for _, name in columns)
-    links = [Markup('<a class="btn btn-outline-primary btn-sm" href="#sab-matrix/review/%s">%s – Technik prüfen und freigeben</a>') %
-             (cid, name if labels[name] == 1 else '%s (#%s)' % (name, cid))
-             for cid, name in columns if cid in allowed]
+    links = []
+    for cid, name in columns:
+        label = name if labels[name] == 1 else '%s (#%s)' % (name, cid)
+        if cid in allowed:
+            links.append(Markup('<a class="btn btn-outline-primary btn-sm" href="#sab-matrix/review/%s">%s – Technik prüfen und freigeben</a>') %
+                         (cid, label))
+        elif cid in handover:
+            links.append(Markup('<a class="btn btn-outline-primary btn-sm" href="#sab-matrix/handover/%s">%s – Für Einkauf zusammenfassen</a>') %
+                         (cid, label))
     if not links:
         return Markup('')
     return Markup('<div class="d-flex flex-wrap gap-2 mb-2 d-print-none">%s</div>') % Markup(' ').join(links)
 
 
-def render_cabinet_costs(columns, current, offer, technical, references, currency='EUR', *, review_cabinet_ids=()):
+def render_cabinet_costs(columns, current, offer, technical, references, currency='EUR', *, review_cabinet_ids=(), handover_cabinet_ids=()):
     def money(value, signed=False):
         if value is None:
             return 'Nicht erfasst'
@@ -99,7 +106,7 @@ def render_cabinet_costs(columns, current, offer, technical, references, currenc
             Markup('<td>%s</td>') % cell for cell in cells))
     head = Markup('').join(Markup('<th>%s</th>') % h for h in (
         'Verteiler / Umfang', 'Materialart', 'Angebots-EK', 'Aktueller EK', 'Δ Angebot', 'Technik-EK', 'Δ Technik', 'Δ Angebot (%)', 'Δ Technik (%)'))
-    actions = render_cabinet_review_actions(columns, review_cabinet_ids)
+    actions = render_cabinet_review_actions(columns, review_cabinet_ids, handover_cabinet_ids)
     return Markup('<h5>Material-EK je Verteiler und gesamt</h5>%s<div class="table-responsive">'
                   '<table class="table table-sm table-striped"><thead><tr>%s</tr></thead>'
                   '<tbody>%s</tbody></table></div>') % (actions, head, Markup('').join(rows))
