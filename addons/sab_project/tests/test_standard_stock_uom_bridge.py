@@ -5,6 +5,7 @@ the SAB-P proposal was created.  Stock and the frozen material references
 continue to use the original requirement unit.
 """
 from copy import deepcopy
+from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import ValidationError
@@ -805,6 +806,41 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(set(lines.stock_move_id.ids), {first.id, second.id})
         self.assertEqual(set(lines.uom_id.ids), {reference.id})
         return lines.sorted(key=lambda line: line.stock_move_id.id)
+
+    def test_new_direct_receipt_requires_recorded_project_allocation(self):
+        cabinet, _package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True)
+        picking = self._incoming(order)
+        location = order.picking_type_id.warehouse_id.lot_stock_id.id
+        product = requirement.odoo_product_id.with_context(location=location)
+        before = product.qty_available
+        # Simulate both a missing receipt event and an event lacking the
+        # recorded project split. No caller savepoint: the booking must be
+        # atomic even if a caller catches the validation exception.
+        for model, method in (
+            (type(picking), "_sab_bridge_done_purchase_move"),
+            (type(self.env["sab.stock.movement"]), "_sab_set_receipt_allocation"),
+        ):
+            with self.subTest(method=method):
+                with patch.object(model, method, return_value=None), self.assertRaisesRegex(
+                        ValidationError, "Neue Projektlieferung ohne nachgewiesene Lagerzuordnung"):
+                    self._receive(picking, 6, reference)
+                self.env.invalidate_all()
+                self.assertNotEqual(picking.state, "done")
+                self.assertFalse(self._events(requirement, "receipt"))
+                self.assertFalse(picking.sab_receipt_assignment_list_ids)
+                self.assertAlmostEqual(product.qty_available, before)
+                self.assertAlmostEqual(order.order_line.qty_received, 0)
+                self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
+                self._assert_basis(cabinet, basis)
+        move = self._receive(picking, 6, reference)
+        rows = picking.sab_receipt_assignment_list_ids.line_ids
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows.stock_move_id, move)
+        self.assertAlmostEqual(rows.quantity_project, 6)
+        self.assertAlmostEqual(rows.quantity_free_stock, 0)
+        self.assertEqual(len(self._events(requirement, "receipt")), 1)
+        self._assert_basis(cabinet, basis)
 
     def test_receipt_assignment_caps_multiple_moves(self):
         cabinet, _package, requirement, order, reference, basis = self._pack_order(

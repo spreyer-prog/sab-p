@@ -3,6 +3,8 @@ import math
 from odoo import Command, api, fields, models, _
 from odoo.exceptions import ValidationError
 
+from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
+
 
 class SabReceiptAssignmentList(models.Model):
     _name = "sab.receipt.assignment.list"
@@ -185,22 +187,29 @@ class StockPickingSabReceiptAssignment(models.Model):
             return self._sab_move_quantity_in_requirement_uom(move, requirement)
         return move.quantity
 
-    def _sab_receipt_project_assignment(self, move, requirement, received_quantity):
-        """Use the recorded allocation, including a known zero; None denotes legacy data."""
+    def _sab_receipt_project_assignment(self, move, requirement, received_quantity, *, require_known=False):
+        """Only historical receipts may fall back to the legacy allocation calculation."""
         receipts = self.env["sab.stock.movement"].sudo().search([
             ("odoo_stock_move_id", "=", move.id),
             ("odoo_bridge_event", "=", "receipt"),
-            ("purchase_requirement_id", "=", requirement.id),
         ], limit=2)
         if not receipts:
+            if require_known:
+                raise ValidationError(_("Neue Projektlieferung ohne nachgewiesene Lagerzuordnung. Buchung abgebrochen."))
             return None
         if len(receipts) != 1:
             raise ValidationError(_("Mehrdeutige Zuordnung des Wareneingangs."))
+        if receipts.purchase_requirement_id != requirement:
+            raise ValidationError(_("Die gespeicherte Projektzuordnung stimmt nicht mit dem Wareneingang überein."))
         if not receipts.sab_receipt_allocation_known:
+            if require_known:
+                raise ValidationError(_("Neue Projektlieferung ohne nachgewiesene Lagerzuordnung. Buchung abgebrochen."))
             return None
         quantity = receipts.sab_receipt_project_quantity
         if (receipts.movement_type != "receipt" or receipts.odoo_product_id != move.product_id
                 or receipts.unit != requirement.unit
+                or not math.isfinite(received_quantity) or received_quantity <= 0
+                or not math.isfinite(receipts.quantity) or receipts.quantity <= 0
                 or not math.isfinite(quantity) or quantity < 0
                 or abs(receipts.quantity - received_quantity) > 0.000500001
                 or quantity > received_quantity + 0.000500001):
@@ -240,7 +249,7 @@ class StockPickingSabReceiptAssignment(models.Model):
         )
         return project_quantity
 
-    def _sab_create_receipt_assignment_list(self):
+    def _sab_create_receipt_assignment_list(self, *, new_direct_move_ids=()):
         Assignment = self.env["sab.receipt.assignment.list"].sudo()
         AssignmentLine = self.env["sab.receipt.assignment.list.line"].sudo()
         for picking in self.filtered(
@@ -248,6 +257,8 @@ class StockPickingSabReceiptAssignment(models.Model):
         ):
             existing = Assignment.search([("picking_id", "=", picking.id)], limit=1)
             if existing:
+                if set(picking.move_ids.ids).intersection(new_direct_move_ids):
+                    raise ValidationError(_("Für neu gebuchte Projektmengen existiert bereits eine Projektzuordnungsliste. Bitte den Wareneingang prüfen."))
                 continue
 
             done_moves = picking.move_ids.filtered(
@@ -275,6 +286,7 @@ class StockPickingSabReceiptAssignment(models.Model):
                 if requirement:
                     actual = picking._sab_receipt_project_assignment(
                         move, requirement, received_quantity,
+                        require_known=move.id in new_direct_move_ids,
                     )
                     if actual is None:
                         # Old receipts have no allocation evidence. Preserve
@@ -345,8 +357,25 @@ class StockPickingSabReceiptAssignment(models.Model):
         return True
 
     def _action_done(self):
-        result = super()._action_done()
-        self._sab_create_receipt_assignment_list()
+        if not self.filtered("sab_is_suite_receipt"):
+            return super()._action_done()
+        # The stock bridge records the actual allocation inside super().
+        # An absent/unknown allocation for a new direct receipt is an error,
+        # not permission to reconstruct the project split from legacy lists.
+        previously_done = completed_move_ids(self.move_ids)
+        with self.env.cr.savepoint():
+            result = super()._action_done()
+            new_direct_moves = newly_completed_moves(self.move_ids, previously_done).filtered(
+                lambda move: move.sab_purchase_requirement_id
+                and move.quantity > 0
+                and move.picking_id.sab_is_suite_receipt
+                and move.picking_id.picking_type_id.code == "incoming"
+                and not move.picking_id.return_id
+                and not move.origin_returned_move_id
+                and move.location_id.usage == "supplier"
+                and move.location_dest_id.usage in ("internal", "transit")
+            )
+            self._sab_create_receipt_assignment_list(new_direct_move_ids=set(new_direct_moves.ids))
         return result
 
     def button_validate(self):
