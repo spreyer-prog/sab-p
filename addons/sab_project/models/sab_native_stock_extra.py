@@ -59,6 +59,18 @@ def _check_stock_source(order, article, product):
         raise ValidationError(_("Lagerzusatz: Lieferanten- und Lagereinheit stimmen nicht überein."))
 
 
+def _free_stock_net_cost(line):
+    price, discount = line.price_unit, line.discount
+    if not isfinite(price) or price < 0:
+        raise ValidationError(_("Ungültiger Einkaufspreis für Lagerzusatz."))
+    if not isfinite(discount) or discount > 100:
+        raise ValidationError(_("Ungültiger Rabatt für Lagerzusatz."))
+    cost = price * (1 - discount / 100.0)
+    if not isfinite(cost) or cost < 0:
+        raise ValidationError(_("Ungültiger Netto-EK für Lagerzusatz."))
+    return cost
+
+
 def _stock_extra_price_values(env, vals):
     if "article_id" not in vals or "price_unit" in vals:
         return vals
@@ -340,13 +352,18 @@ class PurchaseOrderLineSabFreeStock(models.Model):
             if line.product_uom_id != line.product_id.uom_id:
                 raise ValidationError(_("Lagerzusatz muss in der eindeutigen Lagereinheit bestellt werden."))
             _exact_quantity(line.product_qty)
-            if not isfinite(line.price_unit) or line.price_unit < 0:
-                raise ValidationError(_("Ungültiger Einkaufspreis für Lagerzusatz."))
+            _free_stock_net_cost(line)
             prefix = "Lieferanten-Art.-Nr.:"
             codes = [part.strip()[len(prefix):].strip() for part in (line.name or "").splitlines()
                      if part.strip().startswith(prefix)]
             if codes != [line.sab_free_stock_article_id.supplier_article_number.strip()]:
                 raise ValidationError(_("Die Lieferantenartikelnummer des Lagerzusatzes stimmt nicht mit dem Bestelltext überein."))
+
+    @api.constrains("price_unit", "discount")
+    def _sab_check_free_stock_terms(self):
+        for line in self.filtered(lambda row: row.sab_free_stock_article_id
+                                  and row.order_id.state in ("draft", "sent", "to approve")):
+            _free_stock_net_cost(line)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -608,6 +625,10 @@ class StockPickingSabFreeStock(models.Model):
                 raise ValidationError(_("Lagerzusatz: Nur direkte Retouren aus dem ursprünglichen Lager sind unterstützt."))
         elif move.location_id.usage != "supplier" or move.location_dest_id != warehouse.lot_stock_id:
             raise ValidationError(_("Lagerzusatz: Nur direkte Lieferanteneingänge ins eigene Lager sind unterstützt."))
+        elif move.state != "done":
+            # Validate the actual pending receipt before native quant changes.
+            # Do not reprice completed moves or prevent a historical return.
+            _free_stock_net_cost(line)
         return unit
 
     def _sab_mirror_free_stock_move(self, move, line):
@@ -640,7 +661,7 @@ class StockPickingSabFreeStock(models.Model):
                   "project_id": False, "purchase_requirement_id": False,
                   "note": "Freier Lagerbestand – Odoo: %s" % move.picking_id.name}
         if not returning:
-            values["unit_cost"] = line.price_unit * (1 - line.discount / 100.0)
+            values["unit_cost"] = _free_stock_net_cost(line)
         # The native Odoo move already changed the quant. Only mirror it in the
         # existing SAB-P ledger; never create a second stock.move or quant.
         record = Movement.create(values)

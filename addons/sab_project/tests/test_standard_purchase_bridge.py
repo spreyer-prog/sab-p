@@ -796,6 +796,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(order.order_line.product_qty, 2)
         self.assertFalse(order.order_line.sab_purchase_requirement_id)
 
+        # Editing actual native commercial terms must not create a negative
+        # receipt valuation; a legitimate discount remains editable.
+        free_line = order.order_line
+        free_line.write({"discount": 20})
+        self.assertEqual(free_line.discount, 20)
+        for invalid in ({"discount": 101}, {"price_unit": -1}):
+            with self.subTest(terms=invalid):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    free_line.write(invalid)
+                self.assertEqual(free_line.discount, 20)
+                self.assertEqual(free_line.price_unit, 25)
+                self.assertEqual(free_line.product_qty, 2)
+                self.assertFalse(order.picking_ids or order.invoice_ids)
+
         # A supplier/contact archived after preparation must also stop
         # actual native approval; it must not change the prepared quantity.
         for record in (self.supplier, partner):
@@ -941,6 +955,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(free.sab_free_stock_article_id, self.supplier_product)
         self.assertEqual(free.sab_material_usage_state, "stock")
         self.assertEqual(free.product_qty, 5)
+        free.write({"discount": 20})
         purchase_order.button_approve()
         self.assertEqual(purchase_order.state, "purchase")
         for project_qty, free_qty, note in ((2, 3, "SYN-FREE-1"), (4, 2, "SYN-FREE-2")):
@@ -955,6 +970,13 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         template.invalidate_recordset()
         self.assertEqual(requirement.project_reserved_quantity, 6)
         self.assertEqual(free.qty_received, 5)
+        free_receipts = self.env["sab.stock.movement"].sudo().search([
+            ("odoo_stock_move_id", "in", free.move_ids.ids),
+            ("odoo_bridge_event", "=", "receipt"),
+        ])
+        self.assertEqual(sum(free_receipts.mapped("quantity")), 5)
+        self.assertEqual(set(free_receipts.mapped("unit_cost")), {20.0})
+        self.assertFalse(free_receipts.mapped("project_id"))
         self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 11)
         self.assertEqual(template.sab_stock_on_hand, ledger_before + 11)
         assignments = purchase_order.picking_ids.mapped("sab_receipt_assignment_list_ids.line_ids")

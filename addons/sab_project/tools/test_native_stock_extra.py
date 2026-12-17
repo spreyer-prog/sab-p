@@ -109,6 +109,27 @@ class TestFreeStockExtra(unittest.TestCase):
         self.assertEqual(derive(env, {'article_id': 1, 'price_unit': 12})['price_unit'], 12)
         self.assertEqual(derive(env, {'quantity': 3}), {'quantity': 3})
 
+    def test_free_stock_net_cost_valid_and_invalid_terms(self):
+        cost = context['_free_stock_net_cost']
+        for price, discount, expected in ((25, 0, 25), (25, 20, 20), (25, 100, 0),
+                                          (0, 0, 0), (25, -20, 30)):
+            with self.subTest(price=price, discount=discount):
+                self.assertAlmostEqual(cost(NS(price_unit=price, discount=discount)), expected)
+        for price, discount in ((25, 101), (0, 101), (25, math.nan), (25, math.inf),
+                                (25, -math.inf), (1e308, -1e308), (-1, 0),
+                                (math.inf, 0), (math.nan, 0)):
+            with self.subTest(price=price, discount=discount), self.assertRaises(ValidationError):
+                cost(NS(price_unit=price, discount=discount))
+
+    def test_invalid_new_receipt_does_not_create_mirror(self):
+        store = MovementStore()
+        receiver = NS(env={'sab.stock.movement': store}, _sab_validate_free_stock_move=lambda *_: 'pcs')
+        move = NS(id=100, quantity=5, product_id=NS(id=4),
+                  origin_returned_move_id=False, picking_id=NS(name='SYN'))
+        with self.assertRaises(ValidationError):
+            context['_sab_mirror_free_stock_move'](receiver, move, NS(price_unit=25, discount=101))
+        self.assertFalse(store.rows)
+
     def test_exact_quantity_and_reject_invalid(self):
         self.assertEqual(self.quantity(2.125), 2.125)
         for qty in (0, -1, float('nan'), float('inf'), 1.0001):
