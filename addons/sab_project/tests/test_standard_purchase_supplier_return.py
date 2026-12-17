@@ -179,6 +179,10 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(action['views'][0][0], self.env.ref('sab_project.view_sab_receipt_correction').id)
         self.assertEqual(wizard.picking_id, receipt)
         self.assertEqual(wizard.product_return_moves.quantity, 0.0)
+        self.assertEqual(wizard.product_return_moves.sab_correction_returned_stock_qty, 0.0)
+        self.assertEqual(wizard.product_return_moves.sab_correction_remaining_stock_qty, 6.0)
+        self.assertEqual(wizard.product_return_moves.sab_correction_stock_uom_id, original_move.product_id.uom_id)
+        self.assertFalse(wizard.product_return_moves.sab_correction_balance_issue)
         # The real purchasing role cannot delete native return wizards.
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             wizard.unlink()
@@ -230,6 +234,9 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         # the previous return and reuse the already existing replacement.
         action = receipt.action_sab_open_receipt_correction()
         second = self.env['stock.return.picking'].browse(action['res_id'])
+        self.assertEqual(second.product_return_moves.sab_correction_returned_stock_qty, 2.0)
+        self.assertEqual(second.product_return_moves.sab_correction_remaining_stock_qty, 4.0)
+        self.assertFalse(second.product_return_moves.sab_correction_balance_issue)
         second.sab_correction_reason = 'Weitere synthetische Korrektur'
         second.product_return_moves.quantity = 5.0
         with self.assertRaisesRegex(ValidationError, 'Korrekturmenge'), self.env.cr.savepoint():
@@ -252,3 +259,8 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         entry = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
         self.assertEqual(entry.line_ids.open_qty, 3.0)
         self.assertEqual(entry.line_ids.delivery_qty, 3.0)
+        third = self.env['stock.return.picking'].browse(receipt.action_sab_open_receipt_correction()['res_id'])
+        self.assertEqual(third.product_return_moves.sab_correction_returned_stock_qty, 3.0)
+        self.assertEqual(third.product_return_moves.sab_correction_remaining_stock_qty, 3.0)
+        self.assertEqual(third.product_return_moves.quantity, 0.0)
+        self.assertFalse(third.product_return_moves.sab_correction_balance_issue)

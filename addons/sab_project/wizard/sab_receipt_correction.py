@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from psycopg2.errors import LockNotAvailable
 from odoo import api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .sab_receipt_move_distribution import _entry_grid_quantity
 from ..models.sab_minimum_stock_transaction_gate import acquire_company_product_gates
@@ -50,6 +50,30 @@ def _stock_amount(amount, source, target):
     _check_entry_unit(source, target)
     amount = _entry_grid_quantity(amount, source.rounding)
     return float(_entry_grid_quantity(source._compute_quantity(float(amount), target, round=False), target.rounding))
+
+
+def _correction_balance(move, prior_moves):
+    """Physical correction capacity, shared by the read-only dialog and booking."""
+    target = move.product_id.uom_id
+    if (move.state != 'done' or not move.purchase_line_id or move.origin_returned_move_id
+            or not move.product_id.is_storable or move.product_id.tracking != 'none'):
+        raise ValidationError('Kein eindeutig korrigierbarer direkter Lagerzugang.')
+    received = _entry_grid_quantity(_stock_amount(move.quantity, move.product_uom, target), target.rounding)
+    returned = Decimal(0)
+    seen = set()
+    for prior in prior_moves:
+        if prior.origin_returned_move_id != move:
+            continue
+        if (prior.id in seen or prior.state != 'done' or not prior.to_refund
+                or prior.purchase_line_id != move.purchase_line_id
+                or prior.product_id != move.product_id or prior.company_id != move.company_id
+                or prior.location_id != move.location_dest_id or prior.location_dest_id != move.location_id):
+            raise ValidationError('Offene oder nicht eindeutig bestellmengenwirksame Retoure zuerst klären.')
+        seen.add(prior.id)
+        returned += _entry_grid_quantity(_stock_amount(prior.quantity, prior.product_uom, target), target.rounding)
+    if returned > received:
+        raise ValidationError('Bisherige Korrekturmengen überschreiten den ursprünglichen Zugang.')
+    return float(received), float(returned), float(received - returned)
 
 
 def _plain_stock_details(move):
@@ -187,9 +211,8 @@ class StockReturnPickingSabReceiptCorrection(models.TransientModel):
                 source._sab_validate_free_stock_move(move, free_line)
             elif not move.sab_purchase_requirement_id:
                 raise ValidationError('Materialverwendung des Wareneingangs ist nicht eindeutig.')
-            returned = sum(_stock_amount(prior.quantity, prior.product_uom, target)
-                           for prior in old_moves if prior.origin_returned_move_id == move and prior.state == 'done')
-            rows.append((move.id, _stock_amount(move.quantity, move.product_uom, target), returned, target.rounding))
+            received, returned, _remaining = _correction_balance(move, old_moves)
+            rows.append((move.id, received, returned, target.rounding))
         for row in self.product_return_moves:
             move = row.move_id
             if move not in origins or row.product_id != move.product_id or row.uom_id != move.product_uom:
@@ -329,3 +352,60 @@ class StockReturnPickingSabReceiptCorrection(models.TransientModel):
             raise ValidationError('Wareneingang wird gleichzeitig bearbeitet. Bitte neu öffnen.') from exc
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+
+
+class StockReturnPickingLineSabReceiptCorrection(models.TransientModel):
+    _inherit = 'stock.return.picking.line'
+
+    sab_correction_stock_uom_id = fields.Many2one('uom.uom', string='Lagereinheit',
+        compute='_compute_sab_correction_balance', compute_sudo=False)
+    sab_correction_returned_stock_qty = fields.Float(string='Bereits zurückgebucht',
+        digits='Product Unit', compute='_compute_sab_correction_balance', compute_sudo=False)
+    sab_correction_remaining_stock_qty = fields.Float(string='Noch korrigierbar',
+        digits='Product Unit', compute='_compute_sab_correction_balance', compute_sudo=False)
+    sab_correction_balance_issue = fields.Char(string='Korrekturhinweis',
+        compute='_compute_sab_correction_balance', compute_sudo=False)
+
+    @api.depends('move_id', 'wizard_id.picking_id', 'move_id.state', 'move_id.quantity',
+                 'move_id.product_uom', 'move_id.product_uom.factor', 'move_id.product_uom.rounding',
+                 'move_id.product_id.uom_id', 'move_id.product_id.uom_id.factor',
+                 'move_id.product_id.uom_id.rounding', 'move_id.returned_move_ids',
+                 'move_id.returned_move_ids.state', 'move_id.returned_move_ids.quantity',
+                 'move_id.returned_move_ids.to_refund', 'move_id.returned_move_ids.product_uom',
+                 'move_id.returned_move_ids.product_uom.factor', 'move_id.returned_move_ids.product_uom.rounding')
+    def _compute_sab_correction_balance(self):
+        for row in self:
+            row.sab_correction_stock_uom_id = False
+            row.sab_correction_returned_stock_qty = 0.0
+            row.sab_correction_remaining_stock_qty = 0.0
+            row.sab_correction_balance_issue = False
+            try:
+                move = row.move_id
+                if (not move or move.picking_id != row.wizard_id.picking_id
+                        or not move.picking_id.sab_is_suite_receipt
+                        or row.product_id != move.product_id or row.uom_id != move.product_uom
+                        or not _plain_stock_details(move) or not move.move_line_ids):
+                    raise ValidationError('Keine eindeutig zugeordnete Korrekturposition.')
+                # Never use sudo to reveal return quantities. A missing or
+                # inaccessible purchase history must not be shown as zero.
+                move.check_access('read')
+                prior = move.returned_move_ids
+                prior.check_access('read')
+                line = move.purchase_line_id
+                line.check_access('read')
+                if (line.company_id != self.env.company
+                        or set(prior.ids) != set(line.move_ids.filtered(
+                            lambda m: m.origin_returned_move_id == move).ids)):
+                    raise ValidationError('Retourenhistorie nicht vollständig zugeordnet.')
+                # Count only this origin under sudo, without exposing hidden
+                # quantities or identities. Hidden returns invalidate the preview.
+                count = self.env['stock.move'].sudo().with_context(active_test=False).search_count([
+                    ('origin_returned_move_id', '=', move.id)])
+                if count != len(prior):
+                    raise ValidationError('Retourenhistorie nicht vollständig lesbar.')
+                _received, returned, remaining = _correction_balance(move, prior)
+                row.sab_correction_stock_uom_id = move.product_id.uom_id
+                row.sab_correction_returned_stock_qty = returned
+                row.sab_correction_remaining_stock_qty = remaining
+            except (ValidationError, ValueError, AccessError):
+                row.sab_correction_balance_issue = 'Mengen-/Retourenhistorie prüfen.'

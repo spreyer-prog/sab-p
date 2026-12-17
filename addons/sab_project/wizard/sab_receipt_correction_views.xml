@@ -6,7 +6,7 @@
         <field name="arch" type="xml">
             <form string="Wareneingang korrigieren">
                 <div class="alert alert-warning" role="alert">
-                    Nur falsch gebuchte Mengen auswählen. Die bestätigte Aktion erzeugt und bucht eine native Gegenbewegung. Ein fehlender Restwareneingang wird automatisch ergänzt. Keine Rechnung oder Gutschrift wird erzeugt.
+                    Nur falsch gebuchte Mengen auswählen. Bereits zurückgebuchte und noch korrigierbare Mengen werden in der Lagereinheit angezeigt; die Eingabe erfolgt in der ursprünglichen Bewegungseinheit. Ein Prüfhinweis bedeutet keine bestätigte Nullmenge. Die bestätigte Aktion erzeugt und bucht eine native Gegenbewegung. Ein fehlender Restwareneingang wird automatisch ergänzt. Keine Rechnung oder Gutschrift wird erzeugt.
                 </div>
                 <group>
                     <field name="picking_id" readonly="1"/>
@@ -17,8 +17,12 @@
                         <field name="move_id" column_invisible="1"/>
                         <field name="product_id" readonly="1"/>
                         <field name="move_quantity" string="Ursprünglich gebucht" readonly="1"/>
-                        <field name="uom_id" readonly="1"/>
-                        <field name="quantity" string="Jetzt gegenbuchen"/>
+                        <field name="uom_id" string="Eingabeeinheit" readonly="1"/>
+                        <field name="sab_correction_returned_stock_qty" readonly="1"/>
+                        <field name="sab_correction_remaining_stock_qty" readonly="1"/>
+                        <field name="sab_correction_stock_uom_id" readonly="1"/>
+                        <field name="sab_correction_balance_issue" readonly="1"/>
+                        <field name="quantity" string="Jetzt gegenbuchen" readonly="sab_correction_balance_issue or sab_correction_remaining_stock_qty == 0"/>
                         <field name="to_refund" column_invisible="1"/>
                     </list>
                 </field>

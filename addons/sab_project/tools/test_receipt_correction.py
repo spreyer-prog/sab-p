@@ -23,7 +23,7 @@ def load_functions():
     for path, names in (
         ('wizard/sab_receipt_move_distribution.py', {'_entry_grid_quantity'}),
         ('models/sab_odoo_purchase_project_status.py', {'_check_entry_unit'}),
-        ('wizard/sab_receipt_correction.py', {'_correction_amounts', '_stock_amount', '_open_receipt_gaps'}),
+        ('wizard/sab_receipt_correction.py', {'_correction_amounts', '_stock_amount', '_open_receipt_gaps', '_correction_balance'}),
     ):
         tree = ast.parse((ROOT / path).read_text(encoding='utf-8'))
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
@@ -167,6 +167,65 @@ class ReceiptCorrectionTest(unittest.TestCase):
         self.assertIn('sab_project.group_sab_purchasing', open_button.get('groups'))
         self.assertIn("state != 'done'", open_button.get('invisible'))
         self.assertEqual(root.find(".//field[@name='sab_correction_reason']").get('required'), '1')
+
+
+class ReceiptCorrectionBalanceTest(unittest.TestCase):
+    def setUp(self):
+        self.balance = load_functions()['_correction_balance']
+        self.unit = Unit()
+        self.origin = NS(id=1, state='done', purchase_line_id=5, origin_returned_move_id=False,
+                         product_id=NS(uom_id=self.unit, is_storable=True, tracking='none'),
+                         company_id=8, location_id=11, location_dest_id=12,
+                         quantity=6, product_uom=self.unit)
+
+    def prior(self, **kw):
+        vals = dict(id=2, state='done', to_refund=True, purchase_line_id=5,
+                    origin_returned_move_id=self.origin, product_id=self.origin.product_id,
+                    company_id=8, location_id=12, location_dest_id=11,
+                    quantity=2, product_uom=self.unit)
+        vals.update(kw)
+        return NS(**vals)
+
+    def test_initial_multiple_and_exhausted(self):
+        self.assertEqual(self.balance(self.origin, []), (6, 0, 6))
+        self.assertEqual(self.balance(self.origin, [self.prior(), self.prior(id=3, quantity=1)]), (6, 3, 3))
+        self.assertEqual(self.balance(self.origin, [self.prior(quantity=6)]), (6, 6, 0))
+
+    def test_compatible_pack_and_unrelated_move(self):
+        self.origin.product_uom = Unit(6)
+        self.origin.quantity = 2
+        self.assertEqual(self.balance(self.origin, [self.prior(quantity=5)]), (12, 5, 7))
+        self.assertEqual(self.balance(self.origin, [self.prior(origin_returned_move_id=False)]), (12, 0, 12))
+
+    def test_open_or_inconsistent_return(self):
+        for kw in (dict(state='assigned'), dict(state='cancel'), dict(to_refund=False),
+                   dict(purchase_line_id=6), dict(company_id=9), dict(location_id=13),
+                   dict(product_id=NS()), dict(location_dest_id=14)):
+            with self.subTest(kw=kw), self.assertRaises(ValidationError):
+                self.balance(self.origin, [self.prior(**kw)])
+
+    def test_duplicate_excess_and_bad_unit(self):
+        for moves in ([self.prior(), self.prior()], [self.prior(quantity=7)],
+                      [self.prior(product_uom=Unit(reference='kg'))]):
+            with self.subTest(moves=moves), self.assertRaises(ValidationError):
+                self.balance(self.origin, moves)
+
+    def test_exact_decimal_balance_and_invalid_origin(self):
+        self.unit.rounding = 0.1
+        self.origin.quantity = 0.3
+        self.assertEqual(self.balance(self.origin, [self.prior(quantity=0.1),
+                         self.prior(id=3, quantity=0.2)]), (0.3, 0.3, 0))
+        self.origin.state = 'assigned'
+        with self.assertRaises(ValidationError):
+            self.balance(self.origin, [])
+
+    def test_view_exposes_balance_without_editing_it(self):
+        tree = ET.parse(ROOT / 'wizard/sab_receipt_correction_views.xml')
+        for field in ('sab_correction_returned_stock_qty', 'sab_correction_remaining_stock_qty',
+                      'sab_correction_stock_uom_id', 'sab_correction_balance_issue'):
+            self.assertEqual(tree.find(".//field[@name='%s']" % field).get('readonly'), '1')
+        self.assertIn('sab_correction_remaining_stock_qty == 0',
+                      tree.find(".//field[@name='quantity']").get('readonly'))
 
 
 if __name__ == '__main__':
