@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 LOGIN = 'sab_gui_ci_engineer'
 BUYER_LOGIN = 'sab_gui_ci_buyer'
+SUPPLIER_NAME = 'SAB GUI synthetic supplier'
 MARKER = 'SAB_GUI_FIXTURE='
 
 
@@ -50,6 +51,10 @@ def seed(env):
     assert not buyer.has_group('project.group_project_manager')
     assert not buyer.has_group('sab_project.group_sab_employee')
     assert not buyer.has_group('sab_project.group_sab_purchase_approver')
+    # Deliberately create a supplier but no supplier article for the new material.
+    # This guarantees a real selectable record without any preassigned vendor.
+    vendor_contact = env['res.partner'].create({'name': SUPPLIER_NAME})
+    env['sab.supplier'].create({'name': SUPPLIER_NAME, 'partner_id': vendor_contact.id})
     partner = env['res.partner'].create({'name': 'SAB GUI synthetic customer'})
     project = env['project.project'].create({'name': 'SAB GUI matrix project', 'partner_id': partner.id,
                                              'user_id': engineer.id})
@@ -95,6 +100,39 @@ def read(request, model, ids, fields):
     result = rpc(request, f'/web/dataset/call_kw/{model}/read', {
         'model': model, 'method': 'read', 'args': [ids, fields], 'kwargs': {}})
     return {row['id']: row for row in result}
+
+
+def exercise_supplier_picker(page, expect, evidence):
+    """Verify the actual nested selector, not only its underlying assignment."""
+    picker = page.locator('.o_select_create_dialog_content:visible')
+    expect(picker).to_have_count(1)
+    expect(picker.locator('.modal-title')).to_contain_text('SAB GUI material A')
+    vendor = picker.locator('tr.o_data_row').get_by_text(SUPPLIER_NAME, exact=True)
+    expect(vendor).to_be_visible()
+    page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier-picker.png'), full_page=True)
+    picker.locator('button.o_form_button_cancel:visible').click()
+    expect(picker).to_have_count(0)
+
+    assignment = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
+        has=page.locator('.o_field_widget[name="line_ids"]'))
+    expect(assignment).to_have_count(1)
+    rows = assignment.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text('SAB GUI material A')
+    supplier_cell = rows.locator('td[name="supplier_id"]')
+    expect(supplier_cell).not_to_contain_text(SUPPLIER_NAME)
+    # The explicit next-supplier action must reopen the selector, without
+    # saving an unfinished assignment or silently changing the material.
+    assignment.locator('button[name="action_start_assignment"]:visible').click()
+    expect(picker).to_have_count(1)
+    expect(vendor).to_be_visible()
+    vendor.click()
+    expect(picker).to_have_count(0)
+    expect(supplier_cell).to_contain_text(SUPPLIER_NAME)
+    page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier.png'), full_page=True)
+    assignment.locator('button[special="cancel"]:visible').click()
+    expect(assignment).to_have_count(0)
+    expect(picker).to_have_count(0)
 
 
 def run_browser(base, fixture_path, evidence):
@@ -225,15 +263,15 @@ def run_browser(base, fixture_path, evidence):
                 expect(supplier_link).to_be_visible()
                 expect(buyer_page.locator('.o_field_widget[name="production_order_count"]')).to_have_count(0)
                 expect(buyer_page.locator('button[name="action_create_production_order"]')).to_have_count(0)
+                # Read durable material state before opening the two nested dialogs.
+                # Choosing a vendor is only a transient input, not a master-data apply.
+                material_ids = [rows[2]['line']] + package['line_ids']
+                material_fields = ['quantity', 'supplier_product_id', 'unit_purchase_price']
+                before_supplier = read(context.request, 'sab.project.bom.line', material_ids, material_fields)
                 supplier_link.click()
-                supplier = buyer_page.locator('.modal:visible').last
-                supplier_rows = supplier.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
-                expect(supplier_rows).to_have_count(1)
-                expect(supplier_rows).to_contain_text('SAB GUI material A')
-                page_name = evidence / 'matrix-gui-buyer-supplier.png'
-                buyer_page.screenshot(path=str(page_name), full_page=True)
-                supplier.get_by_role('button', name='Abbrechen', exact=True).click()
-                expect(supplier).to_have_count(0)
+                exercise_supplier_picker(buyer_page, expect, evidence)
+                assert read(context.request, 'sab.project.bom.line', material_ids, material_fields) == before_supplier
+                print('LIVE_MATRIX_GUI_SUPPLIER_PICKER_PASS: immediate selection, cancel, reopen, choose and discard; material unchanged')
                 # Scoped editing of the only released cabinet; both other
                 # cabinets still have their original quantity and no release.
                 cell = buyer_page.locator(f'a[href="#sab-matrix/purchase-cabinet/{rows[2]["bom"]}/{key}"]')

@@ -14,3 +14,8 @@ Chromium 144 tatsächlich gestartet, Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTR
 
 ## Offen
 Erneuter Käufer-Browsertest: Lieferantenauswahl, UV3 9→10 und unveränderliche Angebots-/Technik-EK 60/90 bei aktuellem EK 100. Danach operative mengenbezogene Mehrfachallokation für Bestellaggregation und revisionsübergreifende Nachtragsabrechnung. Kein vollständiger Abnahmenachweis.
+
+
+## Nachprüfung des veröffentlichten Stands
+
+Siehe [Live-Lieferantenauswahl 17.12.2026](LIVE_MATRIX_SUPPLIER_PICKER_2026-12-17.md): 397 reguläre native Tests erfolgreich, Matrix- und Lieferantenzugang erreicht, separate verschachtelte Auswahldialog-Abnahme korrigiert, erneuter CI-Nachweis noch offen.
