@@ -71,11 +71,12 @@ class TestFreeStockExtra(unittest.TestCase):
         self.company = NS(id=2, currency_id=3)
         self.product = NS(id=4, active=True, purchase_ok=True, is_storable=True,
                           company_id=False, uom_id=self.uom)
-        self.supplier = NS(id=5, partner_id=6)
+        self.partner = NS(id=6, active=True, company_id=False)
+        self.supplier = NS(id=5, active=True, partner_id=self.partner)
         self.warehouse = NS(lot_stock_id=7, company_id=self.company)
         self.order = NS(sab_is_suite_order=True, picking_type_id=NS(warehouse_id=self.warehouse,
                         code='incoming', default_location_dest_id=7), dest_address_id=False,
-                        company_id=self.company, currency_id=3, partner_id=6,
+                        company_id=self.company, currency_id=3, partner_id=self.partner,
                         sab_supplier_id=self.supplier, env=NS(ref=lambda xmlid: self.uom if xmlid.endswith('_unit') else None))
         self.article = NS(active=True, odoo_product_id=self.product, supplier_id=self.supplier,
                           supplier_article_number='SYN-A', valid_from=False, valid_until=False,
@@ -120,6 +121,33 @@ class TestFreeStockExtra(unittest.TestCase):
     def test_wrong_supplier(self):
         self.order.partner_id = 88
         with self.assertRaises(ValidationError):
+            self.source(self.order, self.article, self.product)
+
+    def test_archived_supplier_or_contact(self):
+        for record in (self.supplier, self.partner):
+            with self.subTest(record=record):
+                record.active = False
+                try:
+                    with self.assertRaisesRegex(ValidationError, 'inaktiv oder fehlt'):
+                        self.source(self.order, self.article, self.product)
+                finally:
+                    record.active = True
+
+    def test_supplier_contact_company(self):
+        self.partner.company_id = self.company
+        self.source(self.order, self.article, self.product)
+        self.partner.company_id = NS(id=99)
+        with self.assertRaisesRegex(ValidationError, 'anderen Unternehmen'):
+            self.source(self.order, self.article, self.product)
+
+    def test_missing_supplier_or_contact(self):
+        self.supplier.partner_id = False
+        self.order.partner_id = False
+        with self.assertRaisesRegex(ValidationError, 'inaktiv oder fehlt'):
+            self.source(self.order, self.article, self.product)
+        self.article.supplier_id = False
+        self.order.sab_supplier_id = False
+        with self.assertRaisesRegex(ValidationError, 'inaktiv oder fehlt'):
             self.source(self.order, self.article, self.product)
 
     def test_expired_article(self):

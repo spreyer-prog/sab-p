@@ -1,0 +1,19 @@
+# 17.12.2026 – Lagerzusatz: gültiger Lieferantenkontakt und atomare Übernahme (19.0.5.178.167)
+
+Ausgang `78437a3182de66ed6a429fe1638f778d7ced1025`, ausschließlich agent/leitfaden-gesamtstand. Tatsächlich gelesene Run-/Job-Logs: [Schnelltests 50119763506](https://github.com/spreyer-prog/sab-p/actions/runs/50119763506) success, 1529 Python-Prüfungen; JavaScript-Job success. [Community 50119763500](https://github.com/spreyer-prog/sab-p/actions/runs/50119763500) success, 399 reguläre native Tests ohne Fehler, 5 PostgreSQL-Tests, 2 Mindestbestandsproben ohne Fehler. Live-Matrix-GUI inklusive dauerhaftem Lieferantenartikel und UV3-EK 60/90/80 PASS. Separate Aggregationsdiagnosen weiterhin KNOWN_FAIL_7_INSTEAD_OF_3 und KNOWN_FAIL_2_INSTEAD_OF_1. Keine fachliche Aggregationsabnahme trotz grüner Gesamt-CI. Commitstatus enthält keine Odoo.sh-Meldung.
+
+## Operativer Fehler und Korrektur
+
+Die vorhandene Pflichtzuordnung manuell ergänzter Bestellpositionen nutzt für Lagerzusatz und Projektzusatz `_check_stock_source`. Anders als der reguläre Projektbedarfs-Pfad prüfte dieser weder aktive Lieferanten und aktive zugeordnete Kontakte noch eine fremde Kontaktfirma. Der gemeinsame operative Prüfpfad lehnt diese Fälle jetzt ab, auch wenn Lieferant/Kontakt erst nach Vorbereitung eines freien Lagerartikels inaktiv wird. Keine automatische Stammdatenänderung, kein erneuter Gültigkeitscheck für historische Wareneingänge/Retouren. Der Projektzusatz-Pfad verwendet weiterhin seine zusätzlichen Material-/Rollenprüfungen.
+
+Bei freiem Lagerzusatz sind native Zeilenerzeugung, die vorhandene kompatible Lagerartikelkonsolidierung und die eindeutige Dialogabschlussmarkierung jetzt in einem gemeinsamen Savepoint eingeschlossen (wie beim vorhandenen Projektzusatz). Ein intern abgefangener Fehler nach Zeilenerzeugung kann so nicht bei Wiederholung eine zusätzliche verwaiste Bestellposition hinterlassen. Bestehende Sperren, Konditionsprüfung und Idempotenz bleiben erhalten; keine Änderung bestätigter Bestellungen oder historischer Daten.
+
+## Prüfungen
+
+Lokal tatsächlich ausgeführte, isolierte synthetische Methodenprüfungen: Lieferantenquelle 12/12 Kandidat, Ausgang vier Assertion-Fehler und ein Fehler mit fehlender synthetischer Lieferantenrelation (kein nativer ORM-Fehlernachweis); atomare Übernahme 3/3 Kandidat, Ausgang zwei Assertion-Fehler mit nachgebildetem Savepoint. Beide Kandidaten-Methodenausschnitte Python-Syntax erfolgreich. Neue isolierte Regressionen in vorhandener Datei; neue native Regression mit echter synthetischer RFQ, archiviertem Lieferant/Kontakt vor Erstellung und Freigabe, Fehler-Injektion nach nativer Anlage ohne äußeren Savepoint, Wiederholung, unveränderten Mengen, nativer Freigabe ohne automatische Rechnung. Neue CI und native Ausführung noch nicht nachgewiesen.
+
+## Grenzen / weiterer Schritt
+
+GitHub-API verfügbar, direkter Git-Checkout und Odoo.sh-DNS fehlgeschlagen. Chromium 144.0.7559.96 tatsächlich gestartet und gesteuert; Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Odoo.sh-Sitzung, Build-ID oder install.log/odoo.log. Kein lokales Odoo; SHA-basierte isolierte Git-API-Änderung. Vor Veröffentlichung Remote-HEAD kontrollieren, ausschließlich Fast-Forward unter erwartetem Ausgangs-SHA. Kein Merge, keine historischen oder produktiven Datenänderungen.
+
+Die eigentliche projekt-/schrankübergreifende native Bestellaggregation bleibt offen. Der aktuelle Code erzeugt eine Zeile pro Bedarf; Validierung, Mindestbestand, Lager-/Retourenbrücke und Rechnungszuordnung verlangen weiterhin singuläre Identitäten. Dieses operative Zusatzmaterialpaket ist keine Mehrfachallokationsimplementierung. Als nächstes gemeinsam persistente mengenbezogene Zuordnungen und operative Adapter umsetzen und die vorhandenen beiden echten E2E-Diagnosen bestehen. Vollständige revisionsübergreifende Abrechnung und Enterprise-Abnahme bleiben offen.

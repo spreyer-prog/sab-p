@@ -38,11 +38,17 @@ def _check_stock_source(order, article, product):
             or warehouse.company_id != order.company_id
             or order.currency_id != order.company_id.currency_id):
         raise ValidationError(_("Lagerzusatz erfordert einen direkten Lieferanteneingang ins eigene Lager in Firmenwährung."))
+    supplier = article.supplier_id if article else False
+    partner = supplier.partner_id if supplier else False
+    if not supplier or not supplier.active or not partner or not partner.active:
+        raise ValidationError(_("Lagerzusatz: Lieferant oder Lieferantenkontakt ist inaktiv oder fehlt."))
+    if partner.company_id and partner.company_id != order.company_id:
+        raise ValidationError(_("Lagerzusatz: Lieferantenkontakt gehört zu einem anderen Unternehmen."))
     if (not product or not product.active or not product.purchase_ok or not product.is_storable
             or (product.company_id and product.company_id != order.company_id)
             or not article.active or article.odoo_product_id != product
-            or article.supplier_id != order.sab_supplier_id
-            or article.supplier_id.partner_id != order.partner_id
+            or supplier != order.sab_supplier_id
+            or partner != order.partner_id
             or (article.valid_from and article.valid_from > today)
             or (article.valid_until and article.valid_until < today)
             or not (article.supplier_article_number or "").strip()
@@ -450,15 +456,16 @@ class SabNativeStockExtra(models.TransientModel):
             return {"type": "ir.actions.act_window_close"}
         description = product.with_context(lang=order.partner_id.lang or self.env.user.lang,
                                            partner_id=False, seller_id=False, display_default_code=True).display_name
-        line = self.env["purchase.order.line"].create({
-            "order_id": order.id, "product_id": product.id, "product_uom_id": product.uom_id.id,
-            "product_qty": quantity, "price_unit": self.price_unit, "discount": 0.0,
-            "name": description + "\nLieferanten-Art.-Nr.: " + article.supplier_article_number.strip(),
-            "date_planned": fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
-            "sab_free_stock_article_id": article.id,
-        })
-        line = consolidate_new_free_stock_line(line)
-        super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
+        with self.env.cr.savepoint():
+            line = self.env["purchase.order.line"].create({
+                "order_id": order.id, "product_id": product.id, "product_uom_id": product.uom_id.id,
+                "product_qty": quantity, "price_unit": self.price_unit, "discount": 0.0,
+                "name": description + "\nLieferanten-Art.-Nr.: " + article.supplier_article_number.strip(),
+                "date_planned": fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
+                "sab_free_stock_article_id": article.id,
+            })
+            line = consolidate_new_free_stock_line(line)
+            super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
         return {"type": "ir.actions.act_window_close"}
 
 

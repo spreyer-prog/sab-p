@@ -752,6 +752,68 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(normal.order_line.product_id, product)
         self.assertEqual(normal.order_line.product_qty, 2)
 
+    def test_free_stock_source_and_atomic_extra(self):
+        from unittest.mock import patch
+        from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
+        from ..models import sab_native_stock_extra
+
+        # A separate, synthetic stock-only RFQ isolates this guard from the
+        # existing project-requirement supplier guard.
+        _cabinet, _total, _package, _requirement, project_order = self._create_standard_purchase_order()
+        header = {name: getattr(project_order[name], "id", project_order[name]) or False
+                  for name in _sab_merge_header_fields(project_order)}
+        order = self.env["purchase.order"].create({**header, "sab_is_suite_order": True})
+        wizard = self.env["sab.native.stock.extra"].browse(
+            order.action_sab_add_free_stock()["res_id"])
+        wizard.write({"article_id": self.supplier_product.id, "quantity": 2, "price_unit": 25})
+        partner = self.supplier.partner_id
+        for record in (self.supplier, partner):
+            with self.subTest(creation=record._name):
+                record.write({"active": False})
+                try:
+                    with self.assertRaisesRegex(ValidationError, "Lieferant oder Lieferantenkontakt"), self.env.cr.savepoint():
+                        wizard.action_add()
+                    self.assertFalse(order.order_line or order.picking_ids or order.invoice_ids)
+                    self.assertFalse(wizard.completed or wizard.result_line_id)
+                finally:
+                    record.write({"active": True})
+
+        # An internal exception after native creation must roll back the
+        # entire addition, even when the caller catches the exception.
+        # Deliberately do not put an external savepoint around the action.
+        with patch.object(sab_native_stock_extra, "consolidate_new_free_stock_line",
+                          side_effect=ValidationError("SYN consolidation failure")):
+            with self.assertRaisesRegex(ValidationError, "SYN consolidation failure"):
+                wizard.action_add()
+        order.invalidate_recordset(["order_line"])
+        wizard.invalidate_recordset()
+        self.assertFalse(order.order_line)
+        self.assertFalse(wizard.completed or wizard.result_line_id)
+        wizard.action_add()
+        wizard.action_add()
+        self.assertEqual(len(order.order_line), 1)
+        self.assertEqual(wizard.result_line_id, order.order_line)
+        self.assertEqual(order.order_line.product_qty, 2)
+        self.assertFalse(order.order_line.sab_purchase_requirement_id)
+
+        # A supplier/contact archived after preparation must also stop
+        # actual native approval; it must not change the prepared quantity.
+        for record in (self.supplier, partner):
+            with self.subTest(approval=record._name):
+                record.write({"active": False})
+                try:
+                    with self.assertRaisesRegex(ValidationError, "Lieferant oder Lieferantenkontakt"), self.env.cr.savepoint():
+                        order.button_approve()
+                    self.assertEqual(order.state, "draft")
+                    self.assertEqual(order.order_line.product_qty, 2)
+                    self.assertFalse(order.picking_ids or order.invoice_ids)
+                finally:
+                    record.write({"active": True})
+        order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        self.assertTrue(order.picking_ids)
+        self.assertFalse(order.invoice_ids)
+
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
