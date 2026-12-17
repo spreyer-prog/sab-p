@@ -452,6 +452,31 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
             invoice.action_post()
         self.assertEqual(invoice.state, 'draft')
+        # Each line can exhaust a different contractual limit. Neither all
+        # quantities nor all net amounts are exhausted globally in this case.
+        invoice_a.quantity = 10
+        invoice_a.price_unit = 90
+        invoice_b.quantity = 1
+        invoice_b.price_unit = 200
+        self.assertEqual(invoice_a.price_subtotal, 900)
+        self.assertEqual(invoice_b.price_subtotal, 200)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            invoice.action_post()
+        self.assertEqual(invoice.state, 'draft')
+        # Reverse the two closure mechanisms.
+        invoice_a.quantity = 4
+        invoice_a.price_unit = 250
+        invoice_b.quantity = 2
+        invoice_b.price_unit = 90
+        self.assertEqual(invoice_a.price_subtotal, 1000)
+        self.assertEqual(invoice_b.price_subtotal, 180)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'), self.env.cr.savepoint():
+            invoice._post(soft=False)
+        self.assertEqual(invoice.state, 'draft')
+        self.assertEqual(multi.sab_purchase_ntg_posted_net, 0)
+        # Genuine partial billing remains possible.
+        invoice_a.quantity = 4
+        invoice_b.quantity = 1
         invoice_a.price_unit = 100
         invoice_b.price_unit = 100
         invoice.action_post()

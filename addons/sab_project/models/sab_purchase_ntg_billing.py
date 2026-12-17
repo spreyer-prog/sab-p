@@ -121,7 +121,7 @@ def _closes_original_quantities(lines, pending):
     quantity guard; they are not silently netted against other contract rows.
     """
     positive = positive_net = False
-    all_closed = all_net_closed = True
+    all_closed = all_net_closed = all_individually_closed = True
     for line in lines:
         if line.display_type or line.is_downpayment:
             continue
@@ -147,21 +147,27 @@ def _closes_original_quantities(lines, pending):
                 'über die beauftragte Menge hinaus abgerechnet. Bitte die '
                 'Rechnungsmenge oder die verbindliche Vertragsgrundlage klären.'))
         positive = positive or has_current
-        if float_compare(posted + current, line.product_uom_qty,
-                         precision_rounding=rounding) < 0:
-            all_closed = False
+        quantity_closed = float_compare(posted + current, line.product_uom_qty,
+                                        precision_rounding=rounding) >= 0
+        all_closed = all_closed and quantity_closed
         currency = line.order_id.currency_id
         if contract_net < 0:
             all_net_closed = False
+            all_individually_closed = all_individually_closed and quantity_closed
             continue
         if current_net > 0 and currency.compare_amounts(posted_net + current_net, contract_net) > 0:
             raise ValidationError(_(
                 'Nachtragsabrechnung gesperrt: Eine Vertragsposition würde über den beauftragten Nettobetrag '
                 'hinaus abgerechnet. Bitte die verbindliche Vertragsgrundlage klären.'))
         positive_net = positive_net or current_net > 0
-        if currency.compare_amounts(posted_net + current_net, contract_net) < 0:
-            all_net_closed = False
-    return (positive and all_closed) or (positive_net and all_net_closed)
+        net_closed = currency.compare_amounts(posted_net + current_net, contract_net) >= 0
+        all_net_closed = all_net_closed and net_closed
+        all_individually_closed = all_individually_closed and (quantity_closed or (contract_net > 0 and net_closed))
+    # Also close a mixed contract when each position is exhausted by either
+    # its own quantity or its own positive net value. Preserve both existing
+    # aggregate gates (including their handling of zero-value positions).
+    return ((positive and all_closed) or (positive_net and all_net_closed)
+            or ((positive or positive_net) and all_individually_closed))
 
 
 def _acquire_billing_gates(cr, order_ids):

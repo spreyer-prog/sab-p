@@ -300,6 +300,34 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'):
             self.closes(pending=[self.pending, credit])
 
+    def test_mixed_contract_quantity_and_net_closure(self):
+        for case, first_net, first_qty, first_billed, history, credit, second_qty, second_net, expected in (
+                ('mixed current', 1000, 10, 900, False, False, 1, 200, True),
+                ('mixed history', 1000, 10, 900, True, False, 1, 200, True),
+                ('real partial', 1000, 10, 900, False, False, 1, 150, False),
+                ('credit reopens', 1000, 10, 900, True, True, 1, 200, False),
+                ('negative closed by quantity', -100, 10, -100, False, False, 1, 200, True),
+                ('negative still open', -100, 1, -10, False, False, 1, 200, False),
+                ('net only', 1000, 4, 1000, False, False, 1, 200, True),
+                ('quantity only', 1000, 10, 900, False, False, 2, 150, True),
+                ('reversed mixed', 1000, 4, 1000, False, False, 2, 180, True)):
+            with self.subTest(case=case):
+                self.setUp()
+                first = self.line
+                first.price_subtotal = first_net
+                self.add(self.posted if history else self.pending, first_qty, net=first_billed)
+                if credit:
+                    self.add(self.refund, 1, net=90)
+                other = NS(**vars(first))
+                other.id = 20
+                other.product_uom_qty = 2
+                other.price_subtotal = 200
+                other.invoice_lines = []
+                self.line = other
+                self.add(self.pending, second_qty, net=second_net)
+                self.line = first
+                self.assertEqual(self.closes(other), expected)
+
     def test_pending_and_cancelled_review(self):
         source = NS(sab_material_removed=False, source_cabinet_line_id=False)
         review = NS(sab_purchase_ntg_review=True, state='draft', sab_purchase_ntg_source_ids=[source],
