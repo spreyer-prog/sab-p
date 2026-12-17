@@ -48,6 +48,7 @@ def seed(env):
     assert not buyer.has_group('base.group_system')
     assert not buyer.has_group('sales_team.group_sale_manager')
     assert not buyer.has_group('project.group_project_manager')
+    assert not buyer.has_group('sab_project.group_sab_employee')
     assert not buyer.has_group('sab_project.group_sab_purchase_approver')
     partner = env['res.partner'].create({'name': 'SAB GUI synthetic customer'})
     project = env['project.project'].create({'name': 'SAB GUI matrix project', 'partner_id': partner.id,
@@ -218,6 +219,8 @@ def run_browser(base, fixture_path, evidence):
                 expect(buyer_page.locator('a[href^="#sab-matrix/handover/"]')).to_have_count(0)
                 supplier_link = buyer_page.locator(f'a[href="#sab-matrix/supplier/0/{key}"]')
                 expect(supplier_link).to_be_visible()
+                expect(buyer_page.locator('.o_field_widget[name="production_order_count"]')).to_have_count(0)
+                expect(buyer_page.locator('button[name="action_create_production_order"]')).to_have_count(0)
                 supplier_link.click()
                 supplier = buyer_page.locator('.modal:visible').last
                 supplier_rows = supplier.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')

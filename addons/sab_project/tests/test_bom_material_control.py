@@ -2200,6 +2200,49 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_handover(cabinets[2].id)
 
+    def test_purchaser_package_form_excludes_unreadable_production_count(self):
+        # The real buyer GUI on .159 failed in web_read before the matrix
+        # was rendered: production_order_count accessed an unreadable model.
+        buyer = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Material matrix buyer only', 'login': 'sab-material-matrix-buyer-only',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([
+                self.env.ref('base.group_user').id,
+                self.env.ref('sab_project.group_sab_purchasing').id,
+            ])],
+        })
+        self.assertTrue(buyer.has_group('sab_project.group_sab_purchasing'))
+        for group in ('base.group_system', 'project.group_project_manager',
+                      'sab_project.group_sab_employee', 'sab_project.group_sab_purchase_approver'):
+            self.assertFalse(buyer.has_group(group))
+        order = self.order(names=('UV1',))
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        buyer_package = package.with_user(buyer)
+        with self.assertRaises(AccessError):
+            self.env['sab.production.order'].with_user(buyer).check_access('read')
+        self.assertNotIn('production_order_count', buyer_package.fields_get(['production_order_count']))
+        with self.assertRaises(AccessError):
+            buyer_package.read(['production_order_count'])
+        for kind in ('form', 'list'):
+            view = self.env.ref('sab_project.view_sab_project_bom_' + kind)
+            arch = etree.fromstring(buyer_package.get_view(
+                view_id=view.id, view_type=kind)['arch'].encode())
+            self.assertFalse(arch.xpath("//field[@name='production_order_count' or @name='production_order_ids']"))
+            self.assertFalse(arch.xpath("//button[@name='action_create_production_order']"))
+            if kind == 'form':
+                self.assertTrue(arch.xpath("//field[@name='sab_material_summary']"))
+        # Read the actual matrix as this user, not as the fixture administrator.
+        data = buyer_package.web_read({'name': {}, 'sab_material_summary': {}})[0]
+        key = package.sab_material_group_ids.material_key
+        self.assertIn('#sab-matrix/supplier/0/' + key, str(data['sab_material_summary']))
+        self.assertIn('#sab-matrix/purchase-cabinet/%s/%s' % (cabinet.id, key),
+                      str(data['sab_material_summary']))
+        self.assertEqual(package.production_order_count, 0)
+        self.assertIn('production_order_count', package.fields_get(['production_order_count']))
+        self.assertFalse(package.purchase_requirement_ids)
+
     def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

@@ -16,7 +16,12 @@ class SabProjectBom(models.Model):
     generated_by_id = fields.Many2one(comodel_name="res.users", string="Erzeugt von", required=True, readonly=True, default=lambda self: self.env.user)
     line_ids = fields.One2many(comodel_name="sab.project.bom.line", inverse_name="bom_id", string="Stücklistenpositionen", copy=True)
     production_order_ids = fields.One2many(comodel_name="sab.production.order", inverse_name="bom_id", string="Fertigungsaufträge", copy=False)
-    production_order_count = fields.Integer(string="Anzahl Fertigungsaufträge", compute="_compute_production_order_count")
+    # The number is derived from production orders, so it must have the same
+    # read scope as that model. Do not read production data under sudo for buyers.
+    production_order_count = fields.Integer(
+        string="Anzahl Fertigungsaufträge", compute="_compute_production_order_count",
+        groups="project.group_project_manager,sab_project.group_sab_employee",
+    )
     purchase_requirement_ids = fields.One2many(comodel_name="sab.purchase.requirement", inverse_name="bom_id", string="Einkaufsbedarf", copy=False)
     purchase_requirement_count = fields.Integer(string="Anzahl Einkaufsbedarfe", compute="_compute_purchase_requirement_count")
     note = fields.Text(string="Hinweise")
@@ -24,6 +29,7 @@ class SabProjectBom(models.Model):
     _order_unique = models.Constraint("UNIQUE(order_id)", "Für diesen Auftrag existiert bereits eine SAB-P Stückliste.")
 
     @api.depends("production_order_ids")
+    @api.depends_context("uid")
     def _compute_production_order_count(self):
         for record in self:
             record.production_order_count = len(record.production_order_ids)
