@@ -214,6 +214,10 @@ def run_browser(base, fixture_path, evidence):
                 assert buyer['uid'] == fixture['buyer_uid']
                 buyer_page.set_default_timeout(30000)
                 buyer_page.goto(f'/odoo/sab.project.bom/{package_id}')
+                # The actual purchasing form must expose the same live widget,
+                # not just compute hidden HTML in web_read.
+                expect(buyer_page.locator('.o_field_widget[name="sab_material_summary"]')).to_be_visible(timeout=30000)
+                expect(buyer_page.locator('.sab_material_matrix_table:visible')).to_have_count(1)
                 key = rows[2]['href'].split('/')[-1]
                 expect(buyer_page.locator('a[href^="#sab-matrix/review/"]')).to_have_count(0)
                 expect(buyer_page.locator('a[href^="#sab-matrix/handover/"]')).to_have_count(0)

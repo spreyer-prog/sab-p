@@ -165,7 +165,13 @@
                 <field name="sab_offer_delta_percent" invisible="not sab_offer_percent_known" optional="hide"/>
             </xpath>
             <xpath expr="//group[field[@name='sab_material_summary']]" position="attributes">
-                <attribute name="invisible">bom_scope != 'procurement' or sab_cabinet_first</attribute>
+                <attribute name="invisible">bom_scope != 'procurement'</attribute>
+                <attribute name="col">1</attribute>
+            </xpath>
+            <!-- The cabinet-first purchasing package uses the actual editable matrix.
+                 Keep one widget, in front of the metadata and supplementary lists. -->
+            <xpath expr="//sheet/group[field[@name='name'] and field[@name='project_id']]" position="before">
+                <xpath expr="//group[field[@name='sab_material_summary']]" position="move"/>
             </xpath>
             <xpath expr="//sheet" position="inside">
                 <notebook name="sab_material_cost_comparison" invisible="not sab_cabinet_first">

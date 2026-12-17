@@ -2232,7 +2232,22 @@ class TestMaterialControl(TransactionCase):
             self.assertFalse(arch.xpath("//field[@name='production_order_count' or @name='production_order_ids']"))
             self.assertFalse(arch.xpath("//button[@name='action_create_production_order']"))
             if kind == 'form':
-                self.assertTrue(arch.xpath("//field[@name='sab_material_summary']"))
+                # Existence and web_read alone did not catch the live .160
+                # regression: an ancestor hid the widget for cabinet-first packages.
+                widgets = arch.xpath("//field[@name='sab_material_summary']")
+                self.assertEqual(len(widgets), 1)
+                widget = widgets[0]
+                self.assertEqual(widget.get('widget'), 'sab_material_matrix')
+                self.assertEqual(widget.get('readonly'), '1')
+                group = widget.getparent()
+                self.assertEqual(group.get('invisible'), "bom_scope != 'procurement'")
+                self.assertEqual(group.get('col'), '1')
+                self.assertEqual(group.getparent().tag, 'sheet')
+                metadata = arch.xpath("//sheet/group[field[@name='name'] and field[@name='project_id']]")
+                self.assertEqual(len(metadata), 1)
+                self.assertLess(group.getparent().index(group), group.getparent().index(metadata[0]))
+                self.assertEqual(buyer_package.bom_scope, 'procurement')
+                self.assertTrue(buyer_package.sab_cabinet_first)
         # Read the actual matrix as this user, not as the fixture administrator.
         data = buyer_package.web_read({'name': {}, 'sab_material_summary': {}})[0]
         key = package.sab_material_group_ids.material_key
