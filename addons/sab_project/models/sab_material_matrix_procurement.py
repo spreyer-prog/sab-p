@@ -2,6 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal
 from math import isclose
+from markupsafe import Markup
 
 from .sab_material_logic import material_key, number
 
@@ -52,6 +53,42 @@ def procurement_cells(current_ids, details, optional=False):
             shortage, '; '.join(orders) or '–']
 
 
+def _supplier_status(record, product, supplier_product, cache):
+    """Use the purchasing selector's actual eligibility rule, without writes."""
+    if not supplier_product:
+        return 'missing'
+    from odoo.exceptions import AccessError
+    try:
+        company = record.bom_id._sab_purchase_workflow_order().company_id
+        if not product or not company or company not in record.env.companies:
+            return 'unknown'
+        key = (product.id, company.id)
+    except AccessError:
+        return 'unknown'
+    if key not in cache:
+        try:
+            candidates = record.env['sab.supplier.assignment.wizard']._candidates(product, company)
+            cache[key] = set(candidates.ids)
+        except AccessError:
+            cache[key] = None
+    eligible = cache[key]
+    return 'unknown' if eligible is None else 'valid' if supplier_product.id in eligible else 'invalid'
+
+
+def supplier_cell_action(value, current_ids, procurement):
+    """Preserve supplier names and make unresolved assignments actionable."""
+    states = {state for line_id in current_ids
+              for state in procurement.get(line_id, {}).get('supplier_statuses', ())}
+    labels = []
+    if 'missing' in states:
+        labels.append('Lieferant zuordnen')
+    if 'invalid' in states:
+        labels.append('Lieferant nicht auswählbar – prüfen')
+    if 'unknown' in states:
+        labels.append('Gültigkeit nicht erfasst')
+    return Markup('%s<br/><strong>%s</strong>') % (value, ' / '.join(labels)) if labels else value
+
+
 def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
     """Map exact live line identities to their existing procurement requirements.
 
@@ -78,6 +115,7 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
         accessible = False
 
     result = {}
+    supplier_cache = {}
     for line in lines:
         if line.sab_material_removed:
             continue
@@ -90,8 +128,9 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
             detail['article_numbers'] = [code or 'Nicht zugeordnet']
             supplier = line.supplier_product_id.supplier_id
             detail['suppliers'] = [supplier.name] if supplier else ['Nicht zugeordnet']
+            detail['supplier_statuses'] = [_supplier_status(line, product, line.supplier_product_id, supplier_cache)]
         except AccessError:
-            pass
+            detail['supplier_statuses'] = ['unknown']
         # The article rule does not depend on access to purchasing demands.
         # Read the live product directly, without writing or elevating rights.
         try:
@@ -144,6 +183,8 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
                         orders_incomplete = True
                         continue
                     supplier = req.supplier_id
+                    status = _supplier_status(req, req.odoo_product_id, req.supplier_product_id, supplier_cache)
+                    detail.setdefault('supplier_statuses', []).append(status)
                     if supplier:
                         suppliers.add(supplier.name)
                     else:

@@ -4,7 +4,7 @@ from decimal import Decimal
 from markupsafe import Markup
 
 from .sab_material_logic import material_key, number, row_cost
-from .sab_material_matrix_procurement import procurement_cells
+from .sab_material_matrix_procurement import procurement_cells, supplier_cell_action
 from .sab_material_matrix_columns import matrix_signal_cell, reference_unit_cost, render_percent_delta
 from .sab_material_matrix_bmk import matrix_bmk
 
@@ -126,7 +126,8 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
         if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:
-                cells[13] = link("supplier", 0, row["key"], cells[13])
+                supplier_text = supplier_cell_action(cells[13], row["current_ids"], procurement)
+                cells[13] = link("supplier", 0, row["key"], supplier_text)
         editable_scopes = [cid for cid, _ in columns
                            if cid in edit_cabinets and row["quantities"][cid] > 0]
         if len(editable_scopes) > 1:

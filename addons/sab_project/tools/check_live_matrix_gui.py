@@ -102,7 +102,7 @@ def read(request, model, ids, fields):
     return {row['id']: row for row in result}
 
 
-def exercise_supplier_picker(page, expect, evidence):
+def exercise_supplier_picker(page, expect, evidence, *, discard=True):
     """Verify the actual nested selector, not only its underlying assignment."""
     picker = page.locator('.o_select_create_dialog_content:visible')
     expect(picker).to_have_count(1)
@@ -135,9 +135,36 @@ def exercise_supplier_picker(page, expect, evidence):
     expect(picker).to_have_count(0)
     expect(supplier_cell).to_contain_text(SUPPLIER_NAME)
     page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier.png'), full_page=True)
-    assignment.locator('button[special="cancel"]:visible').click()
-    expect(assignment).to_have_count(0)
-    expect(picker).to_have_count(0)
+    if discard:
+        assignment.locator('button[special="cancel"]:visible').click()
+        expect(assignment).to_have_count(0)
+        expect(picker).to_have_count(0)
+    return assignment
+
+
+def apply_supplier_from_matrix(page, expect, evidence):
+    assignment = exercise_supplier_picker(page, expect, evidence, discard=False)
+    row = assignment.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
+    code = row.locator('td[name="supplier_article_number"]')
+    code.click()
+    code.locator('input').fill('SAB-GUI-SUP-A')
+    code.locator('input').press('Tab')
+    price = row.locator('td[name="purchase_price"]')
+    price.click()
+    price.locator('input').fill('8')
+    price.locator('input').press('Tab')
+    assignment.locator('button[name="action_apply_and_review_material"]:visible').click()
+    review = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
+        has=page.locator('.o_field_widget[name="technical_ek"]'))
+    expect(review).to_have_count(1)
+    expect(review.locator('.o_field_widget[name="base_ek"]:visible')).to_contain_text(re.compile(r'60[.,]00'))
+    expect(review.locator('.o_field_widget[name="technical_ek"]:visible')).to_contain_text(re.compile(r'90[.,]00'))
+    expect(review.locator('.o_field_widget[name="offer_delta_ek"]:visible')).to_contain_text(re.compile(r'20[.,]00'))
+    expect(review.locator('.o_field_widget[name="technical_delta_ek"]:visible')).to_contain_text(re.compile(r'10[.,]00'))
+    review.locator('.o_field_widget[name="confirm_allocation"] input[type="checkbox"]').check()
+    page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier-review.png'), full_page=True)
+    review.locator('button[name="action_apply"]:visible').click()
+    expect(review).to_have_count(0)
 
 
 def run_browser(base, fixture_path, evidence):
@@ -289,6 +316,7 @@ def run_browser(base, fixture_path, evidence):
                 expect(buyer_page.locator('a[href^="#sab-matrix/handover/"]')).to_have_count(0)
                 supplier_link = buyer_page.locator(f'a[href="#sab-matrix/supplier/0/{key}"]')
                 expect(supplier_link).to_be_visible()
+                expect(supplier_link).to_contain_text('Lieferant zuordnen')
                 expect(buyer_page.locator('.o_field_widget[name="production_order_count"]')).to_have_count(0)
                 expect(buyer_page.locator('button[name="action_create_production_order"]')).to_have_count(0)
                 # Read durable material state before opening the two nested dialogs.
@@ -338,6 +366,50 @@ def run_browser(base, fixture_path, evidence):
                     ['purchase_release_state', 'purchase_requirement_ids'])[package_id]
                 assert current_package['purchase_release_state'] == package['purchase_release_state']
                 print('LIVE_MATRIX_GUI_BUYER_PASS: supplier dialog, UV3=10, offer=60 technical=90 current=100, no second technical release')
+
+                # Finish the previously untested positive assignment: persist the
+                # supplier article, apply its reviewed price and reload the matrix.
+                supplier_link.click()
+                apply_supplier_from_matrix(buyer_page, expect, evidence)
+                persisted = read(context.request, 'sab.project.bom.line',
+                                 [r['line'] for r in rows] + package['line_ids'], material_fields)
+                uv3 = persisted[rows[2]['line']]
+                assigned = uv3['supplier_product_id']
+                assert assigned and uv3['quantity'] == 10 and uv3['unit_purchase_price'] == 8
+                for field in material_fields:
+                    assert persisted[package['line_ids'][0]][field] == uv3[field]
+                for r in rows[:2]:
+                    assert not persisted[r['line']]['supplier_product_id']
+                    assert persisted[r['line']]['quantity'] == 6
+                    assert persisted[r['line']]['unit_purchase_price'] == 10
+                master = read(buyer_context.request, 'sab.supplier.product', [assigned[0]],
+                              ['supplier_article_number', 'purchase_price', 'supplier_id'])[assigned[0]]
+                assert master['supplier_article_number'] == 'SAB-GUI-SUP-A' and master['purchase_price'] == 8
+                assert master['supplier_id'][1] == SUPPLIER_NAME
+                revised = read(context.request, 'sab.project.bom', [r['bom'] for r in rows],
+                    ['state', 'sab_material_calculated_ek', 'sab_material_current_ek', 'sab_material_release_ek'])
+                assert [revised[r['bom']]['sab_material_calculated_ek'] for r in rows] == [60, 60, 60]
+                assert [revised[r['bom']]['sab_material_current_ek'] for r in rows] == [60, 60, 80]
+                assert revised[rows[2]['bom']]['state'] == 'released'
+                assert revised[rows[2]['bom']]['sab_material_release_ek'] == 90
+                current = read(buyer_context.request, 'sab.project.bom', [package_id],
+                    ['purchase_release_state', 'purchase_requirement_ids'])[package_id]
+                assert current['purchase_release_state'] == package['purchase_release_state']
+                if current['purchase_requirement_ids']:
+                    demands = read(buyer_context.request, 'sab.purchase.requirement',
+                        current['purchase_requirement_ids'],
+                        ['supplier_product_id', 'unit_purchase_price', 'odoo_purchase_line_id'])
+                    assert len(demands) == 1
+                    for demand in demands.values():
+                        assert demand['supplier_product_id'][0] == assigned[0]
+                        assert demand['unit_purchase_price'] == 8 and not demand['odoo_purchase_line_id']
+                buyer_page.reload()
+                expect(supplier_link).to_contain_text(SUPPLIER_NAME)
+                expect(supplier_link).not_to_contain_text('Lieferant zuordnen')
+                expect(supplier_link).not_to_contain_text('Lieferant nicht auswählbar')
+                expect(supplier_link).not_to_contain_text('Gültigkeit nicht erfasst')
+                buyer_page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier-persisted.png'), full_page=True)
+                print('LIVE_MATRIX_GUI_SUPPLIER_APPLY_PASS: supplier article persisted, UV3=10, offer=60 technical=90 current=80; other cabinets unchanged')
             except Exception:
                 buyer_page.screenshot(path=str(evidence / 'matrix-gui-buyer-failure.png'), full_page=True)
                 raise

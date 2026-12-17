@@ -71,6 +71,31 @@ class MatrixProcurementTests(unittest.TestCase):
         self.assertEqual(unknown_row['Angebotsmenge'], 'Nicht erfasst')
         self.assertEqual(unknown_row['Technikmenge'], 'Nicht erfasst')
 
+    def test_actionable_supplier_statuses_are_scoped_to_eligible_matrix_rows(self):
+        rows = [dict(id=1, cabinet_id=1, odoo_product_id=11, product='Material',
+                     quantity=2, unit_purchase_price=10),
+                dict(id=2, cabinet_id=2, odoo_product_id=11, product='Material',
+                     quantity=3, unit_purchase_price=10),
+                dict(id=3, cabinet_id=1, odoo_product_id=12, product='Other',
+                     quantity=1, unit_purchase_price=10)]
+        details = {1: {'suppliers': ['Nicht zugeordnet'], 'supplier_statuses': ['missing']},
+                   2: {'suppliers': ['<script>Vendor</script>'], 'supplier_statuses': ['invalid']},
+                   3: {'suppliers': ['Supplier B'], 'supplier_statuses': ['unknown']}}
+        tree = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], rows,
+            rows, rows, procurement=details, purchase_edit=True)))
+        links = tree.xpath('//a[contains(@href, "/supplier/")]')
+        self.assertEqual(len(links), 2)
+        self.assertIn('Lieferant zuordnen', links[0].text_content())
+        self.assertIn('Lieferant nicht auswählbar – prüfen', links[0].text_content())
+        self.assertIn('<script>Vendor</script>', links[0].text_content())
+        self.assertFalse(tree.xpath('//script'))
+        self.assertIn('Gültigkeit nicht erfasst', links[1].text_content())
+        self.assertNotIn('Lieferant zuordnen', links[1].text_content())
+        plain = html.fromstring(str(render_matrix([(1, 'UV1'), (2, 'UV2')], rows,
+            rows, rows, procurement=details)))
+        self.assertFalse(plain.xpath('//a[contains(@href, "/supplier/")]'))
+        self.assertNotIn('Lieferant zuordnen', plain.text_content())
+
     def test_multiple_allocations_keep_all_order_date_pairs(self):
         details = {
             1: {'article_numbers': ['A'], 'suppliers': ['Lieferant A'],

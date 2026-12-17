@@ -671,6 +671,32 @@ class TestMaterialSupplierSelection(TransactionCase):
         self.assertEqual(package.sab_material_change_ids.changed_by_id, user)
         self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 7.5)
 
+    def test_matrix_checks_supplier_eligibility_as_pure_purchaser(self):
+        from ..models.sab_material_matrix_procurement import collect_procurement_details
+        cabinet, package, requirement = self._package()
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix supplier eligibility purchaser', 'login': 'sab-matrix-supplier-eligibility',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([
+                self.env.ref('base.group_user').id,
+                self.env.ref('sab_project.group_sab_purchasing').id,
+            ])],
+        })
+        restrict_sales_access(self, user, package.order_id)
+        lines = package.with_user(user).line_ids
+        self.assertEqual(len(lines), 1)
+        before = self._state(cabinet, package, requirement)
+        details = collect_procurement_details(lines, lines)
+        self.assertEqual(set(details[lines.id]['supplier_statuses']), {'valid'})
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        self.current_supplier.active = False
+        before = self._state(cabinet, package, requirement)
+        details = collect_procurement_details(lines, lines)
+        self.assertEqual(set(details[lines.id]['supplier_statuses']), {'invalid'})
+        self.assertEqual(details[lines.id]['suppliers'], [self.current_supplier.supplier_id.name])
+        self.assertEqual(self._state(cabinet, package, requirement), before)
+        self.assertFalse(requirement.odoo_purchase_line_id)
+
     def test_assignment_scope_and_products_cannot_be_forged(self):
         cabinet, package, requirement = self._unassigned_package()
         before = self._state(cabinet, package, requirement)
