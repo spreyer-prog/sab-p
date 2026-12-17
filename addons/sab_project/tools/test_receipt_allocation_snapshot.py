@@ -54,9 +54,13 @@ class Store:
 
     def search(self, domain, limit):
         assert domain == [("odoo_stock_move_id", "=", 7),
-                          ("odoo_bridge_event", "=", "receipt"),
-                          ("purchase_requirement_id", "=", 9)]
-        return Records(self.records[:limit])
+                          ("odoo_bridge_event", "=", "receipt")]
+        # Do not filter by requirement: a conflicting receipt on the same
+        # native move must be visible to the production identity guard.
+        assert limit == 2
+        return Records([record for record in self.records
+                        if record.odoo_stock_move_id.id == 7
+                        and record.odoo_bridge_event == "receipt"][:limit])
 
 
 class SnapshotTest(unittest.TestCase):
@@ -67,14 +71,16 @@ class SnapshotTest(unittest.TestCase):
         self.receipt.__dict__.update(
             odoo_bridge_event="receipt", movement_type="receipt",
             odoo_stock_move_id=self.move, odoo_product_id=42, unit="pcs",
+            purchase_requirement_id=self.req,
             quantity=6, sab_receipt_allocation_known=False,
             sab_receipt_project_quantity=0,
         )
         self.picking = Picking()
         self.picking.env = {"sab.stock.movement": Store([self.receipt])}
 
-    def read(self, received=6):
-        return self.picking._sab_receipt_project_assignment(self.move, self.req, received)
+    def read(self, received=6, *, require_known=False):
+        return self.picking._sab_receipt_project_assignment(
+            self.move, self.req, received, require_known=require_known)
 
     def test_partial(self):
         self.receipt._sab_set_receipt_allocation(4)
@@ -127,6 +133,45 @@ class SnapshotTest(unittest.TestCase):
         self.picking.env = {"sab.stock.movement": Store([self.receipt, self.receipt])}
         with self.assertRaises(ValidationError):
             self.read()
+
+
+    def test_new_without_event(self):
+        self.picking.env = {"sab.stock.movement": Store([])}
+        with self.assertRaisesRegex(ValidationError, "ohne nachgewiesene Lagerzuordnung"):
+            self.read(require_known=True)
+
+    def test_new_without_snapshot(self):
+        with self.assertRaisesRegex(ValidationError, "ohne nachgewiesene Lagerzuordnung"):
+            self.read(require_known=True)
+
+    def test_new_known_zero(self):
+        self.receipt._sab_set_receipt_allocation(0)
+        self.assertEqual(self.read(require_known=True), 0)
+
+    def test_wrong_requirement_even_for_historical(self):
+        self.receipt.purchase_requirement_id = NS(id=10, unit="pcs")
+        for strict in (False, True):
+            with self.subTest(strict=strict), self.assertRaisesRegex(
+                    ValidationError, "Projektzuordnung stimmt nicht"):
+                self.read(require_known=strict)
+
+    def test_conflicting_requirement_is_not_hidden(self):
+        self.receipt._sab_set_receipt_allocation(4)
+        other = NS(**self.receipt.__dict__)
+        other.purchase_requirement_id = NS(id=10, unit="pcs")
+        self.picking.env = {"sab.stock.movement": Store([self.receipt, other])}
+        with self.assertRaisesRegex(ValidationError, "Mehrdeutige Zuordnung"):
+            self.read(require_known=True)
+
+    def test_unrelated_move_or_event_is_not_a_duplicate(self):
+        self.receipt._sab_set_receipt_allocation(4)
+        unrelated_move = NS(**self.receipt.__dict__)
+        unrelated_move.odoo_stock_move_id = NS(id=8)
+        unrelated_event = NS(**self.receipt.__dict__)
+        unrelated_event.odoo_bridge_event = "return_release"
+        self.picking.env = {"sab.stock.movement": Store([
+            unrelated_move, unrelated_event, self.receipt])}
+        self.assertEqual(self.read(require_known=True), 4)
 
 
 if __name__ == "__main__":
