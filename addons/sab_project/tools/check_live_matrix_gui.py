@@ -107,7 +107,11 @@ def exercise_supplier_picker(page, expect, evidence):
     picker = page.locator('.o_select_create_dialog_content:visible')
     expect(picker).to_have_count(1)
     expect(picker.locator('.modal-title')).to_contain_text('SAB GUI material A')
-    vendor = picker.locator('tr.o_data_row').get_by_text(SUPPLIER_NAME, exact=True)
+    # The supplier list also shows partner_id, often with the identical label.
+    # Select the actual supplier name cell, never an arbitrary first text match.
+    vendor = picker.locator('tr.o_data_row td[name="name"]').filter(
+        has_text=re.compile(r'^\s*' + re.escape(SUPPLIER_NAME) + r'\s*$'))
+    expect(vendor).to_have_count(1)
     expect(vendor).to_be_visible()
     page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier-picker.png'), full_page=True)
     picker.locator('button.o_form_button_cancel:visible').click()
@@ -125,6 +129,7 @@ def exercise_supplier_picker(page, expect, evidence):
     # saving an unfinished assignment or silently changing the material.
     assignment.locator('button[name="action_start_assignment"]:visible').click()
     expect(picker).to_have_count(1)
+    expect(vendor).to_have_count(1)
     expect(vendor).to_be_visible()
     vendor.click()
     expect(picker).to_have_count(0)
