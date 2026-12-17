@@ -45,9 +45,11 @@ def _engineer(env):
         raise AccessError(env._('Die technische Freigabe benötigt Projektleitungsrechte.'))
 
 
-def _window(model, record, title):
+def _window(model, record, title, view_xmlid=None):
+    # Direct orm.call does not pass through web button-action normalization.
+    view_id = record.env.ref(view_xmlid).id if view_xmlid else False
     return {'type': 'ir.actions.act_window', 'res_model': model, 'res_id': record.id,
-            'view_mode': 'form', 'target': 'new', 'name': title}
+            'view_mode': 'form', 'views': [(view_id, 'form')], 'target': 'new', 'name': title}
 
 
 class MaterialBomGeneration(models.Model):
@@ -245,14 +247,16 @@ class MaterialBom(models.Model):
                 or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
             raise AccessError(_('Die Einkaufsfreigabe benötigt Bestellfreigaberechte.'))
         wizard = self.env['sab.bom.material.review'].create({'bom_id': self.id, 'release_kind': 'purchase'})
-        return _window(wizard._name, wizard, _('Material-EK vor Einkaufsfreigabe vergleichen'))
+        return _window(wizard._name, wizard, _('Material-EK vor Einkaufsfreigabe vergleichen'),
+                       'sab_project.sab_material_cost_review_form')
 
     def action_review_material_costs(self):
         self.ensure_one()
         _engineer(self.env)
         self.check_access('write')
         wizard = self.env['sab.bom.material.review'].create({'bom_id': self.id})
-        return _window(wizard._name, wizard, _('Material-EK vor Freigabe vergleichen'))
+        return _window(wizard._name, wizard, _('Material-EK vor Freigabe vergleichen'),
+                       'sab_project.sab_material_cost_review_form')
 
     def action_release(self):
         self._sab_lock_technical_boms()
@@ -676,7 +680,8 @@ class MaterialGroup(models.Model):
         self.bom_id.check_access('write')
         self.bom_id._sab_check_changeable_material(self.line_ids)
         wizard = self.env['sab.bom.material.edit'].create({'group_id': self.id})
-        return _window(wizard._name, wizard, _('Material und Schrankaufteilung bearbeiten'))
+        return _window(wizard._name, wizard, _('Material und Schrankaufteilung bearbeiten'),
+                       'sab_project.sab_material_edit_form')
 
     def action_sab_review_assigned_supplier(self):
         self.ensure_one()

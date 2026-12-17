@@ -2133,6 +2133,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(set(wizard.group_ids.ids), set(groups.ids))
         for cabinet, package in zip(cabinets, (package_a, package_b)):
             action = order.action_sab_matrix_cell('purchase-cabinet', cabinet.id, key)
+            self.assertEqual(action['views'], [(self.env.ref('sab_project.sab_material_edit_form').id, 'form')])
             scoped = self.env[action['res_model']].browse(action['res_id'])
             self.assertEqual(scoped.bom_id, package)
             self.assertEqual(scoped.scope_cabinet_id, cabinet)
@@ -2159,6 +2160,7 @@ class TestMaterialControl(TransactionCase):
             order.with_user(self.env.ref('base.public_user')).action_sab_matrix_review(cabinets[2].id)
         action = order.action_sab_matrix_review(cabinets[2].id)
         self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.sab_material_cost_review_form').id, 'form')])
         review = self.env['sab.bom.material.review'].browse(action['res_id'])
         self.assertEqual(review.bom_id, cabinets[2])
         review.action_confirm()
@@ -2264,10 +2266,12 @@ class TestMaterialControl(TransactionCase):
             order.action_sab_matrix_cell('purchase', cabinets[2].id, key)
         assignment = order.action_sab_matrix_cell('supplier', 0, key)
         self.assertEqual(assignment['res_model'], 'sab.supplier.assignment.wizard')
+        self.assertEqual(assignment['views'], [(self.env.ref('sab_project.view_sab_supplier_assignment_wizard_form').id, 'form')])
         assignment_wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
         self.assertEqual(assignment_wizard.state, 'assign')
         self.assertEqual(assignment_wizard.group_ids, group)
         edit = order.action_sab_matrix_cell('purchase', 0, key)
+        self.assertEqual(edit['views'], [(self.env.ref('sab_project.sab_material_edit_form').id, 'form')])
         wizard = self.env['sab.bom.material.edit'].browse(edit['res_id'])
         self.assertEqual(wizard.group_id, group)
         wizard.reason = 'Matrix: UV3 korrigiert'

@@ -333,7 +333,8 @@ class SabSupplierAssignmentWizard(models.TransientModel):
         self.ensure_one()
         return {'type': 'ir.actions.act_window', 'name': _('Lieferanten jetzt zuordnen?') if self.state == 'confirm'
                 else _('Lieferanten zuordnen'), 'res_model': self._name, 'res_id': self.id,
-                'view_mode': 'form', 'target': 'new'}
+                'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_supplier_assignment_wizard_form').id, 'form')],
+                'target': 'new'}
 
     @api.model_create_multi
     def create(self, vals_list):

@@ -6,7 +6,7 @@ from odoo import api, fields, models, _
 from odoo.fields import Command
 from odoo.exceptions import ValidationError
 
-from .sab_bom_material_control import _engineer, _purchaser
+from .sab_bom_material_control import _engineer, _purchaser, _window
 from .sab_bom_material_technical_audit import _technical_edit
 from .sab_material_logic import material_key, totals
 
@@ -445,10 +445,8 @@ class MatrixPurchasingEdit(models.Model):
         wizard = self.env["sab.bom.material.edit"].create({
             "group_id": group.id, "scope_cabinet_id": cabinet_id,
         })
-        return {"type": "ir.actions.act_window",
-                "name": _("Einkauf: Material dieses Verteilers bearbeiten"),
-                "res_model": wizard._name, "res_id": wizard.id,
-                "view_mode": "form", "target": "new"}
+        return _window(wizard._name, wizard, _("Einkauf: Material dieses Verteilers bearbeiten"),
+                       "sab_project.sab_material_edit_form")
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
         scoped = kind == "purchase-cabinet"
