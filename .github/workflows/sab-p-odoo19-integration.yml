@@ -11,6 +11,7 @@ on:
       - 'addons/sab_project/tools/check_minimum_stock_gate_postgres.py'
       - 'addons/sab_project/tools/check_minimum_stock_pending.py'
       - 'addons/sab_project/tools/check_live_matrix_gui.py'
+      - 'addons/sab_project/tools/check_live_matrix_transport.py'
       - '.github/workflows/sab-p-odoo19-integration.yml'
 
 permissions:
@@ -136,21 +137,12 @@ jobs:
           sed -n 's/^SAB_GUI_FIXTURE=//p' integration-evidence/matrix-gui-fixture.log > integration-evidence/matrix-gui-fixture.json
           test -s integration-evidence/matrix-gui-fixture.json
           docker run --rm -d --name "$odoo" --network "$network" \
-            -p 127.0.0.1::8069 \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci --db-filter='^sab_ci$' --no-database-list \
             --workers=0 --max-cron-threads=0
-          listen="$(docker port "$odoo" 8069/tcp)"
-          [[ "$listen" =~ ^127\.0\.0\.1:[0-9]+$ ]]
-          ready=0
-          for i in $(seq 1 60); do
-            if curl -fsS --max-time 5 "http://$listen/web/login?db=sab_ci" >/dev/null; then ready=1; break; fi
-            sleep 2
-          done
-          test "$ready" = 1
-          "$RUNNER_TEMP/sab-gui-venv/bin/python" addons/sab_project/tools/check_live_matrix_gui.py \
-            "http://$listen" integration-evidence/matrix-gui-fixture.json integration-evidence \
+          "$RUNNER_TEMP/sab-gui-venv/bin/python" addons/sab_project/tools/check_live_matrix_transport.py \
+            integration-evidence/matrix-gui-fixture.json integration-evidence \
             | tee integration-evidence/matrix-gui-result.txt
           grep -q '^LIVE_MATRIX_GUI_PASS:' integration-evidence/matrix-gui-result.txt
       - name: Testnachweis sichern
