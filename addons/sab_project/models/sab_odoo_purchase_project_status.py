@@ -162,6 +162,8 @@ def _native_requirement_receipt_status(requirement, line, *, reconcile_history=F
 def _native_requirement_display_receipt_status(requirement, line):
     """Do not claim delivery on an invalid link; preserve the separate issue indicator."""
     try:
+        requirement._sab_check_bom_source()
+        line._sab_check_current_material_identity()
         return _native_requirement_receipt_status(requirement, line, reconcile_history=True)
     except ValidationError:
         return 'ordered'

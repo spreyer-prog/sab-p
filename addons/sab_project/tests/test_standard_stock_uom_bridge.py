@@ -305,6 +305,43 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertEqual(line.product_qty, 1)
         self._assert_basis(cabinet, basis)
 
+    def test_receipt_status_requires_reciprocal_material_identity(self):
+        cabinet, package, requirement, order, reference, basis = self._pack_order(
+            pack_size=1, use_reference_unit=True, include_unpriced=True)
+        missing = package.purchase_requirement_ids - requirement
+        self.assertEqual(len(missing), 1)
+        self.assertFalse(missing.odoo_purchase_line_id)
+        line = order.order_line
+        for quantity, total, expected in ((2, 2, 'partial_received'), (4, 6, 'received')):
+            self._receive(self._incoming(order), quantity, reference, backorder=total < 6)
+            requirement.invalidate_recordset()
+            self.assertEqual(requirement.stock_status, expected)
+            self.assertAlmostEqual(requirement.project_reserved_quantity, total)
+            self.assertFalse(requirement.sab_native_quantity_issue)
+            # Corrupt only the newly generated synthetic reverse link to simulate
+            # an ambiguous historic allocation. Keep native receipts untouched.
+            self.env.flush_all()
+            self.env.cr.execute(
+                'UPDATE sab_purchase_requirement SET odoo_purchase_line_id = %s WHERE id = %s',
+                [line.id, missing.id])
+            self.env.invalidate_all(flush=False)
+            try:
+                self.assertEqual(requirement.stock_status, 'ordered')
+                self.assertTrue(requirement.sab_native_quantity_issue)
+                self.assertEqual(requirement.sab_native_received_requirement_qty, 0)
+                self.assertAlmostEqual(requirement.project_reserved_quantity, total)
+                self.assertAlmostEqual(line.qty_received, total)
+            finally:
+                self.env.cr.execute(
+                    'UPDATE sab_purchase_requirement SET odoo_purchase_line_id = NULL WHERE id = %s',
+                    [missing.id])
+                self.env.invalidate_all(flush=False)
+            self.assertEqual(requirement.stock_status, expected)
+            self.assertFalse(requirement.sab_native_quantity_issue)
+            self.assertAlmostEqual(requirement.sab_native_received_requirement_qty, total)
+            self.assertFalse(order.invoice_ids)
+        self._assert_basis(cabinet, basis)
+
     def test_project_overview_rejects_stale_native_receipt_without_done_moves(self):
         cabinet, package, requirement, order, reference, basis = self._pack_order(
             quantity=6, pack_size=1, use_reference_unit=True)
