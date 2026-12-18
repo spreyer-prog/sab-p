@@ -103,6 +103,8 @@ class Row:
         pass
 
     def unlink(self):
+        if getattr(self, "fail_unlink", False):
+            raise RuntimeError("synthetic unlink failure")
         self.order_id.order_line.remove(self)
 
 
@@ -220,10 +222,45 @@ class DraftRelocation(unittest.TestCase):
                 setattr(self.new, field, original)
                 self.assertIs(self.new.order_id, self.b)
 
-    def test_ambiguous_prior_rows_not_merged(self):
+    def test_exact_prior_rows_merge_on_explicit_relocation(self):
         Row(3, self.a, 4, self.env, self.planned)
-        self.assertIs(self.move(), self.new)
+        self.assertIs(self.move(), self.old)
+        self.assertEqual(self.a.order_line, [self.old])
+        self.assertFalse(self.b.order_line)
+        self.assertEqual(self.old.product_qty, 9)
+        self.assertEqual(self.old.price_subtotal, 225)
+        self.assertAlmostEqual(self.old.price_tax, 42.75)
+        self.assertAlmostEqual(self.old.price_total, 267.75)
+        self.assertEqual(self.old.date_planned, self.planned)
+
+    def test_group_relocation_preserves_different_time_and_price(self):
+        Row(3, self.a, 4, self.env, self.planned)
+        later = Row(4, self.a, 1, self.env, self.planned + timedelta(hours=1))
+        repriced = Row(5, self.a, 1, self.env, self.planned, price=26)
+        self.assertIs(self.move(), self.old)
+        self.assertEqual(self.a.order_line, [self.old, later, repriced])
+        self.assertFalse(self.b.order_line)
+        self.assertEqual([row.product_qty for row in self.a.order_line], [9, 1, 1])
+        self.assertEqual(later.date_planned, self.planned + timedelta(hours=1))
+        self.assertEqual(repriced.price_unit, 26)
+
+    def test_ordinary_addition_still_preserves_ambiguous_group(self):
+        duplicate = Row(3, self.a, 4, self.env, self.planned)
+        added = Row(4, self.a, 3, self.env, self.planned)
+        self.assertIs(module.consolidate_new_free_stock_line(added), added)
+        self.assertEqual(self.a.order_line, [self.old, duplicate, added])
         self.assertEqual([row.product_qty for row in self.a.order_line], [2, 4, 3])
+
+    def test_group_unlink_failure_rolls_back_relocation_and_merge(self):
+        duplicate = Row(3, self.a, 4, self.env, self.planned)
+        self.new.fail_unlink = True
+        with self.assertRaisesRegex(RuntimeError, 'synthetic unlink failure'):
+            self.move()
+        self.assertEqual(self.a.order_line, [self.old, duplicate])
+        self.assertEqual(self.b.order_line, [self.new])
+        self.assertIs(self.new.order_id, self.b)
+        self.assertEqual([self.old.product_qty, duplicate.product_qty, self.new.product_qty], [2, 4, 3])
+        self.assertFalse(module.free_stock_draft_move_allowed(self.new, {'order_id': 1}))
 
 
 if __name__ == '__main__':
