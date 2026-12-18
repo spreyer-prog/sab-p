@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 LOGIN = 'sab_gui_ci_engineer'
 BUYER_LOGIN = 'sab_gui_ci_buyer'
 SUPPLIER_NAME = 'SAB GUI synthetic supplier'
+REPLACEMENT_NAME = 'SAB GUI replacement B'
 MARKER = 'SAB_GUI_FIXTURE='
 
 
@@ -81,9 +82,18 @@ def seed(env):
         key = material_key(row._sab_material_row())
         rows.append({'bom': bom.id, 'line': row.id, 'href': f'#sab-matrix/technical/{bom.id}/{key}',
                      'revision': bom.sab_material_revision})
+    source = cabinets[0].line_ids.odoo_product_id
+    assert source
+    replacement = env['product.product'].create({
+        'name': REPLACEMENT_NAME, 'type': 'consu', 'uom_id': source.uom_id.id,
+        'standard_price': 14, 'purchase_ok': True,
+    })
+    replacement_key = material_key(dict(cabinets[0].line_ids._sab_material_row(),
+                                        odoo_product_id=replacement.id, product_id=False))
     order.with_user(engineer).action_open_sab_material_matrix()
     env.cr.commit()  # only the isolated fixture, never a business database
-    print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'rows': rows}), flush=True)
+    print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'rows': rows,
+        'replacement': replacement.id, 'replacement_key': replacement_key}), flush=True)
 
 
 def rpc(request, endpoint, params):
@@ -165,6 +175,81 @@ def apply_supplier_from_matrix(page, expect, evidence):
     page.screenshot(path=str(evidence / 'matrix-gui-buyer-supplier-review.png'), full_page=True)
     review.locator('button[name="action_apply"]:visible').click()
     expect(review).to_have_count(0)
+
+
+def exercise_technical_replacement(page, context, expect, evidence, fixture, package):
+    """Replace only UV1 after the independent UV3 engineering/buyer path."""
+    rows = fixture['rows']
+    page.reload()
+    matrix_button = page.locator('button[name="action_open_sab_material_matrix"]:visible')
+    order_button = page.locator('button[name="action_sab_matrix_open_order"]:visible')
+    expect(matrix_button.or_(order_button)).to_have_count(1)
+    if matrix_button.is_visible():
+        matrix_button.click()
+    matrix = page.locator('.sab_material_matrix_table:visible')
+    expect(matrix).to_have_count(1)
+    old_key = rows[0]['href'].split('/')[-1]
+    direct = matrix.locator(f'a[href="#sab-matrix/technical-replace/{rows[0]["bom"]}/{old_key}"]')
+    expect(direct).to_have_text('Tauschen')
+    expect(matrix.locator(f'a[href^="#sab-matrix/technical-replace/{rows[2]["bom"]}/"]')).to_have_count(0)
+    material_ids = [r['line'] for r in rows] + package['line_ids']
+    bom_ids = [r['bom'] for r in rows]
+    fields = ['odoo_product_id', 'product_id', 'quantity', 'supplier_product_id', 'unit_purchase_price']
+    cost_fields = ['state', 'sab_material_calculated_ek', 'sab_material_current_ek',
+                   'sab_material_release_ek', 'sab_material_revision', 'sab_material_baseline']
+    before = read(context.request, 'sab.project.bom.line', material_ids, fields)
+    before_boms = read(context.request, 'sab.project.bom', bom_ids, cost_fields)
+    direct.click()
+    dialog = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
+        has=page.locator('.o_field_widget[name="selected_cost_before"]'))
+    expect(dialog).to_have_count(1)
+    selected = dialog.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
+    expect(selected).to_have_count(1)
+    expect(selected).to_contain_text('UV1')
+    chooser = dialog.locator('.o_field_widget[name="product_id"] input')
+    chooser.fill(REPLACEMENT_NAME)
+    page.get_by_role('option', name=REPLACEMENT_NAME, exact=True).click()
+    price = dialog.locator('.o_field_widget[name="unit_purchase_price"] input')
+    expect(price).to_be_editable()
+    price.fill('14')
+    price.press('Tab')
+    dialog.locator('.o_field_widget[name="reason"] input').fill('Synthetic UV1 replacement')
+    for field, value in (('selected_cost_before', 60), ('selected_cost_after', 84), ('selected_cost_delta', 24)):
+        expect(dialog.locator(f'.o_field_widget[name="{field}"]:visible')).to_contain_text(
+            re.compile(rf'{value}[.,]00'))
+    preview = dialog.locator('.o_field_widget[name="selected_cabinet_cost_preview"]')
+    expect(preview).to_contain_text('UV1')
+    expect(preview).not_to_contain_text('UV2')
+    expect(preview).not_to_contain_text('UV3')
+    page.screenshot(path=str(evidence / 'matrix-gui-technical-replacement-preview.png'), full_page=True)
+    dialog.locator('button[name="action_apply"]:visible').click()
+    expect(dialog).to_have_count(0)
+    expect(direct).to_have_count(0)
+    new_link = matrix.locator(f'a[href="#sab-matrix/technical/{rows[0]["bom"]}/{fixture["replacement_key"]}"]')
+    expect(new_link).to_have_text(re.compile(r'^\s*6(?:[.,]0+)?\s*$'))
+    new_row = new_link.locator('xpath=ancestor::tr')
+    old_row = matrix.locator(f'a[href="{rows[1]["href"]}"]').locator('xpath=ancestor::tr')
+    expect(new_row.locator('td').nth(8).locator('span.text-danger')).to_contain_text('+84.00')
+    expect(old_row.locator('td').nth(8).locator('span.text-success')).to_contain_text('-40.00')
+    after = read(context.request, 'sab.project.bom.line', material_ids, fields)
+    uv1 = after[rows[0]['line']]
+    assert uv1['odoo_product_id'][0] == fixture['replacement']
+    assert uv1['quantity'] == 6 and uv1['unit_purchase_price'] == 14
+    assert not uv1['product_id'] and not uv1['supplier_product_id']
+    assert all(after[mid] == before[mid] for mid in material_ids if mid != rows[0]['line'])
+    after_boms = read(context.request, 'sab.project.bom', bom_ids, cost_fields)
+    assert [after_boms[r['bom']]['sab_material_current_ek'] for r in rows] == [84, 60, 80]
+    assert sum(after_boms[r['bom']]['sab_material_current_ek'] for r in rows) == 224
+    for i, row in enumerate(rows):
+        b = after_boms[row['bom']]
+        previous = before_boms[row['bom']]
+        assert b['sab_material_baseline'] == previous['sab_material_baseline']
+        assert b['sab_material_calculated_ek'] == previous['sab_material_calculated_ek'] == 60
+        assert b['sab_material_revision'] == previous['sab_material_revision'] + (1 if i == 0 else 0)
+        assert b['sab_material_release_ek'] == previous['sab_material_release_ek']
+        assert b['state'] == previous['state']
+    page.screenshot(path=str(evidence / 'matrix-gui-technical-replacement.png'), full_page=True)
+    print('LIVE_MATRIX_GUI_REPLACEMENT_PASS: UV1 6 x 14 = 84, UV2=60 UV3=80, offer=180 current=224, UV3 technical=90')
 
 
 def run_browser(base, fixture_path, evidence):
@@ -415,6 +500,7 @@ def run_browser(base, fixture_path, evidence):
                 raise
             finally:
                 buyer_context.close()
+            exercise_technical_replacement(page, context, expect, evidence, fixture, package)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

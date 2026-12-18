@@ -2548,6 +2548,52 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             lines.action_sab_matrix_replace_selected()
 
+    def test_matrix_direct_cabinet_replacement_preserves_other_scopes(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = cabinets.line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        unchanged = [bom.line_ids._sab_material_row() for bom in cabinets[1:]]
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', 0, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', cabinets[0].id, 'odoo:999999999:pcs:0')
+        foreign = self.cabinets(self.order(names=('Foreign',)))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', foreign.id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix replacement without roles', 'login': 'sab-direct-matrix-replace-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-replace', cabinets[0].id, key)
+        action = order.action_sab_matrix_cell('technical-replace', cabinets[0].id, key)
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['res_model'], 'sab.matrix.technical.replace')
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(wizard.line_ids, cabinets[0].line_ids)
+        wizard.write({'product_id': self.replacement.odoo_product_id.id,
+                      'unit_purchase_price': 17, 'reason': 'Direkter Austausch UV1'})
+        self.assertEqual((wizard.selected_cost_before, wizard.selected_cost_after,
+                          wizard.selected_cost_delta), (60, 102, 42))
+        wizard.action_apply()
+        self.assertEqual(cabinets[0].line_ids.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(cabinets[0].line_ids.quantity, 6)
+        self.assertEqual([bom.line_ids._sab_material_row() for bom in cabinets[1:]], unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [102, 60, 60])
+        self.assertEqual([bom.sab_material_revision - before[bom.id] for bom in cabinets], [1, 0, 0])
+        self.assertIn('Direkter Austausch UV1', cabinets[0].sab_material_change_ids.sorted('id')[-1].reason)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', cabinets[0].id, key)
+        cabinets[1].action_release()
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', cabinets[1].id, key)
+
     def test_matrix_selected_technical_quantity_preview_and_apply(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

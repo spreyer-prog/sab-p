@@ -62,6 +62,14 @@ def matrix_data(columns, current, offer=None, technical=None):
     return list(buckets.values())
 
 
+def _technical_quantity_cell(link, cabinet_id, row, qty):
+    value = link("technical", cabinet_id, row["key"], qty(row["quantities"][cabinet_id]))
+    if row["key"].startswith("odoo:"):
+        value = Markup('%s<br/><small title="Alle aktiven Zuordnungen dieses Artikels in diesem Verteiler austauschen">%s</small>') % (
+            value, link("technical-replace", cabinet_id, row["key"], "Tauschen"))
+    return value
+
+
 def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None,
                   edit_cabinets=(), purchase_edit=False, purchase_keys=(), purchase_scopes=()):
     rows = matrix_data(columns, current, offer, technical)
@@ -134,7 +142,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             cells[1] = Markup('%s<br/>%s') % (
                 cells[1], link("technical-all", 0, row["key"], "Technik: alle bearbeitbaren Zuordnungen"))
         cells += [
-            link("technical", cid, row["key"], qty(row["quantities"][cid]))
+            _technical_quantity_cell(link, cid, row, qty)
             if cid in edit_cabinets and row["quantities"][cid] > 0
             else link("technical-add", cid, row["key"], qty(row["quantities"][cid]))
             if cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0

@@ -106,6 +106,8 @@
                     <field name="line_ids" readonly="1" nolabel="1" colspan="2">
                         <list create="0" edit="0" delete="0">
                             <field name="sab_cabinet_label"/>
+                            <field name="sab_lv_position"/>
+                            <field name="sab_bmk"/>
                             <field name="odoo_product_id"/>
                             <field name="quantity"/>
                             <field name="unit"/>
