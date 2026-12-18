@@ -48,12 +48,28 @@ def load_finalizer():
                 if isinstance(n, ast.ClassDef) and n.name == "StockPickingSabSupplierReturnFinalize")
     node.bases = [ast.Name(id="NativeFinalizer", ctx=ast.Load())]
     calls = []
+    bindings = []
+
+    def preflight(row, **kw):
+        calls.append((row.id, kw))
+        return {"verified_id": row.id}
+
+    def bind(picking, row, values):
+        # The real binder is covered separately by test_direct_return_purchase_link.
+        # Here verify its position and input at the finalizer boundary.
+        assert row in picking.move_ids
+        assert row.state not in ("done", "cancel")
+        assert values == {"verified_id": row.id}
+        assert calls[-1] == (row.id, {"check_existing": True})
+        bindings.append(row.id)
+
     namespace = dict(NativeFinalizer=NativeFinalizer,
-                     _project_return_assignment=lambda row, **kw: calls.append((row.id, kw)),
+                     _project_return_assignment=preflight,
+                     _bind_missing_direct_return_line=bind,
                      completed_move_ids=boundary.completed_move_ids,
                      newly_completed_moves=boundary.newly_completed_moves)
     exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(source), "exec"), namespace)
-    return namespace[node.name], calls
+    return namespace[node.name], calls, bindings
 
 
 class TestStockBookingBoundary(unittest.TestCase):
@@ -80,13 +96,14 @@ class TestStockBookingBoundary(unittest.TestCase):
         self.assertFalse(boundary.newly_completed_moves(Records(), set()))
 
     def _run_finalizer(self, rows, new_moves=(), other_rows=()):
-        finalizer, preflight = load_finalizer()
+        finalizer, preflight, bindings = load_finalizer()
         mirrored = []
         def picking(items, extra):
             return SimpleNamespace(move_ids=Records(items), new_moves=list(extra),
                                    _sab_bridge_done_purchase_move=lambda row: mirrored.append(row.id))
         value = finalizer([picking(rows, new_moves), picking(other_rows, ())])._action_done()
         self.assertEqual(value, "native-result")
+        self.assertEqual(bindings, [identity for identity, _ in preflight])
         return mirrored, preflight
 
     def test_existing_completed_return_is_not_replayed(self):
@@ -102,10 +119,11 @@ class TestStockBookingBoundary(unittest.TestCase):
         self.assertEqual(mirrored, [2])
 
     def test_multi_picking_excludes_old_and_unrelated(self):
-        mirrored, _ = self._run_finalizer(
+        mirrored, preflight = self._run_finalizer(
             [move(1, "done"), move(2, "assigned", supplier=False)],
             other_rows=[move(3, "assigned"), move(4, "assigned", requirement=False), move(5, "cancel")])
         self.assertEqual(mirrored, [3])
+        self.assertEqual(preflight, [(i, {"check_existing": True}) for i in (2, 3, 4)])
 
 
 if __name__ == "__main__":
