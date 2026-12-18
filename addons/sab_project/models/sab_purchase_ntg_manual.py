@@ -70,6 +70,9 @@ def _manual_source_review(source):
             or source.unit not in ('pcs', 'm', 'kg')
             or not isfinite(source.unit_purchase_price) or source.unit_purchase_price <= 0):
         raise ValidationError(_('Zusatzmaterial ist nicht eindeutig manuell kalkulierbar.'))
+    # Manual fallback must pass the same physical and active procurement
+    # preflight as a catalogue candidate, before creating any master item.
+    source.env['sab.calculation.item.line']._sab_ntg_checked_source_product(source, origin, review)
     _exact_ntg_quantity(source.quantity, 1.0)
     return origin, review
 

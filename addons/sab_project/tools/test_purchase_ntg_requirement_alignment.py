@@ -8,7 +8,9 @@ path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_approv
 node = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body
             if isinstance(n, ast.FunctionDef) and n.name == '_purchase_ntg_requirement_matches')
 ctx = {}
-exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), ctx)
+helper = next(n for n in ast.parse(path.with_name('sab_purchase_ntg_calculation.py').read_text(encoding='utf-8')).body
+              if isinstance(n, ast.FunctionDef) and n.name == '_ntg_requirement_source_matches')
+exec(compile(ast.Module(body=[helper, node], type_ignores=[]), str(path), 'exec'), ctx)
 _purchase_ntg_requirement_matches = ctx['_purchase_ntg_requirement_matches']
 
 class Records(list):

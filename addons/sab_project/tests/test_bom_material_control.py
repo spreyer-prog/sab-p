@@ -1056,6 +1056,16 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
         self.assertEqual(revision.order_line.ids, before_revision_sale_ids)
         self.assertFalse(candidates.with_context(sab_ntg_source_id=-1).mapped('sab_purchase_ntg_preview_total_vk')[0])
+        # A divergent preview must not leave a partially created offer line.
+        from ..models import sab_purchase_ntg_calculation as ntg_calculation
+        with patch.object(ntg_calculation, '_ntg_preview_values', return_value=(39, 2, 99999, 199998)):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                candidates[0].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
+        self.assertEqual(revision.order_line.ids, before_revision_sale_ids)
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
         candidates[0].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
         line = source.sab_purchase_ntg_selected_line_id
         self.assertEqual(preview_unit, money(line.unit_recommended_net_price))

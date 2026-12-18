@@ -8,7 +8,8 @@ from odoo.exceptions import AccessError, ValidationError
 from .sab_purchase_ntg_billing import (_acquire_billing_gates, _lock_ntg_source_rows,
                                       _purchase_ntg_source_snapshot)
 from .sab_native_stock_extra import _check_purchase_ntg_review
-from .sab_purchase_ntg_calculation import _same_material_component_quantity
+from .sab_purchase_ntg_calculation import (_same_material_component_quantity,
+                                           _ntg_requirement_source_matches)
 from .sab_purchase_ntg_scope import nonbilling_scope_aligned
 
 _APPROVAL_WRITE = ContextVar('sab_purchase_ntg_approval_write', default=False)
@@ -21,12 +22,7 @@ def _purchase_ntg_requirement_matches(source, product):
     """Same active procurement identity, quantity, unit and EK as the NTG scope."""
     requirements = source.bom_id.purchase_requirement_ids.filtered(
         lambda row: row.bom_line_id == source and row.state != 'cancel')
-    return bool(len(requirements) == 1 and not requirements.optional
-                and requirements.bom_id == source.bom_id
-                and requirements.odoo_product_id == product
-                and requirements.quantity == source.quantity
-                and requirements.unit == source.unit
-                and requirements.unit_purchase_price == source.unit_purchase_price)
+    return _ntg_requirement_source_matches(requirements, source, product)
 
 
 def _approved_delta_row(source, line, components):

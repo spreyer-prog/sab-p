@@ -47,9 +47,10 @@ def _exact_ntg_quantity(material_qty, component_qty):
 
 def _ntg_preview_values(Line, revision, item, source_price, component_quantity, quantity):
     """Use the real unbound offer-line price compute on an unsaved record."""
+    if not all(isfinite(n) and n > 0 for n in (source_price, component_quantity, quantity)):
+        raise ValidationError(_('Ungültige Nachtragskosten oder Kalkulationsmenge.'))
     material_ek = source_price * component_quantity
-    if (not isfinite(material_ek) or material_ek <= 0
-            or not isfinite(quantity) or quantity <= 0):
+    if not isfinite(material_ek) or material_ek <= 0:
         raise ValidationError(_('Ungültige Nachtragskosten oder Kalkulationsmenge.'))
     values = dict(Line._snapshot_values(item), order_id=revision.id,
                   line_type='item', calculation_item_id=item.id, quantity=quantity,
@@ -60,9 +61,36 @@ def _ntg_preview_values(Line, revision, item, source_price, component_quantity, 
         raise ValidationError(_('Die Nachtragskalkulation benötigt eine separate Prüfung.'))
     line = Line.new(values)
     unit_vk, total_vk = line.unit_recommended_net_price, line.recommended_net_price
-    if not all(isfinite(amount) and amount >= 0 for amount in (unit_vk, total_vk)):
+    if not all(isfinite(amount) and amount > 0 for amount in (unit_vk, total_vk)):
         raise ValidationError(_('Ungültiger Nachtragsverkaufspreis.'))
+    if any(revision.currency_id.compare_amounts(amount, 0) <= 0 for amount in (unit_vk, total_vk)):
+        raise ValidationError(_('Der Nachtragsverkaufspreis ist nach Währungsrundung nicht positiv.'))
     return material_ek, quantity, unit_vk, total_vk
+
+
+def _assert_ntg_transferred_price(line, preview):
+    """A new selected line must reproduce the current, independently computed preview."""
+    expected_ek, expected_qty, expected_unit, expected_total = preview
+    actual = (line.unit_material_purchase, line.quantity,
+              line.unit_recommended_net_price, line.recommended_net_price)
+    if not all(isfinite(n) and n > 0 for n in (*preview, *actual)):
+        raise ValidationError(_('Ungültige Nachtragskosten, Kalkulationsmenge oder Verkaufspreise.'))
+    currency = line.currency_id
+    if (abs(line.quantity - expected_qty) > 1e-8
+            or line.unit_auxiliary_purchase
+            or any(currency.compare_amounts(a, b) != 0 for a, b in (
+                (actual[0], expected_ek), (actual[2], expected_unit), (actual[3], expected_total)))
+            or any(currency.compare_amounts(a, 0) <= 0 for a in actual[2:])):
+        raise ValidationError(_('Die erzeugte Nachtragsposition weicht von der aktuellen Kalkulation ab. Bitte den Kalkulationstreffer prüfen.'))
+
+
+def _ntg_requirement_source_matches(requirement, source, product):
+    return bool(len(requirement) == 1 and not requirement.optional
+                and requirement.bom_id == source.bom_id
+                and requirement.quantity == source.quantity
+                and requirement.unit == source.unit
+                and requirement.odoo_product_id == product
+                and requirement.unit_purchase_price == source.unit_purchase_price)
 
 
 def _ntg_insert_sequence(rows, target):
@@ -250,9 +278,7 @@ class PurchaseNtgCandidateSelection(models.Model):
                 or not isfinite(source.unit_purchase_price) or source.unit_purchase_price <= 0):
             raise ValidationError(_('Zusatzmaterial, Angebot, Währung oder Verteiler sind nicht eindeutig kalkulierbar.'))
         requirement = self.env['sab.purchase.requirement'].search([('bom_line_id', '=', source.id), ('state', '!=', 'cancel')])
-        if (len(requirement) != 1 or requirement.quantity != source.quantity
-                or requirement.unit != source.unit or requirement.odoo_product_id != product
-                or requirement.unit_purchase_price != source.unit_purchase_price):
+        if not _ntg_requirement_source_matches(requirement, source, product):
             raise ValidationError(_('Materialbedarf und Einkaufspreis sind nicht mehr eindeutig abgestimmt.'))
         return product
 
@@ -355,6 +381,8 @@ class PurchaseNtgCandidateSelection(models.Model):
                     raise ValidationError(_('Für das Zusatzmaterial ist bereits eine andere Kalkulationsposition gespeichert.'))
                 return self._sab_ntg_open_review(revision)
             item, normal, component_quantity, quantity, components = self._sab_ntg_candidate_plan(source, product)
+            preview = _ntg_preview_values(Line, revision, item, source.unit_purchase_price,
+                                          component_quantity, quantity)
             headers = revision.sab_calculation_line_ids.filtered(lambda row: row.line_type == 'cabinet'
                 and row.sab_purchase_ntg_origin_line_id == cabinet.cabinet_line_id)
             if len(headers) != 1:
@@ -375,6 +403,7 @@ class PurchaseNtgCandidateSelection(models.Model):
                 if (line.parent_cabinet_id != headers or line.parent_section_id or not line.is_ntg
                         or not (line.lv_position or '').startswith('NTG ') or not line.sab_ntg_factor_v1):
                     raise ValidationError(_('Die Nachtragsposition wurde nicht eindeutig im Verteiler kalkuliert.'))
+                _assert_ntg_transferred_price(line, preview)
             finally:
                 _SELECT_SOURCE.reset(token)
         return self._sab_ntg_open_review(revision)
