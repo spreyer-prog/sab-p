@@ -27,6 +27,12 @@ exec(compile(ast.Module(body=[node for node in parsed.body if isinstance(node, a
                         type_ignores=[]), str(path), 'exec'), context)
 
 
+calc_path = path.with_name('sab_purchase_ntg_calculation.py')
+quantity_node = next(node for node in ast.parse(calc_path.read_text(encoding='utf-8')).body
+                     if isinstance(node, ast.FunctionDef) and node.name == '_exact_ntg_quantity')
+exec(compile(ast.Module(body=[quantity_node], type_ignores=[]), str(calc_path), 'exec'), context)
+
+
 class TestManualNtg(unittest.TestCase):
     def setUp(self):
         self.product = NS(id=5)
@@ -79,6 +85,32 @@ class TestManualNtg(unittest.TestCase):
                 self.assertNotEqual(snapshot(self.source), before)
                 setattr(self.source, field, old)
         self.assertEqual(snapshot(self.source), before)
+
+    def test_price_preview(self):
+        revision = NS(id=7, currency_id=NS(compare_amounts=lambda a, b:
+            (round(a, 2) > round(b, 2)) - (round(a, 2) < round(b, 2))))
+        class Line:
+            vals = None
+            @classmethod
+            def new(cls, vals):
+                cls.vals = vals
+                return NS(unit_recommended_net_price=42.15, recommended_net_price=84.30)
+        preview = context['_manual_preview_values']
+        self.assertEqual(preview(Line, revision, self.source, 18.5), (13, 2, 42.15, 84.30))
+        self.assertEqual(Line.vals['unit_total_minutes'], 18.5)
+        self.assertEqual(Line.vals['odoo_product_id'], 5)
+        self.assertEqual(Line.vals['unit_material_purchase'], 13)
+        self.assertTrue(Line.vals['is_ntg'] and Line.vals['sab_ntg_factor_v1'])
+        self.assertFalse(Line.vals['lv_position'])
+        preview(Line, revision, self.source, 0)
+        self.assertEqual(Line.vals['unit_total_minutes'], 0)
+        for minutes in (-1, float('inf'), float('nan')):
+            with self.subTest(minutes=minutes), self.assertRaises(ValidationError):
+                preview(Line, revision, self.source, minutes)
+        for unit, total in ((0, 0), (.001, .002), (1, float('inf')), (float('nan'), 1)):
+            Line.new = classmethod(lambda cls, vals: NS(unit_recommended_net_price=unit, recommended_net_price=total))
+            with self.subTest(unit=unit, total=total), self.assertRaises(ValidationError):
+                preview(Line, revision, self.source, 0)
 
     def test_role_gate(self):
         check = context['_check_manual_user']

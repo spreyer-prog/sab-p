@@ -280,6 +280,11 @@
                     <field name="work_minutes"/>
                     <field name="confirm_time"/>
                 </group>
+                <group string="Aktuelle NTG-Preisvorschau">
+                    <field name="preview_status"/>
+                    <field name="preview_unit_vk"/>
+                    <field name="preview_total_vk"/>
+                </group>
                 <footer>
                     <button name="action_apply" type="object" string="Neuen Kalkulationsartikel erstellen und übernehmen" class="btn-primary" invisible="not confirm_time"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>

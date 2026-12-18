@@ -6,7 +6,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
 from .sab_native_stock_extra import _check_purchase_ntg_review
-from .sab_purchase_ntg_calculation import _exact_ntg_quantity
+from .sab_purchase_ntg_calculation import _exact_ntg_quantity, _assert_ntg_transferred_price
 
 
 def _manual_values(description, minutes, confirmed):
@@ -16,6 +16,29 @@ def _manual_values(description, minutes, confirmed):
     if not confirmed or not isfinite(minutes) or minutes < 0:
         raise ValidationError(_('Bitte die nichtnegative Arbeitszeit je Materialeinheit ausdrücklich bestätigen.'))
     return description, minutes
+
+
+
+def _manual_preview_values(Line, review, source, minutes):
+    """Use the offer's real price compute without creating a catalogue article."""
+    quantity = _exact_ntg_quantity(source.quantity, 1.0)
+    price = source.unit_purchase_price
+    if not isfinite(price) or price <= 0 or not isfinite(minutes) or minutes < 0:
+        raise ValidationError(_('Ungültige Nachtragskosten oder Arbeitszeit.'))
+    product = source.odoo_product_id or source.product_id.odoo_product_id
+    line = Line.new({'order_id': review.id, 'line_type': 'item',
+                     'odoo_product_id': product.id, 'quantity': quantity,
+                     'sab_position_choice': 'new_ntg', 'is_ntg': True,
+                     'sab_ntg_factor_v1': True, 'lv_position': False,
+                     'unit_material_purchase': price, 'unit_auxiliary_purchase': 0.0,
+                     'unit_mechanical_minutes': 0.0, 'unit_wiring_minutes': 0.0,
+                     'unit_testing_minutes': 0.0, 'unit_total_minutes': minutes})
+    preview = (price, quantity, line.unit_recommended_net_price, line.recommended_net_price)
+    if not all(isfinite(n) and n > 0 for n in preview):
+        raise ValidationError(_('Ungültiger Nachtragsverkaufspreis.'))
+    if any(review.currency_id.compare_amounts(n, 0) <= 0 for n in preview[2:]):
+        raise ValidationError(_('Der Nachtragsverkaufspreis ist nach Währungsrundung nicht positiv.'))
+    return preview
 
 
 def _manual_snapshot(source):
@@ -106,6 +129,46 @@ class PurchaseNtgManual(models.TransientModel):
     confirm_time = fields.Boolean(string='Arbeitszeit bewusst festgelegt (auch 0 Minuten)', default=False)
     result_line_id = fields.Many2one('sab.offer.calculation.line', readonly=True, copy=False, ondelete='set null')
 
+    preview_status = fields.Char(string='Preisvorschau', compute='_compute_manual_preview', compute_sudo=False)
+    preview_unit_vk = fields.Char(string='NTG-VK netto je Einheit', compute='_compute_manual_preview', compute_sudo=False)
+    preview_total_vk = fields.Char(string='NTG-VK netto gesamt', compute='_compute_manual_preview', compute_sudo=False)
+
+    @api.depends('source_id', 'description', 'work_minutes', 'confirm_time', 'result_line_id',
+                 'source_id.quantity', 'source_id.unit_purchase_price', 'source_id.unit',
+                 'source_id.sab_purchase_ntg_calculation_ids',
+                 'source_id.sab_purchase_ntg_revision_id',
+                 *('source_id.sab_purchase_ntg_revision_id.' + key for key in (
+                     'sab_price_rounding_version', 'sab_additional_order_factor', 'sab_material_factor',
+                     'sab_aux_material_factor', 'sab_hourly_rate', 'sab_time_factor', 'sab_difficulty_factor',
+                     'sab_packaging_factor', 'sab_skonto_factor', 'sab_margin_factor', 'sab_rebate_factor',
+                     'currency_id', 'currency_id.rounding')))
+    @api.depends_context('uid', 'company')
+    def _compute_manual_preview(self):
+        for wizard in self:
+            wizard.preview_status = _('Arbeitszeit bestätigen')
+            wizard.preview_unit_vk = False
+            wizard.preview_total_vk = False
+            if wizard.result_line_id:
+                wizard.preview_status = _('Bereits übernommen')
+                continue
+            if not wizard.confirm_time or not wizard.source_id:
+                continue
+            wizard.preview_status = _('Prüfen')
+            try:
+                _description, minutes = _manual_values(wizard.description, wizard.work_minutes, wizard.confirm_time)
+                source = wizard.source_id
+                _origin, review = _manual_source_review(source)
+                if source.sab_purchase_ntg_calculation_ids:
+                    continue
+                _ek, _qty, unit_vk, total_vk = _manual_preview_values(
+                    self.env['sab.offer.calculation.line'], review, source, minutes)
+                currency = review.currency_id
+                wizard.preview_unit_vk = '%.*f %s' % (currency.decimal_places, currency.round(unit_vk), currency.name)
+                wizard.preview_total_vk = '%.*f %s' % (currency.decimal_places, currency.round(total_vk), currency.name)
+                wizard.preview_status = _('Berechnet')
+            except (AccessError, ValidationError):
+                continue
+
     @api.depends('source_id.odoo_product_id', 'source_id.product_id.odoo_product_id')
     def _compute_product_id(self):
         for wizard in self:
@@ -162,6 +225,7 @@ class PurchaseNtgManual(models.TransientModel):
             if self.result_line_id:
                 raise ValidationError(_('Das Ergebnis ist nicht mehr eindeutig zugeordnet.'))
             description, minutes = _manual_values(self.description, self.work_minutes, self.confirm_time)
+            preview = _manual_preview_values(self.env['sab.offer.calculation.line'], review, source, minutes)
             # Deliberately create a new ordinary master item only on this explicit
             # action; do not mutate a shared article or bypass its normal ACL.
             item = self.env['sab.calculation.item'].create(_manual_item_values(source, description, minutes))
@@ -173,5 +237,6 @@ class PurchaseNtgManual(models.TransientModel):
                     or abs(line.unit_total_minutes - minutes) > 1e-8
                     or abs(line.unit_material_purchase - source.unit_purchase_price) > 1e-8):
                 raise ValidationError(_('Die neue Nachtragsposition stimmt nicht mit der manuellen Kalkulation überein.'))
+            _assert_ntg_transferred_price(line, preview)
             super(PurchaseNtgManual, self).write({'result_line_id': line.id})
             return action

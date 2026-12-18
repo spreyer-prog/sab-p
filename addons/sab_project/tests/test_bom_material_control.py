@@ -1155,8 +1155,29 @@ class TestMaterialControl(TransactionCase):
         before_requirement_ids = package.purchase_requirement_ids.ids
         before_ek = package.sab_material_current_ek
         manual.confirm_time = True
+        self.assertEqual(manual.preview_status, 'Berechnet')
+        first_preview = manual.preview_unit_vk
+        manual.work_minutes = 0
+        self.assertNotEqual(manual.preview_unit_vk, first_preview)
+        manual.work_minutes = 18.5
+        preview_unit = manual.preview_unit_vk
+        preview_total = manual.preview_total_vk
+        self.assertEqual(preview_unit, first_preview)
+        self.assertFalse(Item.search([('name', '=', label)]))
+        before_calc_ids = revision.sab_calculation_line_ids.ids
+        from ..models import sab_purchase_ntg_manual as ntg_manual
+        with patch.object(ntg_manual, '_manual_preview_values', return_value=(19, 2, 99999, 199998)):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                manual.action_apply()
+        self.assertFalse(Item.search([('name', '=', label)]))
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
+        self.assertFalse(manual.result_line_id)
         self.assertEqual(manual.action_apply()['res_id'], revision.id)
         line = source.sab_purchase_ntg_selected_line_id
+        currency = revision.currency_id
+        self.assertEqual(preview_unit, '%.*f %s' % (currency.decimal_places, currency.round(line.unit_recommended_net_price), currency.name))
+        self.assertEqual(preview_total, '%.*f %s' % (currency.decimal_places, currency.round(line.recommended_net_price), currency.name))
         self.assertEqual(manual.result_line_id, line)
         self.assertEqual(line.parent_cabinet_id.sab_purchase_ntg_origin_line_id, cabinets.cabinet_line_id)
         self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
