@@ -1167,8 +1167,16 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         picking = self.env["stock.picking"].browse(returned.action_create_returns()["res_id"])
         picking.move_line_ids.write({"quantity": 1})
         picking.move_ids.picked = True
+        # Synthetic lost link: native same-product matching must not select
+        # the project line instead of the original explicit free-stock line.
+        return_move = picking.move_ids
+        return_move.write({"purchase_line_id": False})
+        self.assertFalse(return_move.purchase_line_id)
         picking.button_validate()
         self.assertEqual(picking.state, "done")
+        self.assertEqual(return_move.purchase_line_id, free)
+        self.assertEqual(origin.purchase_line_id, free)
+        self.assertEqual(bound.qty_received, 6)
         requirement.invalidate_recordset()
         product.invalidate_recordset()
         template.invalidate_recordset()

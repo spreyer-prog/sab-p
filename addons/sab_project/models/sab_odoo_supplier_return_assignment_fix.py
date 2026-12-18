@@ -51,6 +51,28 @@ def _project_return_assignment(move, *, check_existing=False):
             for name, value in zip(_ASSIGNMENT_FIELDS, original)}
 
 
+def _bind_missing_direct_return_line(picking, move, project_values):
+    """Bind only a new direct supplier return to its already verified source."""
+    if move.purchase_line_id or not _supplier_return(move):
+        return
+    source = move.origin_returned_move_id
+    line = source.purchase_line_id if source else False
+    if not line:
+        return
+    if project_values is None:
+        if not line.sab_free_stock_article_id:
+            return  # ordinary Odoo return: preserve its native behavior
+        if picking._sab_free_stock_purchase_line(move) != line:
+            raise ValidationError('Lagerzusatz: Retouren-Bestellposition nicht eindeutig.')
+        picking._sab_validate_free_stock_move(move, line)
+    if move.state in ('done', 'cancel'):
+        raise ValidationError('Retourenzuordnung darf nur an einem neuen offenen Vorgang gesetzt werden.')
+    # Odoo purchase_stock otherwise matches the first PO line for the same
+    # product. Use the proven origin before that native booking hook runs.
+    move.check_access('write')
+    move.write({'purchase_line_id': line.id})
+
+
 class StockReturnPickingSabSupplierReturnAssignment(models.TransientModel):
     _inherit = "stock.return.picking"
 
@@ -100,7 +122,8 @@ class StockPickingSabSupplierReturnFinalize(models.Model):
         # Recheck at the actual native booking entry, not only in the wizard.
         for picking in self:
             for move in picking.move_ids.filtered(lambda row: row.state not in ('done', 'cancel')):
-                _project_return_assignment(move, check_existing=True)
+                values = _project_return_assignment(move, check_existing=True)
+                _bind_missing_direct_return_line(picking, move, values)
         result = super()._action_done()
 
         for picking in self:

@@ -119,7 +119,13 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(requirement.project_reserved_quantity, 6.0)
         self.assertFalse(self.env['sab.stock.movement'].search([
             ('odoo_stock_move_id', '=', return_move.id)]))
+        # A newly prepared return may lose its direct native PO link.
+        # Its verified original completed move is still authoritative.
+        return_move.write({'purchase_line_id': False})
+        self.assertFalse(return_move.purchase_line_id)
         return_picking.button_validate()
+        self.assertEqual(return_move.purchase_line_id, line)
+        self.assertEqual(original_move.purchase_line_id, line)
 
         purchase_order.order_line.invalidate_recordset()
         requirement.invalidate_recordset()
