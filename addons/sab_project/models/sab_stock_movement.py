@@ -169,6 +169,14 @@ class SabStockMovement(models.Model):
         OdooProduct = self.env["product.product"]
 
         vals = dict(incoming)
+        # Validate the effective ORM values, including defaults supplied by a
+        # form/context, before the stock journal checks run.
+        scoped_fields = ("movement_type", "quantity", "product_id", "odoo_product_id",
+                         "project_id", "purchase_requirement_id", "source_cabinet_bom_id", "unit")
+        missing = [name for name in scoped_fields if name not in vals]
+        if missing:
+            vals.update({name: value for name, value in self.default_get(missing).items()
+                         if name in missing})
         legacy = LegacyProduct.browse(vals.get("product_id")).exists()
         odoo_product = OdooProduct.browse(vals.get("odoo_product_id")).exists()
 
@@ -188,6 +196,32 @@ class SabStockMovement(models.Model):
 
         qty = float(vals.get("quantity") or 0.0)
         movement_type = vals.get("movement_type")
+        if movement_type in ("reserve", "release"):
+            requirement_id = vals.get("purchase_requirement_id") or False
+            project_id = vals.get("project_id") or False
+            cabinet_id = vals.get("source_cabinet_bom_id") or False
+            unit = vals.get("unit", "pcs")
+            if not unit:
+                raise ValidationError(_("Eine Lagerreservierung benötigt eine gültige Einheit."))
+            # Missing values are deliberately fixed to the checked scope so
+            # later ORM defaults cannot introduce a different allocation.
+            vals.update(project_id=project_id, purchase_requirement_id=requirement_id,
+                        source_cabinet_bom_id=cabinet_id, unit=unit)
+            if requirement_id:
+                requirement = self.env["sab.purchase.requirement"].browse(requirement_id).exists()
+                if not requirement:
+                    raise ValidationError(_("Der Einkaufsbedarf der Lagerreservierung existiert nicht."))
+                requirement.check_access("read")
+                if (requirement.project_id.id != project_id
+                        or (cabinet_id and requirement.source_cabinet_bom_id.id != cabinet_id)):
+                    raise ValidationError(_("Projekt und Verteiler der Lagerreservierung stimmen nicht mit dem Einkaufsbedarf überein."))
+                if movement_type == "reserve":
+                    req_legacy, req_product = requirement._stock_identity()
+                    if (not (req_legacy or req_product) or requirement.unit != unit
+                            or (req_product and req_product != odoo_product)
+                            or (not req_product and req_legacy != legacy)
+                            or (legacy and legacy.odoo_product_id and legacy.odoo_product_id != odoo_product)):
+                        raise ValidationError(_("Artikel oder Einheit der Lagerreservierung stimmen nicht mit dem Einkaufsbedarf überein."))
         existing = Movement.search(
             self._stock_domain(legacy, odoo_product)
         )
@@ -218,6 +252,21 @@ class SabStockMovement(models.Model):
                 )
             )
 
+        if movement_type == "release":
+            # The global reserved balance is not a permission to release
+            # another project/UV's stock. For requirement-bound entries the
+            # stable demand ID is authoritative even for older rows where the
+            # redundant cabinet field was not stored. Unbound entries require
+            # an exact project, cabinet and unit match instead.
+            own = existing.filtered(lambda row:
+                row.purchase_requirement_id.id == requirement_id
+                and row.project_id.id == project_id and row.unit == unit
+                and (requirement_id or row.source_cabinet_bom_id.id == cabinet_id))
+            own_reserved = (sum(own.filtered(lambda row: row.movement_type == "reserve").mapped("quantity"))
+                            - sum(own.filtered(lambda row: row.movement_type == "release").mapped("quantity")))
+            if qty > own_reserved + 1e-9:
+                raise ValidationError(_("Die Freigabe überschreitet die Reservierung des zugeordneten Projekts, Verteilers oder Einkaufsbedarfs."))
+
         if movement_type == "issue" and "unit_cost" not in vals:
             inventory_value = (
                 sum(receipts.mapped("total_value"))
@@ -245,6 +294,9 @@ class SabStockMovement(models.Model):
             "movement_date",
             "purchase_requirement_id",
             "purchase_order_line_id",
+            "project_id",
+            "source_cabinet_bom_id",
+            "user_id",
         }
         if protected.intersection(vals):
             raise ValidationError(

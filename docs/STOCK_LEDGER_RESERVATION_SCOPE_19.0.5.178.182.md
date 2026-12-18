@@ -1,0 +1,21 @@
+# Projektgenaue Reservierungsfreigabe im SAB-P-Lagerjournal – 18.12.2026
+
+Ausgang: `1075ef460a5d9ead053681dc28f792aad5e594ab`, Modul 19.0.5.178.181, ausschließlich `agent/leitfaden-gesamtstand`.
+
+Ausgangs-CI tatsächlich geprüft: [Schnelltests 50290707841](https://github.com/spreyer-prog/sab-p/actions/runs/50290707841) completed/success, gelesener Python-Job 155119882104: 1629 Tests OK; JS-Job 155119881834: 17 Tests bestanden. [Community 50290707692](https://github.com/spreyer-prog/sab-p/actions/runs/50290707692) completed/success, gelesener Job 155119881573: 410 reguläre echte Odoo-Tests, null Fehler, fünf PostgreSQL-Tests und zwei Mindestbestandsprüfungen erfolgreich. Separate native Aggregationsdiagnosen melden weiterhin ausdrücklich KNOWN_FAIL_7_INSTEAD_OF_3 und KNOWN_FAIL_2_INSTEAD_OF_1. Diese sind keine Abnahme.
+
+## Reproduktion und operative Änderung
+
+Das vorhandene Lagerjournal prüfte bei einer Freigabe ausschließlich den globalen reservierten Artikelbestand. Eine Reservierung von 6 für Projekt/Bedarf A und 4 für B erlaubte eine Freigabe von 7 für A oder die Freigabe ohne passende Herkunft. Damit kann fremdes Projektmaterial fälschlich als frei verfügbar gelten. Zusätzlich waren Projekt-, Verteiler- und Bucherfelder einer gebuchten Zeile direkt per write änderbar.
+
+Die vorhandene create-Prüfung prüft nun den tatsächlichen Reservierungssaldo des gleichen Einkaufsbedarfs, Projekts und derselben Einheit. Bei ungebundenen Zeilen muss auch der Verteiler exakt übereinstimmen. Bei bedarfsbezogenen Altzeilen ist der stabile Bedarfslink maßgeblich; ein früher nicht zusätzlich gespeicherter redundanter Verteilerlink blockiert keine korrekte Freigabe. Neue bedarfsbezogene Reservierungen prüfen Projekt, ggf. Verteiler, Artikel und Einheit am lesbaren Bedarf. Effektive ORM-/Kontextdefaults werden vor der Prüfung berücksichtigt. Der atomare Batch aus .181 bleibt erhalten. Projekt-, Verteiler- und Bucherlink sind nach Buchung nicht direkt schreibbar; Notizen bleiben bearbeitbar. Keine automatische historische Korrektur, kein neuer Bestandsbuchungspfad, keine Änderung an physischen Quants oder bestehenden Firmen-/Lagerdomänen. Diese Änderung schützt innerhalb der bestehenden Transaktionsgrenzen; kein neuer Nachweis für konkurrierende direkte Journalaufrufe.
+
+## Nachweise
+
+Lokales isoliertes Arbeitsverzeichnis, vollständige relevante Modellquelldatei und Schnelltestdatei anhand der ursprünglichen Git-Blob-SHAs e4da667521149336cc22617d1e24918a56c62b64 und 6e0e71a0c32b81ceddc8bed9031fa9afe1e82cf8 verifiziert. Die sieben neuen Testmethoden ergeben auf dem Ausgangscode 14 fehlgeschlagene Assertions/Subtests. Kandidat: alle 15 Tests (acht bestehende plus sieben neue) erfolgreich, Python-Syntax der beiden vollständigen Dateien sowie der zwei neuen nativen Methodenausschnitte erfolgreich. Kandidatenblobs 20d33b9048a551c8550c33fd09445948d6ec57e2 und 3755b76f5b899c4cd76cf4d90af9bcb9295da37a stimmen exakt mit lokal getesteten Dateien überein. Zwei zusätzliche native Methoden in bereits verpflichtend ausgewählten Klassen: projektbezogene Freigabe mit atomarer Rückabwicklung und Defaultkontext; echter nativer Bestell-/Wareneingangsablauf mit anschließender Reservierungsprüfung. Neue vollständige CI und native Ausführung des Kandidaten noch nachzuweisen. Kein lokales Odoo/PostgreSQL.
+
+## Grenzen / Restumfang
+
+GitHub-API verfügbar. Git- und Odoo.sh-DNS fehlen; Chromium 144.0.7559.96 tatsächlich gesteuert (JS-Selbsttest erfolgreich), Navigation zum angegebenen Entwicklungsbranch ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Odoo.sh-Sitzung, Build-ID oder gelesenen Enterprise-Logs. Der bestehende Odoo.sh-PR wird nicht geändert. Kein Zugriff auf Produktivdaten, keine Änderung an main, kein Merge/Force-Push.
+
+Die tatsächliche native Mehrfachaggregation bleibt offen; die persistente Allokation ist weiterhin ein Singleton-Adapter. Die heutige operative Änderung verhindert den Fremdverbrauch projektbezogener Reservierungssalden, stellt jedoch weder 7→3 noch 2→1 Bestellzeilen her. Revisionsübergreifende Nachtragsabrechnung und Enterprise-/Rollen-/GUI-Gesamtabnahme bleiben offen. Nächster Schwerpunkt: die echte Bestellerzeugung mit bedarfsspezifischen nativen Lagerbewegungen und allen Mengen-/Kostenlesern als gemeinsames Paket umstellen, ohne historische Zeilen zu regroupieren.

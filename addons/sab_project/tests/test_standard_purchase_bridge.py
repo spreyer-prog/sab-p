@@ -649,6 +649,41 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         with self.assertRaises(ValidationError):
             requirement.action_create_standard_purchase_orders()
 
+    def test_native_receipt_reservation_scope_cannot_release_another_project(self):
+        cabinet, _total, _package, requirement, purchase = self._confirm_standard_purchase_order()
+        self._receive_full_purchase_order(purchase, 'SYN-SCOPE')
+        Movement = self.env['sab.stock.movement'].sudo()
+        other = self.env['project.project'].sudo().create({'name': 'SYN Other reservation'})
+        product = requirement._movement_product_values()
+        common = dict(product, unit=requirement.unit, project_id=requirement.project_id.id,
+                      purchase_requirement_id=requirement.id, source_cabinet_bom_id=cabinet.id)
+        # Synthetic additional ledger stock, independent of the native receipt.
+        Movement.create(dict(product, movement_type='receipt', quantity=4, unit=requirement.unit,
+                             unit_cost=25.0))
+        Movement.create(dict(product, movement_type='reserve', quantity=4, unit=requirement.unit,
+                             project_id=other.id))
+        domain = [('odoo_product_id', '=', requirement.odoo_product_id.id)]
+        before = Movement.search(domain).ids
+        with self.assertRaisesRegex(ValidationError, 'Freigabe überschreitet die Reservierung'):
+            Movement.create(dict(common, movement_type='release', quantity=7))
+        with self.assertRaisesRegex(ValidationError, 'Projekt und Verteiler'):
+            Movement.create(dict(common, project_id=other.id, movement_type='release', quantity=1))
+        self.assertEqual(Movement.search(domain).ids, before)
+        released = Movement.create(dict(common, movement_type='release', quantity=2))
+        self.assertEqual(released.purchase_requirement_id, requirement)
+        with self.assertRaisesRegex(ValidationError, 'Artikel oder Einheit'):
+            Movement.create(dict(common, movement_type='reserve', quantity=1, unit='m'))
+        with self.assertRaises(ValidationError):
+            released.write({'source_cabinet_bom_id': False})
+        rows = Movement.search(domain)
+        own = rows.filtered(lambda row: row.purchase_requirement_id == requirement)
+        foreign = rows.filtered(lambda row: row.project_id == other)
+        def balance(entries):
+            return (sum(entries.filtered(lambda row: row.movement_type == 'reserve').mapped('quantity'))
+                    - sum(entries.filtered(lambda row: row.movement_type == 'release').mapped('quantity')))
+        self.assertEqual(balance(own), 4)
+        self.assertEqual(balance(foreign), 4)
+
     def test_supplier_document_render_has_no_internal_allocations(self):
         cabinet, _total, package, requirement = self._create_released_package()
         order = self.env['sab.purchase.order'].create({

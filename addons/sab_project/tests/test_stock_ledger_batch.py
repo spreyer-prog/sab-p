@@ -62,3 +62,28 @@ class TestSabStockLedgerBatch(TransactionCase):
                       self._entry(self.product, 'issue', 11)])
         self.assertFalse(self._rows(self.other))
         self.assertEqual(len(self._rows(self.product)), 1)
+
+    def test_project_reservation_release_scope_and_rollback(self):
+        project_a = self.env['project.project'].sudo().create({'name': 'SYN Ledger project A'})
+        project_b = self.env['project.project'].sudo().create({'name': 'SYN Ledger project B'})
+        self.Movement.create([
+            dict(self._entry(self.product, 'reserve', 6), project_id=project_a.id),
+            dict(self._entry(self.product, 'reserve', 4), project_id=project_b.id),
+        ])
+        self._reject([dict(self._entry(self.product, 'release', 7), project_id=project_a.id)])
+        self._reject([dict(self._entry(self.product, 'release', 3), project_id=project_a.id),
+                      dict(self._entry(self.product, 'release', 5), project_id=project_b.id)])
+        before = self._rows(self.product).ids
+        with self.assertRaisesRegex(ValidationError, 'Freigabe überschreitet die Reservierung'):
+            self.Movement.with_context(default_project_id=project_b.id).create(
+                self._entry(self.product, 'release', 5))
+        self.assertEqual(self._rows(self.product).ids, before)
+        released = self.Movement.with_context(default_project_id=project_a.id).create(
+            self._entry(self.product, 'release', 2))
+        self.assertEqual(released.project_id, project_a)
+        self.assertEqual(released.quantity, 2)
+        for vals in ({'project_id': project_b.id}, {'user_id': self.env.user.id}):
+            with self.assertRaises(ValidationError):
+                released.write(vals)
+        self.assertEqual(released.project_id, project_a)
+        self.assertTrue(released.write({'note': 'SYN scope test'}))
