@@ -139,5 +139,74 @@ class TestPostgresGate(unittest.TestCase):
                 self.assertTrue(state(first, target))
 
 
+# Test the installed, distinct global journal gate on real PostgreSQL sessions.
+journal_source = source.with_name('sab_stock_ledger_gate.py')
+journal_spec = importlib.util.spec_from_file_location('stock_ledger_gate', journal_source)
+journal_gate = importlib.util.module_from_spec(journal_spec)
+journal_spec.loader.exec_module(journal_gate)
+
+
+def acquire_journal(db, *keys):
+    with db.cursor() as cr:
+        return journal_gate.acquire_stock_ledger_gates(cr, keys)
+
+
+def journal_state(db, key):
+    with db.cursor() as cr:
+        cr.execute('SELECT flip FROM sab_stock_ledger_gate '
+                   'WHERE identity_kind=%s AND product_snapshot_id=%s', key)
+        row = cr.fetchone()
+        return None if row is None else row[0]
+
+
+class TestPostgresStockLedgerGate(unittest.TestCase):
+    assert_sqlstate = TestPostgresGate.assert_sqlstate
+
+    def test_first_insert_and_existing_row_force_stale_snapshot_retry(self):
+        for existing, offset in ((False, 11), (True, 12)):
+            with self.subTest(existing=existing), connection() as first, connection() as stale:
+                key = ('native', PRODUCT + offset)
+                self.assertIsNone(journal_state(first, key))
+                if existing:
+                    acquire_journal(first, key)
+                    first.commit()
+                self.assertEqual(journal_state(stale, key), True if existing else None)
+                acquire_journal(first, key)
+                first.commit()
+                self.assert_sqlstate('40001', lambda: acquire_journal(stale, key))
+                stale.rollback()
+                self.assertEqual(journal_state(stale, key), not existing)
+                acquire_journal(stale, key)
+                stale.commit()
+                self.assertEqual(journal_state(first, key), existing)
+
+    def test_held_identity_blocks_same_product_but_not_other_products(self):
+        target = ('native', PRODUCT + 13)
+        unrelated = (('legacy', target[1]), ('native', target[1] + 1))
+        with connection() as first, connection() as second:
+            acquire_journal(first, target)
+            self.assertEqual(acquire_journal(second, *reversed(unrelated)), tuple(sorted(unrelated)))
+            second.commit()
+            self.assert_sqlstate('55P03', lambda: acquire_journal(second, target))
+            second.rollback()
+            first.rollback()
+            self.assertIsNone(journal_state(second, target))
+            acquire_journal(second, target)
+            second.commit()
+            self.assertTrue(journal_state(first, target))
+
+    def test_batch_rollback_leaves_no_fence_rows(self):
+        targets = (('native', PRODUCT + 15), ('legacy', PRODUCT + 16))
+        with connection() as first, connection() as second:
+            acquire_journal(first, *reversed(targets))
+            first.rollback()
+            for key in targets:
+                self.assertIsNone(journal_state(second, key))
+            acquire_journal(second, *targets)
+            second.commit()
+            for key in targets:
+                self.assertTrue(journal_state(first, key))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

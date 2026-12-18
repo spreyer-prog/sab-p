@@ -4,9 +4,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import importlib.util
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'models' / 'sab_stock_movement.py'
+GATE_SOURCE = SOURCE.with_name('sab_stock_ledger_gate.py')
+GATE_SPEC = importlib.util.spec_from_file_location('stock_ledger_gate', GATE_SOURCE)
+GATE = importlib.util.module_from_spec(GATE_SPEC)
+GATE_SPEC.loader.exec_module(GATE)
 
 
 class ValidationError(Exception):
@@ -49,6 +54,8 @@ class NativeLedger:
     def __init__(self):
         self.rows = Rows()
         self.defaults = {'unit': 'pcs'}
+        self.events = []
+        self.fences = {}
         p1, p2 = Product(id=101), Product(id=102)
         self.env = Environment(self)
         self.env.update({'sab.stock.movement': self,
@@ -68,15 +75,24 @@ class NativeLedger:
 
     def search(self, domain):
         field, _, value = domain[0]
+        self.events.append(('read', value))
         return self.rows.filtered(lambda row: getattr(row, field) == value)
+
+    def execute(self, query, params):
+        if 'ON CONFLICT (identity_kind, product_snapshot_id)' not in query or 'DO UPDATE SET flip = NOT' not in query:
+            raise AssertionError('Expected the actual snapshot-changing SQL fence')
+        self.events.append(('gate', params))
+        self.fences[params] = not self.fences.get(params, False)
 
     @contextmanager
     def savepoint(self):
         snapshot = self.rows[:]
+        fences = self.fences.copy()
         try:
             yield
         except Exception:
             self.rows[:] = snapshot
+            self.fences = fences
             raise
 
     def create(self, vals_list):
@@ -106,11 +122,12 @@ def load_ledger():
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SabStockMovement')
     node.body = [n for n in node.body if isinstance(n, ast.FunctionDef)
-                 and n.name in ('create', '_sab_prepare_stock_movement_values', 'write')]
+                 and n.name in ('create', '_sab_resolve_stock_movement_identity', '_sab_prepare_stock_movement_values', 'write')]
     for method in node.body:
         method.decorator_list = []
     node.bases = [ast.Name(id='NativeLedger', ctx=ast.Load())]
-    namespace = dict(NativeLedger=NativeLedger, ValidationError=ValidationError, _=lambda msg: msg)
+    namespace = dict(NativeLedger=NativeLedger, ValidationError=ValidationError, _=lambda msg: msg,
+                     acquire_stock_ledger_gates=GATE.acquire_stock_ledger_gates)
     exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(SOURCE), 'exec'), namespace)
     return namespace[node.name]()
 
@@ -240,6 +257,60 @@ class TestStockLedgerAllocationScope(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValidationError):
                 self.ledger.write({field: 99})
         self.assertTrue(self.ledger.write({'note': 'SYN'}))
+
+
+class TestStockLedgerFence(unittest.TestCase):
+    setUp = TestStockLedgerBatch.setUp
+    assert_rejected_atomically = TestStockLedgerBatch.assert_rejected_atomically
+
+    def test_singleton_legacy_and_native_share_fence_before_read(self):
+        for native in (False, True):
+            with self.subTest(native=native):
+                self.ledger.events.clear()
+                self.ledger.create([entry('reserve', 1, native=native)])
+                self.assertEqual(self.ledger.events, [('gate', ('native', 101)), ('read', 101)])
+
+    def test_batch_fences_are_sorted_and_unique_before_first_balance_read(self):
+        self.ledger.events.clear()
+        rows = self.ledger.create([entry('receipt', 4, product=2, cost=8),
+                                   entry('reserve', 1), entry('issue', 1, product=2, native=True)])
+        self.assertEqual(self.ledger.events, [('gate', ('native', 101)), ('gate', ('native', 102)),
+                                              ('read', 102), ('read', 101), ('read', 102)])
+        self.assertEqual(rows.mapped('movement_type'), ['receipt', 'reserve', 'issue'])
+
+    def test_context_default_product_is_fenced(self):
+        self.ledger.defaults['odoo_product_id'] = 101
+        self.ledger.events.clear()
+        row = self.ledger.create([{'movement_type': 'reserve', 'quantity': 1}])[0]
+        self.assertEqual(row.odoo_product_id, 101)
+        self.assertEqual(self.ledger.events, [('gate', ('native', 101)), ('read', 101)])
+
+    def test_rejected_batch_rolls_back_fences_and_movements(self):
+        before = self.ledger.fences.copy()
+        self.ledger.events.clear()
+        self.assert_rejected_atomically([entry('receipt', 4, product=2, cost=8), entry('reserve', 11)])
+        self.assertEqual(self.ledger.events[:2], [('gate', ('native', 101)), ('gate', ('native', 102))])
+        self.assertEqual(self.ledger.fences, before)
+
+    def test_conflicting_or_missing_explicit_product_references_fail_before_fences(self):
+        for vals in (dict(entry('receipt', 1), odoo_product_id=102),
+                     dict(entry('receipt', 1), odoo_product_id=999),
+                     dict(entry('receipt', 1, native=True), product_id=999)):
+            with self.subTest(vals=vals):
+                self.ledger.events.clear()
+                self.assert_rejected_atomically([vals])
+                self.assertEqual(self.ledger.events, [])
+
+    def test_empty_batch_does_not_acquire_fence(self):
+        self.ledger.events.clear()
+        self.assertEqual(self.ledger.create([]), [])
+        self.assertEqual(self.ledger.events, [])
+
+    def test_unlinked_legacy_and_native_number_do_not_share_identity(self):
+        self.ledger.env['sab.product'].items[101] = Product(id=101, odoo_product_id=False)
+        self.ledger.events.clear()
+        self.ledger.create([entry('receipt', 1, product=101, cost=1), entry('reserve', 1, native=True)])
+        self.assertEqual(self.ledger.events[:2], [('gate', ('legacy', 101)), ('gate', ('native', 101))])
 
 
 if __name__ == '__main__':

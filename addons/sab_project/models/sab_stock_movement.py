@@ -1,5 +1,7 @@
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
+
+from .sab_stock_ledger_gate import acquire_stock_ledger_gates
 
 
 class SabStockMovement(models.Model):
@@ -151,26 +153,31 @@ class SabStockMovement(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if len(vals_list) <= 1:
-            return super().create([self._sab_prepare_stock_movement_values(vals) for vals in vals_list])
-        # Every entry must see the actual earlier entries of this batch,
-        # including their stored quantities and weighted inventory values.
-        # A later rejected entry must roll back the entire batch, even when
-        # the caller catches the validation error in the same transaction.
+        if not vals_list:
+            return super().create([])
+        # Lock every affected journal identity in a canonical order before
+        # reading balances, including singleton and mixed-product batches.
+        # The journal's stock domain is global, not company-scoped.
         with self.env.cr.savepoint():
+            resolved = [self._sab_resolve_stock_movement_identity(vals) for vals in vals_list]
+            acquire_stock_ledger_gates(self.env.cr, [
+                ('native', native.id) if native else ('legacy', legacy.id)
+                for _, legacy, native in resolved
+            ])
             created = self.browse()
-            for vals in vals_list:
-                created += super().create([self._sab_prepare_stock_movement_values(vals)])
+            for vals, legacy, native in resolved:
+                created += super().create([
+                    self._sab_prepare_stock_movement_values(vals, (legacy, native))
+                ])
             return created
 
-    def _sab_prepare_stock_movement_values(self, incoming):
-        Movement = self.env["sab.stock.movement"]
+    def _sab_resolve_stock_movement_identity(self, incoming):
         LegacyProduct = self.env["sab.product"]
         OdooProduct = self.env["product.product"]
 
         vals = dict(incoming)
         # Validate the effective ORM values, including defaults supplied by a
-        # form/context, before the stock journal checks run.
+        # form/context, before acquiring the journal identity fence.
         scoped_fields = ("movement_type", "quantity", "product_id", "odoo_product_id",
                          "project_id", "purchase_requirement_id", "source_cabinet_bom_id", "unit")
         missing = [name for name in scoped_fields if name not in vals]
@@ -179,10 +186,14 @@ class SabStockMovement(models.Model):
                          if name in missing})
         legacy = LegacyProduct.browse(vals.get("product_id")).exists()
         odoo_product = OdooProduct.browse(vals.get("odoo_product_id")).exists()
+        if ((vals.get("product_id") and not legacy)
+                or (vals.get("odoo_product_id") and not odoo_product)):
+            raise ValidationError(_("Das angegebene Produkt der Lagerbewegung existiert nicht."))
+        if legacy and odoo_product and legacy.odoo_product_id != odoo_product:
+            raise ValidationError(_("Die Produktreferenzen der Lagerbewegung widersprechen sich."))
 
         if not odoo_product and legacy and legacy.odoo_product_id:
             odoo_product = legacy.odoo_product_id
-            vals["odoo_product_id"] = odoo_product.id
         if not legacy and odoo_product:
             legacy = LegacyProduct.search(
                 [("odoo_product_id", "=", odoo_product.id)], limit=1
@@ -193,6 +204,18 @@ class SabStockMovement(models.Model):
             raise ValidationError(
                 _("Für die Lagerbewegung ist ein gültiges Produkt erforderlich.")
             )
+        # Freeze the exact checked identities against subsequent ORM defaults.
+        vals.update(product_id=legacy.id if legacy else False,
+                    odoo_product_id=odoo_product.id if odoo_product else False)
+        return vals, legacy, odoo_product
+
+    def _sab_prepare_stock_movement_values(self, incoming, identity=None):
+        Movement = self.env["sab.stock.movement"]
+        if identity is None:
+            vals, legacy, odoo_product = self._sab_resolve_stock_movement_identity(incoming)
+        else:
+            vals = dict(incoming)
+            legacy, odoo_product = identity
 
         qty = float(vals.get("quantity") or 0.0)
         movement_type = vals.get("movement_type")
@@ -308,3 +331,27 @@ class SabStockMovement(models.Model):
         raise ValidationError(
             _("Gebuchte Lagerbewegungen dürfen nicht gelöscht werden. Erfassen Sie eine Gegenbuchung.")
         )
+
+
+class SabStockLedgerGate(models.Model):
+    _name = 'sab.stock.ledger.gate'
+    _description = 'SAB-P Lagerjournal – interne Transaktionssperre'
+    _log_access = False
+
+    identity_kind = fields.Selection([('legacy', 'Altprodukt'), ('native', 'Odoo-Produkt')],
+                                     required=True, readonly=True)
+    product_snapshot_id = fields.Integer(required=True, readonly=True)
+    flip = fields.Boolean(required=True, readonly=True, default=False)
+    _unique_identity = models.Constraint(
+        'UNIQUE(identity_kind, product_snapshot_id)', 'Lagerjournalsperre bereits vorhanden.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError('Interne Lagerjournalsperren sind nicht direkt bearbeitbar.')
+
+    def write(self, vals):
+        raise AccessError('Interne Lagerjournalsperren sind nicht direkt bearbeitbar.')
+
+    @api.ondelete(at_uninstall=False)
+    def _unlink_ledger_gate(self):
+        raise AccessError('Interne Lagerjournalsperren dürfen nicht gelöscht werden.')

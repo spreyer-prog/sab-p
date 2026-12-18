@@ -1,5 +1,5 @@
 """Synthetic native ORM coverage for atomic SAB-P ledger batch creation."""
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -87,3 +87,40 @@ class TestSabStockLedgerBatch(TransactionCase):
                 released.write(vals)
         self.assertEqual(released.project_id, project_a)
         self.assertTrue(released.write({'note': 'SYN scope test'}))
+
+    def test_journal_fence_uses_canonical_product_and_is_private(self):
+        store = self.env['sab.stock.ledger.gate'].sudo()
+        domain = [('identity_kind', '=', 'native'),
+                  ('product_snapshot_id', '=', self.product.odoo_product_id.id)]
+        row = store.search(domain)
+        row.ensure_one()
+        initial = row.flip
+        self.Movement.create(self._entry(self.product, 'reserve', 1, native=True))
+        row.invalidate_recordset(['flip'])
+        self.assertNotEqual(row.flip, initial)
+        self.assertEqual(store.search(domain), row)
+        with self.assertRaises(AccessError):
+            row.write({'flip': initial})
+        with self.assertRaises(AccessError):
+            row.unlink()
+        with self.assertRaises(AccessError):
+            store.create({'identity_kind': 'legacy', 'product_snapshot_id': self.product.id})
+
+    def test_journal_rejected_batch_rolls_back_fences_and_invalid_identity(self):
+        store = self.env['sab.stock.ledger.gate'].sudo()
+        row = store.search([('identity_kind', '=', 'native'),
+                            ('product_snapshot_id', '=', self.product.odoo_product_id.id)])
+        row.ensure_one()
+        initial = row.flip
+        other_domain = [('identity_kind', '=', 'native'),
+                        ('product_snapshot_id', '=', self.other.odoo_product_id.id)]
+        self.assertFalse(store.search(other_domain))
+        self._reject([self._entry(self.other, 'receipt', 5, cost=9),
+                      self._entry(self.product, 'reserve', 11)])
+        row.invalidate_recordset(['flip'])
+        self.assertEqual(row.flip, initial)
+        self.assertFalse(store.search(other_domain))
+        self._reject([dict(self._entry(self.product, 'receipt', 1, cost=5),
+                           odoo_product_id=self.other.odoo_product_id.id)])
+        self.assertEqual(len(self._rows(self.product)), 1)
+        self.assertFalse(self._rows(self.other))
