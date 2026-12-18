@@ -281,6 +281,59 @@ def exercise_direct_all_scope(page, context, expect, evidence, fixture, package)
     print('LIVE_MATRIX_GUI_ALL_SCOPE_PASS: UV1 and UV2 selected, UV3 excluded, both dialogs discarded unchanged')
 
 
+def exercise_direct_quantity(page, context, expect, evidence, fixture, package):
+    """Apply one and then all editable cabinet quantities in the real browser."""
+    rows = fixture['rows']
+    matrix = page.locator('.sab_material_matrix_table:visible')
+    key = rows[0]['href'].split('/')[-1]
+    line_ids = [r['line'] for r in rows] + package['line_ids']
+    bom_ids = [r['bom'] for r in rows]
+    fields = ['odoo_product_id', 'quantity', 'supplier_product_id', 'unit_purchase_price']
+    cost_fields = ['state', 'sab_material_calculated_ek', 'sab_material_current_ek',
+                   'sab_material_release_ek', 'sab_material_revision', 'sab_material_baseline']
+    before = read(context.request, 'sab.project.bom.line', line_ids, fields)
+    before_boms = read(context.request, 'sab.project.bom', bom_ids, cost_fields)
+    for kind, cabinet_id, quantity, selected_names, old_cost, new_cost, expected_quantities, costs in (
+            ('technical-quantity', rows[0]['bom'], 7, ('UV1',), 60, 70, [7, 6, 10], [70, 60, 80]),
+            ('technical-quantity-all', 0, 6, ('UV1', 'UV2'), 130, 120, [6, 6, 10], [60, 60, 80])):
+        link = matrix.locator(f'a[href="#sab-matrix/{kind}/{cabinet_id}/{key}"]')
+        expect(link).to_have_text('Menge je Zuordnung')
+        link.click()
+        dialog = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
+            has=page.locator('.o_field_widget[name="selected_cabinet_cost_preview"]:visible'))
+        expect(dialog).to_have_count(1)
+        selected = dialog.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
+        expect(selected).to_have_count(len(selected_names))
+        for name in ('UV1', 'UV2', 'UV3'):
+            expect(selected.filter(has_text=name)).to_have_count(int(name in selected_names))
+        quantity_field = dialog.locator('.o_field_widget[name="new_quantity"] input')
+        quantity_field.fill(str(quantity))
+        quantity_field.press('Tab')
+        dialog.locator('.o_field_widget[name="reason"] input').fill('Synthetic direct quantity adjustment')
+        dialog.locator('.o_field_widget[name="confirm_quantity"] input[type="checkbox"]').check()
+        for field, value in (('selected_cost_before', old_cost), ('selected_cost_after', new_cost)):
+            expect(dialog.locator(f'.o_field_widget[name="{field}"]:visible')).to_contain_text(
+                re.compile(rf'(?<![0-9]){value}[.,]00'))
+        page.screenshot(path=str(evidence / f'matrix-gui-{kind}-preview.png'), full_page=True)
+        dialog.locator('button[name="action_apply"]:visible').click()
+        expect(dialog).to_have_count(0)
+        expect(matrix.locator(f'a[href="{rows[0]["href"]}"]')).to_have_text(str(quantity))
+        actual = read(context.request, 'sab.project.bom.line', line_ids, fields)
+        assert [actual[r['line']]['quantity'] for r in rows] == expected_quantities
+        assert all(actual[mid] == before[mid] for mid in [rows[2]['line']] + package['line_ids'])
+        for mid in line_ids:
+            assert all(actual[mid][field] == before[mid][field] for field in fields if field != 'quantity')
+        actual_boms = read(context.request, 'sab.project.bom', bom_ids, cost_fields)
+        assert [actual_boms[r['bom']]['sab_material_current_ek'] for r in rows] == costs
+        for r in rows:
+            for field in ('state', 'sab_material_calculated_ek', 'sab_material_release_ek', 'sab_material_baseline'):
+                assert actual_boms[r['bom']][field] == before_boms[r['bom']][field]
+        assert actual_boms[rows[2]['bom']] == before_boms[rows[2]['bom']]
+    # The second real change restores the quantities for the existing replace/removal scenarios.
+    assert read(context.request, 'sab.project.bom.line', line_ids, fields) == before
+    print('LIVE_MATRIX_GUI_DIRECT_QUANTITY_PASS: UV1 6 to 7, then UV1/UV2 to 6; UV3 and baseline unchanged')
+
+
 def exercise_direct_removal(page, context, expect, evidence, fixture, package):
     """Remove only UV2 after the previously verified UV1 replacement."""
     rows = fixture['rows']
@@ -583,6 +636,7 @@ def run_browser(base, fixture_path, evidence):
             finally:
                 buyer_context.close()
             exercise_direct_all_scope(page, context, expect, evidence, fixture, package)
+            exercise_direct_quantity(page, context, expect, evidence, fixture, package)
             exercise_technical_replacement(page, context, expect, evidence, fixture, package)
             exercise_direct_removal(page, context, expect, evidence, fixture, package)
         except Exception:

@@ -2738,6 +2738,67 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual([line._sab_material_row() for line in selected], before)
         self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
 
+    def test_matrix_direct_quantity_scopes_and_basis(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[2].action_release()
+        unchanged = cabinets[2].line_ids._sab_material_row()
+        revision = cabinets.mapped('sab_material_revision')
+        selected = (cabinets[0] | cabinets[1]).line_ids
+
+        for kind, cabinet_id in (('technical-quantity', 0),
+                                 ('technical-quantity-all', cabinets[0].id),
+                                 ('technical-quantity', cabinets[2].id)):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell(kind, cabinet_id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix quantity without roles', 'login': 'sab-direct-matrix-qty-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-quantity', cabinets[0].id, key)
+
+        def open_quantity(kind, cabinet_id, lines, quantity):
+            action = order.action_sab_matrix_cell(kind, cabinet_id, key)
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.operation, 'quantity')
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            self.assertEqual(wizard.matrix_scope, {'order_id': order.id, 'cabinet_id': cabinet_id, 'key': key})
+            wizard.write({'new_quantity': quantity, 'reason': 'Direkte technische Mengenänderung'})
+            return wizard
+
+        single = open_quantity('technical-quantity', cabinets[0].id, cabinets[0].line_ids, 8)
+        self.assertEqual((single.selected_cost_before, single.selected_cost_after, single.selected_cost_delta),
+                         (60, 80, 20))
+        with self.assertRaises(ValidationError):
+            single.action_apply()
+        single.confirm_quantity = True
+        single.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [80, 60, 60])
+
+        stale = open_quantity('technical-quantity-all', 0, selected, 9)
+        stale.confirm_quantity = True
+        cabinets[1].line_ids.note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        all_wizard = open_quantity('technical-quantity-all', 0, selected, 9)
+        self.assertEqual((all_wizard.selected_cost_before, all_wizard.selected_cost_after,
+                          all_wizard.selected_cost_delta), (140, 180, 40))
+        all_wizard.confirm_quantity = True
+        all_wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [90, 90, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets[2].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets[2].sab_material_release_ek, 60)
+        self.assertEqual(cabinets[0].sab_material_revision, revision[0] + 2)
+        self.assertEqual(cabinets[2].sab_material_revision, revision[2])
+        self.assertIn('Direkte technische Mengenänderung', cabinets[1].sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertCountEqual(selected.mapped('quantity'), [9, 9])
+
     def test_matrix_selected_technical_quantity_preview_and_apply(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

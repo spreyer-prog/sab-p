@@ -205,15 +205,19 @@ class MatrixTechnicalEdit(models.Model):
         return lines
 
     def _sab_open_direct_matrix_change(self, kind, cabinet_id, key):
-        all_cabinets = kind in ("technical-replace-all", "technical-remove-all")
+        all_cabinets = kind in ("technical-replace-all", "technical-remove-all", "technical-quantity-all")
         if (type(cabinet_id) is not int
                 or (cabinet_id != 0 if all_cabinets else cabinet_id <= 0)):
             raise ValidationError(_("Ungültiger Verteilerumfang. Bitte Matrix neu laden."))
         lines = self._sab_matrix_direct_scope_lines(cabinet_id, key)
         if kind in ("technical-replace", "technical-replace-all"):
             action = self._sab_matrix_replace_cabinet(lines, key)
-        else:
+        elif kind in ("technical-remove", "technical-remove-all"):
             action = self._sab_matrix_remove_cabinet(lines, key)
+        elif kind in ("technical-quantity", "technical-quantity-all"):
+            action = lines.action_sab_matrix_quantity_selected()
+        else:
+            raise ValidationError(_("Ungültige technische Materialmatrix-Aktion."))
         self.env[action['res_model']].browse(action['res_id'])._sab_bind_matrix_scope(
             self.id, cabinet_id, key)
         return action
@@ -221,7 +225,8 @@ class MatrixTechnicalEdit(models.Model):
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
         if kind in ("purchase", "supplier", "purchase-cabinet"):
             return self._sab_matrix_purchase_action(kind, cabinet_id, key)
-        if kind in ("technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all"):
+        if kind in ("technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all",
+                    "technical-quantity", "technical-quantity-all"):
             return self._sab_open_direct_matrix_change(kind, cabinet_id, key)
         cabinets = self._sab_matrix_editable_cabinets()
         if kind == "technical-all":

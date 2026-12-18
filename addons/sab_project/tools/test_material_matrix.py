@@ -71,20 +71,22 @@ class MatrixTests(unittest.TestCase):
         tree = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=(1, 3))))
         self.assertEqual(tree.xpath('//a/@href'), [
             '#sab-matrix/technical/1/odoo:11:pcs:0',
+            '#sab-matrix/technical-quantity/1/odoo:11:pcs:0',
             '#sab-matrix/technical-replace/1/odoo:11:pcs:0',
             '#sab-matrix/technical-remove/1/odoo:11:pcs:0',
             '#sab-matrix/technical-add/3/odoo:11:pcs:0',
             '#sab-matrix/technical-add/1/odoo:12:pcs:0',
             '#sab-matrix/technical/3/odoo:12:pcs:0',
+            '#sab-matrix/technical-quantity/3/odoo:12:pcs:0',
             '#sab-matrix/technical-replace/3/odoo:12:pcs:0',
             '#sab-matrix/technical-remove/3/odoo:12:pcs:0'])
-        self.assertEqual(tree.xpath('//a/text()'), ['4', 'Tauschen', 'Entfernen', '0', '0', '1', 'Tauschen', 'Entfernen'])
+        self.assertEqual(tree.xpath('//a/text()'), ['4', 'Menge je Zuordnung', 'Tauschen', 'Entfernen', '0', '0', '1', 'Menge je Zuordnung', 'Tauschen', 'Entfernen'])
         historical = html.fromstring(str(render_matrix(
             self.columns, rows, [row(1, product=99)], edit_cabinets=(1, 3))))
         self.assertFalse(historical.xpath('//a[contains(@href, "odoo:99:")]'))
         self.assertFalse(historical.xpath('//a[contains(@href, "/2/")]'))
         self.assertEqual(tree.xpath('//tbody/tr[1]/td[last()-2]/a/text()'), ['4'])
-        self.assertEqual(tree.xpath('//tbody/tr[1]/td[last()-2]/small/a/text()'), ['Tauschen', 'Entfernen'])
+        self.assertEqual(tree.xpath('//tbody/tr[1]/td[last()-2]/small/a/text()'), ['Menge je Zuordnung', 'Tauschen', 'Entfernen'])
         purchase = html.fromstring(str(render_matrix(self.columns, rows, procurement={}, purchase_edit=True)))
         self.assertEqual(purchase.xpath('//a/@href'), [
             '#sab-matrix/purchase/0/odoo:11:pcs:0', '#sab-matrix/supplier/0/odoo:11:pcs:0',
@@ -117,14 +119,14 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=href),
                          ['Technik: alle bearbeitbaren Zuordnungen'])
         self.assertEqual(tree.xpath('//tbody/tr/td[6]/text()'), ['4'])
-        for operation, label in (('replace', 'Tauschen'), ('remove', 'Entfernen')):
+        for operation, label in (('quantity', 'Menge je Zuordnung'), ('replace', 'Tauschen'), ('remove', 'Entfernen')):
             direct = '#sab-matrix/technical-%s-all/0/odoo:11:pcs:0' % operation
             self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=direct), [label])
         self.assertIn('Alle 2 bearbeitbaren Verteiler', tree.xpath('//tbody/tr/td[2]')[0].text_content())
         for scope in ((), (1,), (2,)):
             plain = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=scope)))
             self.assertFalse(plain.xpath('//a[@href=$href]', href=href))
-            self.assertFalse(plain.xpath('//a[contains(@href, "/technical-replace-all/") or contains(@href, "/technical-remove-all/")]'))
+            self.assertFalse(plain.xpath('//a[contains(@href, "/technical-replace-all/") or contains(@href, "/technical-remove-all/") or contains(@href, "/technical-quantity-all/")]'))
         historical = html.fromstring(str(render_matrix(
             self.columns, [], rows, edit_cabinets=(1, 3))))
         self.assertFalse(historical.xpath('//a[@href=$href]', href=href))
@@ -149,6 +151,8 @@ class MatrixTests(unittest.TestCase):
                          ['#sab-matrix/technical-replace/1/odoo:11:pcs:0'])
         self.assertEqual(tree.xpath('//a[contains(@href, "/technical-remove/")]/@href'),
                          ['#sab-matrix/technical-remove/1/odoo:11:pcs:0'])
+        self.assertEqual(tree.xpath('//a[contains(@href, "/technical-quantity/")]/@href'),
+                         ['#sab-matrix/technical-quantity/1/odoo:11:pcs:0'])
         self.assertTrue(tree.xpath('//a[@href="#sab-matrix/technical/1/sab:42:pcs:0"]'))
 
     def test_duplicate_column_ids_rejected(self):

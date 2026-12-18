@@ -65,8 +65,9 @@ def matrix_data(columns, current, offer=None, technical=None):
 def _technical_quantity_cell(link, cabinet_id, row, qty):
     value = link("technical", cabinet_id, row["key"], qty(row["quantities"][cabinet_id]))
     if row["key"].startswith("odoo:"):
-        value = Markup('%s<br/><small title="Alle aktiven Zuordnungen dieses Artikels in diesem Verteiler bearbeiten">%s · %s</small>') % (
-            value, link("technical-replace", cabinet_id, row["key"], "Tauschen"),
+        value = Markup('%s<br/><small title="Alle aktiven Zuordnungen dieses Artikels in diesem Verteiler bearbeiten; Menge gilt je Zuordnung">%s · %s · %s</small>') % (
+            value, link("technical-quantity", cabinet_id, row["key"], "Menge je Zuordnung"),
+            link("technical-replace", cabinet_id, row["key"], "Tauschen"),
             link("technical-remove", cabinet_id, row["key"], "Entfernen"))
     return value
 
@@ -143,8 +144,9 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             cells[1] = Markup('%s<br/>%s') % (
                 cells[1], link("technical-all", 0, row["key"], "Technik: alle bearbeitbaren Zuordnungen"))
             if row["key"].startswith("odoo:"):
-                cells[1] = Markup('%s<br/><small title="Nur aktuelle technische Entwürfe; freigegebene Verteiler bleiben unverändert">Alle %s bearbeitbaren Verteiler: %s · %s</small>') % (
+                cells[1] = Markup('%s<br/><small title="Nur aktuelle technische Entwürfe; freigegebene Verteiler bleiben unverändert">Alle %s bearbeitbaren Verteiler: %s · %s · %s</small>') % (
                     cells[1], len(editable_scopes),
+                    link("technical-quantity-all", 0, row["key"], "Menge je Zuordnung"),
                     link("technical-replace-all", 0, row["key"], "Tauschen"),
                     link("technical-remove-all", 0, row["key"], "Entfernen"))
         cells += [
