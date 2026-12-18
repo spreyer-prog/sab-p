@@ -23,7 +23,9 @@ context = {'isfinite': isfinite, '_': lambda text: text,
            'ValidationError': ValidationError, 'AccessError': AccessError,
            'Command': NS(create=lambda values: (0, 0, values))}
 parsed = ast.parse(path.read_text(encoding='utf-8'))
-exec(compile(ast.Module(body=[node for node in parsed.body if isinstance(node, ast.FunctionDef)],
+exec(compile(ast.Module(body=[node for node in parsed.body if isinstance(node, ast.FunctionDef)
+                        or isinstance(node, ast.Assign) and any(isinstance(target, ast.Name)
+                            and target.id == '_PRICING_FIELDS' for target in node.targets)],
                         type_ignores=[]), str(path), 'exec'), context)
 
 
@@ -112,6 +114,93 @@ class TestManualNtg(unittest.TestCase):
             with self.subTest(unit=unit, total=total), self.assertRaises(ValidationError):
                 preview(Line, revision, self.source, 0)
 
+    def test_pricing_snapshot_drift(self):
+        class Review(dict):
+            id = 12
+            currency_id = NS(id=5, rounding=.01)
+        fields = context['_PRICING_FIELDS']
+        review = Review({key: 1.2 for key in fields})
+        snapshot = context['_manual_pricing_snapshot']
+        check = context['_manual_check_pricing_snapshot']
+        wizard = NS(pricing_snapshot=json.loads(json.dumps(snapshot(review))))
+        check(wizard, review)
+        for key in fields:
+            with self.subTest(key=key):
+                review[key] = 1.3
+                with self.assertRaises(ValidationError):
+                    check(wizard, review)
+                review[key] = 1.2
+        for field, value in [('id', 13), ('currency_id', NS(id=9, rounding=.01)),
+                             ('currency_id', NS(id=5, rounding=.05))]:
+            with self.subTest(field=field, value=value):
+                original = getattr(review, field)
+                setattr(review, field, value)
+                with self.assertRaises(ValidationError):
+                    check(wizard, review)
+                setattr(review, field, original)
+        check(wizard, review)
+        with self.assertRaises(ValidationError):
+            check(NS(pricing_snapshot=False), review)
+
+    def test_preview_rejects_stale_inputs_and_duplicate(self):
+        class Review(dict):
+            id = 12
+            currency_id = NS(id=5, rounding=.01, decimal_places=2,
+                             round=lambda x: round(x, 2), name='EUR')
+        review = Review({key: 1.2 for key in context['_PRICING_FIELDS']})
+        source = NS(id=1, quantity=2, sab_purchase_ntg_calculation_ids=[])
+        wizard = NS(source_id=source, source_snapshot=[source.id, source.quantity],
+                    pricing_snapshot=context['_manual_pricing_snapshot'](review),
+                    description='SYN', work_minutes=18.5, confirm_time=True, result_line_id=False)
+        class Model(list):
+            env = {'sab.offer.calculation.line': object()}
+        model = Model([wizard])
+        def source_review(src):
+            if getattr(src, 'denied', False):
+                raise AccessError('private')
+            return None, review
+        cls = next(node for node in parsed.body if isinstance(node, ast.ClassDef)
+                   and node.name == 'PurchaseNtgManual')
+        method = next(node for node in cls.body if isinstance(node, ast.FunctionDef)
+                      and node.name == '_compute_manual_preview')
+        import copy
+        method = copy.deepcopy(method)
+        method.decorator_list = []
+        ctx = dict(context, _manual_source_review=source_review,
+                   _manual_snapshot=lambda src: [src.id, src.quantity],
+                   _manual_preview_values=lambda Line, rev, src, minutes:
+                       (13, src.quantity, 20 + minutes, (20 + minutes) * src.quantity))
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ctx)
+        compute = ctx['_compute_manual_preview']
+        compute(model)
+        self.assertTrue(wizard.preview_ready)
+        self.assertEqual(wizard.preview_total_vk, '77.00 EUR')
+        review['sab_additional_order_factor'] = 1.3
+        compute(model)
+        self.assertFalse(wizard.preview_ready)
+        self.assertFalse(wizard.preview_unit_vk)
+        self.assertIn('Kalkulationsfaktoren', wizard.preview_status)
+        review['sab_additional_order_factor'] = 1.2
+        source.quantity = 3
+        compute(model)
+        self.assertFalse(wizard.preview_ready)
+        self.assertFalse(wizard.preview_total_vk)
+        self.assertIn('Materialstand', wizard.preview_status)
+        source.quantity = 2
+        source.denied = True
+        compute(model)
+        self.assertFalse(wizard.preview_ready)
+        self.assertNotIn('private', wizard.preview_status)
+        source.denied = False
+        source.sab_purchase_ntg_calculation_ids = [1]
+        compute(model)
+        self.assertFalse(wizard.preview_ready)
+        self.assertIn('anderen Dialog', wizard.preview_status)
+        source.sab_purchase_ntg_calculation_ids = []
+        wizard.confirm_time = False
+        compute(model)
+        self.assertFalse(wizard.preview_ready)
+
     def test_role_gate(self):
         check = context['_check_manual_user']
         for group in ('base.group_system', 'sales_team.group_sale_salesman'):
@@ -125,12 +214,17 @@ class TestManualNtg(unittest.TestCase):
         methods = {node.name: ast.unparse(node) for node in cls.body if isinstance(node, ast.FunctionDef)}
         for name in ('create', 'write'):
             self.assertIn('source_snapshot', methods[name])
+            self.assertIn('pricing_snapshot', methods[name])
             self.assertIn('result_line_id', methods[name])
         action = methods['action_apply']
         self.assertLess(action.index('_manual_snapshot'), action.index("['sab.calculation.item'].create"))
         self.assertLess(action.index('if existing'), action.index("['sab.calculation.item'].create"))
         self.assertIn('action_sab_select_purchase_ntg_candidate', action)
         self.assertIn('savepoint()', action)
+        self.assertLess(action.index('_manual_check_pricing_snapshot'), action.index("['sab.calculation.item'].create"))
+        preview = methods['_compute_manual_preview']
+        self.assertLess(preview.index('_manual_check_pricing_snapshot'), preview.index('_manual_preview_values'))
+        self.assertLess(preview.index('_manual_snapshot'), preview.index('_manual_preview_values'))
 
 
 if __name__ == '__main__':

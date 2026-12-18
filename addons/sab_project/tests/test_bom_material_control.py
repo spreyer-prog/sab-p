@@ -1156,7 +1156,28 @@ class TestMaterialControl(TransactionCase):
         before_ek = package.sab_material_current_ek
         manual.confirm_time = True
         self.assertEqual(manual.preview_status, 'Berechnet')
+        self.assertTrue(manual.preview_ready)
         first_preview = manual.preview_unit_vk
+        # A draft price-factor edit must not silently change a previously
+        # opened manual calculation. Reopen to review the changed price.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            manual.write({'pricing_snapshot': []})
+        revision.write({'sab_additional_order_factor': 1.3})
+        self.assertFalse(manual.preview_ready)
+        self.assertFalse(manual.preview_unit_vk)
+        self.assertIn('Kalkulationsfaktoren', manual.preview_status)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            manual.action_apply()
+        self.assertFalse(Item.search([('name', '=', label)]))
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        refreshed = Wizard.browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        refreshed.write({'description': label, 'work_minutes': 18.5, 'confirm_time': True})
+        self.assertTrue(refreshed.preview_ready)
+        self.assertNotEqual(refreshed.preview_unit_vk, first_preview)
+        revision.write({'sab_additional_order_factor': 1.2})
+        self.assertFalse(refreshed.preview_ready)
+        self.assertTrue(manual.preview_ready)
+        self.assertEqual(manual.preview_unit_vk, first_preview)
         manual.work_minutes = 0
         self.assertNotEqual(manual.preview_unit_vk, first_preview)
         manual.work_minutes = 18.5

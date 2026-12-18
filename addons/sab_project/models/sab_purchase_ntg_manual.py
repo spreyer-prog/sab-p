@@ -9,6 +9,23 @@ from .sab_native_stock_extra import _check_purchase_ntg_review
 from .sab_purchase_ntg_calculation import _exact_ntg_quantity, _assert_ntg_transferred_price
 
 
+_PRICING_FIELDS = (
+    'sab_price_rounding_version', 'sab_additional_order_factor', 'sab_material_factor',
+    'sab_aux_material_factor', 'sab_hourly_rate', 'sab_time_factor', 'sab_difficulty_factor',
+    'sab_packaging_factor', 'sab_skonto_factor', 'sab_margin_factor', 'sab_rebate_factor',
+)
+
+
+def _manual_pricing_snapshot(review):
+    return [review.id, review.currency_id.id, review.currency_id.rounding,
+            *[review[key] for key in _PRICING_FIELDS]]
+
+
+def _manual_check_pricing_snapshot(wizard, review):
+    if wizard.pricing_snapshot != _manual_pricing_snapshot(review):
+        raise ValidationError(_('Die Kalkulationsfaktoren wurden geändert. Bitte den Dialog erneut öffnen.'))
+
+
 def _manual_values(description, minutes, confirmed):
     description = (description or '').strip()
     if not description:
@@ -119,6 +136,7 @@ class PurchaseNtgManual(models.TransientModel):
 
     source_id = fields.Many2one('sab.project.bom.line', required=True, readonly=True, ondelete='cascade')
     source_snapshot = fields.Json(readonly=True, copy=False)
+    pricing_snapshot = fields.Json(readonly=True, copy=False)
     cabinet_id = fields.Many2one(related='source_id.source_cabinet_bom_id', readonly=True)
     product_id = fields.Many2one('product.product', compute='_compute_product_id', readonly=True)
     quantity = fields.Float(related='source_id.quantity', readonly=True)
@@ -129,22 +147,25 @@ class PurchaseNtgManual(models.TransientModel):
     confirm_time = fields.Boolean(string='Arbeitszeit bewusst festgelegt (auch 0 Minuten)', default=False)
     result_line_id = fields.Many2one('sab.offer.calculation.line', readonly=True, copy=False, ondelete='set null')
 
+    preview_ready = fields.Boolean(compute='_compute_manual_preview', compute_sudo=False)
     preview_status = fields.Char(string='Preisvorschau', compute='_compute_manual_preview', compute_sudo=False)
     preview_unit_vk = fields.Char(string='NTG-VK netto je Einheit', compute='_compute_manual_preview', compute_sudo=False)
     preview_total_vk = fields.Char(string='NTG-VK netto gesamt', compute='_compute_manual_preview', compute_sudo=False)
 
-    @api.depends('source_id', 'description', 'work_minutes', 'confirm_time', 'result_line_id',
-                 'source_id.quantity', 'source_id.unit_purchase_price', 'source_id.unit',
-                 'source_id.sab_purchase_ntg_calculation_ids',
+    @api.depends('source_id', 'source_snapshot', 'pricing_snapshot', 'description', 'work_minutes',
+                 'confirm_time', 'result_line_id', 'source_id.quantity', 'source_id.unit_purchase_price',
+                 'source_id.unit', 'source_id.bom_id', 'source_id.source_cabinet_bom_id',
+                 'source_id.source_cabinet_line_id', 'source_id.odoo_product_id',
+                 'source_id.product_id.odoo_product_id', 'source_id.supplier_product_id',
+                 'source_id.optional', 'source_id.sab_material_removed', 'source_id.sab_extra_material_usage',
+                 'source_id.note', 'source_id.sab_purchase_ntg_calculation_ids',
                  'source_id.sab_purchase_ntg_revision_id',
                  *('source_id.sab_purchase_ntg_revision_id.' + key for key in (
-                     'sab_price_rounding_version', 'sab_additional_order_factor', 'sab_material_factor',
-                     'sab_aux_material_factor', 'sab_hourly_rate', 'sab_time_factor', 'sab_difficulty_factor',
-                     'sab_packaging_factor', 'sab_skonto_factor', 'sab_margin_factor', 'sab_rebate_factor',
-                     'currency_id', 'currency_id.rounding')))
+                     *_PRICING_FIELDS, 'currency_id', 'currency_id.rounding')))
     @api.depends_context('uid', 'company')
     def _compute_manual_preview(self):
         for wizard in self:
+            wizard.preview_ready = False
             wizard.preview_status = _('Arbeitszeit bestätigen')
             wizard.preview_unit_vk = False
             wizard.preview_total_vk = False
@@ -159,15 +180,22 @@ class PurchaseNtgManual(models.TransientModel):
                 source = wizard.source_id
                 _origin, review = _manual_source_review(source)
                 if source.sab_purchase_ntg_calculation_ids:
+                    wizard.preview_status = _('Bereits in einem anderen Dialog übernommen')
                     continue
+                if wizard.source_snapshot != _manual_snapshot(source):
+                    raise ValidationError(_('Der Materialstand wurde geändert. Bitte den Dialog erneut öffnen.'))
+                _manual_check_pricing_snapshot(wizard, review)
                 _ek, _qty, unit_vk, total_vk = _manual_preview_values(
                     self.env['sab.offer.calculation.line'], review, source, minutes)
                 currency = review.currency_id
                 wizard.preview_unit_vk = '%.*f %s' % (currency.decimal_places, currency.round(unit_vk), currency.name)
                 wizard.preview_total_vk = '%.*f %s' % (currency.decimal_places, currency.round(total_vk), currency.name)
                 wizard.preview_status = _('Berechnet')
-            except (AccessError, ValidationError):
-                continue
+                wizard.preview_ready = True
+            except AccessError:
+                wizard.preview_status = _('Keine Berechtigung für diese Nachtragskalkulation.')
+            except ValidationError as error:
+                wizard.preview_status = str(error)
 
     @api.depends('source_id.odoo_product_id', 'source_id.product_id.odoo_product_id')
     def _compute_product_id(self):
@@ -177,24 +205,26 @@ class PurchaseNtgManual(models.TransientModel):
     @api.model_create_multi
     def create(self, vals_list):
         _check_manual_user(self.env)
-        if any({'source_snapshot', 'result_line_id'}.intersection(vals) for vals in vals_list) or any(
-                'default_' + key in self.env.context for key in ('source_snapshot', 'result_line_id')):
+        protected = {'source_snapshot', 'pricing_snapshot', 'result_line_id'}
+        if any(protected.intersection(vals) for vals in vals_list) or any(
+                'default_' + key in self.env.context for key in protected):
             raise AccessError(_('Nachtragsquelle und Ergebnis werden ausschließlich serverseitig festgeschrieben.'))
         prepared = []
         for vals in vals_list:
             source = self.env['sab.project.bom.line'].browse(vals.get('source_id')).exists()
             if not source:
                 raise ValidationError(_('Kein eindeutiges Zusatzmaterial ausgewählt.'))
-            _manual_source_review(source)
+            _origin, review = _manual_source_review(source)
             if source.sab_purchase_ntg_calculation_ids:
                 raise ValidationError(_('Für dieses Zusatzmaterial ist bereits eine Nachtragsposition vorhanden.'))
             product = source.odoo_product_id or source.product_id.odoo_product_id
             prepared.append(dict(vals, source_snapshot=_manual_snapshot(source),
+                                 pricing_snapshot=_manual_pricing_snapshot(review),
                                  description=vals.get('description') or product.display_name))
         return super().create(prepared)
 
     def write(self, vals):
-        if {'source_id', 'source_snapshot', 'result_line_id'}.intersection(vals):
+        if {'source_id', 'source_snapshot', 'pricing_snapshot', 'result_line_id'}.intersection(vals):
             raise AccessError(_('Nachtragsquelle und Ergebnis sind festgeschrieben.'))
         if self.filtered('result_line_id'):
             raise ValidationError(_('Diese Nachtragskalkulation wurde bereits übernommen.'))
@@ -224,6 +254,7 @@ class PurchaseNtgManual(models.TransientModel):
                 raise ValidationError(_('Für dieses Zusatzmaterial ist bereits eine Nachtragsposition vorhanden.'))
             if self.result_line_id:
                 raise ValidationError(_('Das Ergebnis ist nicht mehr eindeutig zugeordnet.'))
+            _manual_check_pricing_snapshot(self, review)
             description, minutes = _manual_values(self.description, self.work_minutes, self.confirm_time)
             preview = _manual_preview_values(self.env['sab.offer.calculation.line'], review, source, minutes)
             # Deliberately create a new ordinary master item only on this explicit
