@@ -151,78 +151,88 @@ class SabStockMovement(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        prepared = []
+        if len(vals_list) <= 1:
+            return super().create([self._sab_prepare_stock_movement_values(vals) for vals in vals_list])
+        # Every entry must see the actual earlier entries of this batch,
+        # including their stored quantities and weighted inventory values.
+        # A later rejected entry must roll back the entire batch, even when
+        # the caller catches the validation error in the same transaction.
+        with self.env.cr.savepoint():
+            created = self.browse()
+            for vals in vals_list:
+                created += super().create([self._sab_prepare_stock_movement_values(vals)])
+            return created
+
+    def _sab_prepare_stock_movement_values(self, incoming):
         Movement = self.env["sab.stock.movement"]
         LegacyProduct = self.env["sab.product"]
         OdooProduct = self.env["product.product"]
 
-        for incoming in vals_list:
-            vals = dict(incoming)
-            legacy = LegacyProduct.browse(vals.get("product_id")).exists()
-            odoo_product = OdooProduct.browse(vals.get("odoo_product_id")).exists()
+        vals = dict(incoming)
+        legacy = LegacyProduct.browse(vals.get("product_id")).exists()
+        odoo_product = OdooProduct.browse(vals.get("odoo_product_id")).exists()
 
-            if not odoo_product and legacy and legacy.odoo_product_id:
-                odoo_product = legacy.odoo_product_id
-                vals["odoo_product_id"] = odoo_product.id
-            if not legacy and odoo_product:
-                legacy = LegacyProduct.search(
-                    [("odoo_product_id", "=", odoo_product.id)], limit=1
-                )
-                if legacy:
-                    vals["product_id"] = legacy.id
-            if not (legacy or odoo_product):
-                raise ValidationError(
-                    _("Für die Lagerbewegung ist ein gültiges Produkt erforderlich.")
-                )
-
-            qty = float(vals.get("quantity") or 0.0)
-            movement_type = vals.get("movement_type")
-            existing = Movement.search(
-                self._stock_domain(legacy, odoo_product)
+        if not odoo_product and legacy and legacy.odoo_product_id:
+            odoo_product = legacy.odoo_product_id
+            vals["odoo_product_id"] = odoo_product.id
+        if not legacy and odoo_product:
+            legacy = LegacyProduct.search(
+                [("odoo_product_id", "=", odoo_product.id)], limit=1
             )
-            receipts = existing.filtered(lambda m: m.movement_type == "receipt")
-            issues = existing.filtered(lambda m: m.movement_type == "issue")
-            on_hand = sum(receipts.mapped("quantity")) - sum(issues.mapped("quantity"))
-            reserved = (
-                sum(existing.filtered(lambda m: m.movement_type == "reserve").mapped("quantity"))
-                - sum(existing.filtered(lambda m: m.movement_type == "release").mapped("quantity"))
+            if legacy:
+                vals["product_id"] = legacy.id
+        if not (legacy or odoo_product):
+            raise ValidationError(
+                _("Für die Lagerbewegung ist ein gültiges Produkt erforderlich.")
             )
-            available = on_hand - reserved
 
-            if movement_type == "issue" and qty > available + 1e-9:
-                raise ValidationError(
-                    _(
-                        "Die Entnahme überschreitet den frei verfügbaren Lagerbestand. "
-                        "Reservierte Mengen müssen zuerst freigegeben werden."
-                    )
-                )
-            if movement_type == "reserve" and qty > available + 1e-9:
-                raise ValidationError(
-                    _("Die Reservierung überschreitet den verfügbaren Lagerbestand.")
-                )
-            if movement_type == "release" and qty > reserved + 1e-9:
-                raise ValidationError(
-                    _(
-                        "Es kann nicht mehr Reservierung freigegeben werden als vorhanden ist."
-                    )
-                )
+        qty = float(vals.get("quantity") or 0.0)
+        movement_type = vals.get("movement_type")
+        existing = Movement.search(
+            self._stock_domain(legacy, odoo_product)
+        )
+        receipts = existing.filtered(lambda m: m.movement_type == "receipt")
+        issues = existing.filtered(lambda m: m.movement_type == "issue")
+        on_hand = sum(receipts.mapped("quantity")) - sum(issues.mapped("quantity"))
+        reserved = (
+            sum(existing.filtered(lambda m: m.movement_type == "reserve").mapped("quantity"))
+            - sum(existing.filtered(lambda m: m.movement_type == "release").mapped("quantity"))
+        )
+        available = on_hand - reserved
 
-            if movement_type == "issue" and "unit_cost" not in vals:
-                inventory_value = (
-                    sum(receipts.mapped("total_value"))
-                    - sum(issues.mapped("total_value"))
+        if movement_type == "issue" and qty > available + 1e-9:
+            raise ValidationError(
+                _(
+                    "Die Entnahme überschreitet den frei verfügbaren Lagerbestand. "
+                    "Reservierte Mengen müssen zuerst freigegeben werden."
                 )
-                vals["unit_cost"] = inventory_value / on_hand if on_hand else 0.0
-            elif movement_type in ("reserve", "release"):
-                vals["unit_cost"] = 0.0
-
-            vals.setdefault(
-                "name",
-                self.env["ir.sequence"].next_by_code("sab.stock.movement")
-                or _("Lagerbewegung"),
             )
-            prepared.append(vals)
-        return super().create(prepared)
+        if movement_type == "reserve" and qty > available + 1e-9:
+            raise ValidationError(
+                _("Die Reservierung überschreitet den verfügbaren Lagerbestand.")
+            )
+        if movement_type == "release" and qty > reserved + 1e-9:
+            raise ValidationError(
+                _(
+                    "Es kann nicht mehr Reservierung freigegeben werden als vorhanden ist."
+                )
+            )
+
+        if movement_type == "issue" and "unit_cost" not in vals:
+            inventory_value = (
+                sum(receipts.mapped("total_value"))
+                - sum(issues.mapped("total_value"))
+            )
+            vals["unit_cost"] = inventory_value / on_hand if on_hand else 0.0
+        elif movement_type in ("reserve", "release"):
+            vals["unit_cost"] = 0.0
+
+        vals.setdefault(
+            "name",
+            self.env["ir.sequence"].next_by_code("sab.stock.movement")
+            or _("Lagerbewegung"),
+        )
+        return vals
 
     def write(self, vals):
         protected = {

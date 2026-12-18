@@ -24,6 +24,7 @@ TARGETS = {
     'test_standard_commissioning_bridge.py': 'TestSabStandardCommissioningBridge',
     'test_standard_purchase_supplier_return.py': 'TestSabStandardPurchaseSupplierReturn',
     'test_standard_stock_uom_bridge.py': 'TestSabStandardStockUomBridge',
+    'test_stock_ledger_batch.py': 'TestSabStockLedgerBatch',
     'test_purchase_signal_revision.py': 'TestPurchaseSignalRevision',
     'test_purchase_signal_line_revision.py': 'TestPurchaseSignalLineRevision',
     'test_purchase_signal_scope.py': 'TestPurchaseSignalScope',

@@ -23,6 +23,7 @@ from . import test_procurement_roles_and_delivery
 from . import test_procurement_permissions
 from . import test_procurement_statuses
 from . import test_stock_workflow
+from . import test_stock_ledger_batch
 from . import test_project_document
 from . import test_time_entry
 from . import test_employee_feedback
