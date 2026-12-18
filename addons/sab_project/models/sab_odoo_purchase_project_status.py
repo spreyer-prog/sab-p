@@ -7,6 +7,34 @@ from odoo.tools.float_utils import float_round
 from .sab_procurement_progress import procurement_progress_percent
 
 
+def _check_tracked_receipt_move(line, move, sign):
+    """Count only movements whose material source belongs to this native line."""
+    error = _("Gebuchte Lagerbewegung hat keine eindeutige persistierte Materialzuordnung.")
+    requirement = line.sab_purchase_requirement_id
+
+    def check_assignment(record):
+        if record.company_id != line.order_id.company_id or record.product_id != line.product_id:
+            raise ValidationError(error)
+        actual = (record.sab_purchase_requirement_id, record.sab_project_id,
+                  record.sab_procurement_bom_id, record.sab_source_cabinet_bom_id)
+        if requirement:
+            if actual != (requirement, requirement.project_id, requirement.bom_id,
+                          requirement.source_cabinet_bom_id):
+                raise ValidationError(error)
+        elif any(actual):
+            raise ValidationError(error)
+
+    check_assignment(move)
+    if sign < 0:
+        origin = move.origin_returned_move_id
+        if (not origin or origin.state != "done" or origin.purchase_line_id != line
+                or (move.purchase_line_id and move.purchase_line_id != line)):
+            raise ValidationError(error)
+        check_assignment(origin)
+    elif move.purchase_line_id != line:
+        raise ValidationError(error)
+
+
 def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True, force_moves=False):
     """Use native receipt semantics, converting completed moves directly."""
     check_unit(line.product_uom_id)
@@ -16,8 +44,11 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
     )
     # The operational entry needs an independent stock history check even
     # when the purchase and stock units are identical.
+    tracked = getattr(line, "sab_material_allocation_tracked", False) is True
+    if tracked:
+        line._sab_check_persisted_material_allocations()
     if (line.qty_received_method != "stock_moves"
-            or (not force_moves and round_quantity and line.product_uom_id == target)):
+            or (not tracked and not force_moves and round_quantity and line.product_uom_id == target)):
         received = line.product_uom_id._compute_quantity(
             line.qty_received or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
         )
@@ -41,6 +72,8 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
             sign = 1
         if move.product_id != line.product_id:
             raise ValidationError("Lagerbewegung gehört zu einem anderen Artikel.")
+        if tracked:
+            _check_tracked_receipt_move(line, move, sign)
         check_unit(move.product_uom)
         if not isfinite(move.quantity) or move.quantity < 0:
             raise ValidationError("Ungültige gebuchte Bewegungsmenge.")

@@ -1199,6 +1199,23 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                                   return_value=self.env['stock.move']):
                     with self.assertRaisesRegex(ValidationError, 'Bestell- und Lagerhistorie'):
                         purchase_order.action_sab_receipt_entry()
+                self.assertTrue(line.sab_material_allocation_tracked)
+                done = line.move_ids.filtered(lambda move: move.state == 'done')
+                self.assertEqual(len(done), 1)
+                self.assertEqual(done.sab_purchase_requirement_id, requirement)
+                # Fault injection into the quantity reader only. The actual
+                # completed synthetic move and its allocation stay unchanged.
+                class WrongAllocation:
+                    sab_source_cabinet_bom_id = False
+
+                    def __getattr__(self, name):
+                        return getattr(done, name)
+
+                with patch.object(type(line), '_get_po_line_moves',
+                                  return_value=[WrongAllocation()]):
+                    with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'):
+                        purchase_order.action_sab_receipt_entry()
+                self.assertEqual(done.sab_source_cabinet_bom_id, requirement.source_cabinet_bom_id)
         self.assertEqual(purchase_order.order_line.qty_received, 6)
         self.assertEqual(requirement.odoo_quantity_received, 6)
         self.assertEqual(requirement.shortage_quantity, 0)
