@@ -9,6 +9,7 @@ on:
       - '!addons/sab_project/tools/**'
       - 'addons/sab_project/tools/check_odoo_integration_log.py'
       - 'addons/sab_project/tools/check_minimum_stock_gate_postgres.py'
+      - 'addons/sab_project/tools/check_stock_ledger_orm_sessions.py'
       - 'addons/sab_project/tools/check_minimum_stock_pending.py'
       - 'addons/sab_project/tools/check_live_matrix_gui.py'
       - 'addons/sab_project/tools/check_live_matrix_transport.py'
@@ -87,6 +88,15 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" /mnt/extra-addons/sab_project/tools/check_minimum_stock_gate_postgres.py \
             2>&1 | tee integration-evidence/postgres-gate.log
+          # Real production ORM create path using two warehouse-role sessions.
+          docker run --rm -i --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            -e SAB_GATE_DISPOSABLE_CI=yes \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" odoo shell -d sab_ci --no-http --max-cron-threads=0 \
+            < addons/sab_project/tools/check_stock_ledger_orm_sessions.py \
+            2>&1 | tee integration-evidence/stock-ledger-orm-sessions.log
+          grep -q '^LIVE_LEDGER_ORM_SESSIONS_PASS:' integration-evidence/stock-ledger-orm-sessions.log
           # Separate, explicitly tagged diagnostic on the same disposable CI DB.
           # Both formerly failing minimum-stock probes now must pass (178.35 evidence).
           probe_status=0

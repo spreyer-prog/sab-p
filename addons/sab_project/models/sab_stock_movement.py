@@ -137,13 +137,16 @@ class SabStockMovement(models.Model):
 
     @api.constrains("quantity", "unit_cost")
     def _check_values(self):
+        from math import isfinite
+
         for record in self:
-            if record.quantity <= 0:
+            if not isfinite(record.quantity) or record.quantity <= 0:
                 raise ValidationError(
-                    _("Lagerbewegungen benötigen eine Menge größer 0.")
+                    _("Lagerbewegungen benötigen eine endliche Menge größer 0.")
                 )
-            if record.unit_cost < 0:
-                raise ValidationError(_("Der Bewertungs-EK darf nicht negativ sein."))
+            if (not isfinite(record.unit_cost) or record.unit_cost < 0
+                    or not isfinite(record.quantity * record.unit_cost)):
+                raise ValidationError(_("Der Bewertungs-EK und Bewegungswert müssen endlich und nichtnegativ sein."))
 
     @api.model
     def _stock_domain(self, legacy_product=False, odoo_product=False):
@@ -217,7 +220,15 @@ class SabStockMovement(models.Model):
             vals = dict(incoming)
             legacy, odoo_product = identity
 
-        qty = float(vals.get("quantity") or 0.0)
+        from math import isfinite
+
+        try:
+            qty = float(vals.get("quantity") or 0.0)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValidationError(_("Ungültige Menge der Lagerbewegung.")) from error
+        if not isfinite(qty) or qty <= 0:
+            raise ValidationError(_("Lagerbewegungen benötigen eine endliche Menge größer 0."))
+        vals["quantity"] = qty
         movement_type = vals.get("movement_type")
         if movement_type in ("reserve", "release"):
             requirement_id = vals.get("purchase_requirement_id") or False
@@ -256,6 +267,9 @@ class SabStockMovement(models.Model):
             - sum(existing.filtered(lambda m: m.movement_type == "release").mapped("quantity"))
         )
         available = on_hand - reserved
+        inventory_value = sum(receipts.mapped("total_value")) - sum(issues.mapped("total_value"))
+        if not all(isfinite(value) for value in (on_hand, reserved, available, inventory_value)):
+            raise ValidationError(_("Die Lagerhistorie enthält ungültige Mengen oder Werte. Bitte vor einer weiteren Buchung prüfen."))
 
         if movement_type == "issue" and qty > available + 1e-9:
             raise ValidationError(
@@ -291,13 +305,18 @@ class SabStockMovement(models.Model):
                 raise ValidationError(_("Die Freigabe überschreitet die Reservierung des zugeordneten Projekts, Verteilers oder Einkaufsbedarfs."))
 
         if movement_type == "issue" and "unit_cost" not in vals:
-            inventory_value = (
-                sum(receipts.mapped("total_value"))
-                - sum(issues.mapped("total_value"))
-            )
             vals["unit_cost"] = inventory_value / on_hand if on_hand else 0.0
         elif movement_type in ("reserve", "release"):
             vals["unit_cost"] = 0.0
+        elif "unit_cost" not in vals:
+            vals["unit_cost"] = self.default_get(["unit_cost"]).get("unit_cost", 0.0)
+        try:
+            cost = float(vals.get("unit_cost") or 0.0)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValidationError(_("Ungültiger Bewertungs-EK der Lagerbewegung.")) from error
+        if not isfinite(cost) or cost < 0 or not isfinite(qty * cost):
+            raise ValidationError(_("Der Bewertungs-EK und Bewegungswert müssen endlich und nichtnegativ sein."))
+        vals["unit_cost"] = cost
 
         vals.setdefault(
             "name",

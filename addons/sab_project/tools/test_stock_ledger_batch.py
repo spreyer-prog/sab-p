@@ -313,5 +313,42 @@ class TestStockLedgerFence(unittest.TestCase):
         self.assertEqual(self.ledger.events[:2], [('gate', ('legacy', 101)), ('gate', ('native', 101))])
 
 
+class TestStockLedgerNumericIntegrity(unittest.TestCase):
+    setUp = TestStockLedgerBatch.setUp
+    assert_rejected_atomically = TestStockLedgerBatch.assert_rejected_atomically
+
+    def test_invalid_quantities_and_costs_do_not_change_journal_or_fence(self):
+        before = self.ledger.fences.copy()
+        for kind in ('receipt', 'issue', 'reserve', 'release'):
+            for quantity in (float('nan'), float('inf'), float('-inf'), 0, -1, 'bad'):
+                with self.subTest(kind=kind, quantity=quantity):
+                    self.assert_rejected_atomically([entry(kind, quantity)])
+                    self.assertEqual(self.ledger.fences, before)
+        for kind in ('receipt', 'issue'):
+            for cost in (float('nan'), float('inf'), float('-inf'), -1, 'bad'):
+                with self.subTest(kind=kind, cost=cost):
+                    self.assert_rejected_atomically([entry(kind, 1, cost=cost)])
+                    self.assertEqual(self.ledger.fences, before)
+        self.assert_rejected_atomically([entry('receipt', 1e308, cost=1e308)])
+        self.assertEqual(self.ledger.fences, before)
+
+    def test_invalid_receipt_cost_from_defaults_is_rejected(self):
+        before = self.ledger.fences.copy()
+        self.ledger.defaults['unit_cost'] = float('nan')
+        self.assert_rejected_atomically([entry('receipt', 1)])
+        self.assertEqual(self.ledger.fences, before)
+        self.ledger.defaults['unit_cost'] = 7
+        self.assertEqual(self.ledger.create([entry('receipt', 2)])[0].unit_cost, 7)
+
+    def test_corrupt_synthetic_history_is_not_used_for_new_balance(self):
+        row = self.ledger.rows[0]
+        row.quantity = float('inf')
+        self.assert_rejected_atomically([entry('reserve', 1)])
+        row.quantity = 10
+        row.total_value = float('nan')
+        self.assert_rejected_atomically([entry('receipt', 1, cost=5)])
+        self.assert_rejected_atomically([entry('issue', 1, cost=5)])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -124,3 +124,26 @@ class TestSabStockLedgerBatch(TransactionCase):
                            odoo_product_id=self.other.odoo_product_id.id)])
         self.assertEqual(len(self._rows(self.product)), 1)
         self.assertFalse(self._rows(self.other))
+
+    def test_invalid_numeric_values_leave_no_journal_or_fence_changes(self):
+        gate = self.env['sab.stock.ledger.gate'].sudo().search([
+            ('identity_kind', '=', 'native'),
+            ('product_snapshot_id', '=', self.product.odoo_product_id.id)])
+        gate.ensure_one()
+        initial = gate.flip
+        for kind in ('receipt', 'reserve', 'issue', 'release'):
+            for quantity in (float('nan'), float('inf'), float('-inf'), 0, -1):
+                self._reject([self._entry(self.product, kind, quantity)])
+        for kind in ('receipt', 'issue'):
+            for cost in (float('nan'), float('inf'), float('-inf'), -1):
+                self._reject([self._entry(self.product, kind, 1, cost=cost)])
+        self._reject([self._entry(self.product, 'receipt', 1e308, cost=1e308)])
+        before = self._rows(self.product).ids
+        with self.assertRaises(ValidationError):
+            self.Movement.with_context(default_unit_cost=float('nan')).create(
+                self._entry(self.product, 'receipt', 1))
+        self.assertEqual(self._rows(self.product).ids, before)
+        gate.invalidate_recordset(['flip'])
+        self.assertEqual(gate.flip, initial)
+        row = self.Movement.create(self._entry(self.product, 'issue', 2))
+        self.assertEqual(row.unit_cost, 5)
