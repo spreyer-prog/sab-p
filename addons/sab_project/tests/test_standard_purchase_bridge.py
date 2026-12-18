@@ -918,7 +918,19 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bound.flush_recordset()
         reviewed = (bound.name, bound.price_unit, bound.discount, bound.date_planned,
                     bound.product_qty, bound.product_uom_id)
+        allocation_fields = ['purchase_line_id', 'requirement_id', 'stock_article_id',
+                             'product_id', 'uom_id', 'quantity', 'initial_uom_id',
+                             'initial_quantity']
+        allocations = bound._sab_allocation_rows()
+        self.assertEqual(len(allocations), 1)
+        allocation_before = allocations.read(allocation_fields)
         merged = (target | purchase_order).action_sab_merge_selected_orders()
+        self.env.flush_all()
+        bound.invalidate_recordset()
+        self.assertEqual(bound._sab_allocation_rows(), allocations)
+        allocations.invalidate_recordset()
+        self.assertEqual(allocations.read(allocation_fields), allocation_before)
+        self.assertTrue(bound._sab_check_persisted_material_allocations())
         self.assertEqual(merged["domain"], [("id", "in", target.ids)])
         self.assertEqual(purchase_order.state, "cancel")
         self.assertEqual(requirement.odoo_purchase_line_id, bound)

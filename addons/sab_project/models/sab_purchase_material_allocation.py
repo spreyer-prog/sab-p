@@ -173,6 +173,11 @@ class PurchaseOrderLineSabAllocation(models.Model):
             rows = self._sab_allocation_rows()
             _assert_allocations(self, rows)
             result = super().write(vals)
+            # Flush pending native line computations with this recordset's
+            # context before the allocation sync and the savepoint's global
+            # flush. In Odoo 19 the latter uses the default transaction env,
+            # which does not retain the draft relocation's skip_uom_conversion.
+            self.flush_recordset()
             rows._sab_sync_singletons(self)
             self.invalidate_recordset(['sab_material_allocation_status'])
         return result
