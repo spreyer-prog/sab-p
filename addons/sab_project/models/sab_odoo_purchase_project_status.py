@@ -25,13 +25,27 @@ def _check_tracked_receipt_move(line, move, sign):
             raise ValidationError(error)
 
     check_assignment(move)
-    if sign < 0:
-        origin = move.origin_returned_move_id
-        if (not origin or origin.state != "done" or origin.purchase_line_id != line
-                or (move.purchase_line_id and move.purchase_line_id != line)):
+    if ((sign >= 0 and move.purchase_line_id != line)
+            or (move.purchase_line_id and move.purchase_line_id != line)):
+        raise ValidationError(error)
+    if sign < 0 and not move.origin_returned_move_id:
+        raise ValidationError(error)
+
+    # A counted receipt can itself be the return of a supplier return.
+    # Validate its entire provenance, not only the current movement. A
+    # return without a direct PO link is allowed only if its chain proves
+    # the same originating purchase line. Never repair historical links.
+    seen = {move.id}
+    root = move
+    while root.origin_returned_move_id:
+        origin = root.origin_returned_move_id
+        if (origin.id in seen or origin.state != "done"
+                or (origin.purchase_line_id and origin.purchase_line_id != line)):
             raise ValidationError(error)
         check_assignment(origin)
-    elif move.purchase_line_id != line:
+        seen.add(origin.id)
+        root = origin
+    if root.purchase_line_id != line or root._is_purchase_return():
         raise ValidationError(error)
 
 

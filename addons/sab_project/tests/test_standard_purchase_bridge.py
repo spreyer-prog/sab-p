@@ -1216,6 +1216,40 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                     with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'):
                         purchase_order.action_sab_receipt_entry()
                 self.assertEqual(done.sab_source_cabinet_bom_id, requirement.source_cabinet_bom_id)
+
+                # A positive receipt may be a return of a return. Even when
+                # its current allocation is correct, a foreign ancestor or
+                # cyclic source must not enter the commercial receipt total.
+                # Only reader proxies: never alter completed stock records.
+                class WrongReturnOrigin:
+                    id = -1
+                    sab_source_cabinet_bom_id = False
+
+                    def _is_purchase_return(self):
+                        return True
+
+                    def __getattr__(self, name):
+                        return getattr(done, name)
+
+                class ReturnedReceipt:
+                    to_refund = True
+                    origin_returned_move_id = WrongReturnOrigin()
+
+                    def __getattr__(self, name):
+                        return getattr(done, name)
+
+                class CyclicReceipt:
+                    origin_returned_move_id = done
+
+                    def __getattr__(self, name):
+                        return getattr(done, name)
+
+                for bad_receipt in (ReturnedReceipt(), CyclicReceipt()):
+                    with self.subTest(bad_receipt=type(bad_receipt).__name__):
+                        with patch.object(type(line), '_get_po_line_moves', return_value=[bad_receipt]):
+                            with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'):
+                                purchase_order.action_sab_receipt_entry()
+                self.assertEqual(done.sab_source_cabinet_bom_id, requirement.source_cabinet_bom_id)
         self.assertEqual(purchase_order.order_line.qty_received, 6)
         self.assertEqual(requirement.odoo_quantity_received, 6)
         self.assertEqual(requirement.shortage_quantity, 0)

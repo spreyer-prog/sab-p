@@ -61,10 +61,12 @@ class TrackedReceiptHistory(unittest.TestCase):
             product_id=self.product, product_uom_id=self.unit, product_qty=6,
             qty_received=2, qty_received_method='stock_moves', moves=[],
             _sab_check_persisted_material_allocations=Mock(return_value=True))
+        self.next_move_id = 0
 
     def move(self, quantity=2, **kwargs):
         req = self.line.sab_purchase_requirement_id
-        return Move(**dict(dict(quantity=quantity, state='done', product_id=self.product,
+        self.next_move_id += 1
+        return Move(**dict(dict(id=self.next_move_id, quantity=quantity, state='done', product_id=self.product,
             company_id=self.company, product_uom=self.unit, purchase_line_id=self.line,
             origin_returned_move_id=False, returning=False, to_refund=True,
             sab_purchase_requirement_id=req, sab_project_id=req.project_id if req else False,
@@ -133,6 +135,52 @@ class TrackedReceiptHistory(unittest.TestCase):
         self.assertEqual(self.quantities(origin, ignored, pending, round_quantity=False), (6, 6))
         self.line.sab_material_allocation_tracked = False
         self.assertEqual(self.quantities(self.move(sab_project_id=False), round_quantity=False), (6, 2))
+
+    def test_return_of_return_keeps_original_allocation(self):
+        origin = self.move(6)
+        returned = self.move(2, returning=True, origin_returned_move_id=origin, purchase_line_id=False)
+        replacement = self.move(2, origin_returned_move_id=returned)
+        self.assertEqual(self.quantities(origin, returned, replacement, round_quantity=False), (6, 6))
+        returned_again = self.move(1, returning=True, origin_returned_move_id=replacement)
+        self.assertEqual(self.quantities(origin, returned, replacement, returned_again), (6, 5))
+
+    def test_return_of_return_rejects_bad_ancestors(self):
+        for kwargs in (dict(purchase_line_id=Line()), dict(state='assigned'),
+                       dict(sab_source_cabinet_bom_id=False), dict(company_id=N(id=99))):
+            with self.subTest(kwargs=kwargs):
+                origin = self.move(6)
+                returned = self.move(2, **dict(dict(returning=True, origin_returned_move_id=origin), **kwargs))
+                replacement = self.move(2, origin_returned_move_id=returned)
+                with self.assertRaises(ValidationError):
+                    self.quantities(replacement, round_quantity=False)
+
+    def test_return_of_return_rejects_foreign_or_missing_root(self):
+        for purchase_line in (Line(), False):
+            with self.subTest(purchase_line=purchase_line):
+                origin = self.move(6, purchase_line_id=purchase_line)
+                returned = self.move(2, returning=True, origin_returned_move_id=origin)
+                replacement = self.move(2, origin_returned_move_id=returned)
+                with self.assertRaises(ValidationError):
+                    self.quantities(replacement, round_quantity=False)
+                with self.assertRaises(ValidationError):
+                    self.quantities(self.move(1, returning=True, origin_returned_move_id=replacement))
+
+    def test_return_chain_rejects_cycle(self):
+        origin = self.move(6)
+        returned = self.move(2, returning=True, origin_returned_move_id=origin)
+        origin.origin_returned_move_id = returned
+        with self.assertRaises(ValidationError):
+            self.quantities(origin)
+
+    def test_free_stock_return_chain_rejects_project_ancestor(self):
+        self.line.sab_purchase_requirement_id = False
+        origin = self.move(6)
+        returned = self.move(2, returning=True, origin_returned_move_id=origin)
+        replacement = self.move(2, origin_returned_move_id=returned)
+        self.assertEqual(self.quantities(origin, returned, replacement), (6, 6))
+        origin.sab_project_id = N(id=99)
+        with self.assertRaises(ValidationError):
+            self.quantities(replacement)
 
 
 if __name__ == '__main__':
