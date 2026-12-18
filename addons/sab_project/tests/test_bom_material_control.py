@@ -2594,6 +2594,68 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_cell('technical-replace', cabinets[1].id, key)
 
+    def test_matrix_direct_cabinet_removal_preserves_other_scopes(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = cabinets[0].line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        unchanged = [bom.line_ids._sab_material_row() for bom in cabinets[1:]]
+        key = material_key(lines._sab_material_row())
+        for bad in (0, False):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell('technical-remove', bad, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', cabinets[0].id, 'odoo:999999999:pcs:0')
+        foreign = self.cabinets(self.order(names=('Foreign',)))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', foreign.id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix removal without roles', 'login': 'sab-direct-matrix-remove-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-remove', cabinets[0].id, key)
+
+        def open_removal():
+            action = order.action_sab_matrix_cell('technical-remove', cabinets[0].id, key)
+            self.assertEqual(action['target'], 'new')
+            self.assertEqual(action['res_model'], 'sab.matrix.technical.replace')
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.operation, 'remove')
+            self.assertEqual(wizard.line_ids, lines)
+            self.assertEqual((wizard.selected_cost_before, wizard.selected_cost_after,
+                              wizard.selected_cost_delta), (60, 0, -60))
+            return wizard
+
+        stale = open_removal()
+        stale.write({'reason': 'Nicht benötigt', 'confirm_removal': True})
+        lines.note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        wizard = open_removal()
+        wizard.reason = 'Direkt aus UV1 entfernt'
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_removal = True
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.action_apply()
+        self.assertFalse(lines.exists())
+        self.assertFalse(cabinets[0].line_ids)
+        self.assertEqual([bom.line_ids._sab_material_row() for bom in cabinets[1:]], unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [0, 60, 60])
+        self.assertEqual([bom.sab_material_revision - before[bom.id] for bom in cabinets], [1, 0, 0])
+        self.assertIn('Direkt aus UV1 entfernt', cabinets[0].sab_material_change_ids.sorted('id')[-1].reason)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', cabinets[0].id, key)
+        cabinets[1].action_release()
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', cabinets[1].id, key)
+        with self.assertRaises(ValidationError):
+            cabinets[0].action_release()
+
     def test_matrix_selected_technical_quantity_preview_and_apply(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

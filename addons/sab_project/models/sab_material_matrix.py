@@ -65,8 +65,9 @@ def matrix_data(columns, current, offer=None, technical=None):
 def _technical_quantity_cell(link, cabinet_id, row, qty):
     value = link("technical", cabinet_id, row["key"], qty(row["quantities"][cabinet_id]))
     if row["key"].startswith("odoo:"):
-        value = Markup('%s<br/><small title="Alle aktiven Zuordnungen dieses Artikels in diesem Verteiler austauschen">%s</small>') % (
-            value, link("technical-replace", cabinet_id, row["key"], "Tauschen"))
+        value = Markup('%s<br/><small title="Alle aktiven Zuordnungen dieses Artikels in diesem Verteiler bearbeiten">%s · %s</small>') % (
+            value, link("technical-replace", cabinet_id, row["key"], "Tauschen"),
+            link("technical-remove", cabinet_id, row["key"], "Entfernen"))
     return value
 
 

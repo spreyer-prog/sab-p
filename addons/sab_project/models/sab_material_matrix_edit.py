@@ -194,11 +194,19 @@ class MatrixTechnicalEdit(models.Model):
                           views=[(self.env.ref("sab_project.sab_matrix_technical_bulk_list").id, "list"),
                                  (self.env.ref("sab_project.sab_matrix_technical_line_form").id, "form")])
             return action
-        if kind not in ("technical", "technical-add", "technical-replace") or type(cabinet_id) is not int or not isinstance(key, str):
+        if kind not in ("technical", "technical-add", "technical-replace", "technical-remove") or type(cabinet_id) is not int or not isinstance(key, str):
             raise ValidationError(_("Ungültige Materialmatrix-Aktion."))
         cabinet = cabinets.filtered(lambda b: b.id == cabinet_id)
         if not cabinet:
             raise ValidationError(_("Dieser Verteiler ist nicht mehr technisch bearbeitbar. Bitte Matrix neu laden."))
+        if kind in ("technical-replace", "technical-remove"):
+            # Resolve the selected article and ALL its current allocations
+            # only after the same cabinet/order lock used by technical CRUD.
+            cabinet._sab_lock_technical_boms()
+            if cabinet not in self._sab_matrix_editable_cabinets():
+                raise ValidationError(_("Dieser Verteiler ist nicht mehr technisch bearbeitbar. Bitte Matrix neu laden."))
+            cabinet.invalidate_recordset(["line_ids"])
+            cabinet.line_ids.invalidate_recordset()
         lines = cabinet.line_ids
         lines.check_access("read")
         lines = lines.filtered(lambda row: not row.sab_material_removed
@@ -231,6 +239,8 @@ class MatrixTechnicalEdit(models.Model):
             raise ValidationError(_("Der Artikel ist nicht mehr in diesem Verteiler enthalten. Bitte Matrix neu laden."))
         if kind == "technical-replace":
             return self._sab_matrix_replace_cabinet(lines, key)
+        if kind == "technical-remove":
+            return self._sab_matrix_remove_cabinet(lines, key)
         return self._sab_matrix_technical_action(cabinet, lines)
 
     def _sab_matrix_replace_cabinet(self, lines, key):
@@ -240,6 +250,14 @@ class MatrixTechnicalEdit(models.Model):
         if not lines:
             raise ValidationError(_("Keine aktive Materialzuordnung zum Austausch vorhanden. Bitte Matrix neu laden."))
         return lines.action_sab_matrix_replace_selected()
+
+    def _sab_matrix_remove_cabinet(self, lines, key):
+        if not key.startswith("odoo:"):
+            raise ValidationError(_("Bitte einen nativen Materialartikel auswählen."))
+        lines = lines.filtered(lambda row: row.quantity > 0)
+        if not lines:
+            raise ValidationError(_("Keine aktive Materialzuordnung zum Entfernen vorhanden. Bitte Matrix neu laden."))
+        return lines.action_sab_matrix_remove_selected()
 
 
 class MatrixTechnicalLine(models.Model):

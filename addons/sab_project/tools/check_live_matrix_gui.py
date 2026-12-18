@@ -252,6 +252,59 @@ def exercise_technical_replacement(page, context, expect, evidence, fixture, pac
     print('LIVE_MATRIX_GUI_REPLACEMENT_PASS: UV1 6 x 14 = 84, UV2=60 UV3=80, offer=180 current=224, UV3 technical=90')
 
 
+def exercise_direct_removal(page, context, expect, evidence, fixture, package):
+    """Remove only UV2 after the previously verified UV1 replacement."""
+    rows = fixture['rows']
+    matrix = page.locator('.sab_material_matrix_table:visible')
+    key = rows[1]['href'].split('/')[-1]
+    direct = matrix.locator(f'a[href="#sab-matrix/technical-remove/{rows[1]["bom"]}/{key}"]')
+    expect(direct).to_have_text('Entfernen')
+    expect(matrix.locator(f'a[href^="#sab-matrix/technical-remove/{rows[2]["bom"]}/"]')).to_have_count(0)
+    remaining = [rows[0]['line'], rows[2]['line']] + package['line_ids']
+    bom_ids = [r['bom'] for r in rows]
+    fields = ['odoo_product_id', 'product_id', 'quantity', 'supplier_product_id', 'unit_purchase_price']
+    cost_fields = ['state', 'line_ids', 'sab_material_calculated_ek', 'sab_material_current_ek',
+                   'sab_material_release_ek', 'sab_material_revision', 'sab_material_baseline']
+    before = read(context.request, 'sab.project.bom.line', remaining, fields)
+    before_boms = read(context.request, 'sab.project.bom', bom_ids, cost_fields)
+    direct.click()
+    dialog = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
+        has=page.locator('.o_field_widget[name="confirm_removal"] input:visible'))
+    expect(dialog).to_have_count(1)
+    selected = dialog.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
+    expect(selected).to_have_count(1)
+    expect(selected).to_contain_text('UV2')
+    for field, value in (('selected_cost_before', '60'), ('selected_cost_after', '0'), ('selected_cost_delta', '-60')):
+        expect(dialog.locator(f'.o_field_widget[name="{field}"]:visible')).to_contain_text(
+            re.compile(rf'(?<![0-9]){value}[.,]00'))
+    preview = dialog.locator('.o_field_widget[name="selected_cabinet_cost_preview"]')
+    expect(preview).to_contain_text('UV2')
+    expect(preview).not_to_contain_text('UV1')
+    expect(preview).not_to_contain_text('UV3')
+    dialog.locator('.o_field_widget[name="reason"] input').fill('Synthetic UV2 removal')
+    dialog.locator('.o_field_widget[name="confirm_removal"] input').check()
+    page.screenshot(path=str(evidence / 'matrix-gui-technical-removal-preview.png'), full_page=True)
+    dialog.locator('button[name="action_apply"]:visible').click()
+    expect(dialog).to_have_count(0)
+    expect(direct).to_have_count(0)
+    zero_cell = matrix.locator(f'a[href="#sab-matrix/technical-add/{rows[1]["bom"]}/{key}"]')
+    expect(zero_cell).to_have_text('0')
+    assert read(context.request, 'sab.project.bom.line', remaining, fields) == before
+    after = read(context.request, 'sab.project.bom', bom_ids, cost_fields)
+    assert not after[rows[1]['bom']]['line_ids']
+    assert [after[r['bom']]['sab_material_current_ek'] for r in rows] == [84, 0, 80]
+    assert sum(after[r['bom']]['sab_material_current_ek'] for r in rows) == 164
+    for i, row in enumerate(rows):
+        b, previous = after[row['bom']], before_boms[row['bom']]
+        assert b['sab_material_baseline'] == previous['sab_material_baseline']
+        assert b['sab_material_calculated_ek'] == previous['sab_material_calculated_ek'] == 60
+        assert b['sab_material_revision'] == previous['sab_material_revision'] + (1 if i == 1 else 0)
+        assert b['sab_material_release_ek'] == previous['sab_material_release_ek']
+        assert b['state'] == previous['state']
+    page.screenshot(path=str(evidence / 'matrix-gui-technical-removal.png'), full_page=True)
+    print('LIVE_MATRIX_GUI_REMOVAL_PASS: UV2 removed, UV1=84 UV3=80, offer=180 current=164, UV3 technical=90')
+
+
 def run_browser(base, fixture_path, evidence):
     require_disposable()
     base = local_url(base)
@@ -501,6 +554,7 @@ def run_browser(base, fixture_path, evidence):
             finally:
                 buyer_context.close()
             exercise_technical_replacement(page, context, expect, evidence, fixture, package)
+            exercise_direct_removal(page, context, expect, evidence, fixture, package)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise
