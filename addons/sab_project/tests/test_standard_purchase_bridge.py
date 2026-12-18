@@ -738,6 +738,31 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(line.price_unit, 25.0)
         self.assertEqual(fields.Date.to_date(line.date_planned), original_date)
 
+        # A failed native move preparation after the early allocation sync
+        # must roll the commercial quantity and its private snapshot back.
+        from unittest.mock import patch
+        original_prepare = type(line)._prepare_stock_move_vals
+        before_moves = [(move.id, move.product_uom_qty, move.state)
+                        for move in purchase_order.picking_ids.move_ids]
+
+        def fail_after_preparing(record, *args, **kwargs):
+            original_prepare(record, *args, **kwargs)
+            self.assertTrue(record._sab_check_persisted_material_allocations())
+            self.assertEqual(record._sab_allocation_rows().quantity, 8.0)
+            raise ValidationError("Synthetic failure after allocation sync")
+
+        with patch.object(type(line), '_prepare_stock_move_vals', fail_after_preparing):
+            with self.assertRaisesRegex(ValidationError, 'Synthetic failure after allocation sync'):
+                purchase_order.action_sab_accept_supplier_confirmation()
+        purchase_order.invalidate_recordset()
+        line.invalidate_recordset()
+        self.assertEqual(purchase_order.sab_supplier_confirmation_state, "deviation")
+        self.assertEqual((line.product_qty, line.price_unit), (6.0, 25.0))
+        self.assertEqual(line._sab_allocation_rows().quantity, 6.0)
+        self.assertTrue(line._sab_check_persisted_material_allocations())
+        self.assertEqual([(move.id, move.product_uom_qty, move.state)
+                          for move in purchase_order.picking_ids.move_ids], before_moves)
+
         purchase_order.action_sab_accept_supplier_confirmation()
         purchase_order.invalidate_recordset()
         line.invalidate_recordset()
@@ -752,6 +777,13 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         )
         self.assertEqual(len(receipt), 1)
         self.assertEqual(receipt.move_ids.product_uom_qty, 8.0)
+        allocations = line._sab_allocation_rows()
+        self.assertEqual(len(allocations), 1)
+        self.assertEqual((allocations.initial_quantity, allocations.quantity), (6.0, 8.0))
+        self.assertEqual(allocations.requirement_id, _requirement)
+        self.assertEqual(receipt.move_ids.sab_purchase_requirement_id, _requirement)
+        self.assertEqual(line.sab_ordered_quantity_snapshot, 6.0)
+        self.assertTrue(line._sab_check_persisted_material_allocations())
 
     def test_native_rfq_commitment_becomes_physical_receipt(self):
         from ..models.sab_minimum_stock_native_rfqs import read_native_rfq_commitments

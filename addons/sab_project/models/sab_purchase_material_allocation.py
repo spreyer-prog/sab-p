@@ -3,6 +3,7 @@
 The singleton adapter remains authoritative until the stock and billing paths
 can consume several allocations per native line. No backfill on module upgrade.
 """
+from contextvars import ContextVar
 from math import isclose, isfinite
 
 from odoo import api, fields, models, _
@@ -13,6 +14,8 @@ _MARKER = 'sab_material_allocation_tracked'
 _IDENTITY_FIELDS = ('sab_purchase_requirement_id', 'sab_free_stock_article_id',
                     'product_id', 'product_uom_id', 'product_qty', 'display_type')
 _ERROR = 'Die persistierte Materialzuordnung stimmt nicht mit der Bestellposition überein.'
+# Only a prevalidated, locked server-side quantity write may open this scope.
+_QUANTITY_WRITE_SCOPE = ContextVar('sab_allocation_quantity_write_scope', default=None)
 
 
 def _allocation_values(line):
@@ -172,6 +175,22 @@ class PurchaseOrderLineSabAllocation(models.Model):
                 tracked._sab_check_persisted_material_allocations()
         return lines
 
+    def _create_or_update_picking(self):
+        # purchase_stock writes the commercial quantity first and creates or
+        # adjusts moves before its write() returns. Synchronize at that exact
+        # boundary so stock preparation still performs the full strict check.
+        scope = _QUANTITY_WRITE_SCOPE.get()
+        if scope and scope[0] is self.env.cr and scope[1] == self.env.uid:
+            lines = self.filtered(lambda line: line.id in scope[2]
+                                  and line.sab_material_allocation_tracked)
+            if lines:
+                rows = lines._sab_allocation_rows()
+                _assert_allocations(lines, rows, check_quantity=False)
+                if any(row.uom_id != row.purchase_line_id.product_uom_id for row in rows):
+                    raise ValidationError(_(_ERROR))
+                rows._sab_sync_singletons(lines)
+        return super()._create_or_update_picking()
+
     def write(self, vals):
         if _MARKER in vals:
             raise AccessError(_('Die Materialzuordnungskennzeichnung wird ausschließlich systemseitig gesetzt.'))
@@ -185,7 +204,17 @@ class PurchaseOrderLineSabAllocation(models.Model):
             self.invalidate_recordset([_MARKER, *_IDENTITY_FIELDS])
             rows = self._sab_allocation_rows()
             _assert_allocations(self, rows)
-            result = super().write(vals)
+            # Do not let a client context or another line borrow this scope.
+            # Changes of identity or UoM are deliberately not eligible.
+            scope = None
+            if ('product_qty' in vals and not
+                    (set(vals) & ((set(_IDENTITY_FIELDS) - {'product_qty'}) | {'order_id'}))):
+                scope = (self.env.cr, self.env.uid, frozenset(self.ids))
+            token = _QUANTITY_WRITE_SCOPE.set(scope)
+            try:
+                result = super().write(vals)
+            finally:
+                _QUANTITY_WRITE_SCOPE.reset(token)
             # Flush pending native line computations with this recordset's
             # context before the allocation sync and the savepoint's global
             # flush. In Odoo 19 the latter uses the default transaction env,
