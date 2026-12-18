@@ -340,6 +340,43 @@ class TestStockLedgerNumericIntegrity(unittest.TestCase):
         self.ledger.defaults['unit_cost'] = 7
         self.assertEqual(self.ledger.create([entry('receipt', 2)])[0].unit_cost, 7)
 
+    def test_default_conversion_errors_are_validation_errors_and_atomic(self):
+        # The real Odoo default_get converts numeric defaults before returning.
+        # Emulate that boundary; a plain dict double otherwise misses NaN/Inf.
+        original = self.ledger.default_get
+
+        def converting_default_get(names):
+            result = original(names)
+            for name, digits in (('quantity', 3), ('unit_cost', 4)):
+                if name in result:
+                    result[name] = round(float(result[name] or 0.0) * 10**digits) / 10**digits
+            return result
+
+        self.ledger.default_get = converting_default_get
+        fences = self.ledger.fences.copy()
+        for bad in (float('nan'), float('inf'), float('-inf'), 'bad', -1):
+            with self.subTest(default_unit_cost=bad):
+                self.ledger.defaults['unit_cost'] = bad
+                self.assert_rejected_atomically([entry('receipt', 1)])
+                self.assertEqual(self.ledger.fences, fences)
+        vals = entry('receipt', 1, cost=5)
+        vals.pop('quantity')
+        for bad in (float('nan'), float('inf'), float('-inf'), 'bad', -1, 0):
+            with self.subTest(default_quantity=bad):
+                self.ledger.defaults['quantity'] = bad
+                self.assert_rejected_atomically([vals])
+                self.assertEqual(self.ledger.fences, fences)
+        self.ledger.defaults.update(quantity=float('nan'), unit_cost=float('inf'))
+        row = self.ledger.create([entry('receipt', 1, cost=5)])[0]
+        self.assertEqual((row.quantity, row.unit_cost), (1, 5))
+        row = self.ledger.create([entry('issue', 2)])[0]
+        self.assertEqual(row.unit_cost, 5)
+        self.ledger.defaults.update(quantity=2, unit_cost=7)
+        vals = entry('receipt', 1)
+        vals.pop('quantity')
+        row = self.ledger.create([vals])[0]
+        self.assertEqual((row.quantity, row.unit_cost), (2, 7))
+
     def test_corrupt_synthetic_history_is_not_used_for_new_balance(self):
         row = self.ledger.rows[0]
         row.quantity = float('inf')

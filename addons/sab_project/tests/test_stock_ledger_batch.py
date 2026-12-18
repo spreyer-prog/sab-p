@@ -139,11 +139,31 @@ class TestSabStockLedgerBatch(TransactionCase):
                 self._reject([self._entry(self.product, kind, 1, cost=cost)])
         self._reject([self._entry(self.product, 'receipt', 1e308, cost=1e308)])
         before = self._rows(self.product).ids
-        with self.assertRaises(ValidationError):
-            self.Movement.with_context(default_unit_cost=float('nan')).create(
-                self._entry(self.product, 'receipt', 1))
-        self.assertEqual(self._rows(self.product).ids, before)
-        gate.invalidate_recordset(['flip'])
-        self.assertEqual(gate.flip, initial)
-        row = self.Movement.create(self._entry(self.product, 'issue', 2))
+        for bad in (float('nan'), float('inf'), float('-inf'), 'bad', -1):
+            with self.subTest(default_unit_cost=bad):
+                with self.assertRaises(ValidationError):
+                    self.Movement.with_context(default_unit_cost=bad).create(
+                        self._entry(self.product, 'receipt', 1))
+                self.assertEqual(self._rows(self.product).ids, before)
+                gate.invalidate_recordset(['flip'])
+                self.assertEqual(gate.flip, initial)
+        vals = self._entry(self.product, 'receipt', 1, cost=5)
+        vals.pop('quantity')
+        for bad in (float('nan'), float('inf'), float('-inf'), 'bad', -1, 0):
+            with self.subTest(default_quantity=bad):
+                with self.assertRaises(ValidationError):
+                    self.Movement.with_context(default_quantity=bad).create(vals)
+                self.assertEqual(self._rows(self.product).ids, before)
+                gate.invalidate_recordset(['flip'])
+                self.assertEqual(gate.flip, initial)
+        row = self.Movement.with_context(default_unit_cost=float('nan')).create(
+            self._entry(self.product, 'issue', 2))
         self.assertEqual(row.unit_cost, 5)
+        vals = self._entry(self.product, 'receipt', 1)
+        vals.pop('quantity')
+        row = self.Movement.with_context(default_quantity=2, default_unit_cost=7).create(vals)
+        self.assertEqual((row.quantity, row.unit_cost), (2, 7))
+        row = self.Movement.with_context(
+            default_quantity=float('nan'), default_unit_cost=float('inf')).create(
+                self._entry(self.product, 'receipt', 1, cost=3))
+        self.assertEqual((row.quantity, row.unit_cost), (1, 3))

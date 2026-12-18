@@ -185,7 +185,11 @@ class SabStockMovement(models.Model):
                          "project_id", "purchase_requirement_id", "source_cabinet_bom_id", "unit")
         missing = [name for name in scoped_fields if name not in vals]
         if missing:
-            vals.update({name: value for name, value in self.default_get(missing).items()
+            try:
+                defaults = self.default_get(missing)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValidationError(_("Ungültige Vorgabewerte der Lagerbewegung.")) from error
+            vals.update({name: value for name, value in defaults.items()
                          if name in missing})
         legacy = LegacyProduct.browse(vals.get("product_id")).exists()
         odoo_product = OdooProduct.browse(vals.get("odoo_product_id")).exists()
@@ -309,7 +313,10 @@ class SabStockMovement(models.Model):
         elif movement_type in ("reserve", "release"):
             vals["unit_cost"] = 0.0
         elif "unit_cost" not in vals:
-            vals["unit_cost"] = self.default_get(["unit_cost"]).get("unit_cost", 0.0)
+            try:
+                vals["unit_cost"] = self.default_get(["unit_cost"]).get("unit_cost", 0.0)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValidationError(_("Ungültiger Bewertungs-EK der Lagerbewegung.")) from error
         try:
             cost = float(vals.get("unit_cost") or 0.0)
         except (TypeError, ValueError, OverflowError) as error:
