@@ -78,6 +78,7 @@ class SupplierReturnOriginTest(unittest.TestCase):
                                   bom_id=self.package, source_cabinet_bom_id=self.cabinet)
         self.line = Record(id=9, sab_purchase_requirement_id=self.requirement,
                            product_id=self.product, order_id=Record(sab_is_suite_order=True, company_id=self.company))
+        self.line._sab_check_persisted_material_allocations = lambda: True
         self.requirement.odoo_purchase_line_id = self.line
         self.values = dict(zip(self.fields, (self.requirement, self.project, self.package, self.cabinet)))
         self.source = Record(id=10, state='done', origin_returned_move_id=False,
@@ -183,7 +184,9 @@ class SupplierReturnOriginTest(unittest.TestCase):
             self.check()
 
     def test_mismatched_line_company_product_location_blocked(self):
-        for field, value in [('purchase_line_id', Record(id=99, sab_purchase_requirement_id=self.requirement)),
+        for field, value in [('purchase_line_id', Record(id=99, sab_purchase_requirement_id=self.requirement,
+                                                       order_id=self.line.order_id,
+                                                       _sab_check_persisted_material_allocations=lambda: True)),
                              ('company_id', Record(id=99)), ('product_id', Record(id=99)),
                              ('location_id', Record(id=99, usage='internal'))]:
             old = getattr(self.move, field)
@@ -198,6 +201,17 @@ class SupplierReturnOriginTest(unittest.TestCase):
             setattr(self.move, name, False)
             setattr(self.source, name, False)
         self.assertIsNone(self.check(check_existing=True))
+
+    def test_missing_persisted_evidence_cannot_become_free_stock(self):
+        def fail():
+            raise ValidationError('persistierte Materialzuordnung')
+        self.line._sab_check_persisted_material_allocations = fail
+        self.line.sab_purchase_requirement_id = False
+        for name in self.fields:
+            setattr(self.move, name, False)
+            setattr(self.source, name, False)
+        with self.assertRaisesRegex(ValidationError, 'persistierte'):
+            self.check(check_existing=True)
 
     def test_internal_move_untouched(self):
         self.move.location_dest_id = self.stock

@@ -410,6 +410,9 @@ class AccountMoveSabThreeWayMatch(models.Model):
             if keys:
                 acquire_company_product_gates(self.env.cr, keys)
             self.env.invalidate_all(flush=False)
+            # Allocation identity is not a commercial three-way deviation.
+            # Never let an approval override missing or contradictory evidence.
+            lines._sab_check_persisted_material_allocations()
         for move in pending:
             # Do not offset a bill against an as-yet unposted credit (or vice
             # versa). Post the correcting credit first, then the new bill.

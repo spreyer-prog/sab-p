@@ -207,6 +207,7 @@ def _fresh_scope(warehouse, product, selected):
     ])
     if set(links) - set(lines.ids):
         raise ValueError('Native Bedarfsverknüpfung liegt außerhalb des Planungsumfangs.')
+    lines._sab_check_persisted_material_allocations()
     drafts = {row.line_id: row for row in read_native_rfq_commitments(warehouse, product)}
     prior, expected_receipts = [], {}
     for line in lines:

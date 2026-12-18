@@ -165,13 +165,13 @@ class PurchaseOrderLineSabStockAssignment(models.Model):
         product_uom_qty,
         product_uom,
     ):
+        requirement = self._sab_requirement_for_new_stock_move()
         values = super()._prepare_stock_move_vals(
             picking,
             price_unit,
             product_uom_qty,
             product_uom,
         )
-        requirement = self.sab_purchase_requirement_id
         if requirement:
             values.update(
                 {

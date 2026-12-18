@@ -20,6 +20,10 @@ class Records(list):
     def mapped(self, name):
         return Records(line for m in self for line in m.lines)
 
+    def _sab_check_persisted_material_allocations(self):
+        if any(not line.allocation_valid for line in self):
+            raise ValidationError('persistierte Materialzuordnung')
+
 
 class Base(Records):
     def _post(self, soft=True):
@@ -67,7 +71,7 @@ def move(*, future=False, suite=True, mismatch=False, approved=False, kind='in_i
            sab_three_way_override_approved=approved, sab_three_way_approved_fingerprint='ok',
            sab_three_way_message='test', lines=[NS(display_type=False,
                order_id=NS(sab_is_suite_order=True, company_id=NS(id=1)),
-               product_id=NS(id=2))], seen=[])
+               product_id=NS(id=2), allocation_valid=True)], seen=[])
     m._compute_sab_three_way_match = lambda pending: m.seen.append(list(pending))
     m._sab_three_way_current_fingerprint = lambda pending: 'ok'
     return m
@@ -114,6 +118,15 @@ class TestThreeWayNativePost(unittest.TestCase):
         m.sab_three_way_approved_fingerprint = 'old'
         with self.assertRaises(ValidationError):
             self.call(m)
+
+    def test_allocation_error_cannot_be_approved_as_deviation(self):
+        for kind in ('in_invoice', 'in_refund'):
+            for mismatch, approved in ((False, False), (True, True)):
+                m = move(kind=kind, mismatch=mismatch, approved=approved)
+                m.lines[0].allocation_valid = False
+                with self.subTest(kind=kind, mismatch=mismatch), self.assertRaisesRegex(ValidationError, 'persistierte'):
+                    self.call(m)
+                self.assertFalse(m.seen)
 
     def test_same_type_batch(self):
         a, b, c = move(), move(), move(kind='in_refund')

@@ -46,6 +46,8 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(len(row), 1)
         self.assertTrue(line.sab_material_allocation_tracked)
         self.assertEqual(row.requirement_id, second)
+        self.assertEqual(line._sab_requirement_for_new_stock_move(), second)
+        self.assertFalse(line._sab_requirement_for_new_stock_move().env.su != line.env.su)
         self.assertFalse(row.stock_article_id)
         self.assertEqual(row.product_id, line.product_id)
         self.assertEqual(row.quantity, line.product_qty)
@@ -73,6 +75,8 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
             self.env.flush_all()
             self.env.cr.execute('DELETE FROM sab_purchase_material_allocation WHERE id = %s', [row.id])
             self.env.invalidate_all(flush=False)
+            with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'):
+                line._sab_requirement_for_new_stock_move()
             order._sab_check_bound_purchase_sources()
         self.env.invalidate_all()
         self.assertEqual(line._sab_allocation_rows(), row)

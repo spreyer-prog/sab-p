@@ -22,6 +22,12 @@ def _project_return_assignment(move, *, check_existing=False):
     source = move.origin_returned_move_id
     line = move.purchase_line_id
     source_line = source.purchase_line_id if source else False
+    # Check persisted evidence before the unassigned/free-stock early return.
+    # A missing forward link must not turn a tracked project return into free stock.
+    candidates = (source_line,) if source_line == line else (source_line, line)
+    for candidate in candidates:
+        if candidate and (candidate.order_id.sab_is_suite_order or candidate.sab_material_allocation_tracked):
+            candidate._sab_check_persisted_material_allocations()
     actual = tuple(move[name] for name in _ASSIGNMENT_FIELDS)
     original = tuple(source[name] for name in _ASSIGNMENT_FIELDS) if source else ()
     if not (any(actual) or any(original)

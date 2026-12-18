@@ -1733,6 +1733,18 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             }
         )
         self.assertEqual(bill.sab_three_way_match_state, "matched")
+        allocation = purchase_order.order_line._sab_allocation_rows()
+        self.assertEqual(len(allocation), 1)
+        with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('DELETE FROM sab_purchase_material_allocation WHERE id = %s', [allocation.id])
+            self.env.invalidate_all(flush=False)
+            bill.action_post()
+        self.env.invalidate_all(flush=False)
+        self.assertEqual(bill.state, "draft")
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(purchase_order.order_line.qty_received, 6.0)
+        self.assertEqual(purchase_order.order_line._sab_allocation_rows(), allocation)
         bill.action_post()
 
         self.assertEqual(bill.state, "posted")

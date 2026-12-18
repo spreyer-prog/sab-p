@@ -62,6 +62,20 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(self.env['sab.stock.movement'].search([
             ('odoo_stock_move_id', '=', original_move.id)]), before_events)
 
+        line = purchase_order.order_line
+        allocation = line._sab_allocation_rows()
+        self.assertEqual(len(allocation), 1)
+        with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('DELETE FROM sab_purchase_material_allocation WHERE id = %s', [allocation.id])
+            self.env.invalidate_all(flush=False)
+            return_wizard.action_create_returns()
+        self.env.invalidate_all(flush=False)
+        self.assertEqual(purchase_order.picking_ids, before_pickings)
+        self.assertEqual(line._sab_allocation_rows(), allocation)
+        self.assertEqual(original_move.quantity, 6.0)
+        self.assertEqual(requirement.project_reserved_quantity, 6.0)
+
         action = return_wizard.action_create_returns()
         return_picking = self.env["stock.picking"].browse(action["res_id"])
         self.assertEqual(len(return_picking.move_ids), 1)
@@ -94,6 +108,17 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertFalse(self.env['sab.stock.movement'].search([
             ('odoo_stock_move_id', '=', return_move.id)]))
         self.assertEqual(return_move.sab_project_id, requirement.project_id)
+        with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('DELETE FROM sab_purchase_material_allocation WHERE id = %s', [allocation.id])
+            self.env.invalidate_all(flush=False)
+            return_picking.button_validate()
+        self.env.invalidate_all(flush=False)
+        self.assertNotEqual(return_picking.state, 'done')
+        self.assertEqual(line.qty_received, 6.0)
+        self.assertEqual(requirement.project_reserved_quantity, 6.0)
+        self.assertFalse(self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', return_move.id)]))
         return_picking.button_validate()
 
         purchase_order.order_line.invalidate_recordset()

@@ -135,6 +135,19 @@ class PurchaseOrderLineSabAllocation(models.Model):
     def _sab_check_persisted_material_allocations(self):
         return _assert_allocations(self, self._sab_allocation_rows()) if self else True
 
+    def _sab_requirement_for_new_stock_move(self):
+        """Use the persisted source for new movements, never infer missing rows."""
+        self.ensure_one()
+        if not (self.order_id.sab_is_suite_order or self.sab_material_allocation_tracked):
+            return self.sab_purchase_requirement_id
+        self.check_access('read')
+        rows = self._sab_allocation_rows()
+        _assert_allocations(self, rows)
+        if not self.sab_material_allocation_tracked:
+            return self.sab_purchase_requirement_id
+        # The private rows are read with sudo; the requirement must not inherit it.
+        return rows.requirement_id.with_env(self.env)
+
     @api.depends(_MARKER, *_IDENTITY_FIELDS)
     def _compute_sab_material_allocation_status(self):
         rows = self._sab_allocation_rows()

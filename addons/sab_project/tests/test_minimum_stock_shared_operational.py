@@ -202,6 +202,18 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         second.invalidate_recordset()
         second.write({"include_minimum_stock_replenishment": True})
         second._sab_prepare_order_quantities(force=True)
+        allocation = order_a.order_line._sab_allocation_rows()
+        self.assertEqual(len(allocation), 1)
+        before_qty = second.quantity_to_order
+        with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('DELETE FROM sab_purchase_material_allocation WHERE id = %s', [allocation.id])
+            self.env.invalidate_all(flush=False)
+            second.action_create_standard_purchase_orders_from_selection()
+        self.env.invalidate_all(flush=False)
+        self.assertFalse(second.odoo_purchase_line_id)
+        self.assertEqual(second.quantity_to_order, before_qty)
+        self.assertEqual(order_a.order_line._sab_allocation_rows(), allocation)
         order_b = self._native_order(second, second)
         self.assertEqual(self._ordered_by_requirement(order_a), {first.id: 11.0})
         self.assertEqual(self._ordered_by_requirement(order_b), {second.id: 4.0})
