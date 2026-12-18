@@ -252,6 +252,35 @@ def exercise_technical_replacement(page, context, expect, evidence, fixture, pac
     print('LIVE_MATRIX_GUI_REPLACEMENT_PASS: UV1 6 x 14 = 84, UV2=60 UV3=80, offer=180 current=224, UV3 technical=90')
 
 
+def exercise_direct_all_scope(page, context, expect, evidence, fixture, package):
+    """Check both explicit all-draft dialogs without altering the following scenarios."""
+    rows = fixture['rows']
+    matrix = page.locator('.sab_material_matrix_table:visible')
+    key = rows[0]['href'].split('/')[-1]
+    line_ids = [r['line'] for r in rows] + package['line_ids']
+    fields = ['odoo_product_id', 'quantity', 'supplier_product_id', 'unit_purchase_price']
+    before = read(context.request, 'sab.project.bom.line', line_ids, fields)
+    for operation, label in (('replace', 'Tauschen'), ('remove', 'Entfernen')):
+        link = matrix.locator(f'a[href="#sab-matrix/technical-{operation}-all/0/{key}"]')
+        expect(link).to_have_text(label)
+        link.click()
+        dialog = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
+            has=page.locator('.o_field_widget[name="selected_cabinet_cost_preview"]:visible'))
+        expect(dialog).to_have_count(1)
+        selected = dialog.locator('.o_field_widget[name="line_ids"] tbody tr.o_data_row')
+        expect(selected).to_have_count(2)
+        expect(selected.filter(has_text='UV1')).to_have_count(1)
+        expect(selected.filter(has_text='UV2')).to_have_count(1)
+        expect(selected.filter(has_text='UV3')).to_have_count(0)
+        expect(dialog.locator('.o_field_widget[name="selected_cost_before"]:visible')).to_contain_text(
+            re.compile(r'(?<![0-9])120[.,]00'))
+        page.screenshot(path=str(evidence / f'matrix-gui-all-{operation}.png'), full_page=True)
+        dialog.locator('button[special="cancel"]:visible').click()
+        expect(dialog).to_have_count(0)
+    assert read(context.request, 'sab.project.bom.line', line_ids, fields) == before
+    print('LIVE_MATRIX_GUI_ALL_SCOPE_PASS: UV1 and UV2 selected, UV3 excluded, both dialogs discarded unchanged')
+
+
 def exercise_direct_removal(page, context, expect, evidence, fixture, package):
     """Remove only UV2 after the previously verified UV1 replacement."""
     rows = fixture['rows']
@@ -553,6 +582,7 @@ def run_browser(base, fixture_path, evidence):
                 raise
             finally:
                 buyer_context.close()
+            exercise_direct_all_scope(page, context, expect, evidence, fixture, package)
             exercise_technical_replacement(page, context, expect, evidence, fixture, package)
             exercise_direct_removal(page, context, expect, evidence, fixture, package)
         except Exception:

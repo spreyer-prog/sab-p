@@ -2656,6 +2656,88 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             cabinets[0].action_release()
 
+    def test_matrix_direct_all_replacement_removal_and_scope_guard(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        original = cabinets[0].line_ids.odoo_product_id
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[2].action_release()
+        unchanged = cabinets[2].line_ids._sab_material_row()
+        revision = cabinets.mapped('sab_material_revision')
+        selected = (cabinets[0] | cabinets[1]).line_ids
+        for kind in ('technical-replace-all', 'technical-remove-all'):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell(kind, cabinets[0].id, key)
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell(kind, 0, 'odoo:999999999:pcs:0')
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix all without roles', 'login': 'sab-direct-matrix-all-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-replace-all', 0, key)
+        action = order.action_sab_matrix_cell('technical-replace-all', 0, key)
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(set(wizard.line_ids.ids), set(selected.ids))
+        self.assertEqual(wizard.matrix_scope, {'order_id': order.id, 'cabinet_id': 0, 'key': key})
+        self.assertEqual(wizard.selected_cost_before, 120)
+        with self.assertRaises(ValidationError):
+            wizard.write({'matrix_scope': False})
+        with self.assertRaises(ValidationError):
+            self.env[wizard._name].create({'matrix_scope': {}})
+        with self.assertRaises(ValidationError):
+            self.env[wizard._name].with_context(default_matrix_scope={}).create({})
+        wizard.write({'product_id': self.replacement.odoo_product_id.id,
+                      'unit_purchase_price': 17, 'reason': 'Ersatz in allen bearbeitbaren Verteilern'})
+        self.assertEqual((wizard.selected_cost_after, wizard.selected_cost_delta), (204, 84))
+        wizard.action_apply()
+        self.assertEqual(selected.mapped('odoo_product_id'), self.replacement.odoo_product_id)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [102, 102, 60])
+        self.assertEqual(cabinets[2].line_ids._sab_material_row(), unchanged)
+        new_key = material_key(selected[0]._sab_material_row())
+        removal_action = order.action_sab_matrix_cell('technical-remove-all', 0, new_key)
+        removal = self.env[removal_action['res_model']].browse(removal_action['res_id'])
+        self.assertEqual(set(removal.line_ids.ids), set(selected.ids))
+        self.assertEqual((removal.selected_cost_before, removal.selected_cost_delta), (204, -204))
+        removal.reason = 'Entfall in allen bearbeitbaren Verteilern'
+        with self.assertRaises(ValidationError):
+            removal.action_apply()
+        removal.confirm_removal = True
+        removal.action_apply()
+        self.assertFalse(selected.exists())
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [0, 0, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets[2].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets[2].line_ids.odoo_product_id, original)
+        self.assertEqual(cabinets[2].sab_material_release_ek, 60)
+        self.assertEqual([b.sab_material_revision - rev for b, rev in zip(cabinets, revision)], [2, 2, 0])
+
+    def test_matrix_direct_all_rejects_new_matching_scope(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        selected = (cabinets[0] | cabinets[1]).line_ids
+        original = selected[0].odoo_product_id
+        key = material_key(selected[0]._sab_material_row())
+        third = cabinets[2].line_ids
+        third.write({'odoo_product_id': self.replacement.odoo_product_id.id, 'product_id': False,
+                     'supplier_product_id': False, 'unit_purchase_price': 17})
+        action = order.action_sab_matrix_cell('technical-remove-all', 0, key)
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(set(wizard.line_ids.ids), set(selected.ids))
+        wizard.write({'reason': 'Veraltete Gesamtauswahl', 'confirm_removal': True})
+        before = [line._sab_material_row() for line in selected]
+        third.write({'odoo_product_id': original.id, 'product_id': False,
+                     'supplier_product_id': False, 'unit_purchase_price': 10})
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual([line._sab_material_row() for line in selected], before)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
+
     def test_matrix_selected_technical_quantity_preview_and_apply(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 

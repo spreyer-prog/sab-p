@@ -72,7 +72,7 @@ class SelectionTests(unittest.TestCase):
         self.env = SimpleNamespace(engineer=lambda: None, audit=[])
         self.w = SimpleNamespace(ensure_one=lambda: None, check_access=lambda mode: None,
             env=self.env, line_ids=self.lines,
-            source_fingerprint=[dict(row) for row in self.lines.rows], operation='remove',
+            source_fingerprint=[dict(row) for row in self.lines.rows], matrix_scope=False, operation='remove',
             confirm_removal=True, reason=' Geprüft ')
         self.w._sab_apply_selected_removal = lambda lines: self.methods['_sab_apply_selected_removal'](self.w, lines)
         self.w._sab_apply_selected_quantity = lambda lines, snapshot: self.methods['_sab_apply_selected_quantity'](self.w, lines, snapshot)

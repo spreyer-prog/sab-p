@@ -142,6 +142,11 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
         if len(editable_scopes) > 1:
             cells[1] = Markup('%s<br/>%s') % (
                 cells[1], link("technical-all", 0, row["key"], "Technik: alle bearbeitbaren Zuordnungen"))
+            if row["key"].startswith("odoo:"):
+                cells[1] = Markup('%s<br/><small title="Nur aktuelle technische Entwürfe; freigegebene Verteiler bleiben unverändert">Alle %s bearbeitbaren Verteiler: %s · %s</small>') % (
+                    cells[1], len(editable_scopes),
+                    link("technical-replace-all", 0, row["key"], "Tauschen"),
+                    link("technical-remove-all", 0, row["key"], "Entfernen"))
         cells += [
             _technical_quantity_cell(link, cid, row, qty)
             if cid in edit_cabinets and row["quantities"][cid] > 0

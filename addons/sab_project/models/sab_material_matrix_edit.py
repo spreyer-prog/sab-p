@@ -176,9 +176,53 @@ class MatrixTechnicalEdit(models.Model):
             "target": "current",
         }
 
+    def _sab_matrix_direct_scope_lines(self, cabinet_id, key):
+        """Resolve the complete explicit scope under existing engineering locks."""
+        self.ensure_one()
+        _engineer(self.env)
+        self.check_access("read")
+        if (type(cabinet_id) is not int or cabinet_id < 0
+                or not isinstance(key, str) or not key.startswith("odoo:")):
+            raise ValidationError(_("Ungültige technische Artikelauswahl."))
+        self._sab_lock_bom_order()
+        self.invalidate_recordset(["state", "sab_matrix_cabinet_ids"])
+        cabinets = self._sab_matrix_editable_cabinets()
+        if cabinet_id:
+            cabinets = cabinets.filtered(lambda b: b.id == cabinet_id)
+        if not cabinets:
+            raise ValidationError(_("Keine bearbeitbaren Verteiler vorhanden. Bitte Matrix neu laden."))
+        cabinets._sab_lock_technical_boms()
+        if cabinets - self._sab_matrix_editable_cabinets():
+            raise ValidationError(_("Verteiler wurden zwischenzeitlich freigegeben. Bitte Matrix neu laden."))
+        cabinets.invalidate_recordset(["line_ids"])
+        lines = cabinets.line_ids
+        lines.check_access("read")
+        lines.invalidate_recordset()
+        lines = lines.filtered(lambda row: not row.sab_material_removed and row.quantity > 0
+                               and material_key(row._sab_material_row()) == key)
+        if not lines or (not cabinet_id and len(lines.bom_id) < 2):
+            raise ValidationError(_("Keine passende vollständige Materialauswahl. Bitte Matrix neu laden."))
+        return lines
+
+    def _sab_open_direct_matrix_change(self, kind, cabinet_id, key):
+        all_cabinets = kind in ("technical-replace-all", "technical-remove-all")
+        if (type(cabinet_id) is not int
+                or (cabinet_id != 0 if all_cabinets else cabinet_id <= 0)):
+            raise ValidationError(_("Ungültiger Verteilerumfang. Bitte Matrix neu laden."))
+        lines = self._sab_matrix_direct_scope_lines(cabinet_id, key)
+        if kind in ("technical-replace", "technical-replace-all"):
+            action = self._sab_matrix_replace_cabinet(lines, key)
+        else:
+            action = self._sab_matrix_remove_cabinet(lines, key)
+        self.env[action['res_model']].browse(action['res_id'])._sab_bind_matrix_scope(
+            self.id, cabinet_id, key)
+        return action
+
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
         if kind in ("purchase", "supplier", "purchase-cabinet"):
             return self._sab_matrix_purchase_action(kind, cabinet_id, key)
+        if kind in ("technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all"):
+            return self._sab_open_direct_matrix_change(kind, cabinet_id, key)
         cabinets = self._sab_matrix_editable_cabinets()
         if kind == "technical-all":
             if type(cabinet_id) is not int or cabinet_id != 0 or not isinstance(key, str):
@@ -194,19 +238,11 @@ class MatrixTechnicalEdit(models.Model):
                           views=[(self.env.ref("sab_project.sab_matrix_technical_bulk_list").id, "list"),
                                  (self.env.ref("sab_project.sab_matrix_technical_line_form").id, "form")])
             return action
-        if kind not in ("technical", "technical-add", "technical-replace", "technical-remove") or type(cabinet_id) is not int or not isinstance(key, str):
+        if kind not in ("technical", "technical-add") or type(cabinet_id) is not int or not isinstance(key, str):
             raise ValidationError(_("Ungültige Materialmatrix-Aktion."))
         cabinet = cabinets.filtered(lambda b: b.id == cabinet_id)
         if not cabinet:
             raise ValidationError(_("Dieser Verteiler ist nicht mehr technisch bearbeitbar. Bitte Matrix neu laden."))
-        if kind in ("technical-replace", "technical-remove"):
-            # Resolve the selected article and ALL its current allocations
-            # only after the same cabinet/order lock used by technical CRUD.
-            cabinet._sab_lock_technical_boms()
-            if cabinet not in self._sab_matrix_editable_cabinets():
-                raise ValidationError(_("Dieser Verteiler ist nicht mehr technisch bearbeitbar. Bitte Matrix neu laden."))
-            cabinet.invalidate_recordset(["line_ids"])
-            cabinet.line_ids.invalidate_recordset()
         lines = cabinet.line_ids
         lines.check_access("read")
         lines = lines.filtered(lambda row: not row.sab_material_removed
@@ -237,10 +273,6 @@ class MatrixTechnicalEdit(models.Model):
             return action
         if not lines:
             raise ValidationError(_("Der Artikel ist nicht mehr in diesem Verteiler enthalten. Bitte Matrix neu laden."))
-        if kind == "technical-replace":
-            return self._sab_matrix_replace_cabinet(lines, key)
-        if kind == "technical-remove":
-            return self._sab_matrix_remove_cabinet(lines, key)
         return self._sab_matrix_technical_action(cabinet, lines)
 
     def _sab_matrix_replace_cabinet(self, lines, key):
@@ -331,6 +363,7 @@ class MatrixTechnicalReplace(models.TransientModel):
     confirm_quantity = fields.Boolean(string='Diese Menge ausdrücklich für jede ausgewählte Zuordnung setzen')
     line_ids = fields.Many2many('sab.project.bom.line', string='Ausgewählte Zuordnungen', readonly=True)
     source_fingerprint = fields.Json(readonly=True)
+    matrix_scope = fields.Json(readonly=True, copy=False)
     product_id = fields.Many2one('product.product', string='Neuer Artikel', required=False)
     unit_purchase_price = fields.Float(string='Neuer Netto-EK je Einheit', digits=(16, 4))
     reason = fields.Char(string='Änderungsgrund')
@@ -375,7 +408,8 @@ class MatrixTechnicalReplace(models.TransientModel):
     @api.model_create_multi
     def create(self, vals_list):
         _engineer(self.env)
-        if any('source_fingerprint' in vals for vals in vals_list):
+        if (any({'source_fingerprint', 'matrix_scope'}.intersection(vals) for vals in vals_list)
+                or 'default_matrix_scope' in self.env.context):
             raise ValidationError(_("Die Ausgangsauswahl wird serverseitig festgeschrieben."))
         records = super().create(vals_list)
         for wizard in records:
@@ -384,9 +418,29 @@ class MatrixTechnicalReplace(models.TransientModel):
         return records
 
     def write(self, vals):
-        if {'line_ids', 'source_fingerprint', 'operation'}.intersection(vals):
+        if {'line_ids', 'source_fingerprint', 'matrix_scope', 'operation'}.intersection(vals):
             raise ValidationError(_("Die Ausgangsauswahl und Aktion dürfen nicht geändert werden."))
         return super().write(vals)
+
+    def _sab_bind_matrix_scope(self, order_id, cabinet_id, key):
+        self.ensure_one()
+        if self.matrix_scope:
+            raise ValidationError(_("Der ursprüngliche Verteilerumfang darf nicht geändert werden."))
+        return super(MatrixTechnicalReplace, self).write({
+            'matrix_scope': {'order_id': order_id, 'cabinet_id': cabinet_id, 'key': key},
+        })
+
+    def _sab_check_matrix_scope(self):
+        """Never silently add or omit allocations after opening a direct dialog."""
+        if not self.matrix_scope:
+            return
+        scope = self.matrix_scope
+        order = self.env['sale.order'].browse(scope['order_id']).exists()
+        if not order:
+            raise ValidationError(_("Der ursprüngliche Auftrag ist nicht mehr verfügbar."))
+        lines = order._sab_matrix_direct_scope_lines(scope['cabinet_id'], scope['key'])
+        if set(lines.ids) != set(self.line_ids.ids):
+            raise ValidationError(_("Der Verteilerumfang wurde zwischenzeitlich geändert. Bitte Matrix neu laden."))
 
     @api.onchange('product_id')
     def _onchange_replacement_product(self):
@@ -425,6 +479,8 @@ class MatrixTechnicalReplace(models.TransientModel):
         self.ensure_one()
         _engineer(self.env)
         self.check_access('write')
+        if self.matrix_scope:
+            self._sab_check_matrix_scope()
         lines = self.line_ids
         snapshot = lines._sab_matrix_replacement_snapshot()
         if snapshot != self.source_fingerprint:

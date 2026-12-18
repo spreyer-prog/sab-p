@@ -117,9 +117,14 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=href),
                          ['Technik: alle bearbeitbaren Zuordnungen'])
         self.assertEqual(tree.xpath('//tbody/tr/td[6]/text()'), ['4'])
+        for operation, label in (('replace', 'Tauschen'), ('remove', 'Entfernen')):
+            direct = '#sab-matrix/technical-%s-all/0/odoo:11:pcs:0' % operation
+            self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=direct), [label])
+        self.assertIn('Alle 2 bearbeitbaren Verteiler', tree.xpath('//tbody/tr/td[2]')[0].text_content())
         for scope in ((), (1,), (2,)):
             plain = html.fromstring(str(render_matrix(self.columns, rows, edit_cabinets=scope)))
             self.assertFalse(plain.xpath('//a[@href=$href]', href=href))
+            self.assertFalse(plain.xpath('//a[contains(@href, "/technical-replace-all/") or contains(@href, "/technical-remove-all/")]'))
         historical = html.fromstring(str(render_matrix(
             self.columns, [], rows, edit_cabinets=(1, 3))))
         self.assertFalse(historical.xpath('//a[@href=$href]', href=href))
