@@ -1041,8 +1041,25 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(candidates.mapped('sab_purchase_ntg_candidate_direct'), [True, True])
         before_purchase_ids = purchase.order_line.ids
         before_requirement_ids = package.purchase_requirement_ids.ids
+        before_calc_ids = revision.sab_calculation_line_ids.ids
+        before_revision_sale_ids = revision.order_line.ids
+        preview_candidates = candidates.with_context(sab_ntg_source_id=source.id)
+        currency = revision.currency_id
+        def money(amount):
+            return '%.*f %s' % (currency.decimal_places, currency.round(amount), currency.name)
+        self.assertEqual(preview_candidates.mapped('sab_purchase_ntg_preview_ek'), [money(39), money(39)])
+        self.assertEqual(preview_candidates.mapped('sab_purchase_ntg_preview_quantity'), ['2', '2'])
+        preview_unit = preview_candidates[0].sab_purchase_ntg_preview_unit_vk
+        preview_total = preview_candidates[0].sab_purchase_ntg_preview_total_vk
+        self.assertTrue(preview_unit and preview_total)
+        self.assertEqual(preview_candidates[1].sab_purchase_ntg_preview_total_vk, preview_total)
+        self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
+        self.assertEqual(revision.order_line.ids, before_revision_sale_ids)
+        self.assertFalse(candidates.with_context(sab_ntg_source_id=-1).mapped('sab_purchase_ntg_preview_total_vk')[0])
         candidates[0].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
         line = source.sab_purchase_ntg_selected_line_id
+        self.assertEqual(preview_unit, money(line.unit_recommended_net_price))
+        self.assertEqual(preview_total, money(line.recommended_net_price))
         self.assertEqual(line.quantity, 2)
         self.assertEqual(line.unit_material_purchase, 39)
         self.assertEqual(line.material_purchase_total, 78)

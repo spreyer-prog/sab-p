@@ -106,3 +106,50 @@ class TestSameMaterialComponents(unittest.TestCase):
     def test_overflow(self):
         with self.assertRaises(ValidationError):
             self.total([self.component(1e308), self.component(1e308)], self.product, 'pcs', 'quantity')
+
+
+class TestNtgPreview(unittest.TestCase):
+    def setUp(self):
+        self.item = NS(id=5)
+        self.revision = NS(id=7)
+        class Line:
+            vals = None
+            @staticmethod
+            def _snapshot_values(item):
+                return {'unit_material_purchase': 99, 'unit_auxiliary_purchase': 0, 'unit_total_minutes': 18.5}
+            @classmethod
+            def new(cls, vals):
+                cls.vals = vals
+                return NS(unit_recommended_net_price=42.15, recommended_net_price=84.30)
+        self.Line = Line
+        self.preview = context['_ntg_preview_values']
+
+    def test_exact_purchase_ek_and_new_ntg(self):
+        self.assertEqual(self.preview(self.Line, self.revision, self.item, 13, 3, 2), (39, 2, 42.15, 84.30))
+        self.assertEqual(self.Line.vals['unit_material_purchase'], 39)
+        self.assertEqual(self.Line.vals['unit_total_minutes'], 18.5)
+        self.assertEqual(self.Line.vals['order_id'], 7)
+        self.assertEqual(self.Line.vals['calculation_item_id'], 5)
+        self.assertTrue(self.Line.vals['is_ntg'] and self.Line.vals['sab_ntg_factor_v1'])
+        self.assertFalse(self.Line.vals['lv_position'])
+        self.assertEqual(self.Line.vals['sab_position_choice'], 'new_ntg')
+
+    def test_invalid_source(self):
+        for price, component, qty in [(0, 3, 2), (-1, 3, 2), (float('nan'), 3, 2), (1e308, 3, 2), (13, 3, 0)]:
+            with self.subTest(price=price, component=component, qty=qty), self.assertRaises(ValidationError):
+                self.preview(self.Line, self.revision, self.item, price, component, qty)
+        self.assertIsNone(self.Line.vals)
+
+    def test_invalid_catalogue(self):
+        for auxiliary, time in [(1, 18.5), (0, -1), (0, float('nan'))]:
+            self.Line._snapshot_values = staticmethod(lambda item: {
+                'unit_material_purchase': 99, 'unit_auxiliary_purchase': auxiliary, 'unit_total_minutes': time})
+            with self.subTest(auxiliary=auxiliary, time=time), self.assertRaises(ValidationError):
+                self.preview(self.Line, self.revision, self.item, 13, 3, 2)
+        self.assertIsNone(self.Line.vals)
+
+    def test_invalid_vk(self):
+        for vk, total in [(-1, 1), (1, float('inf')), (float('nan'), 1)]:
+            self.Line.new = classmethod(lambda cls, vals: NS(unit_recommended_net_price=vk, recommended_net_price=total))
+            with self.subTest(vk=vk, total=total), self.assertRaises(ValidationError):
+                self.preview(self.Line, self.revision, self.item, 13, 3, 2)

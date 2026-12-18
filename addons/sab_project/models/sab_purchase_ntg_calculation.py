@@ -44,6 +44,27 @@ def _exact_ntg_quantity(material_qty, component_qty):
     return qty
 
 
+
+def _ntg_preview_values(Line, revision, item, source_price, component_quantity, quantity):
+    """Use the real unbound offer-line price compute on an unsaved record."""
+    material_ek = source_price * component_quantity
+    if (not isfinite(material_ek) or material_ek <= 0
+            or not isfinite(quantity) or quantity <= 0):
+        raise ValidationError(_('Ungültige Nachtragskosten oder Kalkulationsmenge.'))
+    values = dict(Line._snapshot_values(item), order_id=revision.id,
+                  line_type='item', calculation_item_id=item.id, quantity=quantity,
+                  sab_position_choice='new_ntg', is_ntg=True, sab_ntg_factor_v1=True,
+                  unit_material_purchase=material_ek, lv_position=False)
+    if (values['unit_auxiliary_purchase'] or not isfinite(values['unit_total_minutes'])
+            or values['unit_total_minutes'] < 0):
+        raise ValidationError(_('Die Nachtragskalkulation benötigt eine separate Prüfung.'))
+    line = Line.new(values)
+    unit_vk, total_vk = line.unit_recommended_net_price, line.recommended_net_price
+    if not all(isfinite(amount) and amount >= 0 for amount in (unit_vk, total_vk)):
+        raise ValidationError(_('Ungültiger Nachtragsverkaufspreis.'))
+    return material_ek, quantity, unit_vk, total_vk
+
+
 def _ntg_insert_sequence(rows, target):
     """Rows are sorted by (sequence, id). Never insert inside a component."""
     previous = None
@@ -197,6 +218,108 @@ class PurchaseNtgCandidateSelection(models.Model):
             candidate.sab_purchase_ntg_candidate_material_quantity = quantity
             candidate.sab_purchase_ntg_candidate_direct = direct
 
+
+    sab_purchase_ntg_preview_status = fields.Char(
+        string='Preisvorschau', compute='_compute_purchase_ntg_preview')
+    sab_purchase_ntg_preview_ek = fields.Char(
+        string='Projekt-EK je Kalkulationseinheit', compute='_compute_purchase_ntg_preview')
+    sab_purchase_ntg_preview_quantity = fields.Char(
+        string='NTG-Kalkulationsmenge', compute='_compute_purchase_ntg_preview')
+    sab_purchase_ntg_preview_unit_vk = fields.Char(
+        string='NTG-VK je Einheit (Vorschau)', compute='_compute_purchase_ntg_preview')
+    sab_purchase_ntg_preview_total_vk = fields.Char(
+        string='NTG-VK gesamt (Vorschau)', compute='_compute_purchase_ntg_preview')
+
+    def _sab_ntg_checked_source_product(self, source, origin, revision):
+        """The selection and its preview use exactly the same material checks."""
+        cabinet = source.source_cabinet_bom_id
+        physical = source.source_cabinet_line_id
+        product = source.odoo_product_id or source.product_id.odoo_product_id
+        if (source.sab_purchase_ntg_revision_id != revision or source.sab_extra_material_usage != 'ntg'
+                or origin.sab_purchase_ntg_open_review_id != revision or origin.state not in ('sale', 'done')
+                or origin.sab_offer_release_state != 'released' or revision.company_id != self.env.company
+                or revision.currency_id != revision.company_id.currency_id
+                or source.bom_id.bom_scope != 'procurement' or source.bom_id.order_id != origin
+                or cabinet.order_id != origin or cabinet not in source.bom_id.source_cabinet_bom_ids
+                or not physical or physical.bom_id != cabinet or physical.sab_extra_material_usage != 'ntg'
+                or physical.sab_material_removed or physical.optional
+                or (physical.odoo_product_id or physical.product_id.odoo_product_id) != product
+                or physical.unit != source.unit or physical.quantity != source.quantity
+                or physical.unit_purchase_price != source.unit_purchase_price
+                or source.sab_material_removed or source.optional or not product
+                or not isfinite(source.unit_purchase_price) or source.unit_purchase_price <= 0):
+            raise ValidationError(_('Zusatzmaterial, Angebot, Währung oder Verteiler sind nicht eindeutig kalkulierbar.'))
+        requirement = self.env['sab.purchase.requirement'].search([('bom_line_id', '=', source.id), ('state', '!=', 'cancel')])
+        if (len(requirement) != 1 or requirement.quantity != source.quantity
+                or requirement.unit != source.unit or requirement.odoo_product_id != product
+                or requirement.unit_purchase_price != source.unit_purchase_price):
+            raise ValidationError(_('Materialbedarf und Einkaufspreis sind nicht mehr eindeutig abgestimmt.'))
+        return product
+
+    def _sab_ntg_candidate_plan(self, source, product):
+        """Validate exact proportional material and the real snapshot commands."""
+        item = self.calculation_item_id
+        normal = item.product_line_ids.filtered(lambda row: row.position_type == 'normal')
+        if (not item.active or self not in normal
+                or item.product_line_ids.filtered(lambda row: row.position_type == 'auxiliary_material')):
+            raise ValidationError(_('Komplexe Nachträge mit zusätzlichem Hilfsmaterial bitte separat prüfen.'))
+        component_quantity = _same_material_component_quantity(normal, product, source.unit, 'quantity')
+        quantity = _exact_ntg_quantity(source.quantity, component_quantity)
+        Line = self.env['sab.offer.calculation.line']
+        components = Line._component_commands(item)
+        if (len(components) != len(normal)
+                or {command[2].get('source_calculation_line_id') for command in components} != set(normal.ids)):
+            raise ValidationError(_('Die Materialzusammensetzung muss vor der Übernahme separat geprüft werden.'))
+        return item, normal, component_quantity, quantity, components
+
+    @api.depends_context('sab_ntg_source_id', 'uid', 'company')
+    @api.depends('sab_purchase_ntg_candidate_direct', 'sab_purchase_ntg_candidate_material_quantity',
+                 'calculation_item_id.total_time_minutes', 'calculation_item_id.auxiliary_purchase_total')
+    def _compute_purchase_ntg_preview(self):
+        source_id = self.env.context.get('sab_ntg_source_id')
+        allowed = (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                   or self.env.user.has_group('sales_team.group_sale_salesman'))
+        for candidate in self:
+            candidate.sab_purchase_ntg_preview_status = _('Prüfen') if source_id else False
+            candidate.sab_purchase_ntg_preview_ek = False
+            candidate.sab_purchase_ntg_preview_quantity = False
+            candidate.sab_purchase_ntg_preview_unit_vk = False
+            candidate.sab_purchase_ntg_preview_total_vk = False
+            if (not allowed or type(source_id) is not int or source_id <= 0
+                    or not candidate.sab_purchase_ntg_candidate_direct):
+                continue
+            try:
+                source = self.env['sab.project.bom.line'].browse(source_id).exists()
+                if not source:
+                    continue
+                source.check_access('read')
+                revision = source.sab_purchase_ntg_revision_id
+                if not revision or not revision.sab_purchase_ntg_review:
+                    continue
+                revision.check_access('read')
+                origin = revision.sab_revision_of_id
+                origin.check_access('read')
+                _check_purchase_ntg_review(origin, revision)
+                product = candidate._sab_ntg_checked_source_product(source, origin, revision)
+                item, _normal, component_quantity, quantity, _components = candidate._sab_ntg_candidate_plan(source, product)
+                # The actual selected line remains authoritative after transfer.
+                if source.sab_purchase_ntg_calculation_ids:
+                    continue
+                material_ek, quantity, unit_vk, total_vk = _ntg_preview_values(
+                    self.env['sab.offer.calculation.line'], revision, item,
+                    source.unit_purchase_price, component_quantity, quantity)
+                currency = revision.currency_id
+                def money(amount):
+                    return '%.*f %s' % (currency.decimal_places, currency.round(amount), currency.name)
+                candidate.sab_purchase_ntg_preview_ek = money(material_ek)
+                candidate.sab_purchase_ntg_preview_quantity = '%g' % quantity
+                candidate.sab_purchase_ntg_preview_unit_vk = money(unit_vk)
+                candidate.sab_purchase_ntg_preview_total_vk = money(total_vk)
+                candidate.sab_purchase_ntg_preview_status = _('Berechnet')
+            except (AccessError, ValidationError):
+                # No invented zero price or disclosure of inaccessible source data.
+                continue
+
     def action_sab_select_purchase_ntg_candidate(self):
         self.ensure_one()
         self.check_access('read')
@@ -222,28 +345,8 @@ class PurchaseNtgCandidateSelection(models.Model):
             source.invalidate_recordset()
             (origin | revision).invalidate_recordset()
             _check_purchase_ntg_review(origin, revision)
+            product = self._sab_ntg_checked_source_product(source, origin, revision)
             cabinet = source.source_cabinet_bom_id
-            physical = source.source_cabinet_line_id
-            product = source.odoo_product_id or source.product_id.odoo_product_id
-            if (source.sab_purchase_ntg_revision_id != revision or source.sab_extra_material_usage != 'ntg'
-                    or origin.sab_purchase_ntg_open_review_id != revision or origin.state not in ('sale', 'done')
-                    or origin.sab_offer_release_state != 'released' or revision.company_id != self.env.company
-                    or revision.currency_id != revision.company_id.currency_id
-                    or source.bom_id.bom_scope != 'procurement' or source.bom_id.order_id != origin
-                    or cabinet.order_id != origin or cabinet not in source.bom_id.source_cabinet_bom_ids
-                    or not physical or physical.bom_id != cabinet or physical.sab_extra_material_usage != 'ntg'
-                    or physical.sab_material_removed or physical.optional
-                    or (physical.odoo_product_id or physical.product_id.odoo_product_id) != product
-                    or physical.unit != source.unit or physical.quantity != source.quantity
-                    or physical.unit_purchase_price != source.unit_purchase_price
-                    or source.sab_material_removed or source.optional or not product
-                    or not isfinite(source.unit_purchase_price) or source.unit_purchase_price <= 0):
-                raise ValidationError(_('Zusatzmaterial, Angebot, Währung oder Verteiler sind nicht eindeutig kalkulierbar.'))
-            requirement = self.env['sab.purchase.requirement'].search([('bom_line_id', '=', source.id), ('state', '!=', 'cancel')])
-            if (len(requirement) != 1 or requirement.quantity != source.quantity
-                    or requirement.unit != source.unit or requirement.odoo_product_id != product
-                    or requirement.unit_purchase_price != source.unit_purchase_price):
-                raise ValidationError(_('Materialbedarf und Einkaufspreis sind nicht mehr eindeutig abgestimmt.'))
             Line = self.env['sab.offer.calculation.line']
             selected = Line.search([('sab_purchase_ntg_material_line_id', '=', source.id)])
             if selected:
@@ -251,23 +354,13 @@ class PurchaseNtgCandidateSelection(models.Model):
                         or self not in selected.component_snapshot_ids.source_calculation_line_id):
                     raise ValidationError(_('Für das Zusatzmaterial ist bereits eine andere Kalkulationsposition gespeichert.'))
                 return self._sab_ntg_open_review(revision)
-            item = self.calculation_item_id
-            normal = item.product_line_ids.filtered(lambda row: row.position_type == 'normal')
-            if (not item.active or self not in normal
-                    or item.product_line_ids.filtered(lambda row: row.position_type == 'auxiliary_material')):
-                raise ValidationError(_('Komplexe Nachträge mit zusätzlichem Hilfsmaterial bitte separat prüfen.'))
-            component_quantity = _same_material_component_quantity(normal, product, source.unit, 'quantity')
-            quantity = _exact_ntg_quantity(source.quantity, component_quantity)
+            item, normal, component_quantity, quantity, components = self._sab_ntg_candidate_plan(source, product)
             headers = revision.sab_calculation_line_ids.filtered(lambda row: row.line_type == 'cabinet'
                 and row.sab_purchase_ntg_origin_line_id == cabinet.cabinet_line_id)
             if len(headers) != 1:
                 raise ValidationError(_('Der ursprüngliche Verteiler ist nicht eindeutig in der Revision verknüpft.'))
             rows = revision.sab_calculation_line_ids.sorted(key=lambda row: (row.sequence, row.id))
             sequence = _ntg_insert_sequence([(row.id, row.line_type, row.sequence) for row in rows], headers.id)
-            components = Line._component_commands(item)
-            if (len(components) != len(normal)
-                    or {command[2].get('source_calculation_line_id') for command in components} != set(normal.ids)):
-                raise ValidationError(_('Die Materialzusammensetzung muss vor der Übernahme separat geprüft werden.'))
             priced_components = [Command.create(dict(command[2], unit_purchase_price=source.unit_purchase_price,
                                  supplier_product_id=source.supplier_product_id.id or False))
                                  for command in components]

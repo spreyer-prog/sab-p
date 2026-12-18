@@ -255,7 +255,10 @@
                 <field name="calculation_item_id"/><field name="odoo_product_id"/><field name="quantity" string="Teilmenge je Einheit"/><field name="unit"/>
                 <field name="sab_purchase_ntg_candidate_material_quantity"/><field name="sab_purchase_ntg_candidate_direct"/>
                 <field name="fixed_quantity"/><field name="optional"/><field name="unit_purchase_price"/><field name="purchase_total"/>
-                <field name="sab_ntg_candidate_material_ek"/><field name="sab_ntg_candidate_time_minutes"/><field name="note"/>
+                <field name="sab_ntg_candidate_material_ek" string="Katalog-EK je Kalkulationseinheit"/><field name="sab_ntg_candidate_time_minutes"/>
+                <field name="sab_purchase_ntg_preview_status"/><field name="sab_purchase_ntg_preview_ek"/>
+                <field name="sab_purchase_ntg_preview_quantity"/><field name="sab_purchase_ntg_preview_unit_vk"/>
+                <field name="sab_purchase_ntg_preview_total_vk"/><field name="note"/>
                 <button name="action_sab_select_purchase_ntg_candidate" type="object" string="Als NTG übernehmen" groups="sales_team.group_sale_salesman,base.group_system"/>
             </list>
         </field>
