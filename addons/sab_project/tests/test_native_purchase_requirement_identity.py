@@ -39,6 +39,49 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
             'sab_purchase_requirement_id': requirement.id,
         }
 
+    def test_persisted_native_material_allocation(self):
+        order, first, second = self._order_and_requirements()
+        line = order.order_line
+        row = line._sab_allocation_rows()
+        self.assertEqual(len(row), 1)
+        self.assertTrue(line.sab_material_allocation_tracked)
+        self.assertEqual(row.requirement_id, second)
+        self.assertFalse(row.stock_article_id)
+        self.assertEqual(row.product_id, line.product_id)
+        self.assertEqual(row.quantity, line.product_qty)
+        initial = row.quantity
+        initial_uom = row.uom_id
+        line.write({'product_qty': initial + 2.0})
+        self.assertEqual(row.quantity, line.product_qty)
+        self.assertEqual(row.initial_quantity, initial)
+        self.assertEqual(row.initial_uom_id, initial_uom)
+        self.assertEqual(line.sab_material_allocation_status, 'valid')
+        self.assertTrue(order._sab_check_bound_purchase_sources())
+        self.assertFalse(first.odoo_purchase_line_id)
+        for operation in (lambda: row.write({'quantity': 999}),
+                          lambda: row.unlink(),
+                          lambda: line.write({'sab_material_allocation_tracked': False})):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                operation()
+        self.assertTrue(order._sab_check_bound_purchase_sources())
+
+    def test_missing_persisted_allocation_blocks_native_approval(self):
+        order, first, second = self._order_and_requirements()
+        line = order.order_line
+        row = line._sab_allocation_rows()
+        with self.assertRaisesRegex(ValidationError, 'persistierte Materialzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('DELETE FROM sab_purchase_material_allocation WHERE id = %s', [row.id])
+            self.env.invalidate_all(flush=False)
+            order._sab_check_bound_purchase_sources()
+        self.env.invalidate_all()
+        self.assertEqual(line._sab_allocation_rows(), row)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        self.assertEqual(second.odoo_purchase_line_id, line)
+        self.assertFalse(first.odoo_purchase_line_id)
+        self.assertTrue(order._sab_check_bound_purchase_sources())
+
     def test_batch_and_context_defaults_cannot_duplicate_unbound_requirement(self):
         order, first, second = self._order_and_requirements()
         lines = self.env['purchase.order.line']

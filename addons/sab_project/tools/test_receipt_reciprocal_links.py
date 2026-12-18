@@ -46,6 +46,9 @@ class Records(list):
     def check_access(self, mode):
         self.env['access'](mode)
 
+    def _sab_check_persisted_material_allocations(self):
+        return self.env['allocation_check']()
+
 
 class ReceiptReciprocalLinkTests(unittest.TestCase):
     def setUp(self):
@@ -66,8 +69,10 @@ class ReceiptReciprocalLinkTests(unittest.TestCase):
         self.reverse.return_value = [self.req]
         self.forward.return_value = [self.line]
         self.access = Mock()
+        self.allocation_check = Mock(return_value=True)
         self.env = {'sab.purchase.requirement': self.requirement_model,
-                    'purchase.order.line': self.line_model, 'access': self.access}
+                    'purchase.order.line': self.line_model, 'access': self.access,
+                    'allocation_check': self.allocation_check}
         # For an unbound line the resolver uses the empty model recordset.
         self.moves = Records([self.move], self.env)
 
@@ -80,6 +85,7 @@ class ReceiptReciprocalLinkTests(unittest.TestCase):
     def test_correct_link_and_source(self):
         check(self.moves)
         self.access.assert_called_once_with('read')
+        self.allocation_check.assert_called_once_with()
         self.req._sab_check_bom_source.assert_called_once_with()
         self.reverse.assert_called_once_with([('odoo_purchase_line_id', 'in', [21])])
         self.forward.assert_called_once_with([('sab_purchase_requirement_id', 'in', [11]), ('order_id.state', '!=', 'cancel')])

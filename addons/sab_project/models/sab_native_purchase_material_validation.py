@@ -88,6 +88,7 @@ def _check_current_purchase_links(lines):
         ('order_id.state', '!=', 'cancel'),
     ]) if requirement_ids else lines.env['purchase.order.line']
     _assert_reciprocal_purchase_links(lines, reverse_requirements, active_bound_lines)
+    lines._sab_check_persisted_material_allocations()
     return True
 
 
