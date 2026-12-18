@@ -245,11 +245,41 @@ class DraftRelocation(unittest.TestCase):
         self.assertEqual(repriced.price_unit, 26)
 
     def test_ordinary_addition_still_preserves_ambiguous_group(self):
-        duplicate = Row(3, self.a, 4, self.env, self.planned)
-        added = Row(4, self.a, 3, self.env, self.planned)
+        duplicate = Row(3, self.a, 4, self.env, self.planned + timedelta(hours=1))
+        added = Row(4, self.a, 3, self.env, self.planned + timedelta(hours=2))
         self.assertIs(module.consolidate_new_free_stock_line(added), added)
         self.assertEqual(self.a.order_line, [self.old, duplicate, added])
         self.assertEqual([row.product_qty for row in self.a.order_line], [2, 4, 3])
+
+    def test_ordinary_addition_merges_one_exact_existing_group(self):
+        Row(3, self.a, 4, self.env, self.planned)
+        added = Row(4, self.a, 3, self.env, self.planned + timedelta(hours=1))
+        different = Row(5, self.a, 1, self.env, self.planned, price=26)
+        self.assertIs(module.consolidate_new_free_stock_line(added), self.old)
+        self.assertEqual(self.a.order_line, [self.old, different])
+        self.assertEqual(self.old.product_qty, 9)
+        self.assertEqual(self.old.price_subtotal, 225)
+        self.assertAlmostEqual(self.old.price_tax, 42.75)
+        self.assertAlmostEqual(self.old.price_total, 267.75)
+        self.assertEqual(self.old.date_planned, self.planned)
+        self.assertEqual(different.price_unit, 26)
+
+    def test_ordinary_exact_group_unlink_failure_rolls_back(self):
+        duplicate = Row(3, self.a, 4, self.env, self.planned)
+        added = Row(4, self.a, 3, self.env, self.planned)
+        added.fail_unlink = True
+        with self.assertRaisesRegex(RuntimeError, 'synthetic unlink failure'):
+            module.consolidate_new_free_stock_line(added)
+        self.assertEqual(self.a.order_line, [self.old, duplicate, added])
+        self.assertEqual([row.product_qty for row in self.a.order_line], [2, 4, 3])
+
+    def test_ordinary_exact_group_does_not_choose_between_reviewed_times(self):
+        duplicate = Row(3, self.a, 4, self.env, self.planned)
+        later = Row(4, self.a, 1, self.env, self.planned + timedelta(hours=1))
+        added = Row(5, self.a, 3, self.env, self.planned)
+        self.assertIs(module.consolidate_new_free_stock_line(added), added)
+        self.assertEqual(self.a.order_line, [self.old, duplicate, later, added])
+        self.assertEqual([row.product_qty for row in self.a.order_line], [2, 4, 1, 3])
 
     def test_group_unlink_failure_rolls_back_relocation_and_merge(self):
         duplicate = Row(3, self.a, 4, self.env, self.planned)

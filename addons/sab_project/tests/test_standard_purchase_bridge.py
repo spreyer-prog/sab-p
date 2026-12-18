@@ -978,9 +978,47 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(free.date_planned, planned)
         self.assertEqual(free.product_qty, 3)
 
+        # A normal addition into a separate stock-only RFQ must consolidate
+        # an exact existing group without touching the actual project RFQ.
+        ordinary = self.env["purchase.order"].create({
+            **{name: getattr(purchase_order[name], "id", purchase_order[name]) or False
+               for name in _sab_merge_header_fields(purchase_order)},
+            "sab_is_suite_order": True,
+        })
+        dialogs = []
+        for quantity, price in ((2, 25), (4, 26), (3, 25)):
+            dialog = self.env["sab.native.stock.extra"].browse(
+                ordinary.action_sab_add_free_stock()["res_id"])
+            dialog.write({"article_id": self.supplier_product.id,
+                          "quantity": quantity, "price_unit": price})
+            if len(dialogs) == 2:
+                first, second = [row.result_line_id for row in dialogs]
+                second.write({"price_unit": 25, "date_planned": first.date_planned})
+                second.flush_recordset()
+                self.assertEqual(second.date_planned, first.date_planned)
+                self.assertEqual(second.price_unit, first.price_unit)
+                ordinary_planned = first.date_planned
+            dialog.action_add()
+            dialogs.append(dialog)
+        ordinary.invalidate_recordset(["order_line"])
+        self.assertEqual(ordinary.order_line, first)
+        self.assertFalse(second.exists())
+        self.assertEqual(first.product_qty, 9)
+        self.assertEqual(first.price_unit, 25)
+        self.assertEqual(first.date_planned, ordinary_planned)
+        self.assertAlmostEqual(first.price_subtotal, 225, places=2)
+        self.assertFalse(first.sab_purchase_requirement_id)
+        self.assertFalse(ordinary.picking_ids or ordinary.invoice_ids)
+        for dialog in dialogs:
+            dialog.action_add()
+        self.assertEqual(ordinary.order_line, first)
+        self.assertEqual(first.product_qty, 9)
+        self.assertEqual(free.product_qty, 3)
+        ordinary.button_cancel()
+
         # A separately reviewed draft row may become exactly compatible.
         # Explicit supplier consolidation must merge the entire compatible
-        # group; an ordinary addition must not guess among ambiguous rows.
+        # group; ordinary addition may only use an unambiguous existing time.
         duplicate = self.env["sab.native.stock.extra"].browse(
             purchase_order.action_sab_add_free_stock()["res_id"])
         duplicate.write({"article_id": self.supplier_product.id, "quantity": 1, "price_unit": 26})

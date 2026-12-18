@@ -38,7 +38,7 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     """Called under the existing order/member gates.
 
     Never merge project material or orders with dispatch/booking history.
-    Ordinary additions still require one unambiguous existing candidate.
+    Ordinary additions require one unambiguous existing delivery timestamp.
     During explicit draft relocation the exact delivery timestamp is required;
     consolidate the complete compatible group, including existing duplicates.
     If native computation changes commercial terms, roll back only the merge.
@@ -54,9 +54,11 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     if len(candidates) == 1:
         target = candidates
         absorbed = [new_line]
-    elif same_timestamp and len(candidates) > 1:
-        # Deterministic survivor of the exact reviewed group. The caller has
-        # locked the complete unsubmitted draft group before relocation.
+    elif len(candidates) > 1 and len({row.date_planned for row in candidates}) == 1:
+        # All existing candidates share the same exact reviewed timestamp.
+        # The ordinary wizard only supplies an automatically calculated day;
+        # never choose between different reviewed timestamps. Both callers
+        # hold the order/member gates. Keep a deterministic existing survivor.
         target, *other_candidates = sorted(candidates, key=lambda row: row.id)
         absorbed = other_candidates + [new_line]
     else:
