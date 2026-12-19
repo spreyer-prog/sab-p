@@ -10,6 +10,7 @@ _SPECIAL = ('move_dest_ids', 'orderpoint_id', 'sale_line_id', 'route_id',
 _TERMS = ('tax_ids', 'taxes_id', 'currency_id', 'product_description_variants',
           'propagate_cancel', 'qty_received_method')
 _AMOUNTS = ('price_subtotal', 'price_tax', 'price_total')
+_ORDER_AMOUNTS = ('amount_untaxed', 'amount_tax', 'amount_total')
 _MOVE_SCOPE = ContextVar('sab_free_stock_draft_move', default=None)
 
 
@@ -34,6 +35,39 @@ class _IncompatibleAfterWrite(Exception):
     pass
 
 
+def order_has_booking_history(order):
+    """An unrelated position or a header picking also makes a draft historical."""
+    return bool(order.picking_ids or order.invoice_ids
+                or any(row.move_ids or row.invoice_lines or row.qty_received or row.qty_invoiced
+                       for row in order.order_line))
+
+
+def order_commercial_totals(orders):
+    """Use native order totals, including company-wide tax rounding."""
+    totals = [0.0] * len(_ORDER_AMOUNTS)
+    for order in orders:
+        order.flush_recordset(list(_ORDER_AMOUNTS))
+        for index, name in enumerate(_ORDER_AMOUNTS):
+            totals[index] += getattr(order, name)
+    return tuple(totals)
+
+
+def same_commercial_totals(left, right):
+    return (len(left) == len(right) == len(_ORDER_AMOUNTS)
+            and all(isfinite(a) and isfinite(b) and isclose(a, b, rel_tol=0, abs_tol=1e-8)
+                    for a, b in zip(left, right)))
+
+
+def _check_merged_line(target, key, planned, total, amounts):
+    target.flush_recordset()
+    if (_key(target) != key or target.date_planned != planned
+            or not isclose(target.product_qty, total, rel_tol=0, abs_tol=1e-8)
+            or any(not isclose(getattr(target, name), amount, rel_tol=0, abs_tol=1e-8)
+                   for name, amount in amounts.items())):
+        raise _IncompatibleAfterWrite()
+    target._sab_check_free_stock_line()
+
+
 def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     """Called under the existing order/member gates.
 
@@ -46,7 +80,8 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     new_line.ensure_one()
     key = _key(new_line)
     order = new_line.order_id
-    if key is None or any(row.display_type for row in order.order_line):
+    if (key is None or order_has_booking_history(order)
+            or any(row.display_type for row in order.order_line)):
         return new_line
     candidates = (order.order_line - new_line).filtered(
         lambda row: _key(row) == key
@@ -74,17 +109,18 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
         with new_line.env.cr.savepoint():
             for row in group:
                 row._sab_check_free_stock_line()
+            before = order_commercial_totals([order])
             target.write({'product_qty': round(total, 3), 'price_unit': target.price_unit,
                           'discount': target.discount, 'date_planned': planned})
-            target.flush_recordset()
-            if (_key(target) != key or target.date_planned != planned
-                    or not isclose(target.product_qty, total, rel_tol=0, abs_tol=1e-8)
-                    or any(not isclose(getattr(target, name), amount, rel_tol=0, abs_tol=1e-8)
-                           for name, amount in amounts.items())):
-                raise _IncompatibleAfterWrite()
-            target._sab_check_free_stock_line()
+            _check_merged_line(target, key, planned, total, amounts)
             for row in absorbed:
                 row.unlink()
+            # Deleting native rows can trigger another recompute, and global
+            # tax rounding is not necessarily the sum of rounded line taxes.
+            # Validate the final document inside the same savepoint.
+            _check_merged_line(target, key, planned, total, amounts)
+            if not same_commercial_totals(before, order_commercial_totals([order])):
+                raise _IncompatibleAfterWrite()
     except _IncompatibleAfterWrite:
         return new_line
     return target
@@ -99,9 +135,8 @@ def consolidate_existing_free_stock_draft_lines(order):
     """
     order.ensure_one()
     if (order.state != 'draft' or not order.sab_is_suite_order
-            or order.picking_ids or order.invoice_ids
-            or any(row.display_type or row.move_ids or row.invoice_lines
-                   or row.qty_received or row.qty_invoiced for row in order.order_line)):
+            or order_has_booking_history(order)
+            or any(row.display_type for row in order.order_line)):
         return False
     rows = sorted((row for row in order.order_line if row.sab_free_stock_article_id),
                   key=lambda row: row.id, reverse=True)
@@ -162,6 +197,7 @@ def relocate_free_stock_draft_line(line, target):
     source = line.order_id
     if (source == target or source.state != 'draft' or target.state != 'draft'
             or not source.sab_is_suite_order or not target.sab_is_suite_order
+            or order_has_booking_history(source) or order_has_booking_history(target)
             or any(getattr(source, name) != getattr(target, name) for name in (
                 'company_id', 'partner_id', 'currency_id', 'picking_type_id',
                 'dest_address_id', 'sab_supplier_id'))):

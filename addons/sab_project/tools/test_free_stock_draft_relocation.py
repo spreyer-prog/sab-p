@@ -29,9 +29,26 @@ class Order:
         self.company_id, self.partner_id, self.currency_id = 1, 2, 3
         self.picking_type_id, self.dest_address_id, self.sab_supplier_id = 4, False, 5
         self.order_line = Rows()
+        self.picking_ids, self.invoice_ids = [], []
 
     def ensure_one(self):
         pass
+
+
+    def flush_recordset(self, fields):
+        pass
+
+    @property
+    def amount_untaxed(self):
+        return sum(row.price_subtotal for row in self.order_line)
+
+    @property
+    def amount_tax(self):
+        return sum(row.price_tax for row in self.order_line)
+
+    @property
+    def amount_total(self):
+        return self.amount_untaxed + self.amount_tax
 
 
 class Row:

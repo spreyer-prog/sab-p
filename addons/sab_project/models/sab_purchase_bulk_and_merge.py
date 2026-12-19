@@ -5,7 +5,9 @@ from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
 from .sab_free_stock_aggregation import (relocate_free_stock_draft_line,
-                                         consolidate_existing_free_stock_draft_lines)
+                                         consolidate_existing_free_stock_draft_lines,
+                                         order_has_booking_history, order_commercial_totals,
+                                         same_commercial_totals)
 from .sab_draft_line_relocation import relocate_nonstock_draft_lines
 
 
@@ -79,6 +81,8 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
             _sab_assert_merge_group(supplier_orders)
             if len(supplier_orders) > 1:
                 _sab_assert_merge_group_material(supplier_orders)
+                if any(order_has_booking_history(order) for order in supplier_orders):
+                    raise ValidationError(_("Bestellvorschläge mit Lager- oder Rechnungshistorie dürfen nicht zusammengeführt werden."))
 
         # Roll back the complete batch if any native relocation fails.
         with self.env.cr.savepoint():
@@ -92,6 +96,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                     targets |= target
                     continue
 
+                before_totals = order_commercial_totals(supplier_orders)
                 project_ids = set(target.sab_project_ids.ids)
                 procurement_ids = set(target.sab_procurement_bom_ids.ids)
                 origins = {
@@ -145,6 +150,11 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                 )
                 if hasattr(target, "_sab_refresh_suite_links_from_lines"):
                     target._sab_refresh_suite_links_from_lines()
+                if not same_commercial_totals(before_totals, order_commercial_totals(target)):
+                    raise ValidationError(_(
+                        "Beim Zusammenführen würden sich Netto-, Steuer- oder Gesamtbeträge "
+                        "der Bestellung ändern. Bitte die Entwürfe einzeln weiterverarbeiten."
+                    ))
                 targets |= target
         return targets
 

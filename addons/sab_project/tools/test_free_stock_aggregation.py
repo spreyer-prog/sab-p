@@ -40,9 +40,25 @@ class Row(SimpleNamespace):
         self.order_id.order_line.remove(self)
 
 
+class Order(SimpleNamespace):
+    def flush_recordset(self, fields):
+        pass
+
+    @property
+    def amount_untaxed(self):
+        return sum(row.product_qty * row.price_unit * (1 - row.discount / 100)
+                   for row in self.order_line)
+
+    amount_tax = 0.0
+
+    @property
+    def amount_total(self):
+        return self.amount_untaxed + self.amount_tax
+
+
 class TestFreeStockAggregation(unittest.TestCase):
     def setUp(self):
-        self.order = SimpleNamespace(state='draft', order_line=Rows())
+        self.order = Order(state='draft', order_line=Rows(), picking_ids=[], invoice_ids=[])
         self.old = self.add(2, datetime(2026, 12, 16, 8))
         self.new = self.add(3, datetime(2026, 12, 16, 10))
 

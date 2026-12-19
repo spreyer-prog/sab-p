@@ -1152,6 +1152,11 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bound_allocations = bound._sab_allocation_rows()
         dialogs = []
 
+        def totals(orders):
+            orders.flush_recordset(['amount_untaxed', 'amount_tax', 'amount_total'])
+            return tuple(sum(order[name] for order in orders)
+                         for name in ('amount_untaxed', 'amount_tax', 'amount_total'))
+
         def add_stock(quantity, price):
             dialog = self.env['sab.native.stock.extra'].browse(
                 target.action_sab_add_free_stock()['res_id'])
@@ -1168,7 +1173,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         distinct.write({'price_unit': 25, 'date_planned': planned + timedelta(hours=1)})
         self.env.flush_all()
         self.assertEqual(len(target.order_line), 4)
+        before_totals = totals(target)
         target.action_sab_merge_selected_orders()
+        for before, after in zip(before_totals, totals(target)):
+            self.assertAlmostEqual(before, after, places=8)
         self.assertEqual(target.order_line, first | distinct)
         self.assertFalse((second | third).exists())
         self.assertEqual(first.product_qty, 9)
@@ -1190,7 +1198,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         duplicate.write({'price_unit': 25, 'date_planned': planned})
         self.env.flush_all()
         self.assertEqual(len(target.order_line), 3)
+        before_totals = totals(target | source)
         (target | source).action_sab_merge_selected_orders()
+        for before, after in zip(before_totals, totals(target)):
+            self.assertAlmostEqual(before, after, places=8)
         self.assertEqual(source.state, 'cancel')
         self.assertEqual(target.order_line, first | distinct | bound)
         self.assertFalse(duplicate.exists())
