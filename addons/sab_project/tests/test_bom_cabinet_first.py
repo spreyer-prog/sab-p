@@ -511,6 +511,7 @@ class TestCabinetFirstBom(TransactionCase):
         })
         def new_wizard():
             action = self.project.action_sab_create_cabinet_delivery_draft()
+            self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_cabinet_delivery_wizard_form').id, 'form')])
             wizard = self.env[action['res_model']].browse(action['res_id'])
             self.assertEqual(wizard.order_id, order)
             wizard.picking_type_id = warehouse.out_type_id
@@ -521,6 +522,10 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(row(first, 'UV1').available_quantity, 3)
         self.assertEqual(row(first, 'UV2').available_quantity, 0)
         self.assertEqual(row(first, 'UV3').available_quantity, 1)
+        self.assertEqual(row(first, 'UV1').open_quantity_display, '3')
+        self.assertEqual(row(first, 'UV1').delivery_status, 'Freigegeben – auswählbar')
+        self.assertEqual(row(first, 'UV2').open_quantity_display, '1')
+        self.assertEqual(row(first, 'UV2').delivery_status, 'Fertigung nicht abgeschlossen')
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             row(first, 'UV2').write({'quantity': 1, 'product_id': finished.id})
             first.action_create_delivery_draft()
@@ -546,6 +551,9 @@ class TestCabinetFirstBom(TransactionCase):
         second = new_wizard()
         self.assertEqual(row(second, 'UV1').available_quantity, 2)
         self.assertEqual(row(second, 'UV3').available_quantity, 0)
+        self.assertEqual(row(second, 'UV1').open_quantity_display, '3')
+        self.assertEqual(row(second, 'UV3').open_quantity_display, '1')
+        self.assertEqual(row(second, 'UV3').delivery_status, 'Offene Menge in Lieferentwürfen gebunden')
         row(second, 'UV1').write({'quantity': 2, 'product_id': finished.id})
         second_picking = self.env['stock.picking'].browse(second.action_create_delivery_draft()['res_id'])
         self.assertNotEqual(second_picking, picking)
@@ -616,6 +624,8 @@ class TestCabinetFirstBom(TransactionCase):
         review = new_wizard()
         self.assertTrue(row(review, 'UV1').review)
         self.assertTrue(row(review, 'UV1').review_reason)
+        self.assertEqual(row(review, 'UV1').open_quantity_display, 'Ungeklärt')
+        self.assertEqual(row(review, 'UV1').delivery_status, 'Prüfung erforderlich')
         self.assertEqual(row(review, 'UV1').available_quantity, 0)
         self.assertEqual(row(review, 'UV3').available_quantity, 0)
         with self.assertRaisesRegex(ValidationError, 'Kundenbewegungen'), self.env.cr.savepoint():
@@ -773,6 +783,8 @@ class TestCabinetFirstBom(TransactionCase):
         last_picking.action_sab_reserve_cabinets()
         last_picking.action_sab_book_cabinets()
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 3)
+        self.assertEqual(row(new_wizard(), 'UV1').open_quantity_display, '0')
+        self.assertEqual(row(new_wizard(), 'UV1').delivery_status, 'Vollständig geliefert')
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
         self.assertEqual(row(new_wizard(), 'UV3').delivered_quantity, 1)
         def return_wizard():
@@ -821,6 +833,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(rest_picking.move_ids.mapped('product_uom_qty'), [1, 1])
         rest_picking.action_sab_book_cabinets()
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 1)
+        self.assertEqual(row(new_wizard(), 'UV1').open_quantity_display, '2')
+        self.assertEqual(row(new_wizard(), 'UV1').delivery_status, 'Freigegeben – auswählbar')
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 2)
         self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
         self.assertEqual(batch_picking.state, 'done')

@@ -114,6 +114,40 @@ def _cabinet_history_totals(production, moves, approved):
     return reserved, delivered, 0 if invalid else available, review or invalid
 
 
+def _cabinet_selection_display(ordered, release_state, finished, reserved, delivered,
+                               available, history_review, unlinked_history, product_count):
+    """Explain contract remainder and selectable release capacity separately."""
+    count = dispatch_quantity(ordered)
+    reason = False
+    if unlinked_history:
+        reason = _('Native Kundenbewegung ohne Verteilerzuordnung; Lieferhistorie prüfen.')
+    elif history_review or delivered < 0 or reserved < 0 or (count and delivered + reserved > count):
+        reason = _('Verknüpfte Lieferungen oder Rücknahmen sind nicht eindeutig; Lieferhistorie prüfen.')
+    elif product_count > 1:
+        reason = _('Mehrere Fertigprodukte sind diesem Verteiler zugeordnet; Produktzuordnung prüfen.')
+    elif not count:
+        reason = _('Beauftragte Schrankmenge ist keine positive ganze Stückzahl.')
+    elif release_state == 'review':
+        reason = _('Der aktuelle Verteilerumfang stimmt nicht mit der Auslieferungsfreigabe überein.')
+    if reason:
+        return {'review': True, 'review_reason': reason, 'available_quantity': 0,
+                'open_quantity_display': _('Ungeklärt'), 'delivery_status': _('Prüfung erforderlich')}
+    remaining = count - delivered
+    if release_state == 'ready':
+        status = _('Auslieferungsfreigabe fehlt')
+    elif release_state != 'released':
+        status = _('Freigabevoraussetzungen fehlen') if finished else _('Fertigung nicht abgeschlossen')
+    elif not remaining:
+        status = _('Vollständig geliefert')
+    elif not available:
+        status = _('Offene Menge in Lieferentwürfen gebunden')
+    else:
+        status = _('Freigegeben – auswählbar')
+    return {'review': False, 'review_reason': False,
+            'available_quantity': available if release_state == 'released' else 0,
+            'open_quantity_display': str(remaining), 'delivery_status': status}
+
+
 def _posting_covers(moves):
     return bool(moves) and set(moves.ids).issubset(_POSTING.get())
 
@@ -997,15 +1031,17 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         history_review = self._has_unlinked_customer_delivery()
         for production in productions:
             moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
-            approved = production.sab_dispatch_approved_quantity if dispatch_state(production) == 'released' else 0
+            release_state = dispatch_state(production)
+            approved = production.sab_dispatch_approved_quantity if release_state == 'released' else 0
             reserved, delivered, available, review = _cabinet_history_totals(production, moves, approved)
             products = moves.filtered(lambda m: m.state != 'cancel').product_id
+            display = _cabinet_selection_display(
+                production.sab_dispatch_ordered_quantity, release_state,
+                production.state == 'done' and bool(production.finished_at),
+                reserved, delivered, available, review, history_review, len(products))
             result.append(Command.create({'production_id': production.id, 'cabinet_name': production.sab_dispatch_cabinet_name,
                 'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
-                'reserved_quantity': reserved, 'delivered_quantity': delivered,
-                'available_quantity': 0 if history_review else available,
-                'review': history_review or review or len(products) > 1,
-                'review_reason': _('Native Kundenbewegung ohne Verteilerzuordnung; Lieferhistorie prüfen.') if history_review else False,
+                'reserved_quantity': reserved, 'delivered_quantity': delivered, **display,
                 'product_id': products.id if len(products) == 1 else False}))
         return result
 
@@ -1025,7 +1061,9 @@ class SabCabinetDeliveryWizard(models.TransientModel):
 
     def _open(self):
         return {'type': 'ir.actions.act_window', 'name': _('Lieferschein erstellen (Entwurf)'),
-            'res_model': self._name, 'view_mode': 'form', 'res_id': self.id, 'target': 'new'}
+            'res_model': self._name, 'view_mode': 'form',
+            'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_wizard_form').id, 'form')],
+            'res_id': self.id, 'target': 'new'}
 
     def _open_picking(self):
         self.picking_id.check_access('read')
@@ -1152,6 +1190,8 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
     reserved_quantity = fields.Integer(string='Entwürfe / reserviert', readonly=True)
     delivered_quantity = fields.Integer(string='Gebucht (verknüpft)', readonly=True)
     available_quantity = fields.Integer(string='Noch auswählbar', readonly=True)
+    open_quantity_display = fields.Char(string='Offen (Stück)', readonly=True)
+    delivery_status = fields.Char(string='Lieferstatus', readonly=True)
     review = fields.Boolean(string='Prüfung erforderlich', readonly=True)
     review_reason = fields.Char(string='Prüfhinweis', readonly=True)
     product_id = fields.Many2one('product.product', string='Fertige Schaltanlage (Produkt)')
@@ -1287,7 +1327,7 @@ class ProjectCabinetDelivery(models.Model):
         self.check_access('read')
         if not self.env.user.has_group('stock.group_stock_user'):
             raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
-        return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferentwürfe'), 'res_model': 'stock.picking',
+        return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferscheine / Rücknahmen'), 'res_model': 'stock.picking',
             'view_mode': 'list,form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_list').id, 'list'),
                 (self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
             'domain': [('sab_dispatch_order_id.sab_project_id', '=', self.id),
