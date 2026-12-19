@@ -19,19 +19,25 @@
                     Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
                     Alle Mengen sind in der Lager-/Produkteinheit angegeben (z. B. Stück statt Lieferantenpackung). Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Nicht eindeutig umrechenbare Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
+                <field name="group_compatible" invisible="1"/>
+                <div class="alert alert-info" role="alert" invisible="not group_compatible">
+                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst. Teilmengen werden in der angezeigten Reihenfolge der offenen Bestellpositionen verteilt. Für eine andere Projektzuordnung oder Überlieferung einer Gruppe bitte „Einzelpositionen anzeigen“ wählen. Projekt- und freie Lagermengen werden getrennt geführt.
+                </div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="not is_open or is_skipped" decoration-danger="overdelivery_qty &gt; 0">
                         <field name="purchase_line_id" column_invisible="True"/>
                         <field name="is_open" column_invisible="True"/>
                         <field name="is_skipped" column_invisible="True"/>
                         <field name="product_id" readonly="1"/>
+                        <field name="open_member_count" readonly="1" optional="show"/>
+                        <field name="allocation_label" readonly="1" optional="show"/>
                         <field name="uom_id" string="Lagereinheit" readonly="1"/>
                         <field name="ordered_qty" readonly="1"/>
                         <field name="received_qty" readonly="1"/>
                         <field name="open_qty" readonly="1"/>
                         <field name="delivery_qty" readonly="not is_open or is_skipped"/>
                         <field name="overdelivery_qty" readonly="1"/>
-                        <field name="confirm_overdelivery" readonly="not is_open or is_skipped or overdelivery_qty &lt;= 0"/>
+                        <field name="confirm_overdelivery" readonly="not is_open or is_skipped or overdelivery_qty &lt;= 0 or open_member_count &gt; 1"/>
                         <field name="status" widget="badge" readonly="1"/>
                         <button name="action_skip_delivery" type="object" string="Nicht geliefert" icon="fa-minus-circle"
                                 invisible="not is_open or is_skipped"/>
@@ -52,6 +58,10 @@
                             confirm="Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen. Es wird keine Eingangsrechnung erstellt."/>
                     <button name="action_restore_all" type="object" string="Alle offenen Mengen wiederherstellen" class="btn-secondary"
                             confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
+                    <button name="action_show_individual" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"
+                            invisible="not group_compatible" confirm="Bisherige Eingaben verwerfen und Einzelpositionen neu laden?"/>
+                    <button name="action_show_grouped" type="object" string="Artikel zusammenfassen" class="btn-secondary"
+                            invisible="group_compatible" confirm="Bisherige Eingaben verwerfen und Artikel neu laden?"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

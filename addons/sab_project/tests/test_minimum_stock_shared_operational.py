@@ -151,6 +151,57 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertAlmostEqual(sum(order.order_line.mapped("price_subtotal")), 204.0)
         self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0, second.id: 4.0})
 
+    def test_shared_product_grouped_receipt_entry_preserves_native_allocation(self):
+        first, second = self._shared_requirements()
+        order = self._native_order(first | second, first | second)
+        lines = order.order_line.filtered(lambda line: not line.display_type).sorted('id')
+        self.assertEqual(len(lines), 2)
+        order.button_confirm()
+        if order.state == 'to approve':
+            order.button_approve()
+        wizard_model = self.env['sab.receipt.entry']
+        entry = wizard_model.browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(entry.line_ids), 1)
+        row = entry.line_ids
+        self.assertEqual(row.member_line_ids, lines.ids)
+        self.assertEqual(row.open_member_count, 2)
+        self.assertEqual((row.ordered_qty, row.received_qty, row.open_qty), (10, 0, 10))
+        individual = wizard_model.browse(entry.action_show_individual()['res_id'])
+        self.assertEqual(len(individual.line_ids), 2)
+        self.assertEqual(individual.line_ids.mapped('purchase_line_id'), lines)
+        grouped = wizard_model.browse(individual.action_show_grouped()['res_id'])
+        self.assertEqual(len(grouped.line_ids), 1)
+        grouped.delivery_note = 'SYN-GROUP-PARTIAL'
+        grouped.line_ids.write({'delivery_qty': 11, 'confirm_overdelivery': True})
+        self.assertEqual(grouped.booking_kind, 'invalid')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            grouped.action_book()
+        grouped.line_ids.write({'delivery_qty': 7})
+        self.assertEqual(grouped.booking_kind, 'partial')
+        grouped.action_book_partial()
+        self.env.invalidate_all()
+        expected = {lines[0].id: lines[0].product_qty, lines[1].id: 7 - lines[0].product_qty}
+        self.assertEqual({line.id: line.qty_received for line in lines}, expected)
+        self.assertEqual(sum((first | second).mapped('project_reserved_quantity')), 7)
+        self.assertFalse(order.invoice_ids)
+        entry.delivery_note = 'SYN-GROUP-STALE'
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            entry.action_book_full()
+        rest = wizard_model.browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(rest.line_ids), 1)
+        self.assertEqual((rest.line_ids.ordered_qty, rest.line_ids.received_qty, rest.line_ids.open_qty),
+                         (10, 7, 3))
+        self.assertEqual(rest.line_ids.open_member_count, 1)
+        rest.delivery_note = 'SYN-GROUP-REST'
+        rest.action_book_full()
+        self.env.invalidate_all()
+        self.assertEqual(order.order_line.filtered(lambda line: not line.display_type), lines)
+        self.assertEqual(sum(lines.mapped('qty_received')), 10)
+        self.assertEqual(first.project_reserved_quantity, 6)
+        self.assertEqual(second.project_reserved_quantity, 4)
+        self.assertFalse(order.invoice_ids)
+        self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0, second.id: 4.0})
+
     def test_shared_product_default_only_project_shortages(self):
         first, second = self._shared_requirements()
         order = self._native_order(first | second, first | second)

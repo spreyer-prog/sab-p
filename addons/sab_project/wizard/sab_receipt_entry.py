@@ -11,6 +11,7 @@ from ..models.sab_odoo_purchase_project_status import (
     _entry_stock_quantities, _check_entry_unit, _entry_rounded_quantity,
 )
 from .sab_receipt_move_distribution import _entry_grid_quantity, _entry_move_distribution
+from .sab_receipt_entry_grouping import receipt_groups, distribute_group_deliveries
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -149,15 +150,42 @@ class PurchaseOrderReceiptEntry(models.Model):
         return picking, rows, snapshot
 
     def action_sab_receipt_entry(self):
+        return self._sab_open_receipt_entry(True)
+
+    def _sab_open_receipt_entry(self, combine):
         picking, rows, snapshot = self._sab_receipt_entry_data()
+        try:
+            groups = receipt_groups(rows, combine)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+        def assignment_label(group):
+            labels = []
+            for line, moves, opened, uom, ordered, received in group.members:
+                if not moves:
+                    continue
+                requirement = line.sab_purchase_requirement_id
+                if requirement:
+                    label = (requirement.project_id.sab_project_reference
+                             or requirement.project_id.display_name)
+                    cabinet = requirement.source_cabinet_bom_id.name
+                    label = ' / '.join(filter(None, (label, cabinet)))
+                else:
+                    label = 'Lager' if line.sab_free_stock_article_id else 'Bestellposition'
+                labels.append(f'{label} [{line.id}]: {opened:g}')
+            return '; '.join(labels)
+
         wizard = self.env['sab.receipt.entry'].create({
             'order_id': self.id, 'picking_id': picking.id, 'snapshot': snapshot,
+            'group_compatible': combine,
             'line_ids': [Command.create({
-                'purchase_line_id': line.id, 'product_id': line.product_id.id,
-                'uom_id': uom.id, 'ordered_qty': ordered_qty,
-                'received_qty': received_qty, 'open_qty': open_qty,
-                'is_open': True, 'delivery_qty': open_qty,
-            }) for line, move, open_qty, uom, ordered_qty, received_qty in rows if move],
+                'purchase_line_id': group.leader.id, 'product_id': group.leader.product_id.id,
+                'member_line_ids': group.member_ids, 'open_member_count': group.open_count,
+                'allocation_label': assignment_label(group),
+                'uom_id': group.uom.id, 'ordered_qty': group.ordered,
+                'received_qty': group.received, 'open_qty': group.opened,
+                'is_open': True, 'delivery_qty': group.opened,
+            }) for group in groups],
         })
         return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
                 'res_model': wizard._name, 'view_mode': 'form',
@@ -180,6 +208,7 @@ class SabReceiptEntry(models.TransientModel):
     order_id = fields.Many2one('purchase.order', required=True, readonly=True, ondelete='cascade')
     picking_id = fields.Many2one('stock.picking', required=True, readonly=True, ondelete='cascade')
     snapshot = fields.Json(required=True, readonly=True)
+    group_compatible = fields.Boolean(default=True, readonly=True)
     delivery_note = fields.Char(string='Lieferanten-Lieferscheinnummer')
     delivery_date = fields.Date(string='Lieferscheindatum', required=True, default=fields.Date.context_today)
     line_ids = fields.One2many('sab.receipt.entry.line', 'wizard_id', string='Liefermengen')
@@ -200,10 +229,15 @@ class SabReceiptEntry(models.TransientModel):
     @api.depends('line_ids', 'line_ids.purchase_line_id', 'line_ids.open_qty',
                  'line_ids.is_skipped',
                  'line_ids.delivery_qty', 'line_ids.uom_id.rounding',
-                 'line_ids.confirm_overdelivery')
+                 'line_ids.confirm_overdelivery', 'line_ids.open_member_count')
     def _compute_booking_kind(self):
         for wizard in self:
             try:
+                if any(row.open_member_count > 1 and
+                       _entry_grid_quantity(row.delivery_qty, row.uom_id.rounding) >
+                       _entry_grid_quantity(row.open_qty, row.uom_id.rounding)
+                       for row in wizard.line_ids):
+                    raise ValueError('Überlieferung bitte den Einzelpositionen zuordnen.')
                 _, kind = _entry_quantities_and_kind(
                     [(row.purchase_line_id.id, row.open_qty, row.uom_id.rounding or 0.0)
                      for row in wizard.line_ids],
@@ -215,6 +249,35 @@ class SabReceiptEntry(models.TransientModel):
                 kind = 'invalid'
             wizard.booking_kind = kind
 
+    def _sab_checked_groups(self, rows):
+        groups = receipt_groups(rows, self.group_compatible)
+        expected = {group.leader.id: group for group in groups}
+        if (len(self.line_ids) != len(expected)
+                or set(self.line_ids.mapped('purchase_line_id').ids) != set(expected)):
+            raise ValidationError('Bestellpositionen wurden verändert. Bitte neu öffnen.')
+        for entry in self.line_ids:
+            group = expected[entry.purchase_line_id.id]
+            unit = group.uom
+            if (entry.product_id != group.leader.product_id or entry.uom_id != unit
+                    or not entry.is_open or entry.member_line_ids != group.member_ids
+                    or entry.open_member_count != group.open_count
+                    or any(_entry_grid_quantity(actual, unit.rounding) !=
+                           _entry_grid_quantity(wanted, unit.rounding)
+                           for actual, wanted in ((entry.ordered_qty, group.ordered),
+                           (entry.received_qty, group.received), (entry.open_qty, group.opened)))):
+                raise ValidationError('Artikel, Einheit oder Bestellzuordnung des Dialogs wurden verändert. Bitte neu öffnen.')
+        return groups
+
+    def action_show_individual(self):
+        self.ensure_one()
+        self.check_access('write')
+        return self.order_id._sab_open_receipt_entry(False)
+
+    def action_show_grouped(self):
+        self.ensure_one()
+        self.check_access('write')
+        return self.order_id._sab_open_receipt_entry(True)
+
     def action_restore_all(self):
         """Reset only the transient entry quantities, never native stock moves."""
         self.ensure_one()
@@ -222,10 +285,11 @@ class SabReceiptEntry(models.TransientModel):
         picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
         if picking.id != self.picking_id.id or snapshot != self.snapshot:
             raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
-        opened = {line.id: open_qty for line, move, open_qty, uom, ordered_qty, received_qty in rows if move}
-        if (len(self.line_ids) != len(opened)
-                or set(self.line_ids.mapped('purchase_line_id').ids) != set(opened)):
-            raise ValidationError('Bestellpositionen wurden verändert. Bitte neu öffnen.')
+        try:
+            groups = self._sab_checked_groups(rows)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        opened = {group.leader.id: group.opened for group in groups}
         for row in self.line_ids:
             row.write({'delivery_qty': opened[row.purchase_line_id.id],
                        'confirm_overdelivery': False,
@@ -272,26 +336,16 @@ class SabReceiptEntry(models.TransientModel):
                 current, rows, current_snapshot = order._sab_receipt_entry_data()
                 if current != picking or current.id != self.picking_id.id or current_snapshot != snapshot or current_snapshot != self.snapshot:
                     raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
-                # Transient readonly fields are not a server-side permission
-                # boundary. Never interpret a quantity displayed in another unit.
-                expected_rows = {line.id: (line.product_id, uom, ordered_qty, received_qty, open_qty)
-                                 for line, move, open_qty, uom, ordered_qty, received_qty in rows if move}
-                for entry in self.line_ids:
-                    expected = expected_rows.get(entry.purchase_line_id.id)
-                    if not expected:
-                        raise ValidationError('Ungültige oder abgeschlossene Bestellposition.')
-                    product, unit, ordered_qty, received_qty, open_qty = expected
-                    if (entry.product_id != product or entry.uom_id != unit or not entry.is_open
-                            or any(unit.compare(actual, wanted) != 0 for actual, wanted in (
-                                (entry.ordered_qty, ordered_qty), (entry.received_qty, received_qty),
-                                (entry.open_qty, open_qty)))):
-                        raise ValidationError('Artikel, Einheit oder Bestellmengen des Dialogs wurden verändert. Bitte neu öffnen.')
-                quantities, kind = _entry_quantities_and_kind(
-                    [(line.id, open_qty, uom.rounding) for line, move, open_qty, uom, ordered_qty, received_qty in rows],
+                # Reconstruct the exact group membership from locked native rows.
+                # Never trust a client-supplied group, unit or allocation.
+                groups = self._sab_checked_groups(rows)
+                group_quantities, kind = _entry_quantities_and_kind(
+                    [(group.leader.id, group.opened, group.uom.rounding) for group in groups],
                     self._sab_delivery_entries(),
                     confirmed_overdelivery_ids=[row.purchase_line_id.id for row in self.line_ids
                                                 if row.confirm_overdelivery],
                 )
+                quantities = distribute_group_deliveries(rows, groups, group_quantities)
                 if expected_kind and kind != expected_kind:
                     raise ValidationError('Die Liefermengen passen nicht zur gewählten Voll-/Teilbuchung.')
                 old_received = {line.id: received_qty for line, move, open_qty, uom, ordered_qty, received_qty in rows}
@@ -364,6 +418,9 @@ class SabReceiptEntryLine(models.TransientModel):
 
     wizard_id = fields.Many2one('sab.receipt.entry', required=True, ondelete='cascade')
     purchase_line_id = fields.Many2one('purchase.order.line', required=True, readonly=True, ondelete='cascade')
+    member_line_ids = fields.Json(readonly=True)
+    open_member_count = fields.Integer(string='Offene Bestellpos.', readonly=True)
+    allocation_label = fields.Char(string='Interne Zuordnung / offen', readonly=True)
     product_id = fields.Many2one('product.product', readonly=True)
     uom_id = fields.Many2one('uom.uom', readonly=True)
     ordered_qty = fields.Float(string='Bestellt', digits='Product Unit', readonly=True)
@@ -405,7 +462,7 @@ class SabReceiptEntryLine(models.TransientModel):
         # An onchange is not executed by ORM/RPC callers. Do not carry an
         # old approval forward to a different quantity or allocation. A new
         # explicit confirmation in the same quantity write remains valid.
-        if (set(vals) & {'delivery_qty', 'purchase_line_id', 'wizard_id', 'product_id', 'uom_id'}
+        if (set(vals) & {'delivery_qty', 'purchase_line_id', 'wizard_id', 'product_id', 'uom_id', 'member_line_ids', 'open_member_count'}
                 and 'confirm_overdelivery' not in vals):
             vals = dict(vals, confirm_overdelivery=False)
         return super().write(vals)
