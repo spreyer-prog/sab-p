@@ -169,6 +169,17 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         entry.write({'delivery_note': 'SYN-GROUP-PARTIAL', 'delivery_date': '2026-12-18'})
         row.delivery_qty = 7
         individual = wizard_model.browse(entry.action_show_individual()['res_id'])
+        self.assertTrue(entry.superseded)
+        self.assertFalse(individual.superseded)
+        # Replacing a dialog must disable its old quantities even before
+        # any physical movement has been posted.
+        for action in (entry.action_book_partial, entry.action_show_grouped,
+                       entry.action_restore_all, entry.line_ids.action_skip_delivery):
+            with self.assertRaisesRegex(ValidationError, 'bereits ersetzt'), self.env.cr.savepoint():
+                action()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            entry.write({'superseded': False})
+        self.assertFalse(any(lines.mapped('qty_received')))
         self.assertEqual(len(individual.line_ids), 2)
         self.assertEqual(individual.line_ids.mapped('purchase_line_id'), lines)
         expected_split = {lines[0].id: lines[0].product_qty,
@@ -182,6 +193,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             individual.action_show_grouped()
         self.assertEqual(first_row.delivery_qty, 0)
+        self.assertFalse(individual.superseded)
         first_row.delivery_qty = expected_split[lines[0].id]
         grouped = wizard_model.browse(individual.action_show_grouped()['res_id'])
         self.assertEqual(len(grouped.line_ids), 1)
@@ -206,6 +218,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         grouped.line_ids.write({'delivery_qty': 7})
         self.assertEqual(grouped.booking_kind, 'partial')
         grouped.action_book_partial()
+        self.assertTrue(grouped.superseded)
         self.env.invalidate_all()
         expected = {lines[0].id: lines[0].product_qty, lines[1].id: 7 - lines[0].product_qty}
         self.assertEqual({line.id: line.qty_received for line in lines}, expected)

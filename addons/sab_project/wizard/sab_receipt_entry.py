@@ -234,6 +234,7 @@ class SabReceiptEntry(models.TransientModel):
     picking_id = fields.Many2one('stock.picking', required=True, readonly=True, ondelete='cascade')
     snapshot = fields.Json(required=True, readonly=True)
     group_compatible = fields.Boolean(default=True, readonly=True)
+    superseded = fields.Boolean(default=False, readonly=True, copy=False)
     delivery_note = fields.Char(string='Lieferanten-Lieferscheinnummer')
     delivery_date = fields.Date(string='Lieferscheindatum', required=True, default=fields.Date.context_today)
     line_ids = fields.One2many('sab.receipt.entry.line', 'wizard_id', string='Liefermengen')
@@ -251,12 +252,15 @@ class SabReceiptEntry(models.TransientModel):
             entries.append((row.purchase_line_id.id, row.delivery_qty))
         return entries
 
-    @api.depends('line_ids', 'line_ids.purchase_line_id', 'line_ids.open_qty',
+    @api.depends('superseded', 'line_ids', 'line_ids.purchase_line_id', 'line_ids.open_qty',
                  'line_ids.is_skipped',
                  'line_ids.delivery_qty', 'line_ids.uom_id.rounding',
                  'line_ids.confirm_overdelivery', 'line_ids.open_member_count')
     def _compute_booking_kind(self):
         for wizard in self:
+            if wizard.superseded:
+                wizard.booking_kind = 'invalid'
+                continue
             try:
                 if any(row.open_member_count > 1 and
                        _entry_grid_quantity(row.delivery_qty, row.uom_id.rounding) >
@@ -293,20 +297,58 @@ class SabReceiptEntry(models.TransientModel):
                 raise ValidationError('Artikel, Einheit oder Bestellzuordnung des Dialogs wurden verändert. Bitte neu öffnen.')
         return groups
 
-    def action_show_individual(self):
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any('superseded' in vals for vals in vals_list):
+            raise ValidationError('Dialogstatus wird ausschließlich serverseitig gesetzt.')
+        return super().create([dict(vals, superseded=False) for vals in vals_list])
+
+    def write(self, vals):
+        if 'superseded' in vals:
+            raise ValidationError('Dialogstatus wird ausschließlich serverseitig gesetzt.')
+        return super().write(vals)
+
+    def _sab_lock_current_entry(self):
         self.ensure_one()
         self.check_access('write')
-        return self.order_id._sab_open_receipt_entry(False, source_entry=self)
+        env = self.env
+        env.flush_all()
+        try:
+            with env.cr.savepoint(flush=False):
+                lock_rows(env.cr, 'sab_receipt_entry', self.ids)
+                env.invalidate_all(flush=False)
+                self.check_access('write')
+                if self.superseded:
+                    raise ValidationError('Dieser Wareneingangsdialog wurde bereits ersetzt oder gebucht. Bitte aktuellen Dialog verwenden.')
+                lock_rows(env.cr, 'sab_receipt_entry_line', self.line_ids.ids)
+                env.invalidate_all(flush=False)
+        except LockNotAvailable as exc:
+            raise ValidationError('Wareneingangsdialog wird gleichzeitig bearbeitet. Bitte erneut öffnen.') from exc
+        except ValueError as exc:
+            raise ValidationError('Wareneingangsdialog ist nicht mehr vollständig vorhanden. Bitte erneut öffnen.') from exc
+
+    def _sab_retire_entry(self):
+        # Only called under the dialog lock after successful switch or booking.
+        return super(SabReceiptEntry, self).write({'superseded': True})
+
+    def _sab_switch_view(self, combine):
+        self.ensure_one()
+        with self.env.cr.savepoint():
+            self._sab_lock_current_entry()
+            action = self.order_id._sab_open_receipt_entry(combine, source_entry=self)
+            self._sab_retire_entry()
+            return action
+
+    def action_show_individual(self):
+        return self._sab_switch_view(False)
 
     def action_show_grouped(self):
-        self.ensure_one()
-        self.check_access('write')
-        return self.order_id._sab_open_receipt_entry(True, source_entry=self)
+        return self._sab_switch_view(True)
 
     def action_restore_all(self):
         """Reset only the transient entry quantities, never native stock moves."""
         self.ensure_one()
-        self.check_access('write')
+        self._sab_lock_current_entry()
         picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
         if picking.id != self.picking_id.id or snapshot != self.snapshot:
             raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
@@ -340,13 +382,16 @@ class SabReceiptEntry(models.TransientModel):
     def _sab_book(self, expected_kind=None):
         self.ensure_one()
         self.check_access('write')
-        if not (self.delivery_note or '').strip() or not self.delivery_date:
-            raise ValidationError('Bitte Lieferscheinnummer und Datum angeben.')
         order = self.order_id.with_context({'allowed_company_ids': [self.env.company.id]})
         env = order.env
         env.flush_all()
         try:
             with env.cr.savepoint():
+                self._sab_lock_current_entry()
+                if self.order_id.id != order.id:
+                    raise ValidationError('Bestellzuordnung wurde zwischenzeitlich geändert. Bitte neu öffnen.')
+                if not (self.delivery_note or '').strip() or not self.delivery_date:
+                    raise ValidationError('Bitte Lieferscheinnummer und Datum angeben.')
                 order.check_access('read')
                 order._sab_check_purchase_action_user()
                 lock_rows(env.cr, 'purchase_order', order.ids)
@@ -430,6 +475,7 @@ class SabReceiptEntry(models.TransientModel):
                         body='Überlieferung bestätigt: ' + details,
                         subtype_xmlid='mail.mt_note', message_type='comment',
                     )
+                self._sab_retire_entry()
                 return {'type': 'ir.actions.act_window_close'}
         except LockNotAvailable as exc:
             raise ValidationError('Bestellung oder Wareneingang wird gleichzeitig bearbeitet. Bitte erneut öffnen.') from exc
@@ -464,7 +510,7 @@ class SabReceiptEntryLine(models.TransientModel):
     def action_skip_delivery(self):
         self.ensure_one()
         self.check_access('write')
-        self.wizard_id.check_access('write')
+        self.wizard_id._sab_lock_current_entry()
         if not self.is_open:
             raise ValidationError('Nur offene Bestellpositionen können zurückgestellt werden.')
         if not self.is_skipped:
@@ -475,7 +521,7 @@ class SabReceiptEntryLine(models.TransientModel):
     def action_restore_delivery(self):
         self.ensure_one()
         self.check_access('write')
-        self.wizard_id.check_access('write')
+        self.wizard_id._sab_lock_current_entry()
         if not self.is_open:
             raise ValidationError('Nur offene Bestellpositionen können wiederhergestellt werden.')
         if self.is_skipped:

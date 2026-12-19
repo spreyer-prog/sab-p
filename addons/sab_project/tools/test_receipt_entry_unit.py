@@ -173,6 +173,7 @@ class TestReceiptSkip(unittest.TestCase):
                                   confirm_overdelivery=True,
                                   purchase_line_id=SimpleNamespace(id=1),
                                   wizard_id=SimpleNamespace(check_access=lambda mode: None,
+                                                            _sab_lock_current_entry=lambda: None,
                                                             _sab_reopen=lambda: {'res_id': 9}))
         self.wizard = classes['SabReceiptEntry']()
         self.wizard.line_ids = [self.line]

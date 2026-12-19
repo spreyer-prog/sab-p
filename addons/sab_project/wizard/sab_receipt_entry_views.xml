@@ -19,6 +19,10 @@
                     Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
                     Alle Mengen sind in der Lager-/Produkteinheit angegeben (z. B. Stück statt Lieferantenpackung). Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Nicht eindeutig umrechenbare Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
+                <field name="superseded" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="not superseded">
+                    Dieser Dialog wurde bereits ersetzt oder gebucht. Bitte schließen und den aktuellen Wareneingang öffnen.
+                </div>
                 <field name="group_compatible" invisible="1"/>
                 <div class="alert alert-info" role="alert" invisible="not group_compatible">
                     Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst. Teilmengen werden in der angezeigten Reihenfolge der offenen Bestellpositionen verteilt. Für eine andere Projektzuordnung „Einzelpositionen anzeigen“ wählen. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Projekt- und freie Lagermengen werden getrennt geführt.
@@ -38,14 +42,14 @@
                         <field name="ordered_qty" readonly="1"/>
                         <field name="received_qty" readonly="1"/>
                         <field name="open_qty" readonly="1"/>
-                        <field name="delivery_qty" readonly="not is_open or is_skipped"/>
+                        <field name="delivery_qty" readonly="parent.superseded or not is_open or is_skipped"/>
                         <field name="overdelivery_qty" readonly="1"/>
-                        <field name="confirm_overdelivery" readonly="not is_open or is_skipped or overdelivery_qty &lt;= 0 or open_member_count &gt; 1"/>
+                        <field name="confirm_overdelivery" readonly="parent.superseded or not is_open or is_skipped or overdelivery_qty &lt;= 0 or open_member_count &gt; 1"/>
                         <field name="status" widget="badge" readonly="1"/>
                         <button name="action_skip_delivery" type="object" string="Nicht geliefert" icon="fa-minus-circle"
-                                invisible="not is_open or is_skipped"/>
+                                invisible="parent.superseded or not is_open or is_skipped"/>
                         <button name="action_restore_delivery" type="object" string="Wiederherstellen" icon="fa-undo"
-                                invisible="not is_open or not is_skipped"/>
+                                invisible="parent.superseded or not is_open or not is_skipped"/>
                     </list>
                 </field>
                 <field name="booking_kind" invisible="1"/>
@@ -60,11 +64,11 @@
                             invisible="booking_kind != 'partial'"
                             confirm="Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen. Es wird keine Eingangsrechnung erstellt."/>
                     <button name="action_restore_all" type="object" string="Alle offenen Mengen wiederherstellen" class="btn-secondary"
-                            confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
+                            invisible="superseded" confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
                     <button name="action_show_individual" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"
-                            invisible="not group_compatible"/>
+                            invisible="superseded or not group_compatible"/>
                     <button name="action_show_grouped" type="object" string="Artikel zusammenfassen" class="btn-secondary"
-                            invisible="group_compatible"/>
+                            invisible="superseded or group_compatible"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>
