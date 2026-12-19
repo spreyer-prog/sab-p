@@ -549,6 +549,83 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         for req in requirements:
             allocated = assignments.filtered(lambda row: row.purchase_requirement_id == req)
             self.assertAlmostEqual(sum(allocated.mapped("quantity_project")), req.quantity)
+        # Return free replenishment from the first project's commercial allocation,
+        # then material reserved for the second project. Neither may affect the
+        # other allocation, even after both share one purchase.order.line.
+        def return_and_replace(assignment, owner, after_receipt, after_reserved, after_free, label):
+            origin = assignment.stock_move_id
+            self.assertEqual(origin.sab_purchase_requirement_id, owner)
+            self.assertEqual(origin.state, 'done')
+            receipt = origin.picking_id
+            wizard = Form(self.env['stock.return.picking'].with_context(
+                active_model='stock.picking', active_id=receipt.id,
+                active_ids=receipt.ids,
+            )).save()
+            for row in wizard.product_return_moves:
+                row.write({'quantity': 1.0 if row.move_id == origin else 0.0, 'to_refund': True})
+            returned = self.env['stock.picking'].browse(wizard.action_create_returns()['res_id'])
+            self.assertEqual(returned.move_ids.sab_purchase_requirement_id, owner)
+            self.assertEqual(returned.move_ids.sab_project_id, owner.project_id)
+            self.assertEqual(returned.move_ids.sab_source_cabinet_bom_id, owner.source_cabinet_bom_id)
+            returned.move_line_ids.write({'quantity': 1.0})
+            returned.move_ids.picked = True
+            returned.button_validate()
+            self.assertEqual(returned.state, 'done')
+            self.env.invalidate_all()
+            self.assertAlmostEqual(sum(lines.mapped('qty_received')), 14.0)
+            self.assertEqual(self._ordered_by_requirement(order), {first.id: 11.0, second.id: 4.0})
+            self.assertEqual({r.id: r.sab_native_received_requirement_qty for r in requirements}, after_receipt)
+            self.assertEqual({r.id: r.project_reserved_quantity for r in requirements}, after_reserved)
+            self.assertAlmostEqual(first.warehouse_available, after_free)
+            self.assertAlmostEqual(second.warehouse_available, after_free)
+            self.assertAlmostEqual(product.qty_available, baseline + 14.0)
+            self.assertFalse(any(requirements.mapped('sab_native_quantity_issue')))
+            self.assertFalse(order.invoice_ids)
+            self.assertTrue(order.sab_receipt_recovery_needed)
+            old_pickings = order.picking_ids
+            replacement = self.env['stock.picking'].browse(order.action_sab_recover_receipt()['res_id'])
+            self.assertEqual(order.picking_ids - old_pickings, replacement)
+            self.assertEqual(replacement.move_ids.sab_purchase_requirement_id, owner)
+            self.assertEqual(replacement.move_ids.sab_project_id, owner.project_id)
+            self.assertEqual(replacement.move_ids.sab_source_cabinet_bom_id, owner.source_cabinet_bom_id)
+            self.assertAlmostEqual(sum(replacement.move_ids.mapped('product_uom_qty')), 1.0)
+            self.assertAlmostEqual(sum(replacement.move_ids.mapped('quantity')), 0.0)
+            self.assertAlmostEqual(sum(lines.mapped('qty_received')), 14.0)
+            self.assertAlmostEqual(product.qty_available, baseline + 14.0)
+            entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+            self.assertEqual(len(entry.line_ids), 1)
+            self.assertAlmostEqual(entry.line_ids.open_qty, 1.0)
+            self.assertAlmostEqual(entry.line_ids.delivery_qty, 1.0)
+            entry.delivery_note = label
+            entry.action_book_full()
+            self.env.invalidate_all()
+            self.assertAlmostEqual(sum(lines.mapped('qty_received')), 15.0)
+            self.assertEqual({r.id: r.sab_native_received_requirement_qty for r in requirements},
+                             {first.id: 11.0, second.id: 4.0})
+            self.assertEqual({r.id: r.project_reserved_quantity for r in requirements},
+                             {first.id: 6.0, second.id: 4.0})
+            self.assertFalse(any(requirements.mapped('sab_native_quantity_issue')))
+            self.assertFalse(any(requirements.mapped('shortage_quantity')))
+            self.assertAlmostEqual(first.warehouse_available, 5.0)
+            self.assertAlmostEqual(second.warehouse_available, 5.0)
+            self.assertAlmostEqual(product.qty_available, baseline + 15.0)
+            self.assertFalse(order.sab_receipt_recovery_needed)
+            self.assertFalse(order.invoice_ids)
+            self.assertEqual(origin.state, 'done')
+            self.assertEqual(returned.state, 'done')
+
+        free_origin = assignments.filtered(lambda row: row.purchase_requirement_id == first
+                                           and row.quantity_free_stock >= 1.0).sorted('id')[:1]
+        self.assertTrue(free_origin)
+        return_and_replace(free_origin, first, {first.id: 10.0, second.id: 4.0},
+                           {first.id: 6.0, second.id: 4.0}, 4.0, 'SYN-CROSS-FREE-REPLACE')
+        project_origin = assignments.filtered(lambda row: row.purchase_requirement_id == second
+                                              and row.quantity_project >= 1.0
+                                              and not row.quantity_free_stock).sorted('id')[:1]
+        self.assertTrue(project_origin)
+        return_and_replace(project_origin, second, {first.id: 11.0, second.id: 3.0},
+                           {first.id: 6.0, second.id: 3.0}, 5.0, 'SYN-CROSS-PROJECT-REPLACE')
+
         self.assertEqual({r.id: (r.project_id.id, r.source_cabinet_bom_id.id,
                                r.unit_purchase_price, r.quantity) for r in requirements}, original)
         for identity, baseline in self._shared_cost_basis.items():
