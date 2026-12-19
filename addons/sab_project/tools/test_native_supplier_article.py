@@ -18,7 +18,9 @@ SCOPE = {"ValidationError": ValidationError, "_": lambda value: value,
          "fields": Record(Date=Record(today=lambda: TODAY))}
 METHODS = [node for node in ast.walk(TREE) if isinstance(node, ast.FunctionDef)
            and node.name in {"_sab_check_native_supplier_articles",
-                             "_sab_native_supplier_line_description"}]
+                             "_sab_native_supplier_line_description",
+                             "_validated_supplier_article_number",
+                             "_document_supplier_reference"}]
 exec(compile(ast.Module(body=METHODS, type_ignores=[]), str(SOURCE), "exec"), SCOPE)
 description = SCOPE["_sab_native_supplier_line_description"]
 COMPANY = Record(id=1)
@@ -112,6 +114,65 @@ class TestNativeSupplierArticle(unittest.TestCase):
             lang="de_DE", partner_id=False, seller_id=False, display_default_code=True)
         self.assertEqual(actual, "[1SL1922A00] Artikel\nLieferanten-Art.-Nr.: 001SL1922A00")
         req.ensure_one.assert_called_once_with()
+
+
+class TestDocumentSupplierReference(unittest.TestCase):
+    def make_line(self, project=True, stock=False, suite=True, display=False,
+                  name="Artikel\nLieferanten-Art.-Nr.: 001SL1922A00"):
+        return Record(display_type=display, order_id=Record(sab_is_suite_order=suite),
+                      sab_purchase_requirement_id=project, sab_free_stock_article_id=stock, name=name)
+
+    def test_valid_code_preserves_zeros_and_normalizes_padding(self):
+        validate = SCOPE["_validated_supplier_article_number"]
+        for raw, expected in (("001SL1922A00", "001SL1922A00"),
+                              (" 001SL1922A00 ", "001SL1922A00"), ("1", "1")):
+            with self.subTest(raw=raw):
+                self.assertEqual(validate(requirement(supplier_article_number=raw).supplier_product_id, "BED"),
+                                 expected)
+
+    def test_invalid_multiline_or_blank_code_at_preflight(self):
+        for raw in (False, "", "  ", "A\n1", "A\r1", "A\n", "\nA", "A\u20281", "A\v1"):
+            with self.subTest(raw=raw), self.assertRaises(ValidationError):
+                preflight([requirement(supplier_article_number=raw)])
+
+    def test_document_uses_project_or_free_stock_without_master(self):
+        read = SCOPE["_document_supplier_reference"]
+        for project, stock in ((True, False), (False, True)):
+            self.assertEqual(read(self.make_line(project, stock)), "001SL1922A00")
+
+    def test_document_ignores_non_suite_unclassified_and_text(self):
+        read = SCOPE["_document_supplier_reference"]
+        for line in (self.make_line(suite=False), self.make_line(project=False),
+                     self.make_line(stock=True), self.make_line(display="line_note")):
+            self.assertFalse(read(line))
+
+    def test_document_missing_duplicate_and_blank(self):
+        read = SCOPE["_document_supplier_reference"]
+        for name in ("Artikel", "Lieferanten-Art.-Nr.: ",
+                     "Lieferanten-Art.-Nr.: 1\nLieferanten-Art.-Nr.: 2",
+                     "Lieferanten-Art.-Nr.: 1\nLieferanten-Art.-Nr.: 1"):
+            with self.subTest(name=name):
+                self.assertFalse(read(self.make_line(name=name)))
+
+    def prepare_description(self, code, display="[1SL1922A00] Artikel"):
+        req = requirement(supplier_article_number=code)
+        req.ensure_one = Mock()
+        req.env = Record(user=Record(lang="en_US"))
+        req.odoo_product_id.with_context = Mock(return_value=Record(display_name=display))
+        return req
+
+    def test_description_actual_selected_code(self):
+        req = self.prepare_description(" 001SL1922A00 ")
+        self.assertEqual(description(req, Record(lang="de_DE")),
+                         "[1SL1922A00] Artikel\nLieferanten-Art.-Nr.: 001SL1922A00")
+        req.odoo_product_id.with_context.assert_called_once_with(
+            lang="de_DE", partner_id=False, seller_id=False, display_default_code=True)
+
+    def test_description_rejects_injected_reference(self):
+        for req in (self.prepare_description("A\nLieferanten-Art.-Nr.: 1"),
+                    self.prepare_description("A", "Artikel\nLieferanten-Art.-Nr.: 1")):
+            with self.assertRaises(ValidationError):
+                description(req, Record(lang="de_DE"))
 
 
 if __name__ == "__main__":

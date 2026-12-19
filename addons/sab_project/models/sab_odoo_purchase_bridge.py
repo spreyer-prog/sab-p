@@ -6,6 +6,27 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
 
+def _validated_supplier_article_number(article, requirement_name):
+    """The selected supplier number is a single commercial reference, not text."""
+    number = article.supplier_article_number or ""
+    if not number.strip() or number.splitlines() != [number]:
+        raise ValidationError(_(
+            "Die Lieferantenartikelnummer fehlt oder ist nicht einzeilig: %s"
+        ) % requirement_name)
+    return number.strip()
+
+
+def _document_supplier_reference(line):
+    """Read the actual native document, not a mutable supplier master field."""
+    if (line.display_type or not line.order_id.sab_is_suite_order
+            or bool(line.sab_purchase_requirement_id) == bool(line.sab_free_stock_article_id)):
+        return False
+    prefix = "Lieferanten-Art.-Nr.:"
+    codes = [part.strip()[len(prefix):].strip() for part in (line.name or "").splitlines()
+             if part.strip().startswith(prefix)]
+    return codes[0] if len(codes) == 1 and codes[0] else False
+
+
 class SabPurchaseRequirementOdooBridge(models.Model):
     _inherit = "sab.purchase.requirement"
 
@@ -184,10 +205,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
                     "Der gewählte Lieferantenartikel ist nicht aktuell gültig. "
                     "Bitte Lieferant neu zuordnen: %s"
                 ) % requirement.name)
-            if not (article.supplier_article_number or "").strip():
-                raise ValidationError(_(
-                    "Für den gewählten Lieferantenartikel fehlt die Lieferantenartikelnummer: %s"
-                ) % requirement.name)
+            _validated_supplier_article_number(article, requirement.name)
         return True
 
     def _sab_native_supplier_line_description(self, partner):
@@ -198,8 +216,10 @@ class SabPurchaseRequirementOdooBridge(models.Model):
             lang=partner.lang or self.env.user.lang,
             partner_id=False, seller_id=False, display_default_code=True,
         ).display_name
-        number = self.supplier_product_id.supplier_article_number
-        return description + "\nLieferanten-Art.-Nr.: " + number if number else description
+        number = _validated_supplier_article_number(self.supplier_product_id, self.name)
+        if any(part.strip().startswith("Lieferanten-Art.-Nr.:") for part in description.splitlines()):
+            raise ValidationError(_("Der Artikeltext enthält bereits eine Lieferantenartikelnummer: %s") % self.name)
+        return description + "\nLieferanten-Art.-Nr.: " + number
 
     def _sab_standard_purchase_requirements(self):
         requirements = self.exists().filtered(
@@ -477,6 +497,20 @@ class PurchaseOrderLineSabBridge(models.Model):
         store=True,
         readonly=True,
     )
+
+    sab_ordered_supplier_article_number = fields.Char(
+        string="Lieferanten-Art.-Nr. (Bestelltext)",
+        compute="_compute_sab_ordered_supplier_article_number",
+        readonly=True,
+        help="Tatsächlich im Bestelltext enthaltene eindeutige Lieferantenartikelnummer. "
+             "Bei fehlender oder mehrdeutiger Zuordnung bleibt das Feld leer.",
+    )
+
+    @api.depends("name", "display_type", "order_id.sab_is_suite_order",
+                 "sab_purchase_requirement_id", "sab_free_stock_article_id")
+    def _compute_sab_ordered_supplier_article_number(self):
+        for line in self:
+            line.sab_ordered_supplier_article_number = _document_supplier_reference(line)
 
     @api.model_create_multi
     def create(self, vals_list):

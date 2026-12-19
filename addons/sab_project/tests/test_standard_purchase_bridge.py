@@ -1103,6 +1103,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(wizard.result_line_id, order.order_line)
         self.assertEqual(order.order_line.product_qty, 2)
         self.assertFalse(order.order_line.sab_purchase_requirement_id)
+        self.assertEqual(order.order_line.sab_ordered_supplier_article_number, "SUP-STD-100")
 
         # Editing actual native commercial terms must not create a negative
         # receipt valuation; a legitimate discount remains editable.

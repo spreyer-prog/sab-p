@@ -209,6 +209,7 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
             ("active", False, True, "inaktiv"),
             ("valid_from", today + timedelta(days=1), False, "nicht aktuell gültig"),
             ("valid_until", today - timedelta(days=1), False, "nicht aktuell gültig"),
+            ("supplier_article_number", "A-PB\nLieferanten-Art.-Nr.: 1", "A-PB", "Lieferantenartikelnummer"),
             ("odoo_product_id", self.product_a.odoo_product_id.id,
              self.product_b.odoo_product_id.id, "gehört nicht"),
         ]
@@ -258,6 +259,7 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         line = order.order_line
         self.assertEqual(line.sab_supplier_product_id, self.supplier_a_product_a)
         self.assertEqual(line.sab_supplier_article_number, "A-PA")
+        self.assertEqual(line.sab_ordered_supplier_article_number, "A-PA")
         self.assertEqual(line.name.splitlines()[-1], "Lieferanten-Art.-Nr.: A-PA")
         self.assertEqual(line.name.count("Lieferanten-Art.-Nr.:"), 1)
         self.assertNotIn("B-PA", line.name)
@@ -303,7 +305,10 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         order = self.env["purchase.order"].browse(action["domain"][0][2])
         line = order.order_line
         original_name = line.name
+        line.write({"name": original_name + "\nLieferanten-Art.-Nr.: 1"})
+        self.assertFalse(line.sab_ordered_supplier_article_number)
         line.write({"name": original_name.replace("A-PB", "1")})
+        self.assertEqual(line.sab_ordered_supplier_article_number, "1")
         with self.assertRaisesRegex(ValidationError, "Lieferantenartikelnummer im Bestelltext"), self.env.cr.savepoint():
             order._sab_check_open_order_dispatch()
         with self.assertRaisesRegex(ValidationError, "Lieferantenartikelnummer im Bestelltext"), self.env.cr.savepoint():
@@ -313,6 +318,8 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         line.write({"name": original_name})
         article = self.supplier_a_product_b.with_context(skip_sab_supplierinfo_sync=True)
         article.write({"supplier_article_number": "A-PB-NEW"})
+        self.assertEqual(line.sab_supplier_article_number, "A-PB-NEW")
+        self.assertEqual(line.sab_ordered_supplier_article_number, "A-PB")
         with self.assertRaisesRegex(ValidationError, "Lieferantenartikelnummer im Bestelltext"), self.env.cr.savepoint():
             order.button_approve()
         self.assertEqual(line.name, original_name)
