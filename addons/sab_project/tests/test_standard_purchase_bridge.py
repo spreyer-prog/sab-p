@@ -443,6 +443,18 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             first.action_post()
         self.assertEqual(first.state, 'draft')
         self.assertEqual(first_line.product_uom_id, contract_line.product_uom_id)
+        # A valid product/company/currency link is insufficient for a
+        # different legal recipient. Use an isolated synthetic partner.
+        foreign = self.env['res.partner'].sudo().create({
+            'name': 'SYN NTG anderer Rechnungskunde',
+        }).with_company(company)
+        foreign.property_account_receivable_id = receivable
+        with self.assertRaisesRegex(ValidationError, 'Rechnungsempfänger'), self.env.cr.savepoint():
+            first.write({'partner_id': foreign.id})
+            self.assertEqual(first_line.sale_line_ids, contract_line)
+            first.action_post()
+        self.assertEqual(first.state, 'draft')
+        self.assertEqual(first.partner_id, order.partner_invoice_id)
         # A partial quantity may not conceal a complete or excessive net bill.
         # Both drafts use actual native account.move.line subtotals.
         first_line.price_unit = 250
@@ -494,6 +506,40 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(final.state, 'posted')
         self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)
         self.assertEqual(order.sab_purchase_ntg_posted_excluded, 0)
+
+        # An explicitly linked foreign credit must not reopen contract value.
+        credit = self.env['account.move'].with_company(company).create({
+            'move_type': 'out_refund', 'partner_id': foreign.id,
+            'journal_id': journal.id, 'invoice_date': fields.Date.today(),
+            'invoice_line_ids': [Command.create({
+                'product_id': product.id, 'quantity': 1, 'price_unit': 100,
+                'account_id': income.id, 'tax_ids': [Command.clear()],
+                'sale_line_ids': [Command.set(contract_line.ids)],
+            })],
+        })
+        with self.assertRaisesRegex(ValidationError, 'Gutschriftempfänger'), self.env.cr.savepoint():
+            credit.action_post()
+        self.assertEqual(credit.state, 'draft')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)
+        # Another invoice address of the same legal customer is legitimate.
+        address = self.env['res.partner'].sudo().create({
+            'name': 'SYN NTG weitere Rechnungsadresse', 'parent_id': partner.id,
+            'type': 'invoice',
+        })
+        self.assertEqual(address.commercial_partner_id, order.partner_invoice_id.commercial_partner_id)
+        credit.write({'partner_id': address.id})
+        self.assertEqual(credit.invoice_line_ids.filtered('sale_line_ids').sale_line_ids, contract_line)
+        credit.action_post()
+        self.assertEqual(credit.state, 'posted')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 900)
+        replacement = order.with_context(default_journal_id=journal.id)._create_invoices()
+        replacement.invoice_date = fields.Date.today()
+        self.assertEqual(replacement.invoice_line_ids.filtered('sale_line_ids').quantity, 1)
+        replacement.action_post()
+        self.assertEqual(replacement.state, 'posted')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)
+        self.assertEqual(first.state, 'posted')
+        self.assertEqual(final.state, 'posted')
 
         # A partial invoice on a multi-position order must not use an open
         # second line to conceal an excessive or negative quantity on the first.

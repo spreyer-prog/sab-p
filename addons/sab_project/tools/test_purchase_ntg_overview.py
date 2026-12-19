@@ -14,7 +14,7 @@ ctx = {'isfinite': isfinite, 'ValidationError': ValueError,
        '_approved_delta_row': lambda source, line, component: source.current_entry,
        '_purchase_ntg_requirement_matches': lambda source, product: source.requirement_matches}
 scope = run_path(str(path.with_name('sab_purchase_ntg_scope.py')))
-ctx.update({key: scope[key] for key in ('review_has_active_material', 'nonbilling_scope_aligned')})
+ctx.update({key: scope[key] for key in ('review_has_active_material', 'nonbilling_scope_aligned', 'invoice_customer_matches')})
 names = {'_documented_approval_matches', '_review_overview_status', '_overview_totals', '_linked_posted_net'}
 nodes = [n for n in ast.parse(path.read_text(encoding='utf-8')).body
          if isinstance(n, ast.FunctionDef) and n.name in names]
@@ -35,6 +35,7 @@ class Overview(unittest.TestCase):
         self.order = Record(id=7, state='sale', sab_offer_release_state='released',
                             sab_project_id=Record(id=8), company_id=Record(id=9),
                             currency_id=currency, partner_id=Record(id=10))
+        self.order.partner_invoice_id = Record(id=11, commercial_partner_id=self.order.partner_id)
         self.review = Record(sab_purchase_ntg_approved_at=True, sab_purchase_ntg_approved_by_id=True,
             sab_purchase_ntg_approval_reference='SYN PO', sab_purchase_ntg_review=True,
             sab_revision_of_id=self.order, state='draft', sab_offer_release_state='draft',
@@ -139,11 +140,12 @@ class Overview(unittest.TestCase):
         self.source.source_cabinet_line_id.sab_material_removed = True
         self.assertEqual(ctx['_review_overview_status'](self.review, self.order), 'cancelled')
 
-    def invoice(self, id, amount, kind='out_invoice', state='posted', currency=None, linked=None, payment_state='not_paid'):
+    def invoice(self, id, amount, kind='out_invoice', state='posted', currency=None, linked=None, payment_state='not_paid', customer=None):
         return Record(id=id, price_subtotal=amount, display_type='product',
             sale_line_ids=Record(order_id=self.order if linked is None else linked),
             move_id=Record(move_type=kind, state=state, company_id=self.order.company_id,
-                currency_id=currency or self.order.currency_id, payment_state=payment_state))
+                currency_id=currency or self.order.currency_id, payment_state=payment_state,
+                partner_id=Record(commercial_partner_id=self.order.partner_id if customer is None else customer)))
 
     def test_invoice_credit_downpayment_and_duplicate(self):
         first = self.invoice(1, 100)
@@ -156,6 +158,14 @@ class Overview(unittest.TestCase):
             self.invoice(2, 40, currency=Record(id=2)), self.invoice(3, 30, linked=Record(id=80)),
             self.invoice(4, 200, state='draft', payment_state='invoicing_legacy')])
         self.assertEqual(ctx['_linked_posted_net'](self.order), (100, 3))
+
+    def test_foreign_customer_history_excluded(self):
+        self.order.order_line = Record(invoice_lines=[self.invoice(1, 1000),
+            self.invoice(2, 100, 'out_refund', customer=Record(id=99)),
+            self.invoice(3, 200, customer=Record(id=98)),
+            self.invoice(4, 100, 'out_refund', customer=False),
+            self.invoice(5, 800, state='draft', customer=Record(id=97))])
+        self.assertEqual(ctx['_linked_posted_net'](self.order), (1000, 3))
 
     def test_negative_credit_deduction_not_abs(self):
         self.order.order_line = Record(invoice_lines=[self.invoice(1, -30, 'out_refund')])

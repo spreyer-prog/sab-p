@@ -7,7 +7,8 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import float_compare
 
 from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_material,
-                                     nonbilling_scope_aligned, invoice_warnings)
+                                     nonbilling_scope_aligned, invoice_warnings,
+                                     invoice_customer_matches)
 
 
 _NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
@@ -88,6 +89,9 @@ def _linked_invoice_quantities(line, pending):
             raise ValidationError(_(
                 'Nachtragsabrechnung gesperrt: Artikel, Firma oder Währung '
                 'der Rechnungszeile weichen von der Vertragsposition ab.'))
+        if not invoice_customer_matches(line.order_id, move):
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Der Rechnungsempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
         if not isfinite(entry.quantity) or entry.quantity < 0:
             raise ValidationError(_(
                 'Nachtragsabrechnung gesperrt: Negative oder ungültige '
@@ -340,22 +344,36 @@ class AccountMovePurchaseNtgBilling(models.Model):
 
     def _post(self, soft=True):
         today = fields.Date.context_today(self)
-        pending = self.filtered(lambda move: move.state == 'draft'
-                                and move.move_type == 'out_invoice'
-                                and (not soft or move.date <= today))
-        if pending:
-            pending.check_access('write')
+        due = self.filtered(lambda move: move.state == 'draft'
+                            and move.move_type in ('out_invoice', 'out_refund')
+                            and (not soft or move.date <= today))
+        if due:
+            due.check_access('write')
             self.env.flush_all()
+            pending = due.filtered(lambda move: move.move_type == 'out_invoice').sudo()
+            refunds = due.filtered(lambda move: move.move_type == 'out_refund').sudo()
             # Accountants need not have sales ACLs. Read only the order links
-            # of the invoice they can post; no new sales access is granted.
-            orders = pending.sudo().invoice_line_ids.sale_line_ids.order_id.filtered('sab_project_id')
+            # of the moves they can post; no new sales access is granted.
+            invoice_orders = pending.invoice_line_ids.sale_line_ids.order_id.filtered('sab_project_id')
+            refund_orders = refunds.invoice_line_ids.sale_line_ids.order_id.filtered(
+                lambda order: order.sab_project_id
+                and any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids))
+            orders = invoice_orders | refund_orders
             if orders:
                 orders._sab_lock_bom_order()
                 _acquire_billing_gates(self.env.cr, orders.ids)
                 self.env.invalidate_all(flush=False)
                 rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
                 _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
-                orders._sab_require_purchase_ntg_review_complete()
-                for order in orders:
-                    _check_original_purchase_ntg_billing(order, pending.sudo())
+                # A correct native credit remains a correction, not a final
+                # invoice. A credit for a different customer must never
+                # create additional room under the original contract.
+                for refund in refunds:
+                    for order in refund.invoice_line_ids.sale_line_ids.order_id & refund_orders:
+                        if not invoice_customer_matches(order, refund):
+                            raise ValidationError(_(
+                                'Nachtragsabrechnung gesperrt: Der Gutschriftempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+                invoice_orders._sab_require_purchase_ntg_review_complete()
+                for order in invoice_orders:
+                    _check_original_purchase_ntg_billing(order, pending)
         return super()._post(soft=soft)

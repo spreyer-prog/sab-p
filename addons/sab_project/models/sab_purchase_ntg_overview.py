@@ -6,7 +6,8 @@ from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_ntg_approval import _approved_delta_row, _purchase_ntg_requirement_matches
 from .sab_purchase_ntg_billing import _no_bill_current, _purchase_ntg_source_snapshot, _SOURCE_DEPENDS
-from .sab_purchase_ntg_scope import review_has_active_material, nonbilling_scope_aligned
+from .sab_purchase_ntg_scope import (review_has_active_material, nonbilling_scope_aligned,
+                                     invoice_customer_matches)
 
 
 # No accounting write, sale-line creation, order confirmation or release here.
@@ -96,7 +97,8 @@ def _linked_posted_net(order):
                 excluded += 1
             continue
         if (entry.sale_line_ids.order_id != order or move.company_id != order.company_id
-                or move.currency_id != order.currency_id or not isfinite(entry.price_subtotal)):
+                or move.currency_id != order.currency_id or not isfinite(entry.price_subtotal)
+                or not invoice_customer_matches(order, move)):
             excluded += 1
             continue
         net += entry.price_subtotal if move.move_type == 'out_invoice' else -entry.price_subtotal
@@ -174,7 +176,8 @@ class SaleOrderPurchaseNtgOverview(models.Model):
             order.sab_purchase_ntg_stale_count = counts['stale']
             order.sab_purchase_ntg_open_count = counts['open']
 
-    @api.depends('currency_id', 'company_id', 'order_line.invoice_lines',
+    @api.depends('currency_id', 'company_id', 'partner_invoice_id.commercial_partner_id',
+        'order_line.invoice_lines.move_id.partner_id.commercial_partner_id', 'order_line.invoice_lines',
         'order_line.invoice_lines.price_subtotal', 'order_line.invoice_lines.display_type',
         'order_line.invoice_lines.sale_line_ids.order_id', 'order_line.invoice_lines.move_id.state',
         'order_line.invoice_lines.move_id.move_type', 'order_line.invoice_lines.move_id.payment_state',

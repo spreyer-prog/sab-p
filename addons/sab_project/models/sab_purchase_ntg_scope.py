@@ -58,6 +58,13 @@ def nonbilling_scope_aligned(review):
     return bool(seen)
 
 
+def invoice_customer_matches(order, move):
+    """Use the contractual invoice recipient, allowing addresses of the same legal customer."""
+    expected = order.partner_invoice_id.commercial_partner_id
+    actual = move.partner_id.commercial_partner_id
+    return bool(expected and actual and expected == actual)
+
+
 def invoice_warnings(orders):
     """Native wizard flags; no prices or invoice writes involved."""
     return (any(order.sab_purchase_ntg_review for order in orders),

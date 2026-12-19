@@ -21,7 +21,7 @@ class ValidationError(Exception):
 
 context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text, 'isfinite': isfinite}
 context.update({key: value for key, value in run_path(str(path.with_name('sab_purchase_ntg_scope.py'))).items()
-                if key in ('review_has_active_material', 'nonbilling_scope_aligned')})
+                if key in ('review_has_active_material', 'nonbilling_scope_aligned', 'invoice_customer_matches')})
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 
@@ -52,8 +52,10 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         for move in (self.pending, self.posted, self.refund, self.draft):
             move.company_id = 1
             move.currency_id = self.currency
+            move.partner_id = NS(commercial_partner_id=5)
         self.line = NS(id=10, display_type=False, is_downpayment=False, product_uom_qty=10,
-                       product_id=7, order_id=NS(company_id=1, currency_id=self.currency),
+                       product_id=7, order_id=NS(company_id=1, currency_id=self.currency,
+                           partner_invoice_id=NS(commercial_partner_id=5)),
                        product_uom_id=self.uom, price_subtotal=1000, invoice_lines=[])
 
     def add(self, move, qty, uom=None, sale_line_ids=None, product_id=7, net=None):
@@ -173,6 +175,44 @@ class TestPurchaseNtgBilling(unittest.TestCase):
                     self.add(self.pending, 4)
                 with self.assertRaisesRegex(ValidationError, 'Artikel, Firma oder Währung'):
                     self.closes()
+
+    def test_foreign_invoice_recipient_blocks_posting(self):
+        self.pending.partner_id = NS(commercial_partner_id=99)
+        self.add(self.pending, 4)
+        with self.assertRaisesRegex(ValidationError, 'Rechnungsempfänger'):
+            self.closes()
+
+    def test_foreign_posted_credit_cannot_reopen_contract(self):
+        self.add(self.posted, 10)
+        self.refund.partner_id = NS(commercial_partner_id=99)
+        self.add(self.refund, 1)
+        self.add(self.pending, 1)
+        with self.assertRaisesRegex(ValidationError, 'Rechnungsempfänger'):
+            self.check_review_billing()
+
+    def test_foreign_posted_invoice_not_counted_as_contract_payment(self):
+        self.posted.partner_id = NS(commercial_partner_id=99)
+        self.add(self.posted, 6)
+        self.add(self.pending, 4)
+        with self.assertRaisesRegex(ValidationError, 'Rechnungsempfänger'):
+            self.closes()
+
+    def test_alternate_address_same_commercial_customer(self):
+        self.pending.partner_id = NS(id=99, commercial_partner_id=5)
+        self.add(self.pending, 4)
+        self.assertFalse(self.closes())
+
+    def test_foreign_unrelated_draft_stays_excluded(self):
+        self.draft.partner_id = NS(commercial_partner_id=99)
+        self.add(self.draft, 6)
+        self.add(self.pending, 4)
+        self.assertFalse(self.closes())
+
+    def test_missing_commercial_customer_is_not_valid(self):
+        self.pending.partner_id = NS(commercial_partner_id=False)
+        self.add(self.pending, 4)
+        with self.assertRaisesRegex(ValidationError, 'Rechnungsempfänger'):
+            self.closes()
 
     def test_negative_current_and_credit(self):
         for name in ('pending', 'refund'):
