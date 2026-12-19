@@ -1,5 +1,52 @@
+from contextvars import ContextVar
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
+
+
+_OFFER_RELEASE_DEFAULTS = {
+    "sab_offer_release_state": "draft",
+    "sab_offer_released_at": False,
+    "sab_offer_released_by_id": False,
+}
+_OFFER_RELEASE_SCOPE = ContextVar("sab_offer_release_scope", default=None)
+
+
+def _new_offer_release_values(vals, context):
+    # Release information is owned by the explicit server action, never by
+    # an import, context default or user-defined ORM default.
+    for key, value in _OFFER_RELEASE_DEFAULTS.items():
+        if ((key in vals and vals[key] != value)
+                or ("default_" + key in context and context["default_" + key] != value)):
+            raise ValidationError(_("Eine Angebotsfreigabe darf nur über die Freigabeaktion gesetzt werden."))
+    return dict(vals, **_OFFER_RELEASE_DEFAULTS)
+
+
+def _check_offer_release_metadata_write(orders, vals):
+    if not _OFFER_RELEASE_DEFAULTS.keys() & vals.keys():
+        return
+    scope = _OFFER_RELEASE_SCOPE.get()
+    if not (scope and scope[0] is orders.env.cr and scope[1] == orders.env.uid
+            and scope[2] == tuple(orders.ids) and scope[3] == vals
+            and all(order.sab_offer_release_state == "draft" for order in orders)):
+        raise ValidationError(_("Die Angebotsfreigabe und ihr Freigabenachweis sind festgeschrieben."))
+
+
+def _store_offer_release(order):
+    """Private persistence step after the explicit offer validation."""
+    order.ensure_one()
+    if (order.sab_offer_release_state != "draft" or order.state not in ("draft", "sent")
+            or not order.sab_project_id):
+        raise ValidationError(_("Nur ein SAB-P Angebotsentwurf kann freigegeben werden."))
+    values = {
+        "sab_offer_release_state": "released",
+        "sab_offer_released_at": fields.Datetime.now(),
+        "sab_offer_released_by_id": order.env.user.id,
+    }
+    token = _OFFER_RELEASE_SCOPE.set((order.env.cr, order.env.uid, tuple(order.ids), dict(values)))
+    try:
+        return order.write(values)
+    finally:
+        _OFFER_RELEASE_SCOPE.reset(token)
 
 
 class SaleOrder(models.Model):
@@ -279,7 +326,7 @@ class SaleOrder(models.Model):
     def create(self, vals_list):
         prepared_vals_list = []
         for vals in vals_list:
-            vals = dict(vals)
+            vals = _new_offer_release_values(vals, self.env.context)
             project_id = vals.get("sab_project_id")
             if project_id:
                 project = self.env["project.project"].browse(project_id).exists()
@@ -322,7 +369,24 @@ class SaleOrder(models.Model):
             "sab_transport_text",
             "sab_reservations_text",
             "sab_additional_terms_text",
+            "company_id",
+            "currency_id",
+            "pricelist_id",
+            "fiscal_position_id",
+            "note",
         }
+
+    def _sab_check_offer_header_write(self, vals):
+        _check_offer_release_metadata_write(self, vals)
+        if self._sab_released_offer_protected_fields().intersection(vals) and any(
+            order.sab_offer_release_state == "released" for order in self
+        ):
+            raise ValidationError(
+                _(
+                    "Ein zum Verschicken freigegebenes Angebot ist festgeschrieben. "
+                    "Bitte für Änderungen eine neue Revision anlegen."
+                )
+            )
 
     def write(self, vals):
         if "sab_additional_order_factor" in vals:
@@ -330,17 +394,7 @@ class SaleOrder(models.Model):
                 if ((order.state not in ("draft", "sent") or order.sab_offer_release_state == "released")
                         and vals["sab_additional_order_factor"] != order.sab_additional_order_factor):
                     raise ValidationError(_("Der Nachtragsaufschlag eines festgeschriebenen Angebots ist gesperrt."))
-        if not self.env.context.get("sab_offer_release_write"):
-            protected = self._sab_released_offer_protected_fields()
-            if protected.intersection(vals) and any(
-                order.sab_offer_release_state == "released" for order in self
-            ):
-                raise ValidationError(
-                    _(
-                        "Ein zum Verschicken freigegebenes Angebot ist festgeschrieben. "
-                        "Bitte für Änderungen eine neue Revision anlegen."
-                    )
-                )
+        self._sab_check_offer_header_write(vals)
         if "sab_project_id" in vals:
             for order in self:
                 new_project_id = vals.get("sab_project_id")
@@ -446,13 +500,7 @@ class SaleOrder(models.Model):
                 order._sab_validate_switchboard_structure()
 
             order.sab_calculation_line_ids._sync_customer_order_lines()
-            order.with_context(sab_offer_release_write=True).write(
-                {
-                    "sab_offer_release_state": "released",
-                    "sab_offer_released_at": fields.Datetime.now(),
-                    "sab_offer_released_by_id": self.env.user.id,
-                }
-            )
+            _store_offer_release(order)
             order.message_post(
                 body=_(
                     "Angebot %s wurde zum Verschicken freigegeben und festgeschrieben."

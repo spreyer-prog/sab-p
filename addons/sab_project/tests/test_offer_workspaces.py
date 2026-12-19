@@ -128,6 +128,44 @@ class TestSabOfferCalculationWorkspaces(TransactionCase):
         with self.assertRaises(ValidationError):
             self._add_material(order)
 
+    def test_offer_header_and_release_evidence_are_server_owned(self):
+        order = self._order()
+        line = self._add_material(order)
+        draft_factor = 1.07
+        order.with_context(sab_offer_release_write=True).write({"sab_material_factor": draft_factor})
+        forged = order.with_context(sab_offer_release_write=True)
+        for vals in ({"sab_offer_release_state": "released"},
+                     {"sab_offer_released_by_id": self.env.user.id}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                forged.write(vals)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env["sale.order"].with_context(default_sab_offer_release_state="released").create({
+                "partner_id": self.partner.id, "sab_project_id": self.project.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env["sale.order"].create({"partner_id": self.partner.id,
+                "sab_project_id": self.project.id, "sab_offer_release_state": "released"})
+        self.assertEqual(order.sab_offer_release_state, "draft")
+        order.action_sab_release_offer()
+        released_at = order.sab_offer_released_at
+        released_by = order.sab_offer_released_by_id
+        before = line.unit_recommended_net_price
+        for vals in ({"sab_material_factor": 4.0}, {"sab_offer_release_state": "draft"},
+                     {"sab_offer_released_at": False}, {"sab_offer_released_by_id": False},
+                     {"note": "Geänderter Vertrag"}, {"pricelist_id": False},
+                     {"fiscal_position_id": False}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                forged.write(vals)
+        order.action_sab_release_offer()
+        self.assertEqual(order.sab_offer_released_at, released_at)
+        self.assertEqual(order.sab_offer_released_by_id, released_by)
+        self.assertAlmostEqual(line.unit_recommended_net_price, before)
+        revision = self.env["sale.order"].browse(order.action_create_sab_revision()["res_id"])
+        self.assertEqual(revision.sab_offer_release_state, "draft")
+        self.assertFalse(revision.sab_offer_released_at)
+        revision.write({"sab_material_factor": 1.15})
+        self.assertAlmostEqual(order.sab_material_factor, draft_factor)
+        self.assertAlmostEqual(line.unit_recommended_net_price, before)
+
     def test_basis_switch_does_not_clear_hidden_product_or_schematic_value(self):
         order = self._order()
         line = self._add_material(order)

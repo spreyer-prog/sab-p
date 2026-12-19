@@ -436,6 +436,8 @@ class SaleOrderProjectPriceBinding(models.Model):
     _inherit = "sale.order"
 
     def write(self, vals):
+        # Reject a protected header before price binding can mutate snapshots.
+        self._sab_check_offer_header_write(vals)
         lines = self.mapped("sab_calculation_line_ids")
         if PRICE_FACTOR_FIELDS.intersection(vals):
             # Capture historical unit-first rows before an intentional factor edit.

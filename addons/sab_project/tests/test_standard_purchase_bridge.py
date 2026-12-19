@@ -6,6 +6,7 @@ from odoo import fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
+from odoo.addons.sab_project.models.sale_order import _store_offer_release
 
 
 class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
@@ -350,9 +351,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             'order_line': [Command.create({'product_id': product.id,
                 'product_uom_qty': 10, 'price_unit': 100, 'tax_ids': [Command.clear()]})],
         })
-        order.with_context(sab_offer_release_write=True).write({
-            'state': 'sale', 'sab_offer_release_state': 'released',
-        })
+        # This synthetic accounting fixture has native lines, not a SAB calculation.
+        # Set only its release metadata through the private persistence step.
+        _store_offer_release(order)
+        order.write({'state': 'sale'})
         revision = Sale.browse(order.action_create_sab_revision()['res_id'])
         revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         order._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
@@ -368,6 +370,15 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             'group_ids': [Command.set([self.env.ref('base.group_user').id,
                                        self.env.ref('sales_team.group_sale_manager').id])],
         })
+        # A real non-superuser cannot reopen or rewrite a fixed offer via RPC context.
+        frozen_header = order.with_user(sales_user).with_context(sab_offer_release_write=True)
+        self.assertFalse(frozen_header.env.su)
+        frozen_header.check_access('write')
+        for values in ({'sab_offer_release_state': 'draft'}, {'sab_offer_released_by_id': sales_user.id},
+                       {'sab_material_factor': 4.0}, {'note': 'Unzulässige Vertragsänderung'}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                frozen_header.write(values)
+        self.assertEqual(order.sab_offer_release_state, 'released')
         Wizard = self.env['sale.advance.payment.inv'].with_user(sales_user).with_company(company)
         self.assertFalse(Wizard.env.su)
         self.assertTrue(Wizard.env.user.has_group('sales_team.group_sale_salesman'))
@@ -648,9 +659,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                     'price_unit': 100, 'tax_ids': [Command.clear()]}),
             ],
         })
-        multi.with_context(sab_offer_release_write=True).write({
-            'state': 'sale', 'sab_offer_release_state': 'released',
-        })
+        # This synthetic accounting fixture has native lines, not a SAB calculation.
+        # Set only its release metadata through the private persistence step.
+        _store_offer_release(multi)
+        multi.write({'state': 'sale'})
         multi_revision = Sale.browse(multi.action_create_sab_revision()['res_id'])
         multi_revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         multi._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': multi_revision.id})
