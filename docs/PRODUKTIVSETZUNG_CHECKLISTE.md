@@ -1062,3 +1062,8 @@ Ausgang `ea887886f8bb7e64c4ada5e2c9775c2d27da71a4`: Schnelltests 50068927280 / C
 
 ### 19.12.2026 — 19.0.5.178.209
 Operative erneute dokumentierte Nichtabrechnungsentscheidung bei abweichendem Materialstand, mit unverändertem Erstnachweis, rollenbezogener Aktion und erneutem Snapshot-Abgleich. Details, Testnachweise und offene Grenzen: [PURCHASE_NTG_NO_BILL_REASSESSMENT_19.0.5.178.209.md](PURCHASE_NTG_NO_BILL_REASSESSMENT_19.0.5.178.209.md). Native Kandidaten-CI/Enterprise-/GUI-Abnahme noch offen; projektbezogene Aggregation und verbindliche revisionsübergreifende Abrechnung nicht gelöst.
+
+
+### 19.12.2026 – Mindestbestand .210
+
+Explizite freie Lagerzugänge mit nativen Bewegungs- und SAB-P-Spiegelnachweisen operativ in gemeinsame Mindestbestandsauffüllung eingebunden; keine Änderung von Lagerhistorie oder Projektreservierungen. 7 isolierte Kandidatentests erfolgreich, 2 native Regressionen ergänzt (CI/Enterprise noch nicht nachgewiesen). Ausgang .209 reguläre CI erfolgreich, projektbezogene Aggregationsproben weiterhin 7 statt 3 und 2 statt 1. Details und Abnahmegrenzen: [MINIMUM_STOCK_EXPLICIT_FREE_RECEIPTS_19.0.5.178.210.md](MINIMUM_STOCK_EXPLICIT_FREE_RECEIPTS_19.0.5.178.210.md).

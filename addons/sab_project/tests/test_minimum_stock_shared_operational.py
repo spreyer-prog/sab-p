@@ -509,6 +509,50 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
     def test_shared_partial_receipt_with_free_stock_and_open_surplus(self):
         self._check_shared_verified_free_case(11.0, 8.0, 4.0)
 
+    def _check_explicit_stock_topup(self, delivered):
+        first, second = self._shared_requirements()
+        order_a = self._native_order(first, first)
+        bound = first.odoo_purchase_line_id
+        extra = self.env['sab.native.stock.extra'].browse(order_a.action_sab_add_free_stock()['res_id'])
+        extra.write({'article_id': self.supplier_a_product_b.id, 'quantity': 5,
+                     'price_unit': bound.price_unit})
+        extra.action_add()
+        free = extra.result_line_id
+        free.write({'date_planned': bound.date_planned})
+        self.env.flush_all()
+        self.assertEqual(len(order_a.order_line), 2)
+        self.assertEqual(free.sab_material_usage_state, 'stock')
+        self.assertFalse(free.sab_purchase_requirement_id)
+        order_a.button_approve()
+        entry = self.env['sab.receipt.entry'].browse(order_a.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(entry.line_ids), 1)
+        self.assertEqual(entry.line_ids.open_qty, 11)
+        entry.delivery_note = 'SYN-MIN-EXPLICIT-STOCK'
+        entry.line_ids.delivery_qty = 6 + delivered
+        entry.action_book()
+        self.env.invalidate_all()
+        self.assertEqual(bound.qty_received, 6)
+        self.assertEqual(free.qty_received, delivered)
+        self.assertEqual(first.project_reserved_quantity, 6)
+        self.assertEqual(second.project_reserved_quantity, 0)
+        self.assertEqual(second.warehouse_available, delivered)
+        second.write({'include_minimum_stock_replenishment': True})
+        second._sab_prepare_order_quantities(force=True)
+        order_b = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(order_b), {second.id: 4.0})
+        self.assertEqual(bound.product_qty, 6)
+        self.assertEqual(free.product_qty, 5)
+        self.assertEqual(free.qty_received, delivered)
+        self.assertEqual(first.project_reserved_quantity, 6)
+        self.assertEqual(second.warehouse_available, delivered)
+        self.assertFalse(order_a.invoice_ids or order_b.invoice_ids)
+
+    def test_shared_explicit_stock_full_receipt_counts_once(self):
+        self._check_explicit_stock_topup(5.0)
+
+    def test_shared_explicit_stock_partial_receipt_counts_once(self):
+        self._check_explicit_stock_topup(1.0)
+
     def test_shared_stale_minimum_only_proposal_does_not_create_zero_order(self):
         first, second = self._shared_requirements()
         order_a, receipt = self._shared_first_receipt(first, 15.0, 15.0, auto=False)
@@ -550,6 +594,8 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     test_shared_completed_receipt_with_verified_free_stock = None
     test_shared_partial_receipt_with_free_stock_and_open_surplus = None
     test_shared_stale_minimum_only_proposal_does_not_create_zero_order = None
+    test_shared_explicit_stock_full_receipt_counts_once = None
+    test_shared_explicit_stock_partial_receipt_counts_once = None
 
     def test_pending_shared_topup_batch(self):
         first, second = self._shared_requirements()

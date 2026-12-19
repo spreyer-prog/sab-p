@@ -1,0 +1,17 @@
+# Mindestbestand: explizite freie Lagerzugänge und Retourennachweise (.210)
+
+Datum: 19.12.2026. Ausschließlich Entwicklungsbranch agent/leitfaden-gesamtstand.
+Ausgangscommit: 706b04da5a46e2b7c104b84e66c64242440c06fc. Modulversion 19.0.5.178.210.
+
+## Operative Änderung
+
+Die gemeinsame Mindestbestandsauffüllung verweigerte bisher den Abgleich bei bereits physisch erhaltenen, ausdrücklich freien Lagerartikeln: Der direkte native Bestellzugang konnte keinem Projektbedarf zugeordnet werden, und die SAB-P-Spiegelbuchung ohne Bedarfs-ID wurde ebenfalls abgewiesen. Die neue Integration in _fresh_scope übernimmt ausschließlich eindeutig persistierte Lagerpositionen, prüft native Zugänge/Retouren, Referenzeinheit, Firma, Artikel, Herkunft und den direkten Lagerweg. Jede tatsächliche native Bewegung muss genau eine passende SAB-P-Spiegelbuchung haben. Die physische Nettomenge und alle Reservierungen werden vollständig abgeglichen. Nur tatsächlich offene native Zugänge zählen als zukünftige Versorgung. Fehlende Ersatzbewegungen, Überlieferungen, nicht eindeutige oder projektbezogene Retouren, sonstige Entnahmen/Freigaben und abweichende Historien bleiben gesperrt. Kein Umbuchen, keine Erzeugung einer Ersatzbewegung, keine historische Korrektur. Keine Veränderung der bisherigen Einzelzuordnungen, EK-Referenzen oder Freigaben.
+
+Synthetischer Sollfall: UV A benötigt 6 Stück, freier Lagerauftrag zusätzlich 5, UV B benötigt 4, Mindestbestand 5. Nach 6 Projekt- und 5 freien Zugängen (alternativ 6 Projekt- und 1 freier Zugang plus 4 echte offene Restmengen) wird nur der Bedarf von 4 für UV B nachbestellt, nicht nochmals der Mindestbestand. Die vorhandene konservative Deckungsregel bleibt erhalten; freie Mengen werden nicht automatisch einer anderen Projektposition reserviert. Retouren nur bei nachweislich abgestimmter direkter Historie; eine fehlende Ersatzmenge wird nicht erfunden.
+
+## Nachweise und Grenzen
+
+* Ausgangscommit .209: Schnelltests 50520790518 erfolgreich (1784 Python, 21 JS), Community 50520790461 erfolgreich (424 reguläre native Tests, 8 PostgreSQL-Paralleltests, 4 reale ORM-Parallelfälle, 2 Mindestbestandsproben sowie Materialmatrix-GUI Technik/Einkauf einschließlich dauerhafter Lieferantenzuordnung). Separate Aggregationsproben weiterhin KNOWN_FAIL 7 statt 3 und 2 statt 1. Diese Ergebnisse gelten nur für den Ausgangscommit.
+* Kandidat .210: 7 isolierte Python-Prüfungen der exakten neuen Hilfsdatei mit synthetischen Testdoppeln bestanden; Syntaxprüfung der Hilfsdatei, Testdatei und neuen nativen Testmethoden lokal bestanden. Zwei native Regressionen für tatsächliche Teil-/Vollzugänge ergänzt; noch keine native Ausführung des Kandidaten zum Zeitpunkt der Erstellung. Retourennachweise isoliert getestet, native Abnahme hierfür offen.
+* Kein lokales Odoo/PostgreSQL. GitHub-API verfügbar; direkter Checkout/DNS nicht verfügbar. Chromium via Playwright gestartet; Odoo.sh-Navigation auf den angeforderten Entwicklungsbranch mit ERR_BLOCKED_BY_ADMINISTRATOR abgewiesen. Keine authentifizierte Odoo.sh-Sitzung, keine Build-ID/Logs; keine Enterprise-Abnahme.
+* Keine Änderungen an main, kein Merge, kein Force-Push, keine Produktivdaten. Die native projektübergreifende Mehrfachallokation und revisionsübergreifende Abrechnung bleiben offen. Nächster Schritt: tatsächliche Kandidaten-CI und weitere native Retouren-/Ersatzlieferungsregression; danach die persistente Mehrfachallokation zusammen mit den Buchungs- und Kostenkonsumenten.
