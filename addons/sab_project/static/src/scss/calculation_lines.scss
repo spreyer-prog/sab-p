@@ -1,0 +1,27 @@
+// Only the quotation calculation list uses these row/input cues.
+.o_field_widget[name="sab_calculation_line_ids"] .o_list_table {
+    td.o_sab_calculation_input {
+        --table-bg: #f1f2f3;
+        --table-accent-bg: #f1f2f3;
+        background-color: #f1f2f3 !important;
+        box-shadow: none;
+
+        .o_input {
+            background-color: transparent;
+        }
+    }
+
+    .o_sab_cabinet {
+        font-weight: 600;
+    }
+
+    // Cover every cell, including handles/actions, in read, edit and hover
+    // states. Keep Odoo's focus/invalid borders for keyboard accessibility.
+    .o_sab_cabinet_end > td {
+        --table-bg: #dfe1e3;
+        --table-accent-bg: #dfe1e3;
+        --table-striped-bg: #dfe1e3;
+        background-color: #dfe1e3 !important;
+        box-shadow: none;
+    }
+}

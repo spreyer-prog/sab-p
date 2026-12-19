@@ -1,0 +1,15 @@
+# Native Abschlagsrechnung auf festgeschriebenem SAB-P-Vertrag – 19.12.2026
+
+Ausgang: 4c5cefa847b8fd9087f85564284a85375f4b048e, Modul 19.0.5.178.195; ausschließlich agent/leitfaden-gesamtstand.
+Quellcodebefund: Der bisherige generelle create/write/unlink-Guard für freigegebene Angebote sperrt auch die nativen technischen Odoo-19-Abschlagszeilen. Die Originalpositionen dürfen nicht entsperrt werden. Odoo 19 erzeugt bei Festbetrag/Prozent über sale.advance.payment.inv einen markierten Abschnitt und produktlose sale.order.line mit Bestellmenge 0; sale.account_move.action_post synchronisiert Preis, Steuer und Bezeichnung ausschließlich dieser Zeilen. Native Quellen: https://github.com/odoo/odoo/blob/19.0/addons/sale/wizard/sale_make_invoice_advance.py und https://github.com/odoo/odoo/blob/19.0/addons/sale/models/account_move.py .
+
+## Kandidat
+Native private Methoden erhalten getrennte, transaktions-, benutzer- und identitätsgebundene ContextVar-Grenzen für Abschnitt, abgeleitete Zeilen, native Synchronisierung und Entfernung verwaister Abschlagszeilen bei nativer Entwurflöschung. Normale Vertragspositionen bleiben geschützt; kein neues clientseitiges Freigabeflag, kein sudo für Schreibvorgänge, keine neuen Rechte. Native Wizard-Erzeugung ist atomar. Belegidentität (Firma, Währung, rechtlicher Rechnungskunde) wird bei Nachtragsaufträgen auch für Abschläge vor Buchung geprüft. Gültige Abschläge schließen die offene Nachtragsentscheidung nicht. Keine automatische Kundenrechnung, keine Änderung historischer Belege, keine Datenmigration.
+
+## Prüfungen
+Ausgangs-CI: [Schnelltests 50440292366](https://github.com/spreyer-prog/sab-p/actions/runs/50440292366) 1674 Python-Tests und 21 JS-Tests erfolgreich; [Community 50440292335](https://github.com/spreyer-prog/sab-p/actions/runs/50440292335) 420 reguläre native Tests, 8 PostgreSQL-Tests, 4 reale ORM-Parallelfälle, 2 Mindestbestandsproben und Matrix-GUI erfolgreich. Separate Aggregationstests tatsächlich KNOWN_FAIL 7 statt 3 und 2 statt 1.
+
+Lokal 9 isolierte Tests des Kandidaten-Quelltexts und 5 isolierte Tests der rekonstruierten Belegidentitätsfunktion mit Testdoppeln erfolgreich; Syntax des lokalen Modells und der Testausschnitte geprüft. Native Regression erweitert: realer Festbetrags-/Prozentwizard durch Vertriebsleitung, falscher Kunde gesperrt, korrekte Buchung, direkte Manipulation gesperrt, Auftragswert und ursprüngliche Positionen unverändert. Neue CI muss diese Fälle erst tatsächlich ausführen. Kein lokaler vollständiger Checkout oder Odoo/PostgreSQL. Chromium 144 gestartet, Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTRATOR, DNS für GitHub/Odoo.sh fehlgeschlagen, kein authentifizierter Odoo.sh-Build-/Lognachweis. PR #1 unangetastet.
+
+## Offene Risiken
+Enterprise-Abnahme, vollständige native Abschlags-/Korrektur-/Entwurflöschung und Revisionsabrechnung nicht nachgewiesen. Keine Aktivierung der Mehrfachallokation; native Gruppierung und nachgelagerte Lagerpfade erfordern weiterhin einen zusammenhängenden Umbau. Nicht als Produktivfreigabe verwenden.

@@ -1,0 +1,866 @@
+"""Cabinet-first engineering workflow. Requires the complete Odoo registry."""
+from odoo.exceptions import ValidationError
+from odoo.tests.common import TransactionCase
+from odoo.fields import Command
+from lxml import etree
+
+
+class TestCabinetFirstBom(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.partner = cls.env['res.partner'].create({'name': 'Cabinet first customer'})
+        cls.project = cls.env['project.project'].create({'name': 'Cabinet first project', 'partner_id': cls.partner.id})
+        cls.product = cls.env['sab.product'].create({
+            'name': 'Original material', 'price_mode': 'fixed', 'fixed_purchase_price': 10})
+        cls.replacement = cls.env['sab.product'].create({
+            'name': 'Technical replacement', 'price_mode': 'fixed', 'fixed_purchase_price': 17})
+        cls.item = cls.env['sab.calculation.item'].create({
+            'name': 'Initial cabinet calculation', 'quotation_text': 'Initial calculation',
+            'product_line_ids': [Command.create({'product_id': cls.product.id, 'quantity': 2, 'unit': 'pcs'})],
+        })
+
+    def order(self, names=('UV1', 'UV2'), quantities=None):
+        order = self.env['sale.order'].create({
+            'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_calculation_source': 'schematic',
+        })
+        Line = self.env['sab.offer.calculation.line']
+        for i, name in enumerate(names):
+            offset = i * 100
+            Line.create({'order_id': order.id, 'line_type': 'cabinet', 'description': name, 'sequence': offset + 10, 'quantity': quantities[i] if quantities else 1})
+            Line.create({'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': offset + 20})
+            Line.create({'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': offset + 30})
+        order.action_sab_release_offer()
+        order.write({'state': 'sale'})
+        return order
+
+    def cabinets(self, order):
+        order.action_generate_sab_cabinet_boms()
+        return order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'cabinet').sorted('id')
+
+    def wizard(self, order, cabinets):
+        return self.env['sab.procurement.package.wizard'].create({
+            'order_id': order.id, 'sab_cabinet_first': True,
+            'cabinet_bom_ids': [Command.set(cabinets.ids)],
+        })
+
+    def package(self, order, cabinets):
+        action = self.wizard(order, cabinets).action_create_procurement_package()
+        return self.env['sab.project.bom'].browse(action['res_id'])
+
+    def test_initial_generation_creates_only_one_list_per_cabinet(self):
+        order = self.order(); boms = self.cabinets(order)
+        self.assertTrue(order.sab_bom_cabinet_first)
+        self.assertEqual(len(boms), 2)
+        self.assertEqual(len(order.sab_bom_ids), 2)
+        self.assertEqual(set(boms.mapped('state')), {'draft'})
+        self.assertEqual(set(boms.mapped('sab_engineering_status')), {'editing'})
+        self.assertFalse(order.sab_bom_ids.filtered(lambda b: b.bom_scope != 'cabinet'))
+        self.assertEqual(boms[0].line_ids.quantity, 6)
+
+    def test_regeneration_preserves_all_technical_edits_and_record_ids(self):
+        order = self.order(); boms = self.cabinets(order)
+        row = boms[0].line_ids
+        row.write({'quantity': 9, 'note': 'Technically checked'})
+        original_id = row.id
+        self.cabinets(order)
+        self.assertEqual(boms[0].line_ids.id, original_id)
+        self.assertEqual(row.quantity, 9)
+        self.assertEqual(row.note, 'Technically checked')
+        self.assertEqual(len(order.sab_bom_ids), 2)
+        row.unlink()
+        self.cabinets(order)
+        self.assertFalse(boms[0].line_ids)  # Do not refill a work-in-progress list.
+
+    def test_legacy_button_routes_to_single_lists_after_activation(self):
+        order = self.order(); boms = self.cabinets(order)
+        order.action_generate_sab_bom()
+        self.assertEqual(set(order.sab_bom_ids.ids), set(boms.ids))
+        self.assertFalse(order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'total'))
+
+    def test_material_substitution_and_quantity_do_not_write_quote_or_catalogue(self):
+        order = self.order(); boms = self.cabinets(order)
+        quote_lines = order.sab_calculation_line_ids
+        before = [(r.id, r.quantity, r.recommended_net_price, r.component_snapshot_ids.ids) for r in quote_lines]
+        row = boms[0].line_ids
+        row.write({'odoo_product_id': self.replacement.odoo_product_id.id, 'quantity': 11})
+        self.assertFalse(row.product_id)
+        self.assertEqual(row.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(row.unit_purchase_price, 17)
+        self.assertFalse(row.supplier_product_id)
+        self.assertEqual(boms[1].line_ids.odoo_product_id, self.product.odoo_product_id)
+        self.assertEqual([(r.id, r.quantity, r.recommended_net_price, r.component_snapshot_ids.ids) for r in quote_lines], before)
+        self.assertEqual(self.item.product_line_ids.product_id, self.product)
+        self.assertEqual(self.item.product_line_ids.quantity, 2)
+
+    def test_legacy_product_selection_keeps_both_identities_consistent(self):
+        row = self.cabinets(self.order())[0].line_ids
+        row.write({'product_id': self.replacement.id, 'odoo_product_id': self.replacement.odoo_product_id.id})
+        self.assertEqual(row.product_id, self.replacement)
+        self.assertEqual(row.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(row.unit_purchase_price, 17)
+
+    def test_individual_release_marks_ready_but_does_not_release_other_cabinets(self):
+        order = self.order(); boms = self.cabinets(order)
+        boms[0].action_release()
+        self.assertEqual(boms[0].sab_engineering_status, 'ready')
+        self.assertTrue(boms[0].sab_technical_released_at)
+        self.assertEqual(boms[0].sab_technical_released_by_id, self.env.user)
+        self.assertEqual(boms[1].state, 'draft')
+        self.assertFalse(order.sab_bom_ids.mapped('purchase_requirement_ids'))
+
+    def test_released_material_is_immutable(self):
+        bom = self.cabinets(self.order())[0]; bom.action_release()
+        for operation in (
+            lambda: bom.line_ids.write({'quantity': 99}),
+            lambda: bom.line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id}),
+            lambda: bom.line_ids.unlink(),
+            lambda: self.env['sab.project.bom.line'].create({'bom_id': bom.id, 'product_id': self.product.id}),
+        ):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+
+    def test_empty_and_zero_quantity_are_rejected_at_technical_release(self):
+        boms = self.cabinets(self.order())
+        boms[0].line_ids.unlink()
+        boms[1].line_ids.quantity = 0
+        for bom in boms:
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                bom.action_release()
+        self.assertEqual(set(boms.mapped('state')), {'draft'})
+
+    def test_only_selected_green_lists_form_the_package(self):
+        order = self.order(); boms = self.cabinets(order)
+        boms.action_release()
+        boms[0].line_ids.invalidate_recordset()
+        package = self.package(order, boms[0])
+        self.assertEqual(package.source_cabinet_bom_ids, boms[0])
+        self.assertEqual(package.line_ids.quantity, 6)
+        self.assertEqual(package.line_ids.source_cabinet_line_id, boms[0].line_ids)
+        self.assertEqual(boms[0].sab_handover_package_id, package)
+        self.assertFalse(boms[1].sab_handover_package_id)
+        self.assertEqual(boms[1].sab_engineering_status, 'ready')
+        self.assertFalse(package.purchase_requirement_ids)
+        self.assertEqual(package.purchase_release_state, 'not_released')
+
+    def test_summary_uses_engineered_values_not_offer_snapshot(self):
+        order = self.order(); boms = self.cabinets(order)
+        boms[0].line_ids.quantity = 9
+        boms[1].line_ids.quantity = 4
+        boms.action_release()
+        package = self.package(order, boms)
+        self.assertEqual(sum(package.line_ids.mapped('quantity')), 13)
+        self.assertEqual(set(package.line_ids.mapped('source_cabinet_bom_id').ids), set(boms.ids))
+        self.assertIn('13', package.sab_material_summary)
+        self.assertEqual(len(package.line_ids), 2)  # Exact provenance is retained.
+
+    def test_unreleased_list_is_rejected_even_when_optional_legacy_flag_is_false(self):
+        order = self.order(); boms = self.cabinets(order)
+        boms[0].action_release()
+        wizard = self.wizard(order, boms)
+        wizard.require_individual_cabinet_release = False
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_create_procurement_package()
+        self.assertEqual(boms[1].state, 'draft')
+
+    def test_duplicate_package_is_rejected(self):
+        order = self.order(); boms = self.cabinets(order); boms.action_release()
+        first = self.package(order, boms[0])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.package(order, boms)
+        self.assertEqual(boms[0].sab_handover_package_id, first)
+        self.assertFalse(boms[1].sab_handover_package_id)
+        self.assertTrue(self.package(order, boms[1]))
+
+    def test_order_and_project_mixing_are_rejected(self):
+        first = self.order(); a = self.cabinets(first); a.action_release()
+        second = self.order(); b = self.cabinets(second); b.action_release()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.package(first, a | b)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            (a | b).action_combine_released_cabinets()
+
+    def test_explicit_selection_is_not_expanded_by_wizard_defaults(self):
+        order = self.order(); boms = self.cabinets(order); boms.action_release()
+        action = boms[0].action_combine_released_cabinets()
+        wizard = self.env['sab.procurement.package.wizard'].with_context(**action['context']).create({})
+        self.assertEqual(wizard.cabinet_bom_ids, boms[0])
+        self.assertTrue(wizard.sab_cabinet_first)
+        action = order.action_open_procurement_package_wizard()
+        blank = self.env['sab.procurement.package.wizard'].with_context(**action['context']).default_get(['order_id', 'cabinet_bom_ids', 'sab_cabinet_first'])
+        self.assertEqual(blank['cabinet_bom_ids'], [Command.set([])])
+
+    def test_selection_without_boms_explains_first_step_without_writes(self):
+        order = self.order(names=('UV12',))
+        tracked = ('sab.project.bom', 'sab.project.bom.line',
+                   'sab.procurement.package.wizard', 'sab.purchase.requirement',
+                   'purchase.order', 'stock.move')
+        before = {name: self.env[name].search_count([]) for name in tracked}
+        order_before = order.read(['state', 'sab_offer_release_state', 'write_date'])[0]
+        # No savepoint rollback here: accidental writes before the message
+        # would remain visible to the assertions below.
+        with self.assertRaisesRegex(ValidationError, 'Einzelstücklisten erzeugen / öffnen'):
+            order.action_open_procurement_package_wizard()
+        self.assertEqual({name: self.env[name].search_count([]) for name in tracked}, before)
+        self.assertFalse(order.sab_bom_cabinet_first)
+        self.assertFalse(order.sab_bom_ids)
+        self.assertEqual(order.read(['state', 'sab_offer_release_state', 'write_date'])[0], order_before)
+
+    def test_selection_with_draft_uv12_explains_technical_release(self):
+        order = self.order(names=('UV12',))
+        cabinets = self.cabinets(order)
+        fields = ['state', 'sab_technical_released_at', 'sab_technical_released_by_id',
+                  'sab_handover_package_id', 'write_date']
+        before = cabinets.read(fields)
+        before_wizards = self.env['sab.procurement.package.wizard'].search_count([])
+        with self.assertRaisesRegex(ValidationError, 'UV12') as failure:
+            order.action_open_procurement_package_wizard()
+        self.assertIn('Technik abschließen und freigeben', str(failure.exception))
+        self.assertEqual(cabinets.read(fields), before)
+        self.assertEqual(order.sab_bom_ids, cabinets)
+        self.assertEqual(self.env['sab.procurement.package.wizard'].search_count([]), before_wizards)
+        self.assertFalse(cabinets.purchase_requirement_ids)
+
+    def test_selection_with_ready_cabinet_opens_without_automatic_selection(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].action_release()
+        action = order.action_open_procurement_package_wizard()
+        self.assertEqual(action['res_model'], 'sab.procurement.package.wizard')
+        self.assertEqual(action['context']['default_order_id'], order.id)
+        self.assertTrue(action['context']['default_sab_cabinet_first'])
+        self.assertEqual(action['context']['default_cabinet_bom_ids'], [Command.set([])])
+        self.assertEqual(cabinets[0].state, 'released')
+        self.assertEqual(cabinets[1].state, 'draft')
+        self.assertEqual(set(order.sab_bom_ids.ids), set(cabinets.ids))
+        self.assertFalse(cabinets.mapped('purchase_requirement_ids'))
+
+    def test_selection_with_all_cabinets_grouped_points_to_existing_package(self):
+        order = self.order(names=('UV12',))
+        cabinets = self.cabinets(order)
+        cabinets.action_release()
+        package = self.package(order, cabinets)
+        before_ids = set(order.sab_bom_ids.ids)
+        with self.assertRaisesRegex(ValidationError, 'Stücklisten öffnen'):
+            order.action_open_procurement_package_wizard()
+        self.assertEqual(set(order.sab_bom_ids.ids), before_ids)
+        self.assertEqual(cabinets.sab_handover_package_id, package)
+        self.assertEqual(package.purchase_release_state, 'not_released')
+        self.assertFalse(package.purchase_requirement_ids)
+
+    def test_selection_keeps_existing_legacy_boms_on_legacy_route(self):
+        order = self.order(names=('UV12',))
+        order.action_generate_sab_bom()
+        cabinets = order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'cabinet')
+        cabinets.action_release()
+        before_ids = set(order.sab_bom_ids.ids)
+        action = order.action_open_procurement_package_wizard()
+        self.assertEqual(action['res_model'], 'sab.procurement.package.wizard')
+        self.assertEqual(action['context']['default_cabinet_bom_ids'], cabinets.ids)
+        self.assertFalse(action['context'].get('default_sab_cabinet_first'))
+        self.assertFalse(order.sab_bom_cabinet_first)
+        self.assertEqual(set(order.sab_bom_ids.ids), before_ids)
+
+    def test_legacy_total_does_not_auto_approve_unchecked_cabinets_in_new_flow(self):
+        order = self.order()
+        # Simulate existing old documents. They are preserved, not deleted.
+        order.action_generate_sab_bom()
+        total = order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'total')
+        self.assertTrue(total)
+        before = total.line_ids.ids
+        cabinets = self.cabinets(order)
+        self.assertEqual(total.line_ids.ids, before)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            total.action_release()
+        self.assertEqual(set(cabinets.mapped('state')), {'draft'})
+
+    def test_direct_cabinet_purchasing_stays_blocked(self):
+        bom = self.cabinets(self.order())[0]; bom.action_release()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bom.action_generate_purchase_requirements()
+
+    def test_meta_and_workflow_cannot_be_forged_or_reset(self):
+        order = self.order(); bom = self.cabinets(order)[0]
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.write({'sab_bom_cabinet_first': False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bom.write({'sab_technical_released_by_id': self.env.user.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bom.write({'sab_handover_package_id': bom.id})
+
+    def test_released_list_cannot_receive_a_moved_draft_line(self):
+        boms = self.cabinets(self.order()); boms[0].action_release()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms[1].line_ids.write({'bom_id': boms[0].id})
+
+    def test_new_generation_has_no_purchase_or_stock_side_effects(self):
+        before = self.env['purchase.order'].search_count([])
+        cabinets = self.cabinets(self.order()); cabinets.action_release()
+        self.package(cabinets[0].order_id, cabinets)
+        self.assertEqual(self.env['purchase.order'].search_count([]), before)
+        self.assertFalse(cabinets.mapped('purchase_requirement_ids'))
+
+    def test_ui_uses_new_generation_and_exposes_green_selection(self):
+        arch = etree.fromstring(self.env['sale.order'].get_view(
+            view_id=self.env.ref('sale.view_order_form').id, view_type='form')['arch'].encode())
+        self.assertTrue(arch.xpath("//button[@name='action_generate_sab_cabinet_boms']"))
+        self.assertFalse(arch.xpath("//button[@name='action_generate_sab_bom']"))
+        arch = etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_project_bom_list').id, view_type='list')['arch'].encode())
+        self.assertTrue(arch.xpath("//header/button[@name='action_combine_released_cabinets']"))
+        self.assertIn('released', arch.get('decoration-success'))
+
+    def test_dashboard_list_preserves_package_columns_and_project_identity(self):
+        dashboard = etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_procurement_dashboard_list').id,
+            view_type='list')['arch'].encode())
+        columns = dashboard.xpath('./field/@name')
+        self.assertLess(columns.index('project_id'), columns.index('procurement_reference'))
+        for field in ('project_id', 'procurement_reference', 'source_cabinet_count',
+                      'purchase_requirement_count', 'picking_user_id', 'purchase_release_state',
+                      'sab_material_available_percent', 'sab_material_missing_percent'):
+            self.assertEqual(columns.count(field), 1, field)
+        self.assertEqual(dashboard.xpath('./field[@name="name"]/@optional'), ['hide'])
+        self.assertTrue(dashboard.xpath('./button[@name="action_open_procurement_workspace"]'))
+        for name in ('action_sab_procurement_dashboard', 'action_sab_procurement_new_boms'):
+            action = self.env.ref('sab_project.' + name)
+            self.assertEqual(action.view_mode, 'list,form')
+            self.assertIn('procurement', action.domain)
+        projects = etree.fromstring(self.env['project.project'].get_view(
+            view_id=self.env.ref('sab_project.sab_project_overview_list').id,
+            view_type='list')['arch'].encode())
+        for field in ('sab_project_reference', 'name', 'partner_id'):
+            self.assertTrue(projects.xpath('./field[@name="%s"]' % field))
+            self.assertFalse(projects.xpath('./field[@name="%s"]/@optional' % field))
+        self.assertEqual(projects.xpath('./field[@name="sab_status"]/@optional'), ['show'])
+
+    def test_purchasing_workspace_waits_for_explicit_handover(self):
+        order = self.order(); boms = self.cabinets(order); boms.action_release()
+        package = self.package(order, boms)
+        self.assertFalse(package.purchase_requirement_ids)
+        package._sab_push_to_procurement_workspace()
+        self.assertFalse(package.purchase_requirement_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.action_open_procurement_workspace()
+
+    def test_explicit_handover_creates_requirements_once_without_supplier_order(self):
+        order = self.order(); boms = self.cabinets(order); boms.action_release()
+        package = self.package(order, boms)
+        before = self.env['purchase.order'].search_count([])
+        package.action_release_for_purchase()
+        self.assertEqual(package.purchase_release_state, 'released')
+        self.assertEqual(len(package.purchase_requirement_ids), 2)
+        ids = set(package.purchase_requirement_ids.ids)
+        package.action_open_procurement_workspace()
+        self.assertEqual(set(package.purchase_requirement_ids.ids), ids)
+        self.assertEqual(self.env['purchase.order'].search_count([]), before)
+
+    def test_direct_state_write_cannot_bypass_technical_release(self):
+        order = self.order(); bom = self.cabinets(order)[0]
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bom.with_context(sab_cabinet_first_release=True).write({'state': 'released'})
+        self.assertEqual(bom.state, 'draft')
+        bom.action_release()
+        self.assertEqual(bom.state, 'released')
+
+    def test_dispatch_release_requires_actual_finished_cabinet(self):
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2')); boms = self.cabinets(order); boms.action_release()
+        Production = self.env['sab.production.order']
+        first = Production.browse(boms[0].action_create_production_order()['res_id'])
+        second = Production.browse(boms[1].action_create_production_order()['res_id'])
+        self.assertEqual(first.sab_dispatch_state, 'blocked')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_release_for_dispatch()
+        first.step_ids.sorted('sequence')[0].action_done()
+        for step in first.step_ids.filtered(lambda row: row.state != 'done'):
+            step.action_skip()
+        first.action_mark_done()
+        self.assertEqual(first.sab_dispatch_state, 'ready')
+        self.assertFalse(first.sab_dispatch_approved_at)
+        models = ('stock.picking', 'stock.move', 'account.move', 'purchase.order')
+        before = {name: self.env[name].search_count([]) for name in models}
+        quote_before = order.read(['state', 'amount_total'])[0]
+        first.action_sab_release_for_dispatch()
+        self.assertEqual(first.sab_dispatch_state, 'released')
+        self.assertEqual(first.sab_dispatch_approved_by_id, self.env.user)
+        approval = first.sab_dispatch_approved_at
+        self.assertTrue(approval)
+        first.action_sab_release_for_dispatch()
+        self.assertEqual(first.sab_dispatch_approved_at, approval)
+        self.assertEqual(second.sab_dispatch_state, 'blocked')
+        self.assertFalse(second.sab_dispatch_approved_at)
+        self.assertEqual(first.sab_dispatch_cabinet_name, 'UV1')
+        self.assertEqual(second.sab_dispatch_cabinet_name, 'UV2')
+        self.assertEqual(first.sab_dispatch_ordered_quantity, boms[0].cabinet_line_id.quantity)
+        self.assertEqual(first.sab_dispatch_approved_quantity, first.sab_dispatch_ordered_quantity)
+        self.assertEqual(first.sab_dispatch_approved_cabinet_name, 'UV1')
+        snapshot = dict(first.sab_dispatch_approved_scope)
+        self.assertEqual(snapshot['cabinet_id'], boms[0].cabinet_line_id.id)
+        self.assertEqual(snapshot['order_id'], order.id)
+        self.assertEqual(snapshot['quantity'], first.sab_dispatch_approved_quantity)
+        # Synthetic fixture only: simulate a changed valid ordered count behind the
+        # frozen offer guard, then restore it. Never update historical production data.
+        cabinet = boms[0].cabinet_line_id
+        quantity = cabinet.quantity
+        self.env.flush_all()
+        try:
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET quantity = %s WHERE id = %s",
+                                [quantity + 1, cabinet.id])
+            cabinet.invalidate_recordset(['quantity'], flush=False)
+            first.invalidate_recordset(['sab_dispatch_state'], flush=False)
+            self.assertEqual(first.sab_dispatch_state, 'review')
+            self.assertEqual(first.sab_dispatch_approved_quantity, quantity)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                first.action_sab_release_for_dispatch()
+            self.assertEqual(first.sab_dispatch_approved_scope, snapshot)
+        finally:
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET quantity = %s WHERE id = %s",
+                                [quantity, cabinet.id])
+            cabinet.invalidate_recordset(['quantity'], flush=False)
+            first.invalidate_recordset(['sab_dispatch_state'], flush=False)
+        self.assertEqual(first.sab_dispatch_state, 'released')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'sab_dispatch_approved_scope': {}})
+        original_steps = first.step_ids.ids
+        Step = self.env['sab.production.step']
+        for values in ({'name': 'SYN forbidden', 'production_order_id': first.id},
+                       {'name': 'SYN forbidden default'}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                Step.with_context(default_production_order_id=first.id).create(values)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.step_ids[0].unlink()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.step_ids[0].write({'production_order_id': first.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.step_ids[0].with_context(sab_legacy_migration=True).write({'state': 'pending'})
+        extra = Step.create({'name': 'SYN open step', 'production_order_id': second.id})
+        extra.unlink()
+        self.assertEqual(first.step_ids.ids, original_steps)
+        self.assertEqual(first.sab_dispatch_state, 'released')
+        self.assertEqual(first.sab_dispatch_approved_at, approval)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_sab_release_for_dispatch()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.unlink()
+        action = self.project.action_view_sab_dispatch_releases()
+        self.assertEqual(action['res_model'], 'sab.production.order')
+        self.assertEqual(set(Production.search(action['domain']).ids), set((first | second).ids))
+        self.assertFalse(action['context']['create'])
+        self.assertEqual({name: self.env[name].search_count([]) for name in models}, before)
+        self.assertEqual(order.read(['state', 'amount_total'])[0], quote_before)
+
+    def test_dispatch_release_fields_cannot_be_forged_and_employee_cannot_approve(self):
+        from odoo.exceptions import AccessError
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        bom = self.cabinets(self.order(names=('UV-SYN',)))[0]; bom.action_release()
+        Production = self.env['sab.production.order']
+        vals = {'name': 'SYN forged', 'bom_id': bom.id}
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.create(dict(vals, sab_dispatch_approved_by_id=self.env.user.id))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.with_context(default_sab_dispatch_approved_by_id=self.env.user.id).create(vals)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.create(dict(vals, sab_dispatch_approved_scope={'quantity': 1}))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Production.with_context(default_sab_dispatch_approved_scope={'quantity': 1}).create(vals)
+        production = Production.browse(bom.action_create_production_order()['res_id'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production.write({'sab_dispatch_approved_by_id': self.env.user.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production.write({'sab_dispatch_approved_scope': {'quantity': 1}})
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN Versand Mitarbeiter', 'login': 'syn.dispatch.employee@example.invalid',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('sab_project.group_sab_employee').id])],
+        })
+        self.assertFalse(user.has_group('project.group_project_manager'))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            production.with_user(user).action_sab_release_for_dispatch()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.project.with_user(user).action_view_sab_dispatch_releases()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.project.with_user(user).action_sab_create_cabinet_delivery_draft()
+        self.assertFalse(production.sab_dispatch_approved_at)
+        self.assertFalse(production.sab_dispatch_approved_by_id)
+
+    def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        self.assertTrue(self.project.sab_can_create_cabinet_delivery)
+        order = self.order(names=('UV1', 'UV2', 'UV3'), quantities=(3, 1, 1))
+        boms = self.cabinets(order)
+        boms.action_release()
+        Production = self.env['sab.production.order']
+        productions = [Production.browse(b.action_create_production_order()['res_id']) for b in boms]
+        for production in (productions[0], productions[2]):
+            production.step_ids.sorted('sequence')[0].action_done()
+            for step in production.step_ids.filtered(lambda row: row.state != 'done'):
+                step.action_skip()
+            production.action_mark_done()
+            production.action_sab_release_for_dispatch()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', self.env.company.id), ('delivery_steps', '=', 'ship_only')], limit=1)
+        self.assertTrue(warehouse)
+        unit = self.env.ref('uom.product_uom_unit')
+        finished = self.env['product.product'].create({
+            'name': 'SYN fertige Schaltanlage', 'type': 'consu', 'is_storable': True,
+            'company_id': self.env.company.id, 'uom_id': unit.id,
+            'sab_is_finished_switchboard': True,
+        })
+        def new_wizard():
+            action = self.project.action_sab_create_cabinet_delivery_draft()
+            self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_cabinet_delivery_wizard_form').id, 'form')])
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.order_id, order)
+            wizard.picking_type_id = warehouse.out_type_id
+            return wizard
+        def row(wizard, name):
+            return wizard.line_ids.filtered(lambda line: line.cabinet_name == name)
+        first = new_wizard()
+        self.assertEqual(row(first, 'UV1').available_quantity, 3)
+        self.assertEqual(row(first, 'UV2').available_quantity, 0)
+        self.assertEqual(row(first, 'UV3').available_quantity, 1)
+        self.assertEqual(row(first, 'UV1').open_quantity_display, '3')
+        self.assertEqual(row(first, 'UV1').delivery_status, 'Freigegeben – auswählbar')
+        self.assertEqual(row(first, 'UV2').open_quantity_display, '1')
+        self.assertEqual(row(first, 'UV2').delivery_status, 'Fertigung nicht abgeschlossen')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            row(first, 'UV2').write({'quantity': 1, 'product_id': finished.id})
+            first.action_create_delivery_draft()
+        stale = new_wizard()
+        row(first, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        row(first, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        picking = self.env['stock.picking'].browse(first.action_create_delivery_draft()['res_id'])
+        self.assertEqual(first.action_create_delivery_draft()['res_id'], picking.id)
+        self.assertEqual(picking.state, 'draft')
+        self.assertEqual(picking.partner_id, order.partner_shipping_id)
+        self.assertEqual(picking.sab_dispatch_order_id, order)
+        self.assertEqual(picking.move_ids.mapped('sab_dispatch_production_id'), productions[0] | productions[2])
+        self.assertEqual(set(picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertEqual(picking._sab_cabinet_stock_readiness(), [
+            {'product_id': finished.id, 'product': finished.display_name,
+             'demand': 2, 'free': 0, 'shortage': 2}])
+        self.assertFalse(picking.move_line_ids)
+        self.assertTrue(all(not move.quantity and move.state == 'draft' for move in picking.move_ids))
+        self.assertEqual(productions[0].sab_dispatch_draft_generation, 1)
+        row(stale, 'UV1').write({'quantity': 3, 'product_id': finished.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_create_delivery_draft()
+        second = new_wizard()
+        self.assertEqual(row(second, 'UV1').available_quantity, 2)
+        self.assertEqual(row(second, 'UV3').available_quantity, 0)
+        self.assertEqual(row(second, 'UV1').open_quantity_display, '3')
+        self.assertEqual(row(second, 'UV3').open_quantity_display, '1')
+        self.assertEqual(row(second, 'UV3').delivery_status, 'Offene Menge in Lieferentwürfen gebunden')
+        row(second, 'UV1').write({'quantity': 2, 'product_id': finished.id})
+        second_picking = self.env['stock.picking'].browse(second.action_create_delivery_draft()['res_id'])
+        self.assertNotEqual(second_picking, picking)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        for operation in (picking.action_confirm, picking.action_assign, picking.button_validate, picking.copy):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.move_ids[0].write({'product_uom_qty': 10})
+        # Odoo's standard first-print configurator is a window action for an
+        # administrator when the company layout has not yet been configured.
+        action = picking.action_sab_print_cabinet_delivery_draft()
+        if action['type'] == 'ir.actions.act_window':
+            self.assertFalse(self.env.company.external_report_layout_id)
+            action = action['context']['report_action']
+        self.assertEqual(action['type'], 'ir.actions.report')
+        self.assertEqual(action['report_name'], 'sab_project.report_sab_cabinet_delivery_draft')
+        self.assertEqual(action['context']['active_ids'], picking.ids)
+        direct = picking.with_context(discard_logo_check=True).action_sab_print_cabinet_delivery_draft()
+        self.assertEqual(direct['report_name'], action['report_name'])
+        report = self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft')
+        html, output_format = report._render_qweb_html(report.report_name, picking.ids)
+        self.assertEqual(output_format, 'html')
+        document = etree.HTML(html)
+        labels = document.xpath('//table[thead/tr/th[contains(., "Verteiler")]]/tbody/tr/td[1]//text()')
+        self.assertEqual({label.strip() for label in labels if label.strip()}, {'UV1', 'UV3'})
+        body = ' '.join(document.xpath('//body//text()'))
+        for value in ('Lieferschein', 'ENTWURF', 'Keine Auslieferungsbestätigung', order.name, self.project.name):
+            self.assertIn(value, body)
+        self.assertNotIn('Original material', body)
+        # Re-evaluate the selected finished product before printing an existing draft.
+        finished.product_tmpl_id.sab_is_finished_switchboard = False
+        with self.assertRaisesRegex(ValidationError, 'Fertigprodukt'), self.env.cr.savepoint():
+            picking.action_sab_print_cabinet_delivery_draft()
+        blocked_html, _format = report._render_qweb_html(report.report_name, picking.ids)
+        blocked_doc = etree.HTML(blocked_html)
+        self.assertIn('Entwurf gesperrt', ' '.join(blocked_doc.xpath('//body//text()')))
+        self.assertFalse(blocked_doc.xpath('//table[thead/tr/th[contains(., "Verteiler")]]'))
+        finished.product_tmpl_id.sab_is_finished_switchboard = True
+        self.assertFalse(picking.sab_cabinet_draft_review_reason())
+        picking.action_cancel()
+        self.assertEqual(picking.state, 'cancel')
+        after = new_wizard()
+        self.assertEqual(row(after, 'UV1').available_quantity, 1)
+        self.assertEqual(row(after, 'UV3').available_quantity, 1)
+        self.assertFalse(second_picking.move_line_ids)
+        self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
+
+        # A regular native customer movement may already exist for the same
+        # order without a cabinet identity. Never interpret it as zero delivered.
+        stale_history = new_wizard()
+        row(stale_history, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        source = warehouse.lot_stock_id
+        destination = order.partner_shipping_id.with_company(order.company_id).property_stock_customer
+        move_values = {'product_id': finished.id, 'product_uom_qty': 1, 'product_uom': unit.id,
+                       'company_id': order.company_id.id, 'location_id': source.id, 'location_dest_id': destination.id}
+        if 'name' in self.env['stock.move']._fields:
+            move_values['name'] = 'SYN native unlinked delivery'
+        legacy = self.env['stock.picking'].create({
+            'company_id': order.company_id.id, 'partner_id': order.partner_shipping_id.id,
+            'picking_type_id': warehouse.out_type_id.id, 'location_id': source.id,
+            'location_dest_id': destination.id, 'origin': 'SYN unrelated order',
+            'move_ids': [Command.create(move_values)],
+        })
+        self.assertFalse(legacy.sab_dispatch_order_id)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        legacy.origin = order.name
+        review = new_wizard()
+        self.assertTrue(row(review, 'UV1').review)
+        self.assertTrue(row(review, 'UV1').review_reason)
+        self.assertEqual(row(review, 'UV1').open_quantity_display, 'Ungeklärt')
+        self.assertEqual(row(review, 'UV1').delivery_status, 'Prüfung erforderlich')
+        self.assertEqual(row(review, 'UV1').available_quantity, 0)
+        self.assertEqual(row(review, 'UV3').available_quantity, 0)
+        with self.assertRaisesRegex(ValidationError, 'Kundenbewegungen'), self.env.cr.savepoint():
+            stale_history.action_create_delivery_draft()
+        self.assertFalse(stale_history.picking_id)
+        self.assertEqual(legacy.state, 'draft')
+        # A draft created earlier must also be blocked, including direct report rendering.
+        with self.assertRaisesRegex(ValidationError, 'Kundenbewegungen'), self.env.cr.savepoint():
+            second_picking.action_sab_print_cabinet_delivery_draft()
+        blocked_html, _format = report._render_qweb_html(report.report_name, second_picking.ids)
+        self.assertIn('Entwurf gesperrt', ' '.join(etree.HTML(blocked_html).xpath('//body//text()')))
+        self.assertEqual(second_picking.state, 'draft')
+        legacy.action_cancel()
+        self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
+
+        # Real native quant data, only synthetic product/warehouse fixture.
+        Quant = self.env['stock.quant']
+        self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['shortage'], 2)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 3)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 10, owner_id=order.partner_id)
+        self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['free'], 3)
+        Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, 2)
+        try:
+            expected = {'product_id': finished.id, 'product': finished.display_name,
+                        'demand': 2, 'free': 1, 'shortage': 1}
+            before = Quant.search([('product_id', '=', finished.id)]).read(['quantity', 'reserved_quantity'])
+            self.assertEqual(second_picking._sab_cabinet_stock_readiness(), [expected])
+            second_picking.invalidate_recordset(['sab_dispatch_stock_overview'])
+            self.assertIn('Fehlmenge 1 Stk.', second_picking.sab_dispatch_stock_overview)
+            self.assertEqual(second_picking.action_sab_refresh_cabinet_stock()['tag'], 'reload')
+            self.assertEqual(second_picking.state, 'draft')
+            self.assertFalse(second_picking.move_line_ids)
+            self.assertEqual(Quant.search([('product_id', '=', finished.id)]).read(['quantity', 'reserved_quantity']), before)
+        finally:
+            Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, -2)
+
+        # Explicit reservation, not delivery. A competitor cannot take the
+        # same firm-owned stock and two cabinet identities must never merge.
+        owner_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', order.partner_id.id)])
+        own_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', False)])
+        self.assertEqual(sum(own_quant.mapped('quantity')), 3)
+        self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
+        self.assertEqual(second_picking.state, 'assigned')
+        self.assertEqual(sum(own_quant.mapped('quantity')), 3)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
+        self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        third = new_wizard()
+        row(third, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        row(third, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        third_picking = self.env['stock.picking'].browse(third.action_create_delivery_draft()['res_id'])
+        with self.assertRaisesRegex(ValidationError, 'Fertigproduktbestand'), self.env.cr.savepoint():
+            third_picking.action_sab_reserve_cabinets()
+        self.assertEqual(third_picking.state, 'draft')
+        self.assertFalse(third_picking.move_line_ids)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 1)
+        third_picking.action_sab_reserve_cabinets()
+        self.assertEqual(third_picking.state, 'assigned')
+        self.assertEqual(len(third_picking.move_ids), 2)
+        self.assertEqual(set(third_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 4)
+        self.assertEqual(sum(own_quant.mapped('quantity')), 4)
+        self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
+        for operation in (third_picking.button_validate, third_picking.move_line_ids.unlink,
+                          lambda: third_picking.move_line_ids.write({'picked': False}),
+                          lambda: third_picking.move_line_ids.write({'picked': True}),
+                          lambda: third_picking.move_ids.write({'picked': False}),
+                          lambda: third_picking.move_line_ids.write({'quantity': 0})):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+        self.assertEqual(third_picking.state, 'assigned')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 4)
+        third_picking.action_cancel()
+        self.assertFalse(third_picking.move_line_ids)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        second_picking.action_cancel()
+        self.assertFalse(second_picking.move_line_ids)
+        self.assertEqual(third_picking.state, 'cancel')
+        self.assertEqual(second_picking.state, 'cancel')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 0)
+        self.assertEqual(sum(own_quant.mapped('quantity')), 4)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 3)
+        self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
+
+        # Genuine native posting and a separately booked full correction.
+        final = new_wizard()
+        row(final, 'UV1').write({'quantity': 2, 'product_id': finished.id})
+        outgoing = self.env['stock.picking'].browse(final.action_create_delivery_draft()['res_id'])
+        outgoing.action_sab_reserve_cabinets()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outgoing.button_validate()
+        self.assertFalse(outgoing.move_ids.move_dest_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outgoing.move_ids.write({'move_dest_ids': []})
+        original_return_type = warehouse.out_type_id.return_picking_type_id
+        self.assertTrue(original_return_type)
+        warehouse.out_type_id.return_picking_type_id = False
+        with self.assertRaisesRegex(ValidationError, 'Rücknahmeroute'), self.env.cr.savepoint():
+            outgoing.action_sab_book_cabinets()
+        self.assertEqual(outgoing.state, 'assigned')
+        self.assertFalse(outgoing.sab_dispatch_booked_at)
+        self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 4)
+        warehouse.out_type_id.return_picking_type_id = original_return_type
+        outgoing.action_sab_book_cabinets()
+        self.assertEqual(outgoing.state, 'done')
+        self.assertFalse(outgoing.move_ids.move_dest_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outgoing.move_ids.write({'move_dest_ids': []})
+        self.assertTrue(outgoing.sab_dispatch_booked_at)
+        self.assertEqual(outgoing.sab_dispatch_booked_by_id, self.env.user)
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertEqual(outgoing.action_sab_book_cabinets()['tag'], 'reload')
+        # Fault injection on this synthetic fixture only; rollback before any
+        # subsequent real posting. Neither the native movement nor the quant is changed.
+        with self.assertRaisesRegex(ValidationError, 'SYN-Rollback Buchungsnachweis'), self.env.cr.savepoint():
+            self.env.cr.execute(
+                "UPDATE stock_picking SET sab_dispatch_booked_at = date_done + interval '1 minute' WHERE id = %s",
+                [outgoing.id])
+            outgoing.invalidate_recordset(['sab_dispatch_booked_at'], flush=False)
+            invalid = row(new_wizard(), 'UV1')
+            self.assertTrue(invalid.review)
+            self.assertEqual(invalid.available_quantity, 0)
+            self.assertEqual(invalid.open_quantity_display, 'Ungeklärt')
+            for operation in (outgoing.action_sab_book_cabinets,
+                              outgoing.action_sab_prepare_cabinet_return,
+                              outgoing.action_sab_open_partial_cabinet_return,
+                              outgoing.action_sab_print_cabinet_delivery_draft):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    operation()
+            self.assertTrue(outgoing.sab_cabinet_report_review_reason())
+            raise ValidationError('SYN-Rollback Buchungsnachweis')
+        self.env.invalidate_all()
+        self.assertEqual(outgoing.sab_dispatch_booked_at, outgoing.date_done)
+        self.assertFalse(outgoing.sab_cabinet_report_review_reason())
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        final_html, _format = report._render_qweb_html(report.report_name, outgoing.ids)
+        self.assertNotIn('ENTWURF', ' '.join(etree.HTML(final_html).xpath('//body//text()')))
+        self.assertIn(order.name, ' '.join(etree.HTML(final_html).xpath('//body//text()')))
+        self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outgoing.write({'sab_dispatch_booked_at': False})
+        return_id = outgoing.action_sab_prepare_cabinet_return()['res_id']
+        correction = self.env['stock.picking'].browse(return_id)
+        self.assertEqual(outgoing.action_sab_prepare_cabinet_return()['res_id'], return_id)
+        self.assertEqual(correction.state, 'assigned')
+        self.assertEqual(correction.return_id, outgoing)
+        self.assertEqual(correction.move_ids.origin_returned_move_id, outgoing.move_ids)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        correction.action_sab_book_cabinets()
+        self.assertEqual(correction.state, 'done')
+        self.assertEqual(outgoing.state, 'done')
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 0)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 3)
+        self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 4)
+        self.assertEqual(correction.action_sab_book_cabinets()['tag'], 'reload')
+        self.assertEqual(outgoing.action_sab_prepare_cabinet_return()['res_id'], return_id)
+
+        # Two actual independent deliveries plus a selected partial return.
+        # All quantities are whole synthetic finished products in the same warehouse.
+        batch = new_wizard()
+        row(batch, 'UV1').write({'quantity': 2, 'product_id': finished.id})
+        row(batch, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        batch_picking = self.env['stock.picking'].browse(batch.action_create_delivery_draft()['res_id'])
+        batch_picking.action_sab_reserve_cabinets()
+        batch_picking.action_sab_book_cabinets()
+        last = new_wizard()
+        self.assertEqual(row(last, 'UV1').available_quantity, 1)
+        self.assertEqual(row(last, 'UV3').available_quantity, 0)
+        row(last, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+        last_picking = self.env['stock.picking'].browse(last.action_create_delivery_draft()['res_id'])
+        last_picking.action_sab_reserve_cabinets()
+        last_picking.action_sab_book_cabinets()
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 3)
+        self.assertEqual(row(new_wizard(), 'UV1').open_quantity_display, '0')
+        self.assertEqual(row(new_wizard(), 'UV1').delivery_status, 'Vollständig geliefert')
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        self.assertEqual(row(new_wizard(), 'UV3').delivered_quantity, 1)
+        def return_wizard():
+            action = batch_picking.action_sab_open_partial_cabinet_return()
+            return self.env[action['res_model']].browse(action['res_id'])
+        from odoo.exceptions import AccessError
+        for group, login in [('project.group_project_manager', 'syn.return.project@example.invalid'),
+                             ('stock.group_stock_user', 'syn.return.stock@example.invalid')]:
+            single_role = self.env['res.users'].with_context(no_reset_password=True).create({
+                'name': login, 'login': login,
+                'group_ids': [Command.set([self.env.ref('base.group_user').id, self.env.ref(group).id])],
+            })
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                batch_picking.with_user(single_role).action_sab_open_partial_cabinet_return()
+        forged = return_wizard()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            forged.line_ids[0].write({'origin_move_id': last_picking.move_ids.id, 'quantity': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['sab.cabinet.return.wizard.line'].create({
+                'wizard_id': forged.id, 'origin_move_id': last_picking.move_ids.id, 'quantity': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            forged.line_ids[0].write({'remaining_quantity': 99})
+        partial = return_wizard()
+        stale_return = return_wizard()
+        partial.line_ids.filtered(lambda l: l.cabinet_label == 'UV1').quantity = 1
+        stale_return.line_ids.filtered(lambda l: l.cabinet_label == 'UV1').quantity = 2
+        partial_id = partial.action_prepare_return()['res_id']
+        self.assertEqual(partial.action_prepare_return()['res_id'], partial_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale_return.action_prepare_return()
+        partial_picking = self.env['stock.picking'].browse(partial_id)
+        self.assertEqual(partial_picking.state, 'assigned')
+        self.assertEqual(len(partial_picking.move_ids), 1)
+        self.assertEqual(partial_picking.move_ids.sab_dispatch_cabinet_label, 'UV1')
+        self.assertEqual(partial_picking.move_ids.product_uom_qty, 1)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        partial_picking.action_sab_book_cabinets()
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertEqual(row(new_wizard(), 'UV3').delivered_quantity, 1)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale_return.action_prepare_return()
+        rest_picking = self.env['stock.picking'].browse(batch_picking.action_sab_prepare_cabinet_return()['res_id'])
+        self.assertEqual(len(rest_picking.move_ids), 2)
+        self.assertEqual(set(rest_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
+        self.assertEqual(rest_picking.move_ids.mapped('product_uom_qty'), [1, 1])
+        rest_picking.action_sab_book_cabinets()
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 1)
+        self.assertEqual(row(new_wizard(), 'UV1').open_quantity_display, '2')
+        self.assertEqual(row(new_wizard(), 'UV1').delivery_status, 'Freigegeben – auswählbar')
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 2)
+        self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
+        self.assertEqual(batch_picking.state, 'done')
+        self.assertEqual(last_picking.state, 'done')
+        self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 3)
+

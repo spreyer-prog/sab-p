@@ -1,0 +1,18 @@
+# Native Bestellaggregation – erweiterter End-to-End-Abnahmenachweis
+
+14.12.2026, Ausgangs-SHA 39724cb0dac0b9cfeba27393c33d86aebb274952, Modulversion 19.0.5.178.98.
+Ausschließlich Entwicklungsbranch agent/leitfaden-gesamtstand. Unabhängiges Testpaket, keine Änderung operativer Modelle, historischer Buchungen oder Produktivdaten. Modulversion unverändert; dies ist keine Freigabe und keine implementierte Bestellaggregation.
+
+## Tatsächlich verifizierter Ausgangsstand
+
+GitHub Schnelltests 49328653252 und Community 49328653353 abgeschlossen/success. Gelesene Jobs 151791398530 und 151791400193: 1148 isolierte Python-Prüfungen (einschließlich übersprungener Fälle), 365 native Odoo-Tests, 5 PostgreSQL-Prüfungen und 2 Mindestbestandsprüfungen erfolgreich. Separate native Aggregationsdiagnose: erwartete drei, tatsächlich sieben Positionen; bewusst kein fachlicher Erfolg trotz grünem Gesamtworkflow. Kein Odoo.sh-Commitstatus. Direkte DNS-Auflösung für github.com und www.odoo.sh fehlgeschlagen; GitHub-API verfügbar, kein lokales Odoo und keine bestätigte authentifizierte Odoo.sh-Sitzung. Frühere parallele Automation deaktiviert laut Aufgabenübersicht; kein paralleler Arbeitsstand im lokalen leeren Arbeitsverzeichnis verfügbar.
+
+## Konkreter fachlicher Test
+
+Die bestehende native synthetische Probe wird vor der abschließenden 7→3-Assertion erweitert: Freigabe, 2/0/1 Teilwareneingang, 2/1/1 Restwareneingang, Rückgabe eines konkreten UV-Bedarfs, explizite Wiederherstellung genau einer offenen Menge, Ersatzlieferung, separat aus der Bestellung erzeugter Eingangsrechnungsentwurf mit 7 Stück, 255,90 EUR netto und Drei-Wege-Abgleich. Je Bedarf, Artikel und Lager werden tatsächliche Mengen, Projektreservierungen, Fehlmengen, Quellen und ursprüngliche EK unverändert geprüft. Keine Rechnung aus Wareneingang, keine Doppelbestellung oder Rückgabe des gesamten aggregierten Artikels. Die Probe verwendet ausschließlich die neu erzeugten synthetischen Testdaten. Kein Test des konkreten historischen P00130.
+
+Der Logprüfer akzeptiert weder PASS noch die bekannte 7→3-Lücke ohne genau einen zeitlich passenden Abschlussmarker der gesamten neuen Buchungskette. Neue oder andere Fehler bleiben echte Fehler. Das aktuelle operative Modell verwendet weiterhin eine einzelne Bedarfsidentität: insbesondere die Many2one auf purchase.order.line, die related Empfangs-/Rechnungsmengen auf sab.purchase.requirement, die auf Gleichheit prüfende _verified_native_requirement_quantities sowie die von dieser Identität abhängigen stock.move- und account.move.line-Bezüge. Eine bloße Zeilenfusion würde Bedarfe verlieren oder Empfangsmengen mehrfach zählen. Die End-to-End-Probe setzt für die gezielte Retoure die bestehende explizite Herkunft je Bewegung voraus; eine spätere alternative Allokationsarchitektur muss den gleichen Mengen-/Herkunftsnachweis liefern.
+
+## Prüfgrenze
+
+Lokal: Python-Syntax des neuen nativen Methodenausschnitts und sieben isolierte Logprüfertests erfolgreich. Keine lokale Odoo-Laufzeit. Der tatsächliche native Ablauf des erweiterten Tests wird erst im neuen GitHub-Lauf ausgeführt und ist noch nicht bestätigt; bei einem zusätzlichen Fehler ist dessen Log zu prüfen, nicht als bekannte Aggregationslücke zu klassifizieren. GUI, Rollenparallelität, projektübergreifende Mehrfachzuordnung und Enterprise-Abnahme bleiben offen. Keine automatische Produktivsetzung, kein Merge, keine historischen Datenänderungen. Die nächste operative Arbeit ist die gemeinsam geprüfte Einführung mengenbezogener Mehrfachallokationen entlang der vorhandenen Bestellerzeugung, Stock-Move-Herkunft, Bedarfsberechnung, Retouren und Rechnungszuordnung.

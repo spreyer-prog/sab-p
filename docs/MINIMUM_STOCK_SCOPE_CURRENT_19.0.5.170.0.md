@@ -1,0 +1,9 @@
+# Lagerplanungs-Aktualitätsprüfung – 19.0.5.170.0
+
+Stand 09.12.2026. Ausgangs-HEAD c1af776d76f170eec142aea4e358829597e1dbd2. Beide GitHub-Workflows von 169.0 erfolgreich: https://github.com/spreyer-prog/sab-p/actions/runs/48404543338 und https://github.com/spreyer-prog/sab-p/actions/runs/48404543379. Kein Odoo.sh-Commitstatus.
+
+Die rein lesende Funktion read_current_requirement_scope ermittelt selbst die letzte gespeicherte Zuordnung in der Auftragsfirma. Der Aufrufer kann weder das Lager noch den historischen Nachweis vorgeben. Die erwartete Revisionsnummer muss übereinstimmen, auch nach einem Lager-Rückwechsel. Die aktuelle fachliche Vorprüfung läuft mit den Rechten des Einkaufs; nur die unveränderlichen privaten Nachweise werden erhöht gelesen. Alle acht Geschäftsfelder einschließlich der exakten Bedarfsmenge müssen mit dem gespeicherten Stand übereinstimmen. Bereits bestellte, optionale, nicht freigegebene oder mit sichtbarer Materialhistorie verknüpfte Bedarfe werden vom vorhandenen Resolver abgelehnt.
+
+Keine Änderung von Angebots-EK, Technikfreigabe, Bestellung, Bestand oder Historie. Kein operativer Aufruf und keine UI. Die Funktion beweist nur Übereinstimmung im sichtbaren Transaktionssnapshot, nicht gleichzeitige Änderungen, ABA-Wechsel von Geschäftsdaten oder vollständige Record-Rule-Sicht. Vor Aktivierung gemeinsame Sperrordnung, vollständige Reservierungszuordnung und Schutz vor Doppelbestellungen erforderlich.
+
+Lokale Syntaxprüfung der beiden neuen Python-Dateien und sechs isolierte Aktualitätsprüfungen erfolgreich. Die vorhandene Odoo-Regression wurde um fehlenden Nachweis, aktuelle und veraltete Revision, Rückwechsel und Ablehnung nach Bestellerzeugung ergänzt; Community-CI und Odoo.sh-Ausführung für diese Version stehen aus. Keine lokale Odoo-Datenbank oder authentifizierte Odoo.sh-Sitzung.

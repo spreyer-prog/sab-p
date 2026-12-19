@@ -5,15 +5,313 @@
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sale.view_order_form"/>
         <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_confirm']" position="attributes">
+                <attribute name="string">Auftrag erhalten</attribute>
+            </xpath>
+            <xpath expr="//button[@name='action_quotation_send']" position="attributes">
+                <attribute name="invisible">state not in ('draft', 'sent') or sab_offer_release_state != 'released'</attribute>
+            </xpath>
+            <xpath expr="//header" position="inside">
+                <button name="action_sab_release_offer"
+                        type="object"
+                        string="Angebot zum Verschicken freigeben"
+                        class="btn-primary"
+                        invisible="sab_purchase_ntg_review or not sab_project_id or sab_offer_release_state == 'released' or state not in ('draft', 'sent')"/>
+                <button name="action_create_sab_revision"
+                        type="object"
+                        string="Neue Revision"
+                        class="btn-secondary"
+                        invisible="not sab_project_id or sab_purchase_ntg_review"/>
+                <button name="action_sab_open_purchase_ntg_reviews" type="object" string="Technische Überarbeitung / Nachtragsangebot vorhanden" class="btn-secondary" invisible="not sab_purchase_ntg_review_ids"/>
+                <button name="action_generate_sab_bom"
+                        type="object"
+                        string="Stückliste erzeugen"
+                        class="btn-primary"
+                        invisible="not sab_project_id or state not in ('sale', 'done')"/>
+            </xpath>
             <xpath expr="//field[@name='partner_id']" position="after">
                 <field name="sab_project_id"
                        required="state in ('draft', 'sent')"
-                       readonly="state not in ('draft', 'sent')"/>
-                <field name="sab_offer_reference"
-                       readonly="1"
-                       invisible="not sab_offer_reference"/>
-                <field name="sab_calculated_hours"/>
+                       readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                <field name="sab_offer_reference" readonly="1" invisible="not sab_offer_reference"/>
+                <field name="sab_offer_release_state" readonly="1" widget="badge" invisible="not sab_project_id"/>
+                <field name="sab_offer_released_at" readonly="1" invisible="not sab_offer_released_at"/>
+                <field name="sab_offer_released_by_id" readonly="1" invisible="not sab_offer_released_by_id"/>
+                <field name="sab_purchase_ntg_review" readonly="1" invisible="not sab_purchase_ntg_review"/>
+                <field name="sab_purchase_ntg_open_review_id" readonly="1" invisible="not sab_purchase_ntg_open_review_id"/>
+                <field name="sab_revision_of_id" readonly="1" invisible="not sab_revision_of_id"/>
+                <field name="sab_revision_reason"
+                       invisible="not sab_revision_of_id"
+                       readonly="sab_offer_release_state == 'released'"/>
+                <field name="sab_calculation_source"
+                       string="Kalkulationsgrundlage"
+                       invisible="not sab_project_id"
+                       readonly="sab_offer_release_state == 'released'"/>
+            </xpath>
+            <!-- Angebotszeilen müssen im Entwurfszustand einzeln löschbar sein. -->
+            <xpath expr="//field[@name='order_line']/list" position="attributes">
+                <attribute name="delete">1</attribute>
+            </xpath>
+            <xpath expr="//notebook[page[@name='order_lines']]" position="before">
+                <field name="sab_purchase_ntg_pending_billing" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_pending_billing">
+                    Technische Nachträge sind noch nicht abschließend zur Abrechnung freigegeben. Eine mengenmäßig abschließende Kundenrechnung auf der bisherigen Vertragsgrundlage ist gesperrt. Bitte Nachtragsabrechnung prüfen.
+                </div>
+            </xpath>
+            <xpath expr="//notebook/page[@name='order_lines']" position="before">
+                <page string="SAB-P Kalkulation" name="sab_calculation">
+                    <separator string="Kalkulationspositionen" name="sab_calculation_heading"/>
+                    <field name="sab_calculation_line_ids"
+                           nolabel="1"
+                           readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released' or sab_purchase_ntg_approved_at">
+                        <list editable="bottom"
+                              delete="1"
+                              default_order="sequence"
+                              decoration-muted="line_type in ('info', 'section_end')"
+                              decoration-bf="line_type == 'section'">
+                            <control>
+                                <create string="Kalkulationsartikel / Produkt hinzufügen" context="{'default_line_type': 'item'}"/>
+                                <create string="Bauteil erstellen" context="{'default_line_type': 'section', 'default_quantity': 1.0}"/>
+                                <create string="Bauteil beenden" context="{'default_line_type': 'section_end', 'default_quantity': 1.0}"/>
+                                <create string="Infofeld hinzufügen" context="{'default_line_type': 'info', 'default_quantity': 1.0}"/>
+                            </control>
+                            <field name="order_id" column_invisible="1"/>
+                            <field name="line_type" column_invisible="1"/>
+                            <field name="parent_section_id" column_invisible="1"/>
+                            <field name="sequence" widget="handle" string="Pos."/>
+                            <field name="hierarchy_marker" string="" readonly="1" width="24px"/>
+                            <field name="lv_position" string="LV-Pos." optional="show" invisible="line_type != 'item'"/>
+                            <field name="schematic_reference" string="Schaltplan" optional="show" invisible="line_type != 'item'"/>
+                            <field name="is_ntg" string="NTG" optional="show" invisible="line_type != 'item'"/>
+                            <field name="calculation_item_id" string="Kalkulationsartikel" invisible="line_type != 'item'" optional="show" readonly="sab_purchase_ntg_material_line_id"/>
+                            <field name="odoo_product_id" string="Produkt" invisible="line_type != 'item'" optional="show" readonly="sab_purchase_ntg_material_line_id"/>
+                            <field name="quantity" string="Menge" invisible="line_type not in ('item', 'section')" readonly="sab_purchase_ntg_material_line_id"/>
+                            <field name="sab_purchase_ntg_origin_line_id" readonly="1" column_invisible="not parent.sab_purchase_ntg_review"/>
+                            <field name="sab_purchase_ntg_material_line_id" readonly="1" column_invisible="not parent.sab_purchase_ntg_review"/>
+                            <field name="description" string="Angebotstext / Bauteil" optional="show" invisible="line_type == 'section_end'"/>
+                            <field name="unit_recommended_net_price" string="VK je Einheit" readonly="1" invisible="line_type != 'item'"/>
+                            <field name="recommended_net_price" string="VK gesamt" readonly="1" invisible="line_type != 'item'"/>
+                            <field name="section_total" string="Gruppenpreis" readonly="1" invisible="line_type != 'section'"/>
+                            <field name="note" string="Bemerkung" optional="show" invisible="line_type != 'item'"/>
+                            <field name="material_purchase_total" string="Material-EK" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                            <field name="auxiliary_purchase_total" string="Hilfsmaterial-EK" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                            <field name="mechanical_time_minutes" string="Mechanik min" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                            <field name="wiring_time_minutes" string="Verdrahtung min" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                            <field name="testing_time_minutes" string="Prüfung min" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                            <field name="total_hours" string="Gesamtstunden" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                            <field name="space_units" string="Platzeinheiten" readonly="1" optional="hide" invisible="line_type != 'item'"/>
+                        </list>
+                    </field>
+                    <group string="Angebotssumme" col="4">
+                        <field name="sab_offer_subtotal" string="Nettobetrag" readonly="1"/>
+                        <field name="sab_object_discount_amount" string="Objektnachlass" readonly="1" invisible="not sab_object_discount_percent"/>
+                        <field name="sab_offer_net_after_discount" string="Netto nach Objektnachlass" readonly="1" invisible="not sab_object_discount_percent"/>
+                        <field name="sab_transport_cost" string="Transportkosten" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_offer_net_total" string="Netto-Angebotssumme" readonly="1"/>
+                        <field name="sab_offer_vat_total" string="Umsatzsteuer" readonly="1"/>
+                        <field name="sab_offer_gross_total" string="Brutto-Angebotssumme" readonly="1"/>
+                    </group>
+                </page>
+                <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
+                    <field name="sab_purchase_ntg_no_bill_current" invisible="1"/>
+                    <field name="sab_purchase_ntg_no_bill_at" invisible="1"/>
+                    <field name="sab_purchase_ntg_approved_at" invisible="1"/>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_no_bill_current or sab_purchase_ntg_approved_at">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Eindeutige Kalkulationsartikel können in den zugeordneten Verteiler übernommen werden. Kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
+                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_no_bill_current">Kaufmännisch entschieden: Dieser konkrete Materialstand wird nicht zusätzlich abgerechnet. Der ursprüngliche Auftrag bleibt die Vertragsgrundlage. Material- und Einkaufsdaten bleiben unverändert.</div>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current">Der entschiedene Materialstand stimmt nicht mehr überein. Eine neue dokumentierte Klärung ist erforderlich; die Entscheidung hebt die Abrechnungssperre nicht auf.</div>
+                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_approved_at">Kundenbeauftragung dokumentiert: Der zusätzliche Netto-Umfang ist festgeschrieben. Die revisionsübergreifende Rechnungsstellung ist noch nicht freigegeben; der bisherige Auftrag bleibt unverändert.</div>
+                    <group string="Kaufmännische Entscheidung – Kundenbeauftragung" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_no_bill_at or state == 'cancel'" groups="sales_team.group_sale_manager,base.group_system">
+                        <field name="sab_purchase_ntg_approval_reference" readonly="sab_purchase_ntg_approved_at"/>
+                        <field name="sab_purchase_ntg_approved_at" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
+                        <field name="sab_purchase_ntg_approved_by_id" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
+                        <field name="sab_purchase_ntg_approved_net" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
+                        <button name="action_sab_purchase_ntg_approve_customer" type="object" string="Kundenbeauftragung dokumentieren" class="btn-primary" invisible="sab_purchase_ntg_approved_at or state != 'draft'" confirm="Liegt ein konkreter Nachweis für die angezeigten zusätzlichen NTG-Positionen vor? Nur deren Netto-Umfang wird festgeschrieben, keine Rechnung oder Bestellung ausgelöst."/>
+                    </group>
+                    <group string="Kaufmännische Entscheidung – Nichtabrechnung" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_approved_at" groups="sales_team.group_sale_manager,base.group_system">
+                        <field name="sab_purchase_ntg_no_bill_reason" readonly="sab_purchase_ntg_no_bill_at"/>
+                        <field name="sab_purchase_ntg_no_bill_at" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
+                        <field name="sab_purchase_ntg_no_bill_by_id" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
+                        <button name="action_sab_purchase_ntg_no_bill" type="object" string="Nachtrag nicht abrechnen" class="btn-secondary"
+                                invisible="sab_purchase_ntg_no_bill_at or state not in ('draft', 'cancel')"
+                                confirm="Diesen konkreten Zusatzmaterialstand nicht zusätzlich abrechnen? Der interne Nachtragsentwurf wird storniert. Bestellungen, Material und der bisherige Auftrag bleiben unverändert."/>
+                    </group>
+                    <field name="sab_purchase_ntg_overview_status" readonly="1" invisible="not sab_purchase_ntg_review"/>
+                    <group string="Nachtrags- und Abrechnungsübersicht" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_review_ids">
+                        <group string="Ursprünglicher Auftrag und dokumentierte Zusatzwerte">
+                            <field name="amount_untaxed" string="Ursprünglicher Odoo-Auftrag netto" readonly="1"/>
+                            <field name="sab_purchase_ntg_documented_current_net" readonly="1"/>
+                            <field name="sab_purchase_ntg_documented_count" readonly="1"/>
+                            <field name="sab_purchase_ntg_open_count" readonly="1"/>
+                            <field name="sab_purchase_ntg_stale_count" readonly="1"/>
+                        </group>
+                        <group string="Gebuchte Kundenrechnungen" groups="sales_team.group_sale_manager,account.group_account_invoice,base.group_system">
+                            <field name="sab_purchase_ntg_posted_available" invisible="1"/>
+                            <field name="sab_purchase_ntg_posted_net" readonly="1" invisible="not sab_purchase_ntg_posted_available"/>
+                            <field name="sab_purchase_ntg_posted_excluded" readonly="1" invisible="not sab_purchase_ntg_posted_available"/>
+                            <div class="text-warning" invisible="sab_purchase_ntg_posted_available">Rechnungsdaten mit dieser Rolle nicht lesbar.</div>
+                            <div class="text-muted" colspan="2">Nur sichtbare, eindeutig mit diesem Auftrag verknüpfte gebuchte Nettozeilen, einschließlich Gutschriften und Abschlagsverrechnung. Nicht verknüpfte Rechnungen sind nicht erfasst; kein offener Forderungssaldo.</div>
+                        </group>
+                    </group>
+                    <div class="alert alert-warning" role="alert" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_stale_count">Mindestens eine dokumentierte Kundenbeauftragung weicht vom aktuellen Material- oder Kalkulationsstand ab. Der festgeschriebene Nachtragswert bleibt erhalten, ist aber in der aktuellen Summe nicht enthalten. Kaufmännische Klärung erforderlich.</div>
+                    <div class="alert alert-info" role="alert" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_review_ids">Diese Übersicht ist keine Freigabe zur Rechnungsstellung. Dokumentierte Nachträge sind noch nicht Bestandteil der nativen Abrechnungsgrundlage. Die bestehende Schlussrechnungssperre bleibt wirksam.</div>
+                    <field name="sab_purchase_ntg_review_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review_ids">
+                        <list create="0" edit="0" delete="0">
+                            <field name="name"/><field name="state"/><field name="sab_revision_reason"/><field name="create_date"/><field name="create_uid"/>
+                            <field name="sab_purchase_ntg_overview_status" optional="show"/>
+                            <field name="sab_purchase_ntg_approved_at" optional="show"/>
+                            <field name="sab_purchase_ntg_approved_net" optional="show"/>
+                            <field name="sab_purchase_ntg_approved_by_id" optional="hide"/>
+                            <field name="sab_purchase_ntg_no_bill_current"/>
+                            <field name="sab_purchase_ntg_no_bill_reason" optional="hide"/>
+                            <field name="sab_purchase_ntg_no_bill_at" optional="show"/>
+                            <field name="sab_purchase_ntg_no_bill_by_id" optional="show"/>
+                        </list>
+                    </field>
+                    <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
+                        <list create="0" edit="0" delete="0">
+                            <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
+                            <field name="sab_purchase_ntg_selected_line_id"/>
+                            <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
+                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id"/>
+                            <field name="sab_material_removed" column_invisible="1"/>
+                            <field name="optional" column_invisible="1"/>
+                            <field name="sab_extra_material_usage" column_invisible="1"/>
+                            <button name="action_sab_manual_purchase_ntg" type="object" string="Manuell nachkalkulieren" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+            <xpath expr="//notebook" position="inside">
+                <page string="Kalkulationsfaktoren" name="sab_calculation_factors">
+                    <group string="Material und Zeit" col="4">
+                        <field name="sab_material_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_aux_material_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_hourly_rate" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_time_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_difficulty_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_planning_surcharge_factor" string="Planungszuschlag – Formelabgleich offen" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Kaufmännische Faktoren" col="4">
+                        <field name="sab_packaging_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_skonto_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_margin_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_rebate_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_object_discount_percent" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_vat_rate" string="Umsatzsteuer (%)" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Excel-Sonderfaktoren" col="4">
+                        <field name="sab_additional_order_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_hw_metal_factor" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_trade_factor_1" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_trade_factor_2" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_trade_factor_3" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_trade_factor_4" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_trade_factor_5" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_trade_factor_6" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_terminal_deduction" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_wage_unit" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_planning_hours" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_assembly_correction" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Kontrollwerte" col="5">
+                        <field name="sab_material_cost" readonly="1"/>
+                        <field name="sab_labor_cost" readonly="1"/>
+                        <field name="sab_direct_cost" readonly="1"/>
+                        <field name="sab_commercial_factor" readonly="1"/>
+                        <field name="sab_recommended_net_price" readonly="1"/>
+                    </group>
+                </page>
+                <page string="Angebotsbedingungen" name="sab_offer_terms">
+                    <group string="Lieferung und Zahlung" col="4">
+                        <field name="sab_delivery_time_text" readonly="sab_offer_release_state == 'released'"/>
+                        <field name="sab_payment_text" readonly="sab_offer_release_state == 'released'"/>
+                        <field name="validity_date" readonly="sab_offer_release_state == 'released'"/>
+                        <field name="sab_transport_cost" readonly="sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Leistungsbeschreibung" col="1">
+                        <field name="sab_service_description" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Dokumentation" col="1">
+                        <field name="sab_documentation_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Transport / Verpackung" col="1">
+                        <field name="sab_transport_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Vorbehalte" col="1">
+                        <field name="sab_reservations_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
+                    </group>
+                    <group string="Zusätzliche Bedingungen" col="1">
+                        <field name="sab_additional_terms_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
+                    </group>
+                </page>
             </xpath>
         </field>
     </record>
+    <record id="sab_purchase_ntg_candidate_list" model="ir.ui.view">
+        <field name="name">sab.purchase.ntg.candidate.list</field>
+        <field name="model">sab.calculation.item.line</field>
+        <field name="arch" type="xml">
+            <list string="Materialtreffer zur Nachkalkulation" create="0" edit="0" delete="0">
+                <field name="calculation_item_id"/><field name="odoo_product_id"/><field name="quantity" string="Teilmenge je Einheit"/><field name="unit"/>
+                <field name="sab_purchase_ntg_candidate_material_quantity"/><field name="sab_purchase_ntg_candidate_direct"/>
+                <field name="fixed_quantity"/><field name="optional"/><field name="unit_purchase_price"/><field name="purchase_total"/>
+                <field name="sab_ntg_candidate_material_ek" string="Katalog-EK je Kalkulationseinheit"/><field name="sab_ntg_candidate_time_minutes"/>
+                <field name="sab_purchase_ntg_preview_status"/><field name="sab_purchase_ntg_preview_ek"/>
+                <field name="sab_purchase_ntg_preview_quantity"/><field name="sab_purchase_ntg_preview_unit_vk"/>
+                <field name="sab_purchase_ntg_preview_total_vk"/><field name="note"/>
+                <button name="action_sab_select_purchase_ntg_candidate" type="object" string="Als NTG übernehmen" groups="sales_team.group_sale_salesman,base.group_system"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_purchase_ntg_manual_form" model="ir.ui.view">
+        <field name="name">sab.purchase.ntg.manual.form</field>
+        <field name="model">sab.purchase.ntg.manual</field>
+        <field name="arch" type="xml">
+            <form string="Manuelle Nachtragskalkulation">
+                <div class="alert alert-info" role="alert">Ein neuer Kalkulationsartikel wird ausdrücklich angelegt und als NTG in den zugeordneten Verteiler des internen Angebotsentwurfs übernommen. Die manuell eingegebene Gesamtzeit ersetzt die Standard-Produktzeiten. Keine zusätzliche Bestellung, kein Versand und keine Abrechnung.</div>
+                <group>
+                    <field name="source_id" invisible="1"/>
+                    <field name="cabinet_id" readonly="1"/>
+                    <field name="product_id" readonly="1"/>
+                    <field name="quantity" readonly="1"/>
+                    <field name="unit" readonly="1"/>
+                    <field name="unit_ek" string="Tatsächlicher Netto-EK je Einheit" readonly="1"/>
+                    <field name="description"/>
+                    <field name="work_minutes"/>
+                    <field name="confirm_time"/>
+                </group>
+                <group string="Aktuelle NTG-Preisvorschau">
+                    <field name="preview_ready" invisible="1"/>
+                    <field name="preview_status"/>
+                    <field name="preview_unit_vk"/>
+                    <field name="preview_total_vk"/>
+                </group>
+                <footer>
+                    <button name="action_apply" type="object" string="Neuen Kalkulationsartikel erstellen und übernehmen" class="btn-primary" invisible="not preview_ready"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sale_advance_payment_inv_sab_ntg_warning" model="ir.ui.view">
+        <field name="name">sale.advance.payment.inv.sab.ntg.warning</field>
+        <field name="model">sale.advance.payment.inv</field>
+        <field name="inherit_id" ref="sale.view_sale_advance_payment_inv"/>
+        <field name="arch" type="xml">
+            <xpath expr="//footer/button[@name='create_invoices']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review_blocked" separator=" or "/>
+            </xpath>
+            <xpath expr="//form/group[field[@name='sale_order_ids']]" position="before">
+                <field name="sab_purchase_ntg_review_blocked" invisible="1"/>
+                <field name="sab_purchase_ntg_pending_warning" invisible="1"/>
+                <div name="sab_ntg_review_warning" class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review_blocked">
+                    Technische Nachtragsentwürfe sind nicht abrechenbar. Bitte den beauftragten Ursprungsauftrag öffnen.
+                </div>
+                <div name="sab_ntg_pending_warning" class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_pending_warning">
+                    Offene oder noch nicht abrechenbare Nachträge: Die Schlussrechnung ist gesperrt. Teil- und Abschlagsrechnungen bleiben auf der bisherigen Vertragsgrundlage möglich. Dieser Rechnungsassistent übernimmt noch keine ungeklärten Nachträge.
+                </div>
+            </xpath>
+        </field>
+    </record>
+
 </odoo>

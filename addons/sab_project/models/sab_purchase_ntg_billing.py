@@ -1,0 +1,396 @@
+"""Guard customer invoice posting while purchasing NTG reviews are unresolved."""
+from contextvars import ContextVar
+from math import isfinite
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import float_compare
+
+from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_material,
+                                     nonbilling_scope_aligned, invoice_warnings,
+                                     invoice_customer_matches)
+
+
+_NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
+_NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
+_NO_BILL_FIELDS = {'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
+                   'sab_purchase_ntg_no_bill_by_id', 'sab_purchase_ntg_no_bill_current'}
+_SOURCE_FIELDS = ('bom_id', 'source_cabinet_bom_id', 'source_cabinet_line_id',
+                  'odoo_product_id', 'product_id', 'supplier_product_id')
+_SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
+                  'sab_extra_material_usage')
+_SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES + PHYSICAL_SCOPE_DEPENDS
+_DECISION_DEPENDS = ('state', 'sab_purchase_ntg_review', 'sab_revision_of_id', _NO_BILL_REASON,
+                     'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
+                     'sab_purchase_ntg_no_bill_by_id')
+
+
+def _purchase_ntg_source_snapshot(review):
+    """JSON-compatible, exact active material scope; no current catalogue prices."""
+    return [[row.id, *[getattr(row, key).id or False for key in _SOURCE_FIELDS],
+             *[getattr(row, key) for key in _SOURCE_VALUES]]
+            for row in sorted(review.sab_purchase_ntg_source_ids, key=lambda row: row.id)
+            if not row.sab_material_removed]
+
+
+def _no_bill_current(review):
+    return bool(review.sab_purchase_ntg_review and review.state == 'cancel'
+                and review.sab_purchase_ntg_no_bill_at and review.sab_purchase_ntg_no_bill_by_id
+                and (review.sab_purchase_ntg_no_bill_reason or '').strip()
+                and review.sab_purchase_ntg_no_bill_snapshot
+                and review.sab_purchase_ntg_no_bill_snapshot == _purchase_ntg_source_snapshot(review)
+                and nonbilling_scope_aligned(review))
+
+
+def _pending_purchase_ntg(order):
+    # Cancelling a technical draft is not a documented commercial disposition
+    # of material which is still assigned to the project. A deliberate decision
+    # applies only to its exact, recorded source scope.
+    return any(review.sab_purchase_ntg_review and (
+        review.state != 'cancel' or (review_has_active_material(review)
+                                    and not _no_bill_current(review)))
+        for review in order.sab_purchase_ntg_review_ids)
+
+
+def _check_invoice_quantity_units(source, target):
+    """Odoo 19 factor conversion alone does not prove a common dimension."""
+    if (not source or not target or not isfinite(source.factor) or not isfinite(target.factor)
+            or source.factor <= 0 or target.factor <= 0
+            or not isfinite(source.rounding) or not isfinite(target.rounding)
+            or source.rounding <= 0 or target.rounding <= 0
+            or (source != target and not source._has_common_reference(target))):
+        raise ValidationError(_(
+            'Nachtragsabrechnung gesperrt: Nicht kompatible oder ungültige Mengeneinheit '
+            'der Vertrags- oder Rechnungsposition. Bitte kaufmännisch klären.'))
+
+
+def _linked_invoice_quantities(line, pending):
+    """Use exact native sale-line links for quantities and net subtotals."""
+    posted = current = posted_net = current_net = 0.0
+    for entry in line.invoice_lines:
+        move = entry.move_id
+        is_current = move in pending and move.move_type == 'out_invoice'
+        is_posted = (move not in pending
+                     and (move.state == 'posted' or move.payment_state == 'invoicing_legacy')
+                     and move.move_type in ('out_invoice', 'out_refund'))
+        if not (is_current or is_posted):
+            continue
+        # A many-to-many link alone does not allocate the invoice quantity.
+        # Never assign the entire quantity (particularly a credit) to every
+        # linked contractual line while deciding whether a final bill is safe.
+        if entry.sale_line_ids.ids != [line.id]:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Eine relevante Rechnungszeile '
+                'ist nicht eindeutig einer Vertragsposition zugeordnet. '
+                'Bitte die Mengenaufteilung kaufmännisch klären.'))
+        if (entry.product_id != line.product_id
+                or move.company_id != line.order_id.company_id
+                or move.currency_id != line.order_id.currency_id):
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Artikel, Firma oder Währung '
+                'der Rechnungszeile weichen von der Vertragsposition ab.'))
+        if not invoice_customer_matches(line.order_id, move):
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Der Rechnungsempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+        if not isfinite(entry.quantity) or entry.quantity < 0:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Negative oder ungültige '
+                'Rechnungsmengen bitte über einen eindeutigen Korrekturbeleg klären.'))
+        _check_invoice_quantity_units(entry.product_uom_id, line.product_uom_id)
+        quantity = entry.product_uom_id._compute_quantity(
+            entry.quantity, line.product_uom_id, round=False)
+        if not isfinite(quantity) or quantity < 0:
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige umgerechnete Rechnungsmenge.'))
+        net = entry.price_subtotal
+        if not isfinite(net) or (line.price_subtotal >= 0 and net < 0):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Nettobetrag der Rechnungsposition.'))
+        if is_current:
+            current += quantity
+            current_net += net
+        else:
+            sign = 1 if move.move_type == 'out_invoice' else -1
+            posted += sign * quantity
+            posted_net += sign * net
+        if not all(isfinite(v) for v in (posted, current, posted_net, current_net)):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge oder Nettobetrag.'))
+    return posted, current, posted_net, current_net
+
+
+def _closes_original_quantities(lines, pending):
+    """Recognize closure by contractual quantities OR complete net billing.
+
+    Native down payments have separate lines. A draft cannot evade the closing
+    gate by reducing quantity while charging the whole contract value. Credits
+    offset only after posting. Negative contract lines retain the existing
+    quantity guard; they are not silently netted against other contract rows.
+    """
+    positive = positive_net = False
+    all_closed = all_net_closed = all_individually_closed = True
+    for line in lines:
+        if line.display_type or line.is_downpayment:
+            continue
+        if not isfinite(line.product_uom_qty):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige Vertragsmenge.'))
+        if line.product_uom_qty <= 0:
+            continue
+        _check_invoice_quantity_units(line.product_uom_id, line.product_uom_id)
+        rounding = line.product_uom_id.rounding
+        if float_compare(line.product_uom_qty, 0, precision_rounding=rounding) <= 0:
+            continue
+        contract_net = line.price_subtotal
+        if not isfinite(contract_net):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Vertragsnettobetrag.'))
+        posted, current, posted_net, current_net = _linked_invoice_quantities(line, pending)
+        if not isfinite(posted + current) or not isfinite(posted_net + current_net):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge oder Nettobetrag.'))
+        has_current = float_compare(current, 0, precision_rounding=rounding) > 0
+        if has_current and float_compare(posted + current, line.product_uom_qty,
+                                         precision_rounding=rounding) > 0:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Eine Vertragsposition würde '
+                'über die beauftragte Menge hinaus abgerechnet. Bitte die '
+                'Rechnungsmenge oder die verbindliche Vertragsgrundlage klären.'))
+        positive = positive or has_current
+        quantity_closed = float_compare(posted + current, line.product_uom_qty,
+                                        precision_rounding=rounding) >= 0
+        all_closed = all_closed and quantity_closed
+        currency = line.order_id.currency_id
+        if contract_net < 0:
+            all_net_closed = False
+            all_individually_closed = all_individually_closed and quantity_closed
+            continue
+        if current_net > 0 and currency.compare_amounts(posted_net + current_net, contract_net) > 0:
+            raise ValidationError(_(
+                'Nachtragsabrechnung gesperrt: Eine Vertragsposition würde über den beauftragten Nettobetrag '
+                'hinaus abgerechnet. Bitte die verbindliche Vertragsgrundlage klären.'))
+        positive_net = positive_net or current_net > 0
+        net_closed = currency.compare_amounts(posted_net + current_net, contract_net) >= 0
+        all_net_closed = all_net_closed and net_closed
+        all_individually_closed = all_individually_closed and (quantity_closed or (contract_net > 0 and net_closed))
+    # Also close a mixed contract when each position is exhausted by either
+    # its own quantity or its own positive net value. Preserve both existing
+    # aggregate gates (including their handling of zero-value positions).
+    return ((positive and all_closed) or (positive_net and all_net_closed)
+            or ((positive or positive_net) and all_individually_closed))
+
+
+def _check_purchase_ntg_document_identity(order, move):
+    """Check every linked customer document, including native down payments."""
+    if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
+        return
+    if move.company_id != order.company_id or move.currency_id != order.currency_id:
+        raise ValidationError(_('Nachtragsabrechnung gesperrt: Firma oder Währung des Belegs weichen von der Vertragsgrundlage ab.'))
+    if not invoice_customer_matches(order, move):
+        if move.move_type == 'out_refund':
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Der Gutschriftempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+        raise ValidationError(_('Nachtragsabrechnung gesperrt: Der Rechnungsempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+
+
+def _check_original_purchase_ntg_billing(order, pending):
+    """Keep the contractual quantity/net ceiling after a review is resolved."""
+    if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
+        return
+    # Closing permission is not permission to charge the original twice.
+    # The existing validator also checks exact invoice-line links and units.
+    closes = _closes_original_quantities(order.order_line, pending)
+    if closes and _pending_purchase_ntg(order):
+        raise ValidationError(_(
+            'Schlussrechnung gesperrt: Technische Nachträge sind noch nicht kaufmännisch '
+            'geklärt. Bitte zuerst die Nachtragsabrechnung prüfen. Echte Teil- und '
+            'Abschlagsrechnungen auf der bisherigen Vertragsgrundlage bleiben möglich.'))
+
+
+def _acquire_billing_gates(cr, order_ids):
+    # Versioned private fence: a bare row lock does not refresh a repeatable-
+    # read snapshot. Never write invoice history or contractual order values.
+    for order_id in sorted(set(order_ids)):
+        cr.execute('''INSERT INTO sab_purchase_ntg_billing_gate
+                      (order_snapshot_id, flip) VALUES (%s, TRUE)
+                      ON CONFLICT (order_snapshot_id)
+                      DO UPDATE SET flip = NOT sab_purchase_ntg_billing_gate.flip''', [order_id])
+
+
+def _lock_ntg_source_rows(rows):
+    if rows:
+        rows.env.cr.execute('SELECT id FROM sab_project_bom_line WHERE id IN %s ORDER BY id FOR UPDATE',
+                            [tuple(sorted(rows.ids))])
+        rows.invalidate_recordset()
+
+
+class PurchaseNtgBillingGate(models.Model):
+    _name = 'sab.purchase.ntg.billing.gate'
+    _description = 'SAB-P Nachtragsabrechnung – interne Transaktionssperre'
+    _log_access = False
+
+    order_snapshot_id = fields.Integer(required=True, readonly=True)
+    flip = fields.Boolean(required=True, readonly=True, default=False)
+    _unique_order = models.Constraint('UNIQUE(order_snapshot_id)', 'Abrechnungssperre bereits vorhanden.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_('Interne Abrechnungssperren sind nicht direkt bearbeitbar.'))
+
+    def write(self, vals):
+        raise AccessError(_('Interne Abrechnungssperren sind nicht direkt bearbeitbar.'))
+
+    @api.ondelete(at_uninstall=False)
+    def _unlink_billing_gate(self):
+        raise AccessError(_('Interne Abrechnungssperren dürfen nicht gelöscht werden.'))
+
+
+class SaleOrderPurchaseNtgBilling(models.Model):
+    _inherit = 'sale.order'
+
+    sab_purchase_ntg_pending_billing = fields.Boolean(
+        string='Nachtragsabrechnung offen', compute='_compute_purchase_ntg_pending_billing', compute_sudo=True)
+    sab_purchase_ntg_no_bill_reason = fields.Text(string='Begründung Nichtabrechnung', copy=False)
+    sab_purchase_ntg_no_bill_at = fields.Datetime(string='Nichtabrechnung entschieden am', readonly=True, copy=False)
+    sab_purchase_ntg_no_bill_by_id = fields.Many2one('res.users', string='Entschieden durch', readonly=True, copy=False, ondelete='restrict')
+    sab_purchase_ntg_no_bill_snapshot = fields.Json(string='Entschiedener Materialstand', readonly=True, copy=False)
+    sab_purchase_ntg_no_bill_current = fields.Boolean(string='Nichtabrechnung entschieden',
+        compute='_compute_purchase_ntg_no_bill_current', compute_sudo=True)
+
+    @api.depends(*_DECISION_DEPENDS, 'sab_purchase_ntg_source_ids',
+                 *('sab_purchase_ntg_source_ids.' + key for key in _SOURCE_DEPENDS))
+    def _compute_purchase_ntg_no_bill_current(self):
+        for review in self:
+            review.sab_purchase_ntg_no_bill_current = _no_bill_current(review)
+
+    @api.depends('sab_purchase_ntg_review_ids',
+                 *('sab_purchase_ntg_review_ids.' + key for key in _DECISION_DEPENDS),
+                 'sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids',
+                 *('sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids.' + key for key in _SOURCE_DEPENDS))
+    def _compute_purchase_ntg_pending_billing(self):
+        for order in self:
+            order.sab_purchase_ntg_pending_billing = _pending_purchase_ntg(order)
+
+    def _sab_check_no_bill_user(self):
+        if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sales_team.group_sale_manager')):
+            raise AccessError(_('Die kaufmännische Entscheidung benötigt Vertriebsleitungsrechte.'))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        protected = _NO_BILL_FIELDS | {_NO_BILL_REASON}
+        if (any(any(vals.get(key) for key in protected) for vals in vals_list)
+                or any(self.env.context.get('default_' + key) for key in protected)):
+            raise AccessError(_('Nachtragsentscheidungen können nur an einem vorhandenen technischen Entwurf erfasst werden.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if not _NO_BILL_WRITE.get():
+            if _NO_BILL_FIELDS.intersection(vals):
+                raise AccessError(_('Die dokumentierte Nachtragsentscheidung ist festgeschrieben.'))
+            if _NO_BILL_REASON in vals:
+                self._sab_check_no_bill_user()
+                if any(not row.sab_purchase_ntg_review or row.sab_purchase_ntg_no_bill_at for row in self):
+                    raise ValidationError(_('Die Begründung darf nur vor der Entscheidung am technischen Nachtragsentwurf erfasst werden.'))
+        return super().write(vals)
+
+    def action_sab_purchase_ntg_no_bill(self):
+        """Explicit internal non-billing decision, not a customer order/release."""
+        self.ensure_one()
+        self._sab_check_no_bill_user()
+        self.check_access('write')
+        origin = self.sab_revision_of_id
+        origin.check_access('read')
+        with self.env.cr.savepoint():
+            self.env.flush_all()
+            (origin | self)._sab_lock_bom_order()
+            _acquire_billing_gates(self.env.cr, origin.ids)
+            self.env.invalidate_all(flush=False)
+            if (not self.sab_purchase_ntg_review or self.sab_revision_of_id != origin
+                    or not origin or origin.state not in ('sale', 'done')
+                    or origin.sab_offer_release_state != 'released' or not origin.sab_project_id
+                    or self.state not in ('draft', 'cancel') or self.sab_offer_release_state != 'draft'
+                    or self.sab_purchase_ntg_approved_at
+                    or self.company_id != origin.company_id or self.company_id != self.env.company
+                    or self.sab_project_id != origin.sab_project_id or self.partner_id != origin.partner_id
+                    or self.currency_id != origin.currency_id or self.sab_bom_ids or self.invoice_ids):
+                raise ValidationError(_('Nur ein eindeutig zugeordneter technischer Nachtragsentwurf kann kaufmännisch entschieden werden.'))
+            rows = self.sudo().sab_purchase_ntg_source_ids
+            _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+            if not nonbilling_scope_aligned(self.sudo()):
+                raise ValidationError(_('Die Entscheidung benötigt eindeutig zugeordnetes, aktives Zusatzmaterial mit übereinstimmender Einzelstückliste.'))
+            if self.sab_purchase_ntg_no_bill_at:
+                if _no_bill_current(self.sudo()):
+                    return True
+                raise ValidationError(_('Der entschiedene Materialstand wurde verändert. Eine neue dokumentierte Klärung ist erforderlich.'))
+            reason = (self.sab_purchase_ntg_no_bill_reason or '').strip()
+            if not reason:
+                raise ValidationError(_('Bitte die Entscheidung, den Nachtrag nicht abzurechnen, begründen.'))
+            token = _NO_BILL_WRITE.set(True)
+            try:
+                self.write({'state': 'cancel', _NO_BILL_REASON: reason,
+                            'sab_purchase_ntg_no_bill_snapshot': _purchase_ntg_source_snapshot(self.sudo()),
+                            'sab_purchase_ntg_no_bill_at': fields.Datetime.now(),
+                            'sab_purchase_ntg_no_bill_by_id': self.env.user.id})
+            finally:
+                _NO_BILL_WRITE.reset(token)
+        return True
+
+
+class SaleAdvancePaymentPurchaseNtg(models.TransientModel):
+    _inherit = 'sale.advance.payment.inv'
+
+    sab_purchase_ntg_review_blocked = fields.Boolean(compute='_compute_purchase_ntg_warnings')
+    sab_purchase_ntg_pending_warning = fields.Boolean(compute='_compute_purchase_ntg_warnings')
+
+    @api.depends('sale_order_ids', 'sale_order_ids.sab_purchase_ntg_review',
+                 'sale_order_ids.sab_purchase_ntg_pending_billing')
+    def _compute_purchase_ntg_warnings(self):
+        for wizard in self:
+            blocked, pending = invoice_warnings(wizard.sale_order_ids)
+            wizard.sab_purchase_ntg_review_blocked = blocked
+            wizard.sab_purchase_ntg_pending_warning = pending
+
+    def _create_invoices(self, sale_orders):
+        # The native percentage/fixed advance branch bypasses sale.order's
+        # _create_invoices. Guard before it can create down-payment lines.
+        sale_orders._sab_require_purchase_ntg_review_complete()
+        if self.advance_payment_method in ('fixed', 'percentage') and any(
+                order.sab_project_id and order.sab_offer_release_state == 'released' for order in sale_orders):
+            self._check_amount_is_positive()
+            # Creation of the technical section, derived rows and invoice is
+            # atomic even when a server-side caller catches an exception.
+            with self.env.cr.savepoint():
+                return super()._create_invoices(sale_orders)
+        return super()._create_invoices(sale_orders)
+
+
+class AccountMovePurchaseNtgBilling(models.Model):
+    _inherit = 'account.move'
+
+    def _post(self, soft=True):
+        today = fields.Date.context_today(self)
+        due = self.filtered(lambda move: move.state == 'draft'
+                            and move.move_type in ('out_invoice', 'out_refund')
+                            and (not soft or move.date <= today))
+        if due:
+            due.check_access('write')
+            self.env.flush_all()
+            pending = due.filtered(lambda move: move.move_type == 'out_invoice').sudo()
+            refunds = due.filtered(lambda move: move.move_type == 'out_refund').sudo()
+            # Accountants need not have sales ACLs. Read only the order links
+            # of the moves they can post; no new sales access is granted.
+            invoice_orders = pending.invoice_line_ids.sale_line_ids.order_id.filtered('sab_project_id')
+            refund_orders = refunds.invoice_line_ids.sale_line_ids.order_id.filtered(
+                lambda order: order.sab_project_id
+                and any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids))
+            orders = invoice_orders | refund_orders
+            if orders:
+                orders._sab_lock_bom_order()
+                _acquire_billing_gates(self.env.cr, orders.ids)
+                self.env.invalidate_all(flush=False)
+                rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
+                _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+                # Check the whole document, including advances which have no
+                # positive contractual sale-line quantity. Valid corrections
+                # remain corrections, not final invoices.
+                for move in pending | refunds:
+                    for order in move.invoice_line_ids.sale_line_ids.order_id & orders:
+                        _check_purchase_ntg_document_identity(order, move)
+                invoice_orders._sab_require_purchase_ntg_review_complete()
+                for order in invoice_orders:
+                    _check_original_purchase_ntg_billing(order, pending)
+        return super()._post(soft=soft)

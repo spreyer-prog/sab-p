@@ -1,0 +1,2992 @@
+"""These regression cases need Odoo 19 + PostgreSQL; not isolated helper tests."""
+from copy import deepcopy
+from unittest.mock import patch
+
+from lxml import etree
+from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Command
+from odoo.tests.common import TransactionCase
+
+from .material_purchase_test_security import restrict_sales_access
+
+
+class TestMaterialControl(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.partner = cls.env['res.partner'].create({'name': 'Material control customer'})
+        cls.project = cls.env['project.project'].create({'name': 'Material control project', 'partner_id': cls.partner.id})
+        cls.product = cls.env['sab.product'].create({'name': 'Material A', 'price_mode': 'fixed', 'fixed_purchase_price': 10})
+        cls.replacement = cls.env['sab.product'].create({'name': 'Material B', 'price_mode': 'fixed', 'fixed_purchase_price': 17})
+        cls.item = cls.env['sab.calculation.item'].create({'name': 'Material calculation', 'quotation_text': 'Material',
+            'product_line_ids': [Command.create({'product_id': cls.product.id, 'quantity': 2, 'unit': 'pcs'})]})
+
+    def order(self, names=('UV1', 'UV2'), **values):
+        order = self.env['sale.order'].create(dict({'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_calculation_source': 'schematic'}, **values))
+        Line = self.env['sab.offer.calculation.line']
+        for i, name in enumerate(names):
+            Line.create({'order_id': order.id, 'line_type': 'cabinet', 'description': name, 'sequence': i*100+10})
+            Line.create({'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': i*100+20})
+            Line.create({'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': i*100+30})
+        order.action_sab_release_offer(); order.write({'state': 'sale'})
+        return order
+
+    def cabinets(self, order):
+        order.action_generate_sab_cabinet_boms()
+        return order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'cabinet').sorted('id')
+
+    def package(self, order, cabinets):
+        cabinets.action_release()
+        wizard = self.env['sab.procurement.package.wizard'].create({'order_id': order.id,
+            'sab_cabinet_first': True, 'cabinet_bom_ids': [Command.set(cabinets.ids)]})
+        return self.env['sab.project.bom'].browse(wizard.action_create_procurement_package()['res_id'])
+
+    def edit(self, group):
+        return self.env['sab.bom.material.edit'].create({'group_id': group.id, 'reason': 'Technischer Mengenabgleich'})
+
+    def apply(self, wizard):
+        wizard.confirm_allocation = True
+        return wizard.action_apply()
+
+    def supplier_product(self, product):
+        supplier = self.env['sab.supplier'].create({'name': 'Material test supplier'})
+        return self.env['sab.supplier.product'].create({
+            'supplier_id': supplier.id, 'product_id': product.id,
+            'supplier_article_number': 'MATERIAL-%s' % product.id,
+            'purchase_price': product.fixed_purchase_price,
+        })
+
+    def receive(self, product, quantity):
+        return self.env['sab.stock.movement'].create({
+            'product_id': product.id, 'odoo_product_id': product.odoo_product_id.id,
+            'movement_type': 'receipt', 'quantity': quantity, 'unit': 'pcs',
+            'unit_cost': product.fixed_purchase_price,
+        })
+
+    def test_signal_dependency_paths_are_searchable(self):
+        import warnings
+
+        for model in ('sab.project.bom.line', 'sab.bom.material.group'):
+            for name in ('sab_purchase_signal', 'sab_purchase_max_quantity'):
+                field = self.env[model]._fields[name]
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter('always')
+                    paths = list(field.resolve_depends(self.env.registry))
+                self.assertFalse([str(w.message) for w in caught
+                                  if 'should be searchable' in str(w.message)])
+                self.assertTrue(any(path[-1].model_name == 'product.template'
+                                    and path[-1].name == name for path in paths))
+
+    def test_signal_cache_tracks_master_color_and_limit_changes(self):
+        template = self.product.odoo_product_id.product_tmpl_id
+        template.write({'sab_purchase_signal': 'green', 'sab_purchase_max_quantity': 0})
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        lines = cabinets.mapped('line_ids') | package.line_ids
+        group = package.sab_material_group_ids
+        self.assertEqual(len(group), 1)
+        baseline = package.sab_material_calculated_ek
+        for color, limit in [('green', 0), ('yellow', 5), ('yellow', 9), ('red', 9), ('green', 0)]:
+            template.write({'sab_purchase_signal': color, 'sab_purchase_max_quantity': limit})
+            # Keep cached recordsets; do not mask missing invalidation with a reload.
+            self.assertEqual(set(lines.mapped('sab_purchase_signal')), {color})
+            self.assertEqual(set(lines.mapped('sab_purchase_max_quantity')), {limit})
+            self.assertEqual(group.sab_purchase_signal, color)
+            self.assertEqual(group.sab_purchase_max_quantity, limit)
+            self.assertEqual(package.sab_material_calculated_ek, baseline)
+
+    def test_signal_cache_tracks_technical_product_substitution(self):
+        self.product.odoo_product_id.product_tmpl_id.write({'sab_purchase_signal': 'green'})
+        self.replacement.odoo_product_id.product_tmpl_id.write({
+            'sab_purchase_signal': 'yellow', 'sab_purchase_max_quantity': 3})
+        cabinet = self.cabinets(self.order(names=('UV1',)))[0]
+        row = cabinet.line_ids
+        self.assertEqual(row.sab_purchase_signal, 'green')
+        row.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        self.assertEqual(row.sab_signal_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(row.sab_purchase_signal, 'yellow')
+        self.assertEqual(row.sab_purchase_max_quantity, 3)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+
+    def test_cost_preview_shows_offer_and_current_edit_deltas(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids)
+        self.assertTrue(wizard.comparison_known)
+        self.assertEqual(wizard.base_ek, 120)
+        self.assertTrue(wizard.technical_known)
+        self.assertEqual(wizard.technical_ek, 120)
+        self.assertEqual(wizard.offer_delta_ek, 0)
+        first = wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[0])
+        first.quantity = 9
+        self.assertEqual(first.before_line_ek, 60)
+        self.assertEqual(first.after_line_ek, 90)
+        self.assertEqual(first.line_delta_ek, 30)
+        self.assertEqual(wizard.preview_total_ek, 150)
+        self.assertEqual(wizard.edit_delta_ek, 30)
+        self.assertEqual(wizard.offer_delta_ek, 30)
+        self.assertEqual(wizard.offer_delta_percent, 25.0)
+        self.assertEqual(wizard.technical_delta_ek, 30)
+        self.assertEqual(first.offer_line_ek, 60)
+        self.assertEqual(first.technical_line_ek, 60)
+        self.assertEqual(first.offer_line_delta_ek, 30)
+        self.assertEqual(first.technical_line_delta_ek, 30)
+        self.apply(wizard)
+        following = self.edit(package.sab_material_group_ids)
+        self.assertEqual(following.base_ek, 120)
+        self.assertEqual(following.current_total_ek, 150)
+        self.assertEqual(following.edit_delta_ek, 0)
+        self.assertEqual(following.offer_delta_ek, 30)
+        self.assertEqual(following.technical_delta_ek, 30)
+
+    def test_purchase_preview_missing_price_is_not_a_saving(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        wizard = self.edit(package.sab_material_group_ids)
+        first = wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[0])
+        currency = order.company_id.currency_id.name
+        self.assertTrue(wizard.preview_prices_complete)
+        first.unit_purchase_price = 0
+        self.assertTrue(wizard.preview_valid)
+        self.assertFalse(wizard.preview_prices_complete)
+        tree = etree.HTML(str(wizard.cost_comparison_html))
+        def summary(label):
+            cells = tree.xpath("(//table)[1]//tr[td[1]=$label]/td", label=label)
+            self.assertEqual(len(cells), 7)
+            return [''.join(cell.itertext()) for cell in cells]
+        self.assertEqual(summary('UV1')[3:6], ['Nicht erfasst'] * 3)
+        self.assertEqual(summary('UV2')[3], '60,00 ' + currency)
+        self.assertEqual(summary('Projekt: alle erzeugten Schrankstücklisten')[3:6],
+                         ['Nicht erfasst'] * 3)
+        details = tree.xpath('(//table)[2]//tr[td[1][starts-with(string(.), "UV1")]]/td')
+        self.assertEqual(len(details), 6)
+        self.assertIn('Nicht erfasst', ''.join(details[3].itertext()))
+        self.assertEqual([''.join(cell.itertext()) for cell in details[4:]], ['Nicht erfasst'] * 2)
+        first.unit_purchase_price = 12
+        self.assertTrue(wizard.preview_prices_complete)
+        self.assertEqual(wizard.offer_delta_ek, 12)
+        self.assertEqual(wizard.technical_delta_ek, 12)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+        self.assertEqual(cabinets[0].line_ids.unit_purchase_price, 10)
+
+    def test_01_original_material_ek_is_frozen(self):
+        cabinet = self.cabinets(self.order())[0]
+        self.assertTrue(cabinet.sab_material_baseline_known)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinet.sab_material_current_ek, 60)
+        cabinet.line_ids.quantity = 9
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinet.sab_material_current_ek, 90)
+        self.assertEqual(cabinet.sab_material_delta, 30)
+        self.assertEqual(cabinet.sab_material_delta_percent, 50)
+
+    def test_02_replacement_changes_current_ek_only(self):
+        cabinet = self.cabinets(self.order())[0]
+        cabinet.line_ids.odoo_product_id = self.replacement.odoo_product_id
+        self.assertEqual(cabinet.sab_material_current_ek, 102)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        cabinet.action_release()
+        self.assertEqual(cabinet.sab_material_release_ek, 102)
+
+    def test_03_repeat_generation_does_not_reset_cost_basis(self):
+        order = self.order(); cabinets = self.cabinets(order)
+        cabinets[0].line_ids.quantity = 12
+        self.cabinets(order)
+        self.assertEqual(cabinets[0].sab_material_calculated_ek, 60)
+        self.assertEqual(cabinets[0].sab_material_current_ek, 120)
+
+    def test_04_native_article_is_one_group_with_both_cabinets(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        self.assertEqual(len(package.sab_material_group_ids),1)
+        group=package.sab_material_group_ids
+        self.assertEqual(group.quantity,12)
+        self.assertEqual(group.purchase_total,120)
+        self.assertIn('UV1: 6',group.allocation_text);self.assertIn('UV2: 6',group.allocation_text)
+        self.assertEqual(len(package.line_ids),2)  # provenance, not duplicated purchasing display
+
+    def test_05_optional_lv_survives_handover(self):
+        order=self.order(); cabinets=self.cabinets(order)
+        cabinets[0].line_ids.sab_lv_position='1.1.1'
+        cabinets[1].line_ids.sab_lv_position='NTG 2'
+        package=self.package(order,cabinets)
+        self.assertEqual(set(package.line_ids.mapped('sab_lv_position')),{'1.1.1','NTG 2'})
+        self.assertIn('1.1.1',package.sab_material_group_ids.allocation_text)
+        self.assertIn('NTG 2',package.sab_material_group_ids.allocation_text)
+
+    def test_06_missing_lv_is_not_a_release_error(self):
+        order=self.order(); cabinets=self.cabinets(order)
+        self.assertFalse(any(cabinets.mapped('line_ids.sab_lv_position')))
+        package=self.package(order,cabinets)
+        self.assertEqual(package.sab_material_current_ek,120)
+
+    def test_07_quantity_change_updates_exact_source_and_costs(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids)
+        first=wizard.line_ids.filtered(lambda r:r.cabinet_bom_id==cabinets[0])
+        first.quantity=9; self.apply(wizard)
+        self.assertEqual(cabinets[0].line_ids.quantity,9)
+        self.assertEqual(cabinets[1].line_ids.quantity,6)
+        self.assertEqual(package.sab_material_group_ids.quantity,15)
+        self.assertEqual(package.sab_material_current_ek,150)
+        self.assertEqual(package.sab_material_calculated_ek,120)
+        self.assertFalse(cabinets[0].sab_material_recheck)
+        self.assertFalse(cabinets[1].sab_material_recheck)
+        self.assertFalse(package.sab_material_recheck_required)
+        self.assertNotEqual(cabinets[0].sab_engineering_status,'recheck')
+        self.assertEqual(len(package.sab_material_change_ids),1)
+
+    def test_08_product_exchange_splits_display_without_losing_provenance(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids)
+        first=wizard.line_ids.filtered(lambda r:r.cabinet_bom_id==cabinets[0])
+        first.write({'odoo_product_id':self.replacement.odoo_product_id.id,'unit_purchase_price':17})
+        self.apply(wizard)
+        self.assertEqual(cabinets[0].line_ids.odoo_product_id,self.replacement.odoo_product_id)
+        self.assertEqual(cabinets[1].line_ids.odoo_product_id,self.product.odoo_product_id)
+        self.assertEqual(len(package.sab_material_group_ids),2)
+        self.assertEqual(package.sab_material_current_ek,162)
+        self.assertEqual(package.sab_material_calculated_ek,120)
+
+    def test_09_noop_dialog_has_no_revision_side_effect(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids); self.apply(wizard)
+        self.assertEqual(package.sab_material_revision,0)
+        self.assertFalse(package.sab_material_change_ids)
+        self.assertFalse(package.sab_material_recheck_required)
+
+    def test_10_missing_acknowledgement_is_rejected(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids);wizard.line_ids[0].quantity=9
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():wizard.action_apply()
+        self.assertEqual(sum(cabinets.mapped('line_ids.quantity')),12)
+
+    def test_11_existing_assignment_cannot_be_redirected(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids)
+        wizard.line_ids[0].cabinet_bom_id=cabinets[1]
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():self.apply(wizard)
+
+    def test_12_explicit_new_allocation_in_selected_cabinet(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids)
+        wizard.write({'line_ids':[Command.create({'cabinet_bom_id':cabinets[0].id,
+            'odoo_product_id':self.product.odoo_product_id.id,'quantity':4,'unit':'pcs','unit_purchase_price':10,
+            'lv_position':'1.1.7'})]})
+        self.apply(wizard)
+        self.assertEqual(sum(cabinets[0].line_ids.mapped('quantity')),10)
+        self.assertEqual(package.sab_material_group_ids.quantity,16)
+        self.assertIn('1.1.7',package.sab_material_group_ids.allocation_text)
+        self.assertEqual(cabinets[0].sab_material_calculated_ek,60)
+
+    def test_13_stale_dialog_does_not_overwrite_new_revision(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        first=self.edit(package.sab_material_group_ids);second=self.edit(package.sab_material_group_ids)
+        first.line_ids[0].quantity=9;self.apply(first)
+        second.line_ids[0].quantity=14
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():self.apply(second)
+        self.assertEqual(package.sab_material_group_ids.quantity,15)
+
+    def test_14_public_release_guards_stay_closed(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        for row in (cabinets[0].line_ids | package.line_ids):
+            with self.assertRaises(ValidationError),self.env.cr.savepoint():row.write({'quantity':99})
+            with self.assertRaises(AccessError),self.env.cr.savepoint():row._sab_apply_controlled_values({'quantity':99})
+
+    def test_15_base_ek_cannot_be_forged(self):
+        cabinet=self.cabinets(self.order())[0]
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():
+            cabinet.with_context(sab_material_control_service=True).write({'sab_material_baseline':[]})
+        self.assertEqual(cabinet.sab_material_calculated_ek,60)
+
+    def test_16_audit_record_is_immutable(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids);wizard.line_ids[0].quantity=9;self.apply(wizard)
+        audit=package.sab_material_change_ids
+        with self.assertRaises(AccessError),self.env.cr.savepoint():audit.sudo().write({'reason':'erase'})
+        with self.assertRaises(AccessError),self.env.cr.savepoint():audit.sudo().unlink()
+
+    def test_17_purchasing_change_does_not_require_a_second_technical_release(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids);wizard.line_ids[0].quantity=9;self.apply(wizard)
+        package.action_release_for_purchase()
+        self.assertEqual(package.purchase_release_state, 'released')
+        self.assertEqual(set(cabinets.mapped('state')), {'released'})
+        self.assertFalse(package.sab_material_recheck_required)
+
+    def test_18_price_only_change_preserves_technical_approval(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        wizard=self.edit(package.sab_material_group_ids);wizard.line_ids[0].unit_purchase_price=12;self.apply(wizard)
+        self.assertFalse(package.sab_material_recheck_required)
+        self.assertEqual(package.sab_material_current_ek,132)
+        self.assertEqual(package.sab_material_calculated_ek,120)
+
+    def test_19_cost_review_rejects_stale_material(self):
+        cabinet=self.cabinets(self.order())[0]
+        review=self.env['sab.bom.material.review'].create({'bom_id':cabinet.id})
+        cabinet.line_ids.quantity=9
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():review.action_confirm()
+        self.assertEqual(cabinet.state,'draft')
+
+    def test_20_zero_price_requires_explicit_cost_acknowledgement(self):
+        cabinet=self.cabinets(self.order())[0]
+        cabinet.line_ids.unit_purchase_price=0
+        review=self.env['sab.bom.material.review'].create({'bom_id':cabinet.id})
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():review.action_confirm()
+        review.acknowledge_unknown=True;review.action_confirm()
+        self.assertEqual(cabinet.state,'released')
+
+    def test_release_review_price_visibility_tracks_binding_material(self):
+        cabinet = self.cabinets(self.order())[0]
+        review = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
+        self.assertTrue(review.offer_price_complete)
+        self.assertTrue(review.current_price_complete)
+        self.assertTrue(review.delta_price_complete)
+        self.assertEqual((review.calculated_ek, review.current_ek), (60, 60))
+        spec = {name: {} for name in ('offer_price_complete', 'current_price_complete',
+            'delta_price_complete', 'source_changed', 'comparison_known', 'zero_price_count',
+            'calculated_ek', 'current_ek', 'delta')}
+        expected = review.expected_fingerprint
+        self.assertFalse(review.web_read(spec)[0]['source_changed'])
+        cabinet.line_ids.unit_purchase_price = 0
+        self.assertEqual(cabinet.line_ids.unit_purchase_price, 0)
+        self.assertEqual(cabinet.sab_material_current_ek, 0)
+        # Odoo intentionally does not propagate persistent-model dependency
+        # triggers into an already cached transient. Exercise the real form
+        # re-read without clearing the ORM cache from the test.
+        displayed = review.web_read(spec)[0]
+        self.assertTrue(displayed['offer_price_complete'])
+        self.assertFalse(displayed['current_price_complete'])
+        self.assertFalse(displayed['delta_price_complete'])
+        self.assertTrue(displayed['comparison_known'])
+        self.assertEqual(displayed['zero_price_count'], 1)
+        self.assertTrue(displayed['source_changed'])
+        self.assertEqual(review.expected_fingerprint, expected)
+        review.acknowledge_unknown = True
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_confirm()
+        fresh = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
+        displayed = fresh.web_read(spec)[0]
+        self.assertFalse(displayed['delta_price_complete'])
+        self.assertFalse(displayed['source_changed'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            fresh.action_confirm()
+        self.assertEqual(cabinet.state, 'draft')
+        cabinet.line_ids.unit_purchase_price = 12
+        displayed = review.web_read(spec)[0]
+        self.assertTrue(displayed['current_price_complete'])
+        self.assertTrue(displayed['delta_price_complete'])
+        self.assertTrue(displayed['source_changed'])
+        self.assertEqual((displayed['calculated_ek'], displayed['current_ek'], displayed['delta']), (60, 72, 12))
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinet.state, 'draft')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            fresh.action_confirm()
+        latest = self.env['sab.bom.material.review'].create({'bom_id': cabinet.id})
+        self.assertFalse(latest.web_read(spec)[0]['source_changed'])
+        latest.action_confirm()
+        self.assertEqual(cabinet.state, 'released')
+        self.assertEqual(cabinet.sab_material_release_ek, 72)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+
+    def test_release_review_stale_warning_in_compiled_view(self):
+        arch = etree.fromstring(self.env['sab.bom.material.review'].get_view(
+            view_id=self.env.ref('sab_project.sab_material_cost_review_form').id,
+            view_type='form')['arch'].encode())
+        self.assertTrue(arch.xpath("//field[@name='source_changed']"))
+        self.assertTrue(arch.xpath("//button[@name='action_confirm'][@invisible='source_changed']"))
+        self.assertTrue(arch.xpath("//div[@invisible='not source_changed']"))
+
+    def test_21_quote_and_catalogue_are_not_changed_by_purchasing(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        before=[(r.id,r.quantity,r.recommended_net_price,r.lv_position) for r in order.sab_calculation_line_ids]
+        wizard=self.edit(package.sab_material_group_ids);wizard.line_ids[0].quantity=9;self.apply(wizard)
+        self.assertEqual(before,[(r.id,r.quantity,r.recommended_net_price,r.lv_position) for r in order.sab_calculation_line_ids])
+        self.assertEqual(self.item.product_line_ids.quantity,2)
+        self.assertEqual(self.product.fixed_purchase_price,10)
+
+    def test_22_existing_production_blocks_retroactive_revision(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        cabinets[0].action_create_production_order()
+        with self.assertRaises(ValidationError),self.env.cr.savepoint():self.edit(package.sab_material_group_ids)
+
+    def test_23_display_and_release_actions_are_in_compiled_view(self):
+        arch=etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_project_bom_form').id,view_type='form')['arch'].encode())
+        for name in ('sab_material_current_ek','sab_material_calculated_ek','sab_material_delta','sab_material_group_ids'):
+            self.assertTrue(arch.xpath("//field[@name='%s']"%name))
+        for name in ('action_review_material_costs','action_review_purchase_costs'):
+            self.assertTrue(arch.xpath("//button[@name='%s']"%name))
+
+    def test_24_new_user_without_purchasing_role_cannot_open_edit(self):
+        order=self.order(); cabinets=self.cabinets(order); package=self.package(order,cabinets)
+        user=self.env['res.users'].with_context(no_reset_password=True).create({'name':'Material read only',
+            'login':'sab-material-read-only','group_ids':[Command.set([self.env.ref('base.group_user').id])]})
+        with self.assertRaises(AccessError):package.sab_material_group_ids.with_user(user).action_edit_allocations()
+
+    def test_25_old_bom_without_captured_baseline_is_explicitly_unknown(self):
+        order=self.order();order.action_generate_sab_bom()
+        cabinet=order.sab_bom_ids.filtered(lambda b:b.bom_scope=='cabinet')[0]
+        self.assertFalse(cabinet.sab_material_comparison_known)
+        self.assertEqual(cabinet.sab_material_current_ek,60)
+
+    def test_26_total_keeps_original_ek_when_a_source_line_is_deleted_in_draft(self):
+        order=self.order();cabinets=self.cabinets(order)
+        row=cabinets[0].line_ids
+        self.env['sab.project.bom.line'].create({'bom_id':cabinets[0].id,'product_id':self.replacement.id,
+            'quantity':2,'unit':'pcs','unit_purchase_price':17})
+        row.unlink()
+        self.assertEqual(cabinets[0].sab_material_current_ek,34)
+        self.assertEqual(cabinets[0].sab_material_calculated_ek,60)
+
+    def test_27_lv_reference_is_copied_from_generated_offer_position(self):
+        lv=self.env['sale.order'].create({'partner_id':self.partner.id,'sab_project_id':self.project.id,
+            'sab_calculation_source':'lv','sab_calculation_line_ids':[Command.create({
+                'calculation_item_id':self.item.id,'quantity':1,'lv_position':'1.1.1'})]})
+        lv.action_sab_release_offer()
+        cabinets=self.cabinets(self.order())
+        self.assertEqual(set(cabinets.mapped('line_ids.sab_lv_position')),{'1.1.1'})
+
+    def test_28_after_handover_open_requirement_tracks_revised_cabinet(self):
+        order=self.order();cabinets=self.cabinets(order)
+        cabinets[0].line_ids.supplier_product_id = self.supplier_product(self.product)
+        package=self.package(order,cabinets)
+        action=package.action_release_for_purchase()
+        self.assertEqual(action['res_model'],'sab.bom.material.group')
+        wizard=self.edit(package.sab_material_group_ids)
+        first=wizard.line_ids.filtered(lambda r:r.cabinet_bom_id==cabinets[0])
+        first.quantity=9;self.apply(wizard)
+        req=package.purchase_requirement_ids.filtered(lambda r:r.source_cabinet_bom_id==cabinets[0])
+        self.assertEqual(req.quantity,9)
+        self.assertEqual(req.shortage_quantity, 9)
+        self.assertEqual(req.quantity_to_order, 9)
+        order_action = req.action_create_purchase_orders()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(req.odoo_purchase_line_id.product_qty, 9)
+        self.assertFalse(req.purchase_order_line_id)
+        self.assertFalse(package.sab_material_recheck_required)
+        self.assertEqual(package.sab_material_current_ek,150)
+
+    def test_29_reservations_are_rebuilt_immediately_after_purchasing_edit(self):
+        self.receive(self.product, 20)
+        order=self.order();cabinets=self.cabinets(order);package=self.package(order,cabinets)
+        package.action_release_for_purchase()
+        wizard=self.edit(package.sab_material_group_ids)
+        first=wizard.line_ids.filtered(lambda r:r.cabinet_bom_id==cabinets[0])
+        req=package.purchase_requirement_ids.filtered(lambda r:r.source_cabinet_bom_id==cabinets[0])
+        self.assertEqual(req.project_reserved_quantity,6)
+        first.quantity=9;self.apply(wizard)
+        req.invalidate_recordset()
+        self.assertEqual(req.project_reserved_quantity,9)
+        self.assertEqual(req.shortage_quantity, 0)
+        self.assertEqual(req.quantity_to_order, 0)
+        self.assertFalse(package.sab_material_recheck_required)
+
+    def test_30_empty_lv_survives_flush_and_purchasing_quantity_edit(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.sab_lv_position = ''
+        cabinets[1].line_ids.sab_lv_position = False
+        package = self.package(order, cabinets)
+        rows = cabinets.mapped('line_ids') | package.line_ids
+        rows.flush_recordset()
+        rows.invalidate_recordset()
+        self.assertFalse(any(rows.mapped('sab_lv_position')))
+        wizard = self.edit(package.sab_material_group_ids)
+        edit = wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0])
+        edit.quantity = 9
+        self.apply(wizard)
+        copied = package.line_ids.filtered(lambda line: line.source_cabinet_bom_id == cabinets[0])
+        self.assertEqual(copied.source_cabinet_line_id, cabinets[0].line_ids)
+        self.assertEqual((copied.quantity, cabinets[0].line_ids.quantity), (9, 9))
+        self.assertEqual(cabinets[1].line_ids.quantity, 6)
+        self.assertFalse(any(rows.mapped('sab_lv_position')))
+        self.assertEqual(package.sab_material_calculated_ek, 120)
+        self.assertEqual(package.sab_material_current_ek, 150)
+        self.assertEqual(len(package.sab_material_change_ids), 1)
+
+    def test_31_empty_lv_allows_price_only_revision_without_technical_recheck(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.sab_lv_position = ''
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids)
+        edit = wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0])
+        edit.unit_purchase_price = 12
+        self.apply(wizard)
+        copied = package.line_ids.filtered(lambda line: line.source_cabinet_bom_id == cabinets[0])
+        self.assertEqual(copied.unit_purchase_price, 12)
+        self.assertEqual(cabinets[0].line_ids.unit_purchase_price, 12)
+        self.assertFalse(package.sab_material_recheck_required)
+        self.assertEqual(package.sab_material_calculated_ek, 120)
+        self.assertEqual(package.sab_material_current_ek, 132)
+
+    def test_32_genuine_preexisting_source_differences_still_block_revision(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        copied = package.line_ids.filtered(lambda line: line.source_cabinet_bom_id == cabinets[0])
+        cases = (('quantity', 7.0), ('unit', 'm'), ('optional', True),
+                 ('unit_purchase_price', 11.0), ('sab_lv_position', 'DIFFERENT-LV'))
+        for field, value in cases:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValidationError, 'Abweichendes Feld'), self.env.cr.savepoint():
+                    # Test-only corruption: simulate a real divergence *before*
+                    # the dialog opens. Production CRUD guards stay unchanged.
+                    copied.flush_recordset()
+                    self.env.cr.execute(
+                        'UPDATE sab_project_bom_line SET ' + field + ' = %s WHERE id = %s',
+                        [value, copied.id])
+                    copied.invalidate_recordset([field])
+                    copied.modified([field])
+                    wizard = self.edit(package.sab_material_group_ids)
+                    edit = wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0])
+                    edit.quantity = 9
+                    self.apply(wizard)
+                copied.invalidate_recordset()
+                self.assertEqual(cabinets[0].line_ids.quantity, 6)
+                self.assertEqual(copied.quantity, 6)
+                self.assertFalse(package.sab_material_change_ids)
+                self.assertEqual(package.sab_material_revision, 0)
+
+    def test_33_existing_lv_and_ntg_are_preserved_during_purchasing_edit(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.sab_lv_position = '1.1.1'
+        cabinets[1].line_ids.sab_lv_position = 'NTG 2'
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0]).quantity = 9
+        self.apply(wizard)
+        for cabinet, code in zip(cabinets, ('1.1.1', 'NTG 2')):
+            copied = package.line_ids.filtered(lambda line: line.source_cabinet_bom_id == cabinet)
+            self.assertEqual(cabinet.line_ids.sab_lv_position, code)
+            self.assertEqual(copied.sab_lv_position, code)
+        self.assertEqual(package.sab_material_group_ids.quantity, 15)
+
+    def test_34_noop_with_empty_lv_keeps_frozen_material_and_history(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.sab_lv_position = ''
+        package = self.package(order, cabinets)
+        before = package._sab_material_rows()
+        source_before = [cabinet._sab_material_rows() for cabinet in cabinets]
+        self.apply(self.edit(package.sab_material_group_ids))
+        self.assertEqual(package._sab_material_rows(), before)
+        self.assertEqual([cabinet._sab_material_rows() for cabinet in cabinets], source_before)
+        self.assertEqual(package.sab_material_revision, 0)
+        self.assertFalse(package.sab_material_change_ids)
+
+    def test_35_first_technical_release_is_still_required(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard = self.env['sab.procurement.package.wizard'].create({
+                'order_id': order.id, 'sab_cabinet_first': True,
+                'cabinet_bom_ids': [Command.set(cabinets.ids)],
+            })
+            wizard.action_create_procurement_package()
+        self.assertEqual(set(cabinets.mapped('state')), {'draft'})
+        self.assertFalse(order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'procurement'))
+
+    def test_36_offer_technical_and_edit_cost_bases_are_distinct_and_frozen(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.quantity = 8
+        package = self.package(order, cabinets)
+        release_rows = deepcopy(cabinets[0].sab_material_release_rows)
+        self.assertTrue(cabinets[0].sab_material_release_rows_known)
+        known, all_rows = package._sab_material_technical_rows()
+        self.assertTrue(known)
+        self.assertEqual(sum(row['quantity'] for row in all_rows), 14)
+        wizard = self.edit(package.sab_material_group_ids)
+        edit = wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0])
+        edit.quantity = 9
+        self.assertEqual((edit.offer_line_ek, edit.technical_line_ek, edit.before_line_ek), (60, 80, 80))
+        self.assertEqual((edit.offer_line_delta_ek, edit.technical_line_delta_ek, edit.line_delta_ek), (30, 10, 10))
+        self.assertEqual((wizard.offer_delta_ek, wizard.technical_delta_ek, wizard.edit_delta_ek), (30, 10, 10))
+        self.apply(wizard)
+        cabinets[0].action_release()
+        self.assertEqual(cabinets[0].sab_material_release_ek, 80)
+        self.assertEqual(cabinets[0].sab_material_release_rows, release_rows)
+        following = self.edit(package.sab_material_group_ids)
+        self.assertEqual((following.base_ek, following.technical_ek, following.current_total_ek), (120, 140, 150))
+        self.assertEqual((following.offer_delta_ek, following.technical_delta_ek, following.edit_delta_ek), (30, 10, 0))
+
+    def test_37_technical_release_snapshot_cannot_be_forged(self):
+        cabinet = self.cabinets(self.order())[0]
+        cabinet.action_release()
+        original = deepcopy(cabinet.sab_material_release_rows)
+        for values in ({'sab_material_release_rows': []}, {'sab_material_release_rows_known': False}):
+            with self.subTest(values=values):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    cabinet.with_context(sab_material_control_service=True).write(values)
+        self.assertEqual(cabinet.sab_material_release_rows, original)
+        self.assertTrue(cabinet.sab_material_release_rows_known)
+
+    def test_38_pure_purchaser_can_replace_material_and_create_order_proposal(self):
+        self._exercise_pure_purchaser_material(restrict_sales=True)
+
+    def test_38_native_stock_role_can_replace_material_and_create_order_proposal(self):
+        self._exercise_pure_purchaser_material(restrict_sales=False)
+
+    def _exercise_pure_purchaser_material(self, restrict_sales):
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Material purchaser', 'login': 'sab-material-purchaser',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([
+                self.env.ref('base.group_user').id,
+                self.env.ref('sab_project.group_sab_purchasing').id,
+            ])],
+        })
+        self.assertTrue(user.has_group('sab_project.group_sab_purchasing'))
+        for group in ('base.group_system', 'project.group_project_manager',
+                      'sab_project.group_sab_purchase_approver',
+                      'sales_team.group_sale_salesman', 'sales_team.group_sale_manager'):
+            self.assertFalse(user.has_group(group))
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        supplier_product = self.supplier_product(self.replacement)
+        if restrict_sales:
+            restrict_sales_access(self, user, order)
+        action = package.sab_material_group_ids.with_user(user).action_edit_allocations()
+        wizard = self.env['sab.bom.material.edit'].with_user(user).browse(action['res_id'])
+        wizard.line_ids.write({
+            'odoo_product_id': self.replacement.odoo_product_id.id,
+            'supplier_product_id': supplier_product.id,
+            'unit_purchase_price': 17, 'quantity': 9,
+        })
+        wizard.write({'reason': 'Verfügbaren Alternativartikel verwenden', 'confirm_allocation': True})
+        wizard.action_apply()
+        req = package.purchase_requirement_ids
+        self.assertEqual(req.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(req.quantity_to_order, 9)
+        self.assertEqual(package.sab_material_change_ids.changed_by_id, user)
+        self.assertFalse(package.sab_material_recheck_required)
+        order_action = package.sab_material_group_ids.with_user(user).action_prepare_purchase()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(req.odoo_purchase_line_id.product_id, self.replacement.odoo_product_id)
+        self.assertEqual(req.odoo_purchase_line_id.product_qty, 9)
+        self.assertEqual(req.odoo_purchase_order_id.state, 'draft')
+        self.assertFalse(req.purchase_order_line_id)
+
+    def test_39_product_swap_releases_old_article_and_reserves_new_article_only(self):
+        self.receive(self.product, 20)
+        self.receive(self.replacement, 4)
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        first_req = package.purchase_requirement_ids.filtered(lambda req: req.source_cabinet_bom_id == cabinets[0])
+        other_req = package.purchase_requirement_ids - first_req
+        other_movements = other_req.stock_movement_ids
+        wizard = self.edit(package.sab_material_group_ids)
+        edit = wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0])
+        edit.write({'odoo_product_id': self.replacement.odoo_product_id.id, 'unit_purchase_price': 17})
+        self.apply(wizard)
+        first_req.invalidate_recordset()
+        other_req.invalidate_recordset()
+        released = first_req.stock_movement_ids.filtered(lambda move: move.movement_type == 'release')
+        self.assertEqual(released.mapped('odoo_product_id'), self.product.odoo_product_id)
+        self.assertEqual(sum(released.mapped('quantity')), 6)
+        reserved_new = first_req.stock_movement_ids.filtered(
+            lambda move: move.movement_type == 'reserve' and move.odoo_product_id == self.replacement.odoo_product_id)
+        self.assertEqual(sum(reserved_new.mapped('quantity')), 4)
+        self.assertEqual((first_req.project_reserved_quantity, first_req.shortage_quantity, first_req.quantity_to_order), (4, 2, 2))
+        self.assertEqual(other_req.project_reserved_quantity, 6)
+        self.assertEqual(other_req.stock_movement_ids, other_movements)
+        self.assertEqual(package.sab_material_current_ek, 162)
+
+    def test_40_new_allocation_after_handover_creates_exact_requirement(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original_req = package.purchase_requirement_ids
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.write({'line_ids': [Command.create({
+            'cabinet_bom_id': cabinets.id, 'lv_position': 'NTG 3',
+            'odoo_product_id': self.replacement.odoo_product_id.id,
+            'quantity': 4, 'unit': 'pcs', 'unit_purchase_price': 17,
+        })]})
+        new_edit = wizard.line_ids.filtered(lambda line: not line.package_line_id)
+        self.assertTrue(new_edit.offer_line_known)
+        self.assertTrue(new_edit.technical_line_known)
+        self.assertEqual((new_edit.offer_line_ek, new_edit.technical_line_ek), (0, 0))
+        self.apply(wizard)
+        req = package.purchase_requirement_ids - original_req
+        self.assertEqual(len(req), 1)
+        self.assertEqual(req.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(req.source_cabinet_bom_id, cabinets)
+        self.assertEqual(req.bom_line_id.sab_lv_position, 'NTG 3')
+        self.assertEqual((req.quantity, req.shortage_quantity, req.quantity_to_order), (4, 4, 4))
+        self.assertEqual(package.sab_material_calculated_ek, 60)
+        self.assertFalse(package.sab_material_recheck_required)
+
+    def test_native_purchase_extra_internal_material_workflow(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id,
+                                  'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        first = original.filtered(lambda req: req.source_cabinet_bom_id == cabinets[0])
+        first.action_create_standard_purchase_orders()
+        purchase = first.odoo_purchase_order_id
+        self.assertEqual(purchase.state, 'draft')
+        self.assertEqual(len(purchase.order_line), 1)
+        baseline = package.sab_material_calculated_ek
+        technical = package.sab_material_technical_ek
+        current = package.sab_material_current_ek
+        old_audit = len(package.sab_material_change_ids)
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        self.assertFalse(wizard.usage)
+        with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
+            wizard.action_add()
+        wizard.write({'usage': 'project_internal', 'package_id': package.id,
+                      'cabinet_id': cabinets[1].id, 'article_id': supplier_product.id,
+                      'quantity': 2, 'reason': 'SYN interner Mehrbedarf'})
+        self.assertEqual(package.purchase_requirement_ids, original)
+        wizard.action_add()
+        wizard.action_add()
+        req = package.purchase_requirement_ids - original
+        self.assertEqual(len(req), 1)
+        self.assertEqual(req.source_cabinet_bom_id, cabinets[1])
+        self.assertEqual(req.bom_line_id.source_cabinet_line_id.bom_id, cabinets[1])
+        self.assertEqual(req.bom_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual(req.bom_line_id.source_cabinet_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual((req.quantity, req.shortage_quantity, req.quantity_to_order), (2, 2, 2))
+        self.assertEqual(req.odoo_purchase_line_id, wizard.result_line_id)
+        self.assertEqual(wizard.result_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual(wizard.result_line_id.product_qty, 2)
+        self.assertEqual(len(purchase.order_line), 2)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek),
+                         (baseline, technical))
+        self.assertEqual(package.sab_material_current_ek, current + 20)
+        self.assertEqual(len(package.sab_material_change_ids), old_audit + 1)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            req.bom_line_id.write({'sab_extra_material_usage': False})
+        # A stock-covered new need must not produce an extra purchase or a
+        # half-created cabinet/requirement after the explicit rejection.
+        self.receive(self.product, 3)
+        retry = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        retry.write({'usage': 'project_internal', 'package_id': package.id,
+                     'cabinet_id': cabinets[1].id, 'article_id': supplier_product.id,
+                     'quantity': 2, 'reason': 'SYN bereits lagergedeckter Bedarf'})
+        with self.assertRaisesRegex(ValidationError, 'Lagerbestand verfügbar'), self.env.cr.savepoint():
+            retry.action_add()
+        self.assertEqual(package.purchase_requirement_ids, original | req)
+        self.assertEqual(len(purchase.order_line), 2)
+        self.assertEqual(package.sab_material_current_ek, current + 20)
+        self.assertEqual(len(package.sab_material_change_ids), old_audit + 1)
+        self.assertFalse(retry.completed)
+
+    def test_native_purchase_extra_ntg_review_workflow(self):
+        order = self.order(names=('UV1', 'UV2'), sab_additional_order_factor=1.2)
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        original_calculation = [(r.id, r.quantity, r.unit_recommended_net_price)
+                                for r in order.sab_calculation_line_ids]
+        original_order_lines = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        current = package.sab_material_current_ek
+        original[:1].action_create_standard_purchase_orders()
+        purchase = original[:1].odoo_purchase_order_id
+        other = self.env['sab.calculation.item'].create({
+            'name': 'SYN zweiter Kalkulationstreffer', 'quotation_text': 'SYN Material',
+            'product_line_ids': [Command.create({'product_id': self.product.id, 'quantity': 1, 'unit': 'pcs'})]})
+        for cabinet in cabinets:
+            wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+            wizard.write({'usage': 'project_ntg', 'package_id': package.id,
+                          'cabinet_id': cabinet.id, 'article_id': supplier_product.id,
+                          'quantity': 2, 'price_unit': 13, 'reason': 'SYN technisch veranlasster Zusatzbedarf'})
+            wizard.action_add()
+            wizard.action_add()
+            self.assertTrue(wizard.result_line_id.sab_purchase_ntg_revision_id)
+            self.assertEqual(wizard.result_line_id.sab_extra_material_usage, 'ntg')
+        revision = order.sab_purchase_ntg_open_review_id
+        self.assertTrue(revision.sab_purchase_ntg_review)
+        self.assertEqual(order.sab_purchase_ntg_review_ids, revision)
+        self.assertEqual(revision.sab_revision_of_id, order)
+        self.assertEqual(revision.state, 'draft')
+        self.assertEqual(revision.sab_offer_release_state, 'draft')
+        self.assertFalse(revision.sab_bom_ids or revision.invoice_ids)
+        additions = package.purchase_requirement_ids - original
+        self.assertEqual(len(additions), 2)
+        self.assertEqual(additions.bom_line_id, revision.sab_purchase_ntg_source_ids)
+        self.assertEqual(additions.source_cabinet_bom_id, cabinets)
+        self.assertEqual(len(purchase.order_line), 3)
+        self.assertEqual(package.sab_material_current_ek, current + 52)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
+                         original_calculation)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertEqual(order.state, 'sale')
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids)
+        action = additions.bom_line_id[:1].action_sab_find_purchase_ntg_calculation_items()
+        found = self.env['sab.calculation.item.line'].search(action['domain']).mapped('calculation_item_id')
+        self.assertIn(self.item, found)
+        self.assertIn(other, found)
+        self.assertEqual(set(revision.sab_calculation_line_ids.sab_purchase_ntg_origin_line_id.ids),
+                         set(order.sab_calculation_line_ids.ids))
+        before_purchase_ids = purchase.order_line.ids
+        before_requirement_ids = package.purchase_requirement_ids.ids
+        source_rows = additions.bom_line_id.sorted(lambda row: row.source_cabinet_bom_id.id)
+        wrong = self.env['sab.calculation.item'].create({
+            'name': 'SYN weiterer Materialbedarf', 'quotation_text': 'SYN komplex',
+            'product_line_ids': [Command.create({'product_id': self.product.id, 'quantity': 1, 'unit': 'pcs'}),
+                                 Command.create({'product_id': self.replacement.id, 'quantity': 1, 'unit': 'pcs'})]})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wrong.product_line_ids[:1].with_context(sab_ntg_source_id=source_rows[0].id).action_sab_select_purchase_ntg_candidate()
+        purchaser = self.env['res.users'].create({
+            'name': 'SYN NTG only purchaser', 'login': 'sab-ntg-only-purchaser',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sab_project.group_sab_purchasing').id])]})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.item.product_line_ids.with_user(purchaser).with_context(
+                sab_ntg_source_id=source_rows[0].id).action_sab_select_purchase_ntg_candidate()
+        selected_rows = self.env['sab.offer.calculation.line']
+        for material, candidate in zip(source_rows, (self.item.product_line_ids, other.product_line_ids), strict=True):
+            candidate = candidate.with_context(sab_ntg_source_id=material.id)
+            self.assertEqual(candidate.action_sab_select_purchase_ntg_candidate()['res_id'], revision.id)
+            line = material.sab_purchase_ntg_selected_line_id
+            self.assertTrue(line)
+            self.assertEqual(line.parent_cabinet_id.sab_purchase_ntg_origin_line_id,
+                             material.source_cabinet_bom_id.cabinet_line_id)
+            self.assertFalse(line.parent_section_id)
+            self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
+            self.assertEqual(line.quantity, material.quantity / candidate.quantity)
+            self.assertEqual(line.unit_material_purchase, 13 * candidate.quantity)
+            self.assertEqual(line.material_purchase_total, 26)
+            self.assertEqual(line.unit_total_minutes, candidate.calculation_item_id.total_time_minutes)
+            self.assertEqual(line.component_snapshot_ids.unit_purchase_price, 13)
+            currency = revision.currency_id
+            base = currency.round((line.unit_material_purchase * revision.sab_material_factor
+                + line.unit_auxiliary_purchase * revision.sab_material_factor * revision.sab_aux_material_factor
+                + line.unit_total_minutes / 60 * revision.sab_hourly_rate * revision.sab_time_factor
+                * revision.sab_difficulty_factor) * revision.sab_packaging_factor * revision.sab_skonto_factor
+                * revision.sab_margin_factor * revision.sab_rebate_factor)
+            self.assertEqual(line.unit_recommended_net_price, currency.round(base * 1.2))
+            self.assertEqual(line.recommended_net_price, currency.round(line.unit_recommended_net_price * line.quantity))
+            candidate.action_sab_select_purchase_ntg_candidate()
+            self.assertEqual(material.sab_purchase_ntg_calculation_ids, line)
+            selected_rows |= line
+            options = line.sab_position_dialog_options({
+                'order_id': revision.id, 'line_id': line.id,
+                'calculation_item_id': line.calculation_item_id.id,
+            })
+            self.assertFalse(options['positions'] or options['can_new_lv'] or options['can_new_ntg'])
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                line.write({'sab_position_choice': 'new_ntg'})
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                line.write({'quantity': 99})
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                line.write({'sab_purchase_ntg_material_line_id': False})
+        self.assertEqual(len(set(selected_rows.mapped('lv_position'))), 2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            other.product_line_ids.with_context(sab_ntg_source_id=source_rows[0].id).action_sab_select_purchase_ntg_candidate()
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual(package.sab_material_current_ek, current + 52)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
+                         original_calculation)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(revision.sab_bom_ids or revision.invoice_ids)
+        for operation in (revision.action_sab_release_offer, revision.action_confirm,
+                          revision.action_quotation_send, revision._create_invoices,
+                          revision.copy, revision.unlink):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                operation()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision.with_context(sab_offer_release_write=True).write({'state': 'sale'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.write({'sab_purchase_ntg_review': False})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            additions.bom_line_id.write({'sab_purchase_ntg_revision_id': False})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            order.write({'sab_purchase_ntg_open_review_id': False})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        for method in ('delivered', 'percentage', 'fixed'):
+            wizard = self.env['sale.advance.payment.inv'].create({
+                'sale_order_ids': [Command.set(revision.ids)],
+                'advance_payment_method': method, 'amount': 10, 'fixed_amount': 10,
+            })
+            with self.assertRaisesRegex(ValidationError, 'Technischer Nachtragsentwurf'), self.env.cr.savepoint():
+                wizard._create_invoices(revision)
+        self.assertFalse(revision.invoice_ids or revision.order_line.filtered('is_downpayment'))
+        revision.write({'state': 'cancel'})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+
+        # Cancellation alone has not resolved this real two-cabinet material scope.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).action_sab_purchase_ntg_no_bill()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).write({'sab_purchase_ntg_no_bill_reason': 'SYN unauthorized'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.write({'sab_purchase_ntg_no_bill_snapshot': [[1]]})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision.action_sab_purchase_ntg_no_bill()
+        manager = self.env['res.users'].create({
+            'name': 'SYN NTG sales manager', 'login': 'sab-ntg-sales-manager',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sales_team.group_sale_manager').id,
+                                       self.env.ref('project.group_project_manager').id])]})
+        commercial = revision.with_user(manager)
+        commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN intern entschieden: nicht abrechnen'})
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        commercial.action_sab_purchase_ntg_no_bill()
+        self.assertEqual(revision.state, 'cancel')
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'no_bill')
+        self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+        self.assertEqual(order.sab_purchase_ntg_open_count, 0)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual(revision.sab_purchase_ntg_no_bill_by_id, manager)
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_at)
+        self.assertEqual(len(revision.sab_purchase_ntg_no_bill_snapshot), 2)
+        decision = (revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot)
+        # Isolated corruption fixture: the physical cabinet quantity changes
+        # while the procurement row and commercial snapshot remain identical.
+        physical = source_rows[0].source_cabinet_line_id
+        with self.assertRaisesRegex(ValidationError, 'eindeutig zugeordnetes'), self.env.cr.savepoint():
+            physical.flush_recordset(['quantity'])
+            self.env.cr.execute('UPDATE sab_project_bom_line SET quantity = quantity + 1 WHERE id = %s', [physical.id])
+            physical.invalidate_recordset(['quantity'])
+            physical.modified(['quantity'])
+            self.assertFalse(revision.sab_purchase_ntg_no_bill_current)
+            self.assertTrue(order.sab_purchase_ntg_pending_billing)
+            self.assertEqual(revision.sab_purchase_ntg_overview_status, 'open')
+            self.assertEqual(revision.sab_purchase_ntg_no_bill_snapshot, decision[1])
+            commercial.action_sab_purchase_ntg_no_bill()
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        commercial.action_sab_purchase_ntg_no_bill()
+        self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN overwrite'})
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual(package.sab_material_current_ek, current + 52)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(revision.invoice_ids or revision.sab_bom_ids)
+        # A later extra creates a separate review, never inherits the decision.
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets[0].id,
+                      'article_id': supplier_product.id, 'quantity': 1, 'price_unit': 13,
+                      'reason': 'SYN neuer technischer Zusatzbedarf'})
+        wizard.action_add()
+        next_review = order.sab_purchase_ntg_open_review_id
+        self.assertNotEqual(next_review, revision)
+        self.assertEqual(next_review.state, 'draft')
+        self.assertFalse(next_review.sab_purchase_ntg_no_bill_at)
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        next_review.with_user(manager).write({'sab_purchase_ntg_no_bill_reason': 'SYN neuer Nachtrag nicht abrechnen'})
+        next_review.with_user(manager).action_sab_purchase_ntg_no_bill()
+        self.assertTrue(next_review.sab_purchase_ntg_no_bill_current)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
+        self.assertEqual([(r.id, r.quantity, r.unit_recommended_net_price) for r in order.sab_calculation_line_ids],
+                         original_calculation)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids or next_review.invoice_ids)
+
+    def test_native_purchase_ntg_multiple_same_material_components(self):
+        order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
+        cabinets = self.cabinets(order)
+        article = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': article.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        original_order_lines = [(row.id, row.product_uom_qty, row.price_unit) for row in order.order_line]
+        original.action_create_standard_purchase_orders()
+        purchase = original.odoo_purchase_order_id
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
+                      'article_id': article.id, 'quantity': 6, 'price_unit': 13,
+                      'reason': 'SYN repeated same article'})
+        wizard.action_add()
+        revision = order.sab_purchase_ntg_open_review_id
+        source = revision.sab_purchase_ntg_source_ids.ensure_one()
+        item = self.env['sab.calculation.item'].create({
+            'name': 'SYN NTG same component twice', 'quotation_text': 'SYN repeated article',
+            'product_line_ids': [
+                Command.create({'product_id': self.product.id, 'quantity': 1, 'unit': 'pcs'}),
+                Command.create({'product_id': self.product.id, 'quantity': 2, 'unit': 'pcs'})]})
+        candidates = item.product_line_ids.sorted('id')
+        self.assertEqual(candidates.mapped('sab_purchase_ntg_candidate_material_quantity'), [3, 3])
+        self.assertEqual(candidates.mapped('sab_purchase_ntg_candidate_direct'), [True, True])
+        before_purchase_ids = purchase.order_line.ids
+        before_requirement_ids = package.purchase_requirement_ids.ids
+        before_calc_ids = revision.sab_calculation_line_ids.ids
+        before_revision_sale_ids = revision.order_line.ids
+        preview_candidates = candidates.with_context(sab_ntg_source_id=source.id)
+        currency = revision.currency_id
+        def money(amount):
+            return '%.*f %s' % (currency.decimal_places, currency.round(amount), currency.name)
+        self.assertEqual(preview_candidates.mapped('sab_purchase_ntg_preview_ek'), [money(39), money(39)])
+        self.assertEqual(preview_candidates.mapped('sab_purchase_ntg_preview_quantity'), ['2', '2'])
+        preview_unit = preview_candidates[0].sab_purchase_ntg_preview_unit_vk
+        preview_total = preview_candidates[0].sab_purchase_ntg_preview_total_vk
+        self.assertTrue(preview_unit and preview_total)
+        self.assertEqual(preview_candidates[1].sab_purchase_ntg_preview_total_vk, preview_total)
+        self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
+        self.assertEqual(revision.order_line.ids, before_revision_sale_ids)
+        self.assertFalse(candidates.with_context(sab_ntg_source_id=-1).mapped('sab_purchase_ntg_preview_total_vk')[0])
+        # A divergent preview must not leave a partially created offer line.
+        from ..models import sab_purchase_ntg_calculation as ntg_calculation
+        with patch.object(ntg_calculation, '_ntg_preview_values', return_value=(39, 2, 99999, 199998)):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                candidates[0].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
+        self.assertEqual(revision.order_line.ids, before_revision_sale_ids)
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        candidates[0].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        line = source.sab_purchase_ntg_selected_line_id
+        self.assertEqual(preview_unit, money(line.unit_recommended_net_price))
+        self.assertEqual(preview_total, money(line.recommended_net_price))
+        self.assertEqual(line.quantity, 2)
+        self.assertEqual(line.unit_material_purchase, 39)
+        self.assertEqual(line.material_purchase_total, 78)
+        self.assertEqual(len(line.component_snapshot_ids), 2)
+        self.assertEqual(sum(line.component_snapshot_ids.mapped('quantity_per_unit')), 3)
+        self.assertEqual(set(line.component_snapshot_ids.mapped('unit_purchase_price')), {13})
+        self.assertEqual(line.component_snapshot_ids.source_calculation_line_id, item.product_line_ids)
+        self.assertEqual(line.parent_cabinet_id.sab_purchase_ntg_origin_line_id, cabinets.cabinet_line_id)
+        self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
+        candidates[1].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        self.assertEqual(source.sab_purchase_ntg_calculation_ids, line)
+        revision.write({'sab_purchase_ntg_approval_reference': 'SYN documented customer order'})
+        revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        entry = revision.sab_purchase_ntg_approved_snapshot['lines'][0]
+        self.assertEqual(entry['material_quantity'], 6)
+        self.assertEqual(entry['component_quantities'], [[c.id, c.quantity_per_unit]
+                         for c in line.component_snapshot_ids.sorted('id')])
+        self.assertEqual(entry['net'], line.recommended_net_price)
+        revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids or revision.invoice_ids)
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+
+    def test_native_purchase_ntg_manual_no_catalogue_match(self):
+        order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        original_order_lines = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
+        baseline_project = (self.project.sab_offer_amount, self.project.sab_calculated_hours)
+        self.assertGreater(order.amount_total, 0)
+        self.assertAlmostEqual(baseline_project[0], order.amount_total, places=2)
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        original.action_create_standard_purchase_orders()
+        purchase = original.odoo_purchase_order_id
+        article = self.env['sab.supplier.product'].create({
+            'supplier_id': supplier_product.supplier_id.id, 'product_id': self.replacement.id,
+            'supplier_article_number': 'SYN-MANUAL-NTG', 'purchase_price': 17})
+        extra = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        extra.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
+                     'article_id': article.id, 'quantity': 2, 'price_unit': 19,
+                     'reason': 'SYN Zusatz ohne Kalkulationsartikel'})
+        extra.action_add()
+        revision = order.sab_purchase_ntg_open_review_id
+        self.assertTrue(revision.sab_purchase_ntg_review)
+        self.assertAlmostEqual(self.project.sab_offer_amount, baseline_project[0], places=2)
+        self.assertAlmostEqual(self.project.sab_calculated_hours, baseline_project[1], places=7)
+        source = revision.sab_purchase_ntg_source_ids
+        source.ensure_one()
+        action = source.action_sab_find_purchase_ntg_calculation_items()
+        self.assertFalse(self.env['sab.calculation.item.line'].search(action['domain']))
+        purchaser = self.env['res.users'].create({
+            'name': 'SYN manual NTG purchaser', 'login': 'sab-ntg-manual-purchaser',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sab_project.group_sab_purchasing').id])]})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            source.with_user(purchaser).action_sab_manual_purchase_ntg()
+        Wizard = self.env['sab.purchase.ntg.manual']
+        action = source.action_sab_manual_purchase_ntg()
+        self.assertEqual(action['target'], 'new')
+        manual = Wizard.browse(action['res_id'])
+        duplicate = Wizard.browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        self.assertEqual(manual.product_id, self.replacement.odoo_product_id)
+        self.assertEqual(manual.quantity, 2)
+        self.assertEqual(manual.unit_ek, 19)
+        label = 'SYN neuer manueller NTG-Kalkulationsartikel'
+        Item = self.env['sab.calculation.item']
+        manual.write({'description': label, 'work_minutes': 18.5})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            manual.write({'source_snapshot': []})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            manual.action_apply()
+        self.assertFalse(Item.search([('name', '=', label)]))
+        before_purchase_ids = purchase.order_line.ids
+        before_requirement_ids = package.purchase_requirement_ids.ids
+        before_ek = package.sab_material_current_ek
+        manual.confirm_time = True
+        self.assertEqual(manual.preview_status, 'Berechnet')
+        self.assertTrue(manual.preview_ready)
+        first_preview = manual.preview_unit_vk
+        # A draft price-factor edit must not silently change a previously
+        # opened manual calculation. Reopen to review the changed price.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            manual.write({'pricing_snapshot': []})
+        revision.write({'sab_additional_order_factor': 1.3})
+        self.assertFalse(manual.preview_ready)
+        self.assertFalse(manual.preview_unit_vk)
+        self.assertIn('Kalkulationsfaktoren', manual.preview_status)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            manual.action_apply()
+        self.assertFalse(Item.search([('name', '=', label)]))
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        refreshed = Wizard.browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        refreshed.write({'description': label, 'work_minutes': 18.5, 'confirm_time': True})
+        self.assertTrue(refreshed.preview_ready)
+        self.assertNotEqual(refreshed.preview_unit_vk, first_preview)
+        revision.write({'sab_additional_order_factor': 1.2})
+        self.assertFalse(refreshed.preview_ready)
+        self.assertTrue(manual.preview_ready)
+        self.assertEqual(manual.preview_unit_vk, first_preview)
+        manual.work_minutes = 0
+        self.assertNotEqual(manual.preview_unit_vk, first_preview)
+        manual.work_minutes = 18.5
+        preview_unit = manual.preview_unit_vk
+        preview_total = manual.preview_total_vk
+        self.assertEqual(preview_unit, first_preview)
+        self.assertFalse(Item.search([('name', '=', label)]))
+        before_calc_ids = revision.sab_calculation_line_ids.ids
+        from ..models import sab_purchase_ntg_manual as ntg_manual
+        with patch.object(ntg_manual, '_manual_preview_values', return_value=(19, 2, 99999, 199998)):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                manual.action_apply()
+        self.assertFalse(Item.search([('name', '=', label)]))
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
+        self.assertFalse(manual.result_line_id)
+        self.assertEqual(manual.action_apply()['res_id'], revision.id)
+        line = source.sab_purchase_ntg_selected_line_id
+        currency = revision.currency_id
+        self.assertEqual(preview_unit, '%.*f %s' % (currency.decimal_places, currency.round(line.unit_recommended_net_price), currency.name))
+        self.assertEqual(preview_total, '%.*f %s' % (currency.decimal_places, currency.round(line.recommended_net_price), currency.name))
+        self.assertEqual(manual.result_line_id, line)
+        self.assertEqual(line.parent_cabinet_id.sab_purchase_ntg_origin_line_id, cabinets.cabinet_line_id)
+        self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
+        self.assertTrue(line.lv_position.startswith('NTG '))
+        self.assertEqual(line.quantity, 2)
+        self.assertEqual(line.unit_material_purchase, 19)
+        self.assertEqual(line.material_purchase_total, 38)
+        self.assertEqual(line.unit_total_minutes, 18.5)
+        self.assertEqual(line.total_time_minutes, 37)
+        self.assertGreater(revision.sab_calculated_hours, 0)
+        self.env.flush_all()
+        self.project.invalidate_recordset(['sab_offer_amount', 'sab_calculated_hours'])
+        self.assertAlmostEqual(self.project.sab_offer_amount, baseline_project[0], places=2)
+        self.assertAlmostEqual(self.project.sab_calculated_hours, baseline_project[1], places=7)
+        self.assertEqual(line.component_snapshot_ids.unit_purchase_price, 19)
+        self.assertEqual(line.calculation_item_id, Item.search([('name', '=', label)]))
+        self.assertEqual(len(line.calculation_item_id.product_line_ids), 1)
+        self.assertEqual(line.calculation_item_id.product_line_ids.odoo_product_id, self.replacement.odoo_product_id)
+        base = revision.currency_id.round((line.unit_material_purchase * revision.sab_material_factor
+            + line.unit_auxiliary_purchase * revision.sab_material_factor * revision.sab_aux_material_factor
+            + line.unit_total_minutes / 60 * revision.sab_hourly_rate * revision.sab_time_factor
+            * revision.sab_difficulty_factor) * revision.sab_packaging_factor * revision.sab_skonto_factor
+            * revision.sab_margin_factor * revision.sab_rebate_factor)
+        self.assertEqual(line.unit_recommended_net_price, revision.currency_id.round(base * 1.2))
+        self.assertEqual(line.recommended_net_price, revision.currency_id.round(line.unit_recommended_net_price * 2))
+        self.assertEqual(manual.action_apply()['res_id'], revision.id)
+        duplicate.write({'description': label, 'work_minutes': 18.5, 'confirm_time': True})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            duplicate.action_apply()
+        self.assertEqual(Item.search_count([('name', '=', label)]), 1)
+        self.assertEqual(source.sab_purchase_ntg_calculation_ids, line)
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual(package.sab_material_current_ek, before_ek)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids or revision.invoice_ids)
+        self.assertEqual(revision.state, 'draft')
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+
+        # Explicit customer evidence, protected delta only; no billing or procurement side effects.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision.action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.write({'sab_purchase_ntg_approved_snapshot': {'forged': True}})
+        manager = self.env['res.users'].create({
+            'name': 'SYN NTG approval manager', 'login': 'sab-ntg-approval-manager',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sales_team.group_sale_manager').id,
+                                       self.env.ref('project.group_project_manager').id])]})
+        commercial = revision.with_user(manager)
+        commercial.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenbestellung 001'})
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'open')
+        self.assertEqual(order.sab_purchase_ntg_open_count, 1)
+        self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+        # Synthetic corruption only: the physical source must still be a cabinet BOM.
+        with self.assertRaisesRegex(ValidationError, 'Zusatzmaterial und Einzelstückliste'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_project_bom SET bom_scope = 'procurement' WHERE id = %s",
+                                [source.source_cabinet_bom_id.id])
+            self.env.invalidate_all(flush=False)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertFalse(revision.sab_purchase_ntg_approved_at)
+        # A single-component snapshot must agree with the stored calculated EK.
+        with self.assertRaisesRegex(ValidationError, 'kalkulierte Material-EK'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET unit_material_purchase = %s WHERE id = %s",
+                                [20, line.id])
+            self.env.invalidate_all(flush=False)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertFalse(revision.sab_purchase_ntg_approved_at)
+        commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(order.sab_purchase_ntg_documented_count, 1)
+        self.assertEqual(order.sab_purchase_ntg_open_count, 0)
+        self.assertEqual(order.sab_purchase_ntg_stale_count, 0)
+        self.assertEqual(order.sab_purchase_ntg_documented_current_net, line.recommended_net_price)
+        self.assertEqual(revision.sab_purchase_ntg_approved_by_id, manager)
+        self.assertEqual(revision.sab_purchase_ntg_approved_net, line.recommended_net_price)
+        snapshot = revision.sab_purchase_ntg_approved_snapshot
+        self.assertEqual(snapshot['origin_id'], order.id)
+        self.assertEqual(len(snapshot['lines']), 1)
+        self.assertEqual(snapshot['lines'][0]['calculation_line_id'], line.id)
+        self.assertEqual(snapshot['lines'][0]['material_quantity'], 2)
+        self.assertEqual(snapshot['lines'][0]['net'], line.recommended_net_price)
+        stamp = revision.sab_purchase_ntg_approved_at
+        commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_approved_at, stamp)
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        requirement = package.purchase_requirement_ids.filtered(lambda req: req.bom_line_id == source)
+        self.assertEqual(len(requirement), 1)
+        with self.assertRaisesRegex(ValidationError, 'dokumentierte Nachtragsstand weicht ab'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_offer_calculation_line SET unit_material_purchase = %s WHERE id = %s",
+                                [20, line.id])
+            self.env.invalidate_all(flush=False)
+            self.assertEqual(revision.sab_purchase_ntg_overview_status, 'stale')
+            self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        # Inject a discrepancy only in the synthetic test transaction, then roll back.
+        with self.assertRaisesRegex(ValidationError, 'dokumentierte Nachtragsstand weicht ab'), self.env.cr.savepoint():
+            requirement.write({'state': 'cancel'})
+            self.assertEqual(revision.sab_purchase_ntg_overview_status, 'stale')
+            self.assertEqual(order.sab_purchase_ntg_stale_count, 1)
+            self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.write({'sab_purchase_ntg_approval_reference': 'SYN overwrite'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.write({'description': 'SYN overwrite'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.component_snapshot_ids.write({'unit_purchase_price': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_no_bill()
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision._create_invoices()
+        self.assertEqual(purchase.order_line.ids, before_purchase_ids)
+        self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(revision.invoice_ids or revision.sab_bom_ids)
+        later = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        later.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
+                     'article_id': article.id, 'quantity': 1, 'price_unit': 19,
+                     'reason': 'SYN späterer Nachtrag'})
+        later.action_add()
+        next_review = order.sab_purchase_ntg_open_review_id
+        self.assertNotEqual(next_review, revision)
+        self.assertFalse(next_review.sab_purchase_ntg_approved_at)
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
+        self.assertEqual(len(revision.sab_purchase_ntg_source_ids), 1)
+        self.assertEqual(next_review.sab_purchase_ntg_overview_status, 'open')
+        self.assertEqual(order.sab_purchase_ntg_open_count, 1)
+        self.assertEqual(order.sab_purchase_ntg_documented_count, 1)
+        self.assertEqual(order.sab_purchase_ntg_documented_current_net, snapshot['lines'][0]['net'])
+        next_review.with_user(manager).write({'sab_purchase_ntg_approval_reference': 'SYN ohne Kalkulation'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            next_review.with_user(manager).action_sab_purchase_ntg_approve_customer()
+
+    def test_41_removed_material_releases_stock_and_cancels_requirement(self):
+        self.receive(self.product, 10)
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        self.env['sab.project.bom.line'].create({
+            'bom_id': cabinets.id, 'product_id': self.replacement.id,
+            'quantity': 2, 'unit': 'pcs', 'unit_purchase_price': 17,
+        })
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        group = package.sab_material_group_ids.filtered(lambda record: record.odoo_product_id == self.product.odoo_product_id)
+        req = package.purchase_requirement_ids.filtered(lambda record: record.odoo_product_id == self.product.odoo_product_id)
+        wizard = self.edit(group)
+        wizard.line_ids.remove = True
+        self.assertEqual(wizard.line_ids.offer_line_delta_ek, -60)
+        self.apply(wizard)
+        req.invalidate_recordset()
+        self.assertEqual(req.state, 'cancel')
+        self.assertTrue(req.bom_line_id.sab_material_removed)
+        self.assertEqual((req.project_reserved_quantity, req.quantity_to_order), (0, 0))
+        self.assertEqual(package.sab_material_current_ek, 34)
+        self.assertEqual(package.sab_material_calculated_ek, 60)
+        self.assertFalse(group.active)
+
+    def test_42_optional_toggle_cancels_and_reopens_same_requirement(self):
+        self.receive(self.product, 10)
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        req = package.purchase_requirement_ids
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.optional = True
+        self.apply(wizard)
+        req.invalidate_recordset()
+        self.assertEqual(req.state, 'cancel')
+        self.assertEqual((req.project_reserved_quantity, req.quantity_to_order), (0, 0))
+        self.assertEqual((package.sab_material_current_ek, package.sab_material_optional_ek), (0, 60))
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.optional = False
+        self.apply(wizard)
+        req.invalidate_recordset()
+        self.assertEqual(package.purchase_requirement_ids, req)
+        self.assertEqual(req.state, 'open')
+        self.assertEqual((req.project_reserved_quantity, req.shortage_quantity, req.quantity_to_order), (6, 0, 0))
+
+    def test_43_edit_refreshes_affected_order_quantity_without_resetting_other_selection(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        first_req = package.purchase_requirement_ids.filtered(lambda req: req.source_cabinet_bom_id == cabinets[0])
+        other_req = package.purchase_requirement_ids - first_req
+        first_req.quantity_to_order = 2
+        other_req.quantity_to_order = 4
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0]).quantity = 9
+        self.apply(wizard)
+        self.assertEqual(first_req.quantity_to_order, 9)
+        self.assertEqual(other_req.quantity_to_order, 4)
+
+    def test_44_ordered_material_cannot_be_rewritten_by_edit_wizard(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        cabinets.line_ids.supplier_product_id = self.supplier_product(self.product)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        order_action = package.purchase_requirement_ids.action_create_purchase_orders()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertTrue(package.purchase_requirement_ids.odoo_purchase_line_id)
+        self.assertFalse(package.purchase_requirement_ids.purchase_order_line_id)
+        rows_before = package._sab_material_rows()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.edit(package.sab_material_group_ids)
+        self.assertEqual(package._sab_material_rows(), rows_before)
+        self.assertFalse(package.sab_material_change_ids)
+
+    def test_45_open_dialog_keeps_before_cost_after_another_editor_saves(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        first = self.edit(package.sab_material_group_ids)
+        stale = self.edit(package.sab_material_group_ids)
+        first.line_ids.quantity = 9
+        self.apply(first)
+        stale.invalidate_recordset()
+        self.assertEqual(stale.line_ids.before_line_ek, 60)
+        stale.line_ids.quantity = 8
+        self.assertEqual(stale.line_ids.line_delta_ek, 20)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.apply(stale)
+
+    def test_46_returning_to_original_product_restores_original_cost_and_supplier(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id, 'unit_purchase_price': 9})
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids)
+        line = wizard.line_ids
+        line.odoo_product_id = self.replacement.odoo_product_id
+        line._onchange_product()
+        self.assertEqual(line.unit_purchase_price, 17)
+        self.assertFalse(line.supplier_product_id)
+        line.odoo_product_id = self.product.odoo_product_id
+        line._onchange_product()
+        self.assertEqual(line.unit_purchase_price, 9)
+        self.assertEqual(line.supplier_product_id, supplier_product)
+
+    def test_47_nonadmin_engineer_can_edit_and_release_without_purchasing_role(self):
+        engineer = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Material engineer', 'login': 'sab-material-engineer',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([
+                self.env.ref('base.group_user').id,
+                self.env.ref('project.group_project_manager').id,
+                self.env.ref('sales_team.group_sale_salesman_all_leads').id,
+            ])],
+        })
+        self.assertFalse(engineer.has_group('base.group_system'))
+        self.assertFalse(engineer.has_group('sab_project.group_sab_purchasing'))
+        self.assertFalse(engineer.has_group('sab_project.group_sab_purchase_approver'))
+        cabinet = self.cabinets(self.order(names=('UV1',))).with_user(engineer)
+        cabinet.line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id, 'quantity': 8})
+        action = cabinet.action_review_material_costs()
+        review = self.env['sab.bom.material.review'].with_user(engineer).browse(action['res_id'])
+        review.action_confirm()
+        self.assertEqual(cabinet.state, 'released')
+        self.assertEqual(cabinet.sab_material_reviewed_by_id, engineer)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinet.sab_material_release_ek, 136)
+        self.assertTrue(cabinet.sab_material_release_rows_known)
+        self.assertEqual(cabinet.sab_material_change_ids.changed_by_id, engineer)
+
+    def test_48_missing_historical_technical_rows_are_not_reconstructed_from_current_material(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        cabinets.flush_recordset()
+        # Test-only migration state: older versions retained only the release
+        # total. The current material must not become a fabricated row snapshot.
+        self.env.cr.execute(
+            'UPDATE sab_project_bom SET sab_material_release_rows = NULL, '
+            'sab_material_release_rows_known = FALSE WHERE id = %s', [cabinets.id])
+        cabinets.invalidate_recordset(['sab_material_release_rows', 'sab_material_release_rows_known'])
+        cabinets.modified(['sab_material_release_rows', 'sab_material_release_rows_known'])
+        wizard = self.edit(package.sab_material_group_ids)
+        self.assertFalse(wizard.line_ids.technical_line_known)
+        wizard.line_ids.quantity = 9
+        self.apply(wizard)
+        cabinets.action_release()
+        known, rows = package._sab_material_technical_rows()
+        self.assertFalse(known)
+        self.assertFalse(rows)
+        self.assertEqual(cabinets.sab_material_release_ek, 60)
+        self.assertFalse(cabinets.sab_material_release_rows_known)
+
+    def test_49_price_and_note_edit_preserve_reservations_and_manual_order_quantity(self):
+        self.receive(self.product, 4)
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        req = package.purchase_requirement_ids
+        req.quantity_to_order = 1
+        movements = req.stock_movement_ids
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.write({'unit_purchase_price': 12, 'note': 'Neuer Preis, Materialbedarf unverändert'})
+        self.apply(wizard)
+        req.invalidate_recordset()
+        self.assertEqual(req.stock_movement_ids, movements)
+        self.assertEqual(req.project_reserved_quantity, 4)
+        self.assertEqual(req.shortage_quantity, 2)
+        self.assertEqual(req.quantity_to_order, 1)
+        self.assertTrue(req.quantity_to_order_manual)
+        self.assertEqual(req.unit_purchase_price, 12)
+        self.assertEqual(req.note, 'Neuer Preis, Materialbedarf unverändert')
+
+    def test_50_acknowledged_zero_material_price_is_preserved_in_native_order(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        self.assertEqual(supplier_product.net_purchase_price, 10)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id, 'unit_purchase_price': 0})
+        technical_review = self.env['sab.bom.material.review'].browse(
+            cabinets.action_review_material_costs()['res_id'])
+        technical_review.acknowledge_unknown = True
+        technical_review.action_confirm()
+        package = self.package(order, cabinets)
+        purchase_review = self.env['sab.bom.material.review'].browse(
+            package.action_review_purchase_costs()['res_id'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            purchase_review.action_confirm()
+        purchase_review.acknowledge_unknown = True
+        purchase_review.action_confirm()
+        req = package.purchase_requirement_ids
+        self.assertEqual(req.unit_purchase_price, 0)
+        self.assertEqual(req.supplier_product_id, supplier_product)
+        order_action = req.action_create_purchase_orders()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(req.odoo_purchase_order_id.state, 'draft')
+        self.assertEqual(req.odoo_purchase_line_id.price_unit, 0)
+        self.assertFalse(req.purchase_order_line_id)
+
+    def test_51_initial_offer_proposal_generation_has_no_technical_change_audit(self):
+        cabinets = self.cabinets(self.order())
+        self.assertTrue(all(cabinets.mapped('sab_material_baseline_known')))
+        self.assertFalse(cabinets.mapped('sab_material_change_ids'))
+        self.assertEqual(cabinets.mapped('sab_material_revision'), [0, 0])
+
+    def test_52_technical_quantity_edit_records_reason_actor_and_costs(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        baseline = deepcopy(cabinet.sab_material_baseline)
+        cabinet.line_ids.write({'quantity': 9, 'note': 'Reserveabgänge berücksichtigt'})
+        audit = cabinet.sab_material_change_ids
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit.changed_by_id, self.env.user)
+        self.assertTrue(audit.changed_at)
+        self.assertEqual(audit.cabinet_ids, cabinet)
+        self.assertIn('Technik:', audit.reason)
+        self.assertIn('Reserveabgänge berücksichtigt', audit.reason)
+        self.assertEqual((audit.before_ek, audit.after_ek), (60, 90))
+        self.assertEqual(audit.before_values[0]['quantity'], 6)
+        self.assertEqual(audit.after_values[0]['quantity'], 9)
+        self.assertEqual(cabinet.sab_material_revision, 1)
+        self.assertEqual(cabinet.sab_material_baseline, baseline)
+
+    def test_53_technical_product_normalization_produces_one_complete_audit(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        cabinet.line_ids.odoo_product_id = self.replacement.odoo_product_id
+        audit = cabinet.sab_material_change_ids
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit.before_values[0]['odoo_product_id'], self.product.odoo_product_id.id)
+        self.assertEqual(audit.after_values[0]['odoo_product_id'], self.replacement.odoo_product_id.id)
+        self.assertFalse(audit.after_values[0]['product_id'])
+        self.assertEqual(audit.after_values[0]['unit_purchase_price'], 17)
+        self.assertEqual((audit.before_ek, audit.after_ek), (60, 102))
+        self.assertEqual(cabinet.sab_material_revision, 1)
+
+    def test_54_technical_create_and_unlink_preserve_both_snapshots(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        original_line = cabinet.line_ids
+        added = self.env['sab.project.bom.line'].create({
+            'bom_id': cabinet.id, 'product_id': self.replacement.id,
+            'quantity': 2, 'unit': 'pcs', 'unit_purchase_price': 17,
+            'note': 'Zusätzlicher Abgang',
+        })
+        added_id = added.id
+        creation = cabinet.sab_material_change_ids
+        self.assertEqual(len(creation), 1)
+        self.assertEqual((creation.before_ek, creation.after_ek), (60, 94))
+        self.assertEqual({row['id'] for row in creation.after_values}, {original_line.id, added_id})
+        added.unlink()
+        removal = cabinet.sab_material_change_ids - creation
+        self.assertEqual(len(removal), 1)
+        self.assertEqual((removal.before_ek, removal.after_ek), (94, 60))
+        self.assertEqual({row['id'] for row in removal.before_values}, {original_line.id, added_id})
+        self.assertEqual({row['id'] for row in removal.after_values}, {original_line.id})
+        self.assertIn('Zusätzlicher Abgang', removal.reason)
+        self.assertEqual(cabinet.sab_material_revision, 2)
+        self.assertEqual(cabinet.sab_material_calculated_ek, 60)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            creation.sudo().write({'reason': 'nachträglich ändern'})
+
+    def test_55_technical_noop_has_no_audit_but_position_order_change_does(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        line = cabinet.line_ids
+        line.write({'quantity': line.quantity, 'unit_purchase_price': line.unit_purchase_price, 'note': ''})
+        line.write({'sequence': line.sequence})
+        self.assertFalse(cabinet.sab_material_change_ids)
+        self.assertEqual(cabinet.sab_material_revision, 0)
+        line.sequence = line.sequence + 10
+        audit = cabinet.sab_material_change_ids
+        self.assertEqual(len(audit), 1)
+        self.assertEqual((audit.before_ek, audit.after_ek), (60, 60))
+        self.assertEqual(audit.after_values[0]['sequence'] - audit.before_values[0]['sequence'], 10)
+
+    def test_56_nonengineer_cannot_edit_draft_material_using_context_flags(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Material without engineering role', 'login': 'sab-material-no-engineering',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        line = cabinet.line_ids.with_user(user).with_context(
+            sab_material_control_service=True, sab_material_technical_edit=True)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            line.write({'quantity': 9})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            line.unlink()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self.env['sab.project.bom.line'].with_user(user).with_context(
+                sab_material_control_service=True, sab_material_technical_edit=True).create({
+                    'bom_id': cabinet.id, 'product_id': self.replacement.id,
+                    'quantity': 2, 'unit': 'pcs', 'unit_purchase_price': 17,
+                })
+        self.assertEqual(cabinet.line_ids.quantity, 6)
+        self.assertFalse(cabinet.sab_material_change_ids)
+
+    def test_57_failed_technical_audit_rolls_back_material_and_resets_nested_scope(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        line = cabinet.line_ids
+        with patch.object(type(self.env['sab.bom.material.change']), 'create',
+                          side_effect=ValidationError('Audit unavailable')):
+            with self.assertRaisesRegex(ValidationError, 'Audit unavailable'):
+                line.write({'quantity': 9})
+        line.invalidate_recordset()
+        cabinet.invalidate_recordset()
+        self.assertEqual(line.quantity, 6)
+        self.assertEqual(cabinet.sab_material_revision, 0)
+        self.assertFalse(cabinet.sab_material_change_ids)
+        line.write({'quantity': 9})
+        self.assertEqual(len(cabinet.sab_material_change_ids), 1)
+        self.assertEqual(cabinet.sab_material_revision, 1)
+
+    def test_58_technical_batch_edit_records_one_revision_per_affected_cabinet(self):
+        cabinets = self.cabinets(self.order())
+        cabinets.mapped('line_ids').write({'quantity': 9})
+        for cabinet in cabinets:
+            self.assertEqual(len(cabinet.sab_material_change_ids), 1)
+            self.assertEqual(cabinet.sab_material_revision, 1)
+            self.assertEqual((cabinet.sab_material_change_ids.before_ek,
+                              cabinet.sab_material_change_ids.after_ek), (60, 90))
+
+    def test_59_technical_form_commands_produce_one_atomic_material_revision(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        cabinet.write({'line_ids': [
+            Command.update(cabinet.line_ids.id, {'quantity': 9}),
+            Command.create({'product_id': self.replacement.id, 'quantity': 2,
+                            'unit': 'pcs', 'unit_purchase_price': 17}),
+        ]})
+        audit = cabinet.sab_material_change_ids
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(cabinet.sab_material_revision, 1)
+        self.assertEqual((audit.before_ek, audit.after_ek), (60, 124))
+        self.assertEqual(len(audit.before_values), 1)
+        self.assertEqual(len(audit.after_values), 2)
+
+    def test_60_edit_line_context_defaults_cannot_forge_original_links(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids)
+        Line = self.env['sab.bom.material.edit.line']
+        values = {'cabinet_bom_id': cabinets.id, 'odoo_product_id': self.replacement.odoo_product_id.id,
+                  'quantity': 1, 'unit': 'pcs', 'unit_purchase_price': 17}
+        for default in ({'default_package_line_id': package.line_ids.id},
+                        {'default_legacy_product_id': self.product.id}):
+            with self.subTest(default=default):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    Line.with_context(default_wizard_id=wizard.id, **default).create(values)
+        added = Line.with_context(default_wizard_id=wizard.id).create(values)
+        self.assertEqual(added.wizard_id, wizard)
+        self.assertFalse(added.package_line_id)
+        self.assertEqual(len(wizard.line_ids), 2)
+
+    def test_61_virtual_technical_rows_keep_origin_and_empty_previews_are_safe(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        values = {'bom_id': cabinet.id, 'product_id': self.product.id,
+                  'odoo_product_id': self.product.odoo_product_id.id,
+                  'quantity': 9, 'unit': 'pcs', 'unit_purchase_price': 10}
+        virtual = self.env['sab.project.bom.line'].new(values, origin=cabinet.line_ids)
+        self.assertEqual(virtual._sab_material_row()['id'], cabinet.line_ids.id)
+        self.assertEqual((virtual.sab_offer_line_ek, virtual.sab_offer_delta_ek), (60, 30))
+        additional = self.env['sab.project.bom.line'].new(values)
+        self.assertFalse(additional._sab_material_row()['id'])
+        self.assertEqual((additional.sab_offer_line_ek, additional.sab_offer_delta_ek), (0, 90))
+        empty_wizard = self.env['sab.bom.material.edit'].new()
+        self.assertFalse(empty_wizard.preview_valid)
+        empty_line = self.env['sab.bom.material.edit.line'].new()
+        self.assertFalse(empty_line.offer_line_known)
+        self.assertFalse(empty_line.technical_line_known)
+        self.assertEqual(empty_line.stock_on_hand, 0)
+
+    def test_62_project_preview_counts_cabinets_once_and_includes_other_packages(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        other = self.cabinets(self.order(names=('UV3',)))
+        other.action_release()
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0]).quantity = 9
+        document = etree.HTML(str(wizard.cost_comparison_html))
+        cells = document.xpath('//tr[td/strong[contains(text(), "Projekt:")]]/td')
+        self.assertEqual(len(cells), 7)
+        self.assertIn('180,00', ''.join(cells[1].itertext()))
+        self.assertIn('180,00', ''.join(cells[2].itertext()))
+        self.assertIn('210,00', ''.join(cells[3].itertext()))
+        self.assertIn('+30,00', ''.join(cells[4].itertext()))
+        self.assertEqual(package.sab_material_current_ek, 120)
+        self.assertEqual(other.sab_material_current_ek, 60)
+
+    def test_63_missing_snapshot_in_one_cabinet_does_not_hide_other_line_reference(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE sab_project_bom SET sab_material_release_rows = NULL, '
+                            'sab_material_release_rows_known = FALSE WHERE id = %s', [cabinets[0].id])
+        cabinets[0].invalidate_recordset(['sab_material_release_rows', 'sab_material_release_rows_known'])
+        wizard = self.edit(package.sab_material_group_ids)
+        missing = wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0])
+        known = wizard.line_ids - missing
+        self.assertFalse(missing.technical_line_known)
+        self.assertTrue(known.technical_line_known)
+        self.assertEqual(known.technical_line_ek, 60)
+
+    def test_64_technical_supplier_price_changes_but_explicit_negotiated_zero_survives(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        supplier = self.supplier_product(self.product)
+        supplier.purchase_price = 13
+        cabinet.line_ids.write({'supplier_product_id': supplier.id})
+        self.assertEqual(cabinet.line_ids.unit_purchase_price, 13)
+        self.assertEqual((cabinet.sab_material_calculated_ek, cabinet.sab_material_current_ek), (60, 78))
+        cabinet.line_ids.write({'supplier_product_id': supplier.id, 'unit_purchase_price': 0})
+        self.assertEqual(cabinet.line_ids.unit_purchase_price, 0)
+        self.assertEqual(cabinet.sab_material_zero_price_count, 1)
+
+    def test_65_technical_supplier_for_different_component_is_rejected(self):
+        cabinet = self.cabinets(self.order(names=('UV1',)))
+        wrong = self.supplier_product(self.replacement)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            cabinet.line_ids.write({'supplier_product_id': wrong.id})
+        self.assertFalse(cabinet.line_ids.supplier_product_id)
+        self.assertEqual(cabinet.sab_material_current_ek, 60)
+        self.assertFalse(cabinet.sab_material_change_ids)
+
+    def test_66_divergent_source_product_is_not_silently_overwritten(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE sab_project_bom_line SET odoo_product_id = %s WHERE id = %s',
+                            [self.replacement.odoo_product_id.id, cabinets.line_ids.id])
+        cabinets.line_ids.invalidate_recordset(['odoo_product_id'])
+        wizard = self.edit(package.sab_material_group_ids)
+        wizard.line_ids.quantity = 9
+        with self.assertRaisesRegex(ValidationError, 'Materialidentitäten'), self.env.cr.savepoint():
+            self.apply(wizard)
+        self.assertEqual(package.line_ids.quantity, 6)
+        self.assertEqual(cabinets.line_ids.odoo_product_id, self.replacement.odoo_product_id)
+
+    def test_67_article_group_previews_new_supplier_before_creating_native_order(self):
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        requirement = package.purchase_requirement_ids
+        supplier_product = self.supplier_product(self.product)
+        supplier_product.purchase_price = 13
+
+        action = package.sab_material_group_ids.action_prepare_purchase()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        self.assertTrue(action['res_id'])
+        wizard = self.env['sab.supplier.choice.wizard'].browse(action['res_id'])
+        self.assertEqual(wizard.line_ids.requirement_id, requirement)
+        self.assertEqual(wizard.line_ids.supplier_product_id, supplier_product)
+        self.assertEqual(wizard.line_ids.original_total_ek, 60)
+        self.assertEqual(wizard.line_ids.selected_total_ek, 78)
+        self.assertEqual(wizard.line_ids.edit_delta_ek, 18)
+        self.assertFalse(requirement.supplier_product_id)
+        self.assertFalse(requirement.odoo_purchase_line_id)
+        self.assertFalse(requirement.purchase_order_line_id)
+        self.assertEqual(package.sab_material_current_ek, 60)
+        self.assertFalse(package.sab_material_change_ids)
+
+        order_action = wizard.action_continue()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(requirement.odoo_purchase_order_id.state, 'draft')
+        self.assertEqual(requirement.odoo_purchase_line_id.product_qty, 6)
+        self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 13)
+        self.assertFalse(requirement.purchase_order_line_id)
+        self.assertEqual(cabinets.line_ids.unit_purchase_price, 13)
+        self.assertEqual(package.line_ids.unit_purchase_price, 13)
+        self.assertEqual(requirement.unit_purchase_price, 13)
+        self.assertEqual(package.sab_material_current_ek, 78)
+        self.assertEqual(package.sab_material_calculated_ek, 60)
+        self.assertEqual(cabinets.sab_material_release_ek, 60)
+        self.assertEqual(len(package.sab_material_change_ids), 1)
+
+    def test_68_mixed_managed_and_legacy_selection_orders_every_selected_requirement(self):
+        supplier_product = self.supplier_product(self.product)
+        order = self.order(names=('UV1',))
+        cabinets = self.cabinets(order)
+        cabinets.line_ids.supplier_product_id = supplier_product
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+
+        legacy_order = self.order(names=('ALT',))
+        legacy_bom = self.env['sab.project.bom'].create({
+            'name': 'Legacy material selection', 'order_id': legacy_order.id,
+            'project_id': self.project.id, 'bom_scope': 'total',
+            'line_ids': [Command.create({
+                'product_id': self.product.id, 'odoo_product_id': self.product.odoo_product_id.id,
+                'quantity': 2, 'unit': 'pcs', 'supplier_product_id': supplier_product.id,
+                'unit_purchase_price': 10,
+            })],
+        })
+        legacy_bom.action_release()
+        legacy_bom.write({'purchase_release_state': 'released'})
+        legacy_requirement = self.env['sab.purchase.requirement'].create({
+            'bom_line_id': legacy_bom.line_ids.id,
+        })
+        legacy_requirement._sab_prepare_order_quantities(force=True)
+        self.assertFalse(legacy_bom.sab_cabinet_first)
+        self.assertEqual(legacy_requirement.quantity_to_order, 2)
+
+        requirements = package.purchase_requirement_ids | legacy_requirement
+        action = requirements.action_create_purchase_orders()
+        self.assertEqual(action['res_model'], 'purchase.order')
+        self.assertEqual(len(requirements.mapped('odoo_purchase_line_id')), 2)
+        self.assertEqual(set(requirements.mapped('odoo_purchase_order_id.state')), {'draft'})
+        self.assertEqual(package.purchase_requirement_ids.odoo_purchase_line_id.product_qty, 6)
+        self.assertEqual(legacy_requirement.odoo_purchase_line_id.product_qty, 2)
+        self.assertFalse(requirements.mapped('purchase_order_line_id'))
+
+    def test_dynamic_matrix_navigation_and_current_cabinet_quantities(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        before = order.sab_material_matrix_html
+        self.assertIn('UV1', before)
+        self.assertIn('UV2', before)
+        self.assertIn('UV3', before)
+        self.assertIn('18', before)
+        self.assertIn('180.00', before)
+        cabinets[0].line_ids.quantity = 9
+        cabinets[2].line_ids.odoo_product_id = self.replacement.odoo_product_id
+        after = order.sab_material_matrix_html
+        self.assertIn('Material B', after)
+        self.assertIn('102.00', after)
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+        action = order.action_open_sab_material_matrix()
+        self.assertEqual(action['res_id'], order.id)
+        self.assertEqual(self.project.action_open_sab_material_matrix()['res_id'], order.id)
+        self.assertEqual(cabinets[0].action_sab_matrix_open_bom()['res_id'], cabinets[0].id)
+        package = self.package(order, cabinets)
+        self.assertIn('UV3', package.sab_material_summary)
+        self.assertIn('102.00', package.sab_material_summary)
+        self.assertEqual(order.sab_matrix_package_ids, package)
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+
+        # The matrix and ordinary order use the same sale.order record but
+        # different primary forms. Navigation must select the ordinary form
+        # explicitly, including after procurement handover.
+        before_navigation = order.read(['state', 'amount_total', 'sab_bom_ids'])[0]
+        back = order.action_sab_matrix_open_order()
+        native_view = self.env.ref('sale.view_order_form')
+        self.assertEqual(back['views'], [(native_view.id, 'form')])
+        self.assertEqual(back['res_id'], order.id)
+        self.assertEqual(back['target'], 'current')
+        matrix = order.action_open_sab_material_matrix()
+        self.assertNotEqual(back['views'], matrix['views'])
+        self.assertEqual(matrix['res_id'], order.id)
+        self.assertEqual(order.read(['state', 'amount_total', 'sab_bom_ids'])[0], before_navigation)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_matrix_open_order()
+        arch = etree.fromstring(order.get_view(view_id=matrix['views'][0][0], view_type='form')['arch'].encode())
+        self.assertEqual(len(arch.xpath('//header/button[@name="action_sab_matrix_open_order"]')), 1)
+
+        wizard = self.edit(package.sab_material_group_ids.filtered(
+            lambda g: g.odoo_product_id == self.product.odoo_product_id))
+        wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[1]).quantity = 8
+        self.apply(wizard)
+        self.assertIn('170.00', order.sab_material_matrix_html)
+        self.assertIn('170.00', package.sab_material_summary)
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+
+    def test_matrix_cost_comparison_keeps_known_technical_reference(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.quantity = 9
+        cabinets[0].action_release()
+        currency = order.company_id.currency_id.name
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        def cost_row(name):
+            cells = tree.xpath("//tr[td[1]=$name and td[2]='Verbindlich']/td", name=name)
+            self.assertEqual(len(cells), 9)
+            return [''.join(cell.itertext()) for cell in cells]
+        self.assertEqual(cost_row('UV1')[2:], [
+            '60.00 ' + currency, '90.00 ' + currency, '+30.00 ' + currency,
+            '90.00 ' + currency, '+0.00 ' + currency, '+50.00 %', '+0.00 %'])
+        self.assertEqual(cost_row('UV2')[5:], ['Nicht erfasst', 'Nicht erfasst', '+0.00 %', 'Nicht erfasst'])
+        percent_cells = tree.xpath("//tr[td[1]='UV1' and td[2]='Verbindlich']/td[position() >= 8]")
+        self.assertEqual(percent_cells[0].xpath('./span/@class'),
+                         ['text-danger sab_matrix_percent_delta'])
+        self.assertFalse(percent_cells[1].xpath('./span'))
+        unknown_cell = tree.xpath("//tr[td[1]='UV2' and td[2]='Verbindlich']/td[9]")[0]
+        self.assertFalse(unknown_cell.xpath('./span'))
+        self.assertEqual(cost_row('Gesamt')[2:], [
+            '120.00 ' + currency, '150.00 ' + currency, '+30.00 ' + currency,
+            'Nicht erfasst', 'Nicht erfasst', '+25.00 %', 'Nicht erfasst'])
+
+    def test_matrix_scope_costs_after_purchase_changes(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        cabinets[0].line_ids.quantity = 9
+        cabinets[2].line_ids.odoo_product_id = self.replacement.odoo_product_id
+        package = self.package(order, cabinets)
+        wizard = self.edit(package.sab_material_group_ids.filtered(
+            lambda g: g.odoo_product_id == self.product.odoo_product_id))
+        wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[1]).quantity = 8
+        self.apply(wizard)
+        currency = order.company_id.currency_id.name
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            tree = etree.HTML(str(markup))
+            cells = tree.xpath("//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
+            self.assertEqual([''.join(cell.itertext()) for cell in cells[2:]], [
+                '180.00 ' + currency, '272.00 ' + currency, '+92.00 ' + currency,
+                '252.00 ' + currency, '+20.00 ' + currency, '+51.11 %', '+7.94 %'])
+            table = tree.xpath("//table[thead/tr/th='Materialschlüssel']")[0]
+            detail = {}
+            percentages = {}
+            for tr in table.xpath('./tbody/tr'):
+                values = [''.join(cell.itertext()) for cell in tr.xpath('./td')]
+                detail[(values[0], values[12])] = values[7:12]
+                percentages[(values[0], values[12])] = values[13:15]
+            original_key = 'odoo:%s:pcs:0' % self.product.odoo_product_id.id
+            replacement_key = 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id
+            expected = {
+                ('UV1', original_key): ('60.00', '90.00', '+30.00', '90.00', '+0.00'),
+                ('UV2', original_key): ('60.00', '80.00', '+20.00', '60.00', '+20.00'),
+                ('UV3', original_key): ('60.00', '0.00', '-60.00', '0.00', '+0.00'),
+                ('UV3', replacement_key): ('0.00', '102.00', '+102.00', '102.00', '+0.00'),
+            }
+            self.assertEqual(detail, {key: [v + ' ' + currency for v in values]
+                                      for key, values in expected.items()})
+            self.assertEqual(percentages, {
+                ('UV1', original_key): ['+50.00 %', '+0.00 %'],
+                ('UV2', original_key): ['+33.33 %', '+33.33 %'],
+                ('UV3', original_key): ['-100.00 %', '–'],
+                ('UV3', replacement_key): ['–', '+0.00 %'],
+            })
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 180)
+
+    def test_matrix_bmk_is_current_explicit_and_unambiguous(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        lines = cabinets.mapped('line_ids')
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+
+        def row(markup):
+            table = etree.HTML(str(markup)).xpath("//table[thead/tr/th='Fehlmenge']")[0]
+            return dict(zip(table.xpath('./thead/tr/th/text()'),
+                            [''.join(cell.itertext()) for cell in table.xpath('./tbody/tr[1]/td')]))
+
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], '–')
+        lines.write({'sab_bmk': '-Q1'})
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], '-Q1')
+        for cabinet in cabinets:
+            audit = cabinet.sab_material_change_ids
+            self.assertEqual(len(audit), 1)
+            self.assertFalse(audit.before_values[0].get('bmk'))
+            self.assertEqual(audit.after_values[0]['bmk'], '-Q1')
+            self.assertEqual((audit.before_ek, audit.after_ek), (60, 60))
+        cabinets[1].line_ids.write({'sab_bmk': '-Q2'})
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], 'Nicht eindeutig')
+        cabinets[1].line_ids.write({'sab_bmk': False})
+        self.assertEqual(row(order.sab_material_matrix_html)['BMK'], 'Nicht eindeutig')
+        cabinets[1].line_ids.write({'sab_bmk': '-Q1'})
+        package = self.package(order, cabinets)
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            current = row(markup)
+            self.assertEqual(current['BMK'], '-Q1')
+            self.assertEqual((current['UV1'], current['UV2']), ('6', '6'))
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            lines.write({'sab_bmk': '-Q3'})
+        self.assertEqual(lines.mapped('sab_bmk'), ['-Q1', '-Q1'])
+        arch = etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_project_bom_form').id,
+            view_type='form')['arch'].encode())
+        fields = arch.xpath("//field[@name='line_ids']/list/field[@name='sab_bmk']")
+        self.assertEqual(len(fields), 1)
+        self.assertEqual(fields[0].get('readonly'), "parent.state != 'draft'")
+        wizard = self.edit(package.sab_material_group_ids)
+        self.assertEqual(wizard.line_ids.mapped('bmk'), ['-Q1', '-Q1'])
+        new = self.env['sab.bom.material.edit.line'].new({'wizard_id': wizard.id,
+                                                        'cabinet_bom_id': cabinets[0].id})
+        self.assertFalse(new.bmk)
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        wizard.line_ids.filtered(lambda line: line.cabinet_bom_id == cabinets[0]).quantity = 9
+        self.apply(wizard)
+        current = row(package.sab_material_summary)
+        self.assertEqual((current['BMK'], current['UV1'], current['UV2']), ('-Q1', '9', '6'))
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+
+    def test_matrix_procurement_columns_keep_live_allocation_links(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        self.product.odoo_product_id.default_code = 'MATRIX-A'
+        first = self.supplier_product(self.product)
+        other_supplier = self.env['sab.supplier'].create({'name': 'Matrix supplier B'})
+        second = self.env['sab.supplier.product'].create({
+            'supplier_id': other_supplier.id, 'product_id': self.product.id,
+            'supplier_article_number': 'MATRIX-B',
+            'purchase_price': self.product.fixed_purchase_price,
+        })
+        cabinets[0].line_ids.supplier_product_id = first
+        cabinets[1].line_ids.supplier_product_id = second
+
+        def matrix_row(markup):
+            tree = etree.HTML(str(markup))
+            table = tree.xpath("//table[thead/tr/th='Fehlmenge']")[0]
+            headers = table.xpath('./thead/tr/th/text()')
+            values = [''.join(cell.itertext()) for cell in table.xpath('./tbody/tr[1]/td')]
+            self.assertEqual(len(values), len(headers))
+            return dict(zip(headers, values))
+
+        before = matrix_row(order.sab_material_matrix_html)
+        self.assertEqual(before['Artikelnummer'], 'MATRIX-A')
+        self.assertEqual(before['Fehlmenge'], 'Nicht erfasst')
+        self.assertEqual(before['Bestellung'], '–')
+        self.assertEqual(before['Artikel-Ampel'], 'Grün')
+        self.assertEqual(before['Lieferant'], '; '.join(sorted([first.supplier_id.name, other_supplier.name])))
+
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        reqs = package.purchase_requirement_ids
+        self.assertEqual(len(reqs), 2)
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            self.assertEqual(matrix_row(markup)['Fehlmenge'], '12')
+        # The current rule changes must invalidate both matrices immediately,
+        # without modifying the frozen offer or first technical reference.
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        template = self.product.odoo_product_id.product_tmpl_id
+        for signal, maximum, expected in (
+                ('yellow', 5, 'Gelb – Bestellgrenze 5 ' + template.uom_id.name),
+                ('yellow', 7, 'Gelb – Bestellgrenze 7 ' + template.uom_id.name),
+                ('red', 7, 'Rot'), ('green', 7, 'Grün')):
+            template.write({'sab_purchase_signal': signal, 'sab_purchase_max_quantity': maximum})
+            for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+                self.assertEqual(matrix_row(markup)['Artikel-Ampel'], expected)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+
+        # Two eligible supplier articles intentionally open the existing choice
+        # wizard. Complete that real workflow before checking live order links.
+        action = reqs.action_create_purchase_orders()
+        self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        self.assertFalse(reqs.mapped('odoo_purchase_line_id'))
+        choice = self.env['sab.supplier.choice.wizard'].browse(action['res_id'])
+        self.assertEqual(choice.line_ids.mapped('requirement_id'), reqs)
+        expected = {cabinets[0].id: first, cabinets[1].id: second}
+        for line in choice.line_ids:
+            line.supplier_product_id = expected[line.requirement_id.source_cabinet_bom_id.id]
+        order_action = choice.action_continue()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(len(reqs.mapped('odoo_purchase_order_id')), 2)
+        self.assertEqual(set(reqs.mapped('odoo_purchase_order_id.state')), {'draft'})
+        self.assertFalse(reqs.mapped('purchase_order_line_id'))
+        for req in reqs:
+            self.assertEqual(req.supplier_product_id, expected[req.source_cabinet_bom_id.id])
+            self.assertEqual(req.odoo_purchase_line_id.product_qty, 6)
+        names = sorted(reqs.mapped('odoo_purchase_order_id.name'))
+        dates = sorted({
+            '%s: %s' % (req.odoo_purchase_order_id.name, req.odoo_purchase_line_id.date_planned.date())
+            for req in reqs
+        })
+        for markup in (order.sab_material_matrix_html, package.sab_material_summary):
+            row = matrix_row(markup)
+            self.assertEqual(row['Bestellung'], '; '.join(names))
+            self.assertEqual(row['Voraussichtlicher Liefertermin'], '; '.join(dates))
+            self.assertEqual(row['Fehlmenge'], '12')
+            self.assertEqual((row['UV1'], row['UV2']), ('6', '6'))
+        self.assertEqual(sum(cabinets.mapped('sab_material_calculated_ek')), 120)
+
+        # Inject a read-time incompatibility in one actual native purchase
+        # link; no historic order or stock record is rewritten.
+        from odoo.addons.sab_project.models.sab_material_matrix_procurement import (
+            collect_procurement_details, procurement_cells,
+        )
+        bad, good = reqs.sorted('id')
+        check_units = type(reqs)._sab_check_stock_uoms
+
+        def check_one(record, *units):
+            if record.id == bad.id:
+                raise ValidationError('Synthetic incompatible purchase UoM')
+            return check_units(record, *units)
+
+        with patch.object(type(reqs), '_sab_check_stock_uoms', new=check_one):
+            for lines, cabinet_view in ((package.line_ids, False), (cabinets.line_ids, True)):
+                details = collect_procurement_details(lines, package.line_ids, cabinet_view=cabinet_view)
+                cells = procurement_cells(lines.ids, details)
+                good_order = good.odoo_purchase_order_id.name
+                self.assertEqual(cells[4], good_order + '; Nicht erfasst')
+                self.assertEqual(cells[3], 'Nicht erfasst')
+                self.assertNotIn(bad.odoo_purchase_order_id.name + ':', cells[2])
+                self.assertIn(good_order + ':', cells[2])
+        self.assertEqual(set(reqs.mapped('odoo_purchase_order_id.state')), {'draft'})
+
+
+
+    def test_matrix_excel_export_uses_both_live_views_and_internal_access(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        order = self.order(names=('UV1', 'UV3'))
+        cabinets = self.cabinets(order)
+        self.product.odoo_product_id.default_code = '000123'
+        cabinets[0].line_ids.quantity = 9
+        package = self.package(order, cabinets)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        for record, scope in ((order, 'order'), (package, 'package')):
+            action = record.action_sab_export_material_matrix()
+            self.assertEqual(action['url'], '/sab/material-matrix/%s/%s/xlsx' % (scope, record.id))
+            self.assertEqual(action['target'], 'download')
+            book = load_workbook(BytesIO(record._sab_matrix_export_content()))
+            self.assertEqual(book.sheetnames, ['Material', 'Verteiler-EK', 'Artikel-Verteiler-EK'])
+            sheet = book['Material']
+            headers = [cell.value for cell in sheet[1]]
+            row = dict(zip(headers, (cell.value for cell in sheet[2])))
+            self.assertEqual(row['Artikelnummer'], '000123')
+            self.assertEqual(row['Gesamtmenge'], 15)
+            self.assertEqual(row['UV1'], 9)
+            self.assertEqual(row['UV3'], 6)
+            self.assertEqual(row['Angebots-EK'], 120)
+            self.assertEqual(row['Aktueller EK'], 150)
+            self.assertEqual(row['Δ Angebot'], 30)
+            self.assertEqual(row['Technik-EK'], 150)
+            self.assertEqual(row['Δ Technik'], 0)
+            self.assertEqual(row['Δ Angebot (%)'], .25)
+            self.assertEqual(row['Δ Technik (%)'], 0)
+            for sheet_name, columns in (
+                ('Material', ('I', 'K', 'X', 'Y')),
+                ('Verteiler-EK', ('E', 'G', 'H', 'I')),
+                ('Artikel-Verteiler-EK', ('J', 'L', 'N', 'O')),
+            ):
+                target = book[sheet_name]
+                rules = [r for cf in target.conditional_formatting for r in target.conditional_formatting[cf]]
+                self.assertTrue(all(r.type == 'expression' for r in rules))
+                self.assertEqual({r.formula[0] for r in rules}, {
+                    'AND(ISNUMBER($%s2),$%s2%s0)' % (col, col, op)
+                    for col in columns for op in ('>', '<')
+                })
+            self.assertEqual(row['Fehlmenge'], 'Nicht erfasst')
+            self.assertEqual(row['Artikel-Ampel'], 'Grün')
+            self.assertEqual(row['Angebotsmenge'], 12)
+            self.assertEqual(row['Ø Angebots-EK/Einheit'], 10)
+            self.assertEqual(row['Ø aktueller EK/Einheit'], 10)
+            self.assertEqual(row['Technikmenge'], 15)
+            self.assertEqual(row['Ø Technik-EK/Einheit'], 10)
+            detail = book['Artikel-Verteiler-EK']
+            amounts = {values[0]: tuple(values[4:12])
+                       for values in detail.iter_rows(min_row=2, values_only=True)}
+            self.assertEqual(amounts, {'UV1': (6, 9, 9, 60, 90, 30, 90, 0),
+                                       'UV3': (6, 6, 6, 60, 60, 0, 60, 0)})
+            percentages = {v[0]: tuple(v[13:15]) for v in detail.iter_rows(min_row=2, values_only=True)}
+            self.assertEqual(percentages, {'UV1': (.5, 0), 'UV3': (0, 0)})
+            with self.assertRaises(AccessError):
+                record.with_user(self.env.ref('base.public_user'))._sab_matrix_export_content()
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertFalse(package.purchase_requirement_ids)
+
+    def test_order_matrix_selects_multiple_purchase_packages_without_guessing(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        package_a = self.package(order, cabinets[0])
+        package_b = self.package(order, cabinets[1])
+        groups = (package_a | package_b).mapped('sab_material_group_ids').filtered('active')
+        self.assertEqual(len(groups), 2)
+        key = groups[0].material_key
+        self.assertEqual(groups.mapped('material_key'), [key, key])
+        self.assertIn('#sab-matrix/purchase/0/' + key, str(order.sab_material_matrix_html))
+        action = order.action_sab_matrix_cell('purchase', 0, key)
+        self.assertEqual(action['res_model'], 'sab.bom.material.group')
+        self.assertEqual(action['domain'], [('id', 'in', sorted(groups.ids))])
+        assignment = order.action_sab_matrix_cell('supplier', 0, key)
+        wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
+        self.assertEqual(wizard.state, 'assign')
+        self.assertEqual(set(wizard.group_ids.ids), set(groups.ids))
+        for cabinet, package in zip(cabinets, (package_a, package_b)):
+            action = order.action_sab_matrix_cell('purchase-cabinet', cabinet.id, key)
+            self.assertEqual(action['views'], [(self.env.ref('sab_project.sab_material_edit_form').id, 'form')])
+            scoped = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(scoped.bom_id, package)
+            self.assertEqual(scoped.scope_cabinet_id, cabinet)
+            self.assertEqual(scoped.available_cabinet_ids, cabinet)
+            self.assertEqual(scoped.line_ids.cabinet_bom_id, cabinet)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+
+    def test_matrix_direct_technical_review_preserves_scope(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        foreign = self.cabinets(self.order(names=('Other',)))
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[2].line_ids.quantity = 9
+
+        def links():
+            return etree.HTML(str(order.sab_material_matrix_html)).xpath(
+                '//a[starts-with(@href, "#sab-matrix/review/")]/@href')
+
+        self.assertEqual(links(), ['#sab-matrix/review/%s' % b.id for b in cabinets])
+        for invalid in (foreign.id, True, 0, str(cabinets[2].id)):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_review(invalid)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_matrix_review(cabinets[2].id)
+        action = order.action_sab_matrix_review(cabinets[2].id)
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.sab_material_cost_review_form').id, 'form')])
+        review = self.env['sab.bom.material.review'].browse(action['res_id'])
+        self.assertEqual(review.bom_id, cabinets[2])
+        review.action_confirm()
+        self.assertEqual(cabinets.mapped('state'), ['draft', 'draft', 'released'])
+        self.assertEqual(cabinets[2].sab_material_release_ek, 90)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(links(), ['#sab-matrix/review/%s' % b.id for b in cabinets[:2]])
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_review(cabinets[2].id)
+
+        def handover_links():
+            return etree.HTML(str(order.sab_material_matrix_html)).xpath(
+                '//a[starts-with(@href, "#sab-matrix/handover/")]/@href')
+
+        self.assertEqual(handover_links(), ['#sab-matrix/handover/%s' % cabinets[2].id])
+        for invalid in (foreign.id, cabinets[0].id, True, 0, str(cabinets[2].id)):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_handover(invalid)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_matrix_handover(cabinets[2].id)
+        action = order.action_sab_matrix_handover(cabinets[2].id)
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['views'], [(self.env.ref(
+            'sab_project.view_sab_procurement_package_wizard_form').id, 'form')])
+        self.assertEqual(action['context']['default_cabinet_bom_ids'], [Command.set(cabinets[2].ids)])
+        self.assertFalse(cabinets.mapped('sab_handover_package_id'))
+        wizard = self.env['sab.procurement.package.wizard'].with_context(
+            **action['context']).create({'order_id': order.id, 'sab_cabinet_first': True,
+                                         'cabinet_bom_ids': action['context']['default_cabinet_bom_ids']})
+        package = self.env['sab.project.bom'].browse(wizard.action_create_procurement_package()['res_id'])
+        self.assertEqual(package.source_cabinet_bom_ids, cabinets[2])
+        self.assertEqual(package.line_ids.source_cabinet_line_id, cabinets[2].line_ids)
+        self.assertEqual(package.line_ids.quantity, 9)
+        self.assertEqual(cabinets[2].sab_material_release_ek, 90)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertFalse(handover_links())
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_handover(cabinets[2].id)
+
+    def test_purchaser_package_form_excludes_unreadable_production_count(self):
+        # The real buyer GUI on .159 failed in web_read before the matrix
+        # was rendered: production_order_count accessed an unreadable model.
+        buyer = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Material matrix buyer only', 'login': 'sab-material-matrix-buyer-only',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([
+                self.env.ref('base.group_user').id,
+                self.env.ref('sab_project.group_sab_purchasing').id,
+            ])],
+        })
+        self.assertTrue(buyer.has_group('sab_project.group_sab_purchasing'))
+        for group in ('base.group_system', 'project.group_project_manager',
+                      'sab_project.group_sab_employee', 'sab_project.group_sab_purchase_approver'):
+            self.assertFalse(buyer.has_group(group))
+        order = self.order(names=('UV1',))
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        buyer_package = package.with_user(buyer)
+        with self.assertRaises(AccessError):
+            self.env['sab.production.order'].with_user(buyer).check_access('read')
+        self.assertNotIn('production_order_count', buyer_package.fields_get(['production_order_count']))
+        with self.assertRaises(AccessError):
+            buyer_package.read(['production_order_count'])
+        for kind in ('form', 'list'):
+            view = self.env.ref('sab_project.view_sab_project_bom_' + kind)
+            arch = etree.fromstring(buyer_package.get_view(
+                view_id=view.id, view_type=kind)['arch'].encode())
+            self.assertFalse(arch.xpath("//field[@name='production_order_count' or @name='production_order_ids']"))
+            self.assertFalse(arch.xpath("//button[@name='action_create_production_order']"))
+            if kind == 'form':
+                # Existence and web_read alone did not catch the live .160
+                # regression: an ancestor hid the widget for cabinet-first packages.
+                widgets = arch.xpath("//field[@name='sab_material_summary']")
+                self.assertEqual(len(widgets), 1)
+                widget = widgets[0]
+                self.assertEqual(widget.get('widget'), 'sab_material_matrix')
+                self.assertEqual(widget.get('readonly'), '1')
+                group = widget.getparent()
+                self.assertEqual(group.get('invisible'), "bom_scope != 'procurement'")
+                self.assertEqual(group.get('col'), '1')
+                self.assertEqual(group.getparent().tag, 'sheet')
+                metadata = arch.xpath("//sheet/group[field[@name='name'] and field[@name='project_id']]")
+                self.assertEqual(len(metadata), 1)
+                self.assertLess(group.getparent().index(group), group.getparent().index(metadata[0]))
+                self.assertEqual(buyer_package.bom_scope, 'procurement')
+                self.assertTrue(buyer_package.sab_cabinet_first)
+        # Read the actual matrix as this user, not as the fixture administrator.
+        data = buyer_package.web_read({'name': {}, 'sab_material_summary': {}})[0]
+        key = package.sab_material_group_ids.material_key
+        self.assertIn('#sab-matrix/supplier/0/' + key, str(data['sab_material_summary']))
+        self.assertIn('#sab-matrix/purchase-cabinet/%s/%s' % (cabinet.id, key),
+                      str(data['sab_material_summary']))
+        self.assertEqual(package.production_order_count, 0)
+        self.assertIn('production_order_count', package.fields_get(['production_order_count']))
+        self.assertFalse(package.purchase_requirement_ids)
+
+    def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        original = deepcopy(cabinets.mapped('sab_material_baseline'))
+        line = cabinets[0].line_ids
+        key = material_key(line._sab_material_row())
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        href = '#sab-matrix/technical/%s/%s' % (cabinets[0].id, key)
+        self.assertEqual(tree.xpath('//a[@href=$href]/text()', href=href), ['6'])
+        action = order.action_sab_matrix_cell('technical', cabinets[0].id, key)
+        self.assertEqual(action['res_id'], line.id)
+        self.assertEqual(action['target'], 'new')
+        line.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical', cabinets[0].id, key)
+        action = order.action_sab_matrix_cell('technical', cabinets[2].id, key)
+        self.assertEqual(action['res_id'], cabinets[2].line_ids.id)
+        cabinets[2].line_ids.quantity = 9
+        add = order.action_sab_matrix_add_material()
+        self.assertEqual(add['context']['sab_matrix_cabinet_ids'], sorted(cabinets.ids))
+        self.assertFalse(add['context']['default_bom_id'])
+        # A zero cell offers an explicit creation dialog, never a silent write.
+        replacement_key = material_key(line._sab_material_row())
+        add_href = '#sab-matrix/technical-add/%s/%s' % (cabinets[1].id, replacement_key)
+        self.assertEqual(etree.HTML(str(order.sab_material_matrix_html)).xpath(
+            '//a[@href=$href]/text()', href=add_href), ['0'])
+        before = cabinets[1].line_ids
+        add_cell = order.action_sab_matrix_cell('technical-add', cabinets[1].id, replacement_key)
+        context = add_cell['context']
+        self.assertEqual(context['sab_matrix_cabinet_ids'], [cabinets[1].id])
+        self.assertEqual(context['default_bom_id'], cabinets[1].id)
+        self.assertEqual(context['default_odoo_product_id'], self.replacement.odoo_product_id.id)
+        self.assertFalse(context['default_product_id'])
+        self.assertNotIn('default_unit_purchase_price', context)
+        self.assertNotIn('default_sab_lv_position', context)
+        self.assertEqual(cabinets[1].line_ids, before)
+        new_line = self.env['sab.project.bom.line'].create({
+            'bom_id': context['default_bom_id'],
+            'odoo_product_id': context['default_odoo_product_id'],
+            'unit': context['default_unit'], 'optional': context['default_optional'],
+            'quantity': 2,
+        })
+        self.assertEqual(material_key(new_line._sab_material_row()), replacement_key)
+        self.assertEqual(new_line.bom_id, cabinets[1])
+        self.assertEqual(new_line.quantity, 2)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-add', cabinets[1].id, replacement_key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-add', cabinets[1].id, 'odoo:999999999:pcs:0')
+        new_line.action_sab_matrix_remove_technical_line()
+        self.assertEqual(cabinets[1].line_ids, before)
+        added = self.env['sab.project.bom.line'].create({
+            'bom_id': cabinets[0].id, 'odoo_product_id': self.product.odoo_product_id.id,
+            'quantity': 1, 'unit': 'pcs',
+        })
+        added.action_sab_matrix_remove_technical_line()
+        self.assertFalse(added.exists())
+        self.assertEqual(cabinets[1].line_ids.quantity, 6)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        self.assertTrue(cabinets[0].sab_material_change_ids)
+        foreign = self.cabinets(self.order(names=('UV4',)))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical', foreign.id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix without roles', 'login': 'sab-matrix-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical', cabinets[2].id, key)
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-all', 0, key)
+        package = self.package(order, cabinets)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical', cabinets[2].id, key)
+        self.assertNotIn('#sab-matrix/technical/', str(order.sab_material_matrix_html))
+        self.assertNotIn('#sab-matrix/technical-add/', str(order.sab_material_matrix_html))
+        self.assertNotIn('#sab-matrix/technical-all/', str(order.sab_material_matrix_html))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-all', 0, key)
+        group = package.sab_material_group_ids.filtered(lambda g: g.material_key == key)
+        self.assertEqual(len(group), 1)
+        self.assertIn('#sab-matrix/purchase/0/' + key, str(package.sab_material_summary))
+        self.assertIn('#sab-matrix/supplier/0/' + key, str(package.sab_material_summary))
+        self.assertIn('#sab-matrix/purchase/0/' + key, str(order.sab_material_matrix_html))
+        self.assertIn('#sab-matrix/supplier/0/' + key, str(order.sab_material_matrix_html))
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('purchase', 0, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('supplier', 0, 'odoo:999999999:pcs:0')
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('purchase', cabinets[2].id, key)
+        assignment = order.action_sab_matrix_cell('supplier', 0, key)
+        self.assertEqual(assignment['res_model'], 'sab.supplier.assignment.wizard')
+        self.assertEqual(assignment['views'], [(self.env.ref('sab_project.view_sab_supplier_assignment_wizard_form').id, 'form')])
+        assignment_wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
+        self.assertEqual(assignment_wizard.state, 'assign')
+        self.assertEqual(assignment_wizard.group_ids, group)
+        edit = order.action_sab_matrix_cell('purchase', 0, key)
+        self.assertEqual(edit['views'], [(self.env.ref('sab_project.sab_material_edit_form').id, 'form')])
+        wizard = self.env['sab.bom.material.edit'].browse(edit['res_id'])
+        self.assertEqual(wizard.group_id, group)
+        wizard.reason = 'Matrix: UV3 korrigiert'
+        wizard.line_ids.filtered(lambda l: l.cabinet_bom_id == cabinets[2]).quantity = 8
+        self.apply(wizard)
+        self.assertEqual(cabinets[2].line_ids.quantity, 8)
+        self.assertEqual(cabinets[1].line_ids.quantity, 6)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        href = '#sab-matrix/purchase-cabinet/%s/%s' % (cabinets[1].id, key)
+        for record, field in ((order, 'sab_material_matrix_html'), (package, 'sab_material_summary')):
+            self.assertEqual(etree.HTML(str(record[field])).xpath('//a[@href=$href]/text()', href=href), ['6'])
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('purchase-cabinet', cabinets[1].id, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('purchase-cabinet', foreign.id, key)
+        scoped_action = package.action_sab_matrix_cell('purchase-cabinet', cabinets[1].id, key)
+        scoped = self.env[scoped_action['res_model']].browse(scoped_action['res_id'])
+        self.assertEqual(scoped.available_cabinet_ids, cabinets[1])
+        self.assertEqual(scoped.line_ids.cabinet_bom_id, cabinets[1])
+        with self.assertRaises(ValidationError):
+            scoped.write({'scope_cabinet_id': cabinets[2].id})
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        scoped.reason = 'Matrix: nur UV2'
+        scoped.line_ids.quantity = 7
+        self.assertTrue(scoped.preview_valid)
+        self.assertAlmostEqual(scoped.preview_total_ek,
+                               scoped.current_total_ek + scoped.line_ids.unit_purchase_price)
+        self.assertAlmostEqual(scoped.offer_delta_ek, scoped.preview_total_ek - scoped.base_ek)
+        self.assertAlmostEqual(scoped.technical_delta_ek, scoped.preview_total_ek - scoped.technical_ek)
+        self.apply(scoped)
+        self.assertEqual(cabinets[1].line_ids.quantity, 7)
+        self.assertEqual(cabinets[2].line_ids.quantity, 8)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+        forged_action = order.action_sab_matrix_cell('purchase-cabinet', cabinets[1].id, key)
+        forged = self.env[forged_action['res_model']].browse(forged_action['res_id'])
+        forged.reason = 'Scope darf nicht erweitert werden'
+        forged.line_ids.cabinet_bom_id = cabinets[2]
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.apply(forged)
+        forged.line_ids.cabinet_bom_id = cabinets[1]
+        forged.write({'line_ids': [Command.create({
+            'cabinet_bom_id': cabinets[2].id, 'odoo_product_id': self.product.odoo_product_id.id,
+            'quantity': 1, 'unit': 'pcs', 'unit_purchase_price': 10})]})
+        self.assertFalse(forged.preview_valid)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.apply(forged)
+        self.assertEqual(cabinets[1].line_ids.quantity, 7)
+        self.assertEqual(cabinets[2].line_ids.quantity, 8)
+        with self.assertRaises(AccessError):
+            package.with_user(user).action_sab_matrix_cell('purchase', 0, key)
+        with self.assertRaises(ValidationError):
+            package.action_sab_matrix_cell('purchase', cabinets[2].id, key)
+
+
+    def test_matrix_technical_bulk_quantity_and_price_keep_exact_scope(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        original = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets.line_ids.write({'unit_purchase_price': 10})
+        cabinets[1].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        selected = (cabinets[0] | cabinets[2]).line_ids
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        href = '#sab-matrix/technical-all/0/' + key
+        self.assertTrue(etree.HTML(str(order.sab_material_matrix_html)).xpath('//a[@href=$href]', href=href))
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        self.assertEqual(action['domain'], [('id', 'in', sorted(selected.ids))])
+        self.assertCountEqual(self.env['sab.project.bom.line'].search(action['domain']).ids, selected.ids)
+        reversed_lines = self.env['sab.project.bom.line'].browse(list(reversed(selected.ids)))
+        reversed_action = order._sab_matrix_technical_action(selected.bom_id, reversed_lines)
+        self.assertEqual(reversed_action['domain'], action['domain'])
+        self.assertEqual(action['context']['sab_matrix_cabinet_ids'], sorted((cabinets[0] | cabinets[2]).ids))
+        self.assertEqual(action['views'][0], (self.env.ref('sab_project.sab_matrix_technical_bulk_list').id, 'list'))
+        self.assertIn('multi_edit="1"', self.env.ref('sab_project.sab_matrix_technical_bulk_list').arch_db)
+        self.assertFalse(action['context']['create'])
+        other_values = (cabinets[1].line_ids.quantity, cabinets[1].line_ids.unit_purchase_price)
+        before_revision = {b.id: b.sab_material_revision for b in cabinets}
+        before = {b.id: len(b.sab_material_change_ids) for b in cabinets}
+        # Native multi-record write, not a second material store.
+        selected.write({'quantity': 8, 'unit_purchase_price': 12})
+        self.assertEqual(selected.mapped('quantity'), [8, 8])
+        self.assertEqual(selected.mapped('unit_purchase_price'), [12, 12])
+        self.assertEqual((cabinets[1].line_ids.quantity, cabinets[1].line_ids.unit_purchase_price), other_values)
+        for cabinet in (cabinets[0] | cabinets[2]):
+            self.assertEqual(cabinet.sab_material_revision, before_revision[cabinet.id] + 1)
+            self.assertEqual(len(cabinet.sab_material_change_ids), before[cabinet.id] + 1)
+        self.assertEqual(cabinets[1].sab_material_revision, before_revision[cabinets[1].id])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        for cabinet in (cabinets[0] | cabinets[2]):
+            self.assertEqual(tree.xpath('//a[@href=$href]/text()',
+                href='#sab-matrix/technical/%s/%s' % (cabinet.id, key)), ['8'])
+        for bad in (False, cabinets[0].id):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell('technical-all', bad, key)
+        cabinets[2].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-all', 0, key)
+
+    def test_matrix_selected_technical_replacement_preserves_scope_and_basis(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = (cabinets[0] | cabinets[2]).line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        supplier = self.supplier_product(self.product)
+        lines.write({'supplier_product_id': supplier.id, 'unit_purchase_price': 10})
+        unchanged = cabinets[1].line_ids._sab_material_row()
+        key = material_key(lines[0]._sab_material_row())
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        view = self.env['ir.ui.view'].browse(action['views'][0][0])
+        self.assertIn('action_sab_matrix_replace_selected', view.arch_db)
+
+        def open_wizard():
+            result = lines.action_sab_matrix_replace_selected()
+            self.assertEqual(result['res_model'], 'sab.matrix.technical.replace')
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            wizard.write({'product_id': self.replacement.odoo_product_id.id,
+                          'unit_purchase_price': 17, 'reason': 'Geprüfter Ersatz'})
+            return wizard
+
+        stale = open_wizard()
+        lines[0].note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        self.assertTrue(all(line.supplier_product_id == supplier for line in lines))
+        wizard = open_wizard()
+        with self.assertRaises(ValidationError):
+            wizard.write({'line_ids': [Command.clear()]})
+        self.assertTrue(wizard.selected_cost_delta_known)
+        self.assertEqual(wizard.selected_cost_before, 120)
+        self.assertEqual(wizard.selected_cost_after, 204)
+        self.assertEqual(wizard.selected_cost_delta, 84)
+        wizard.unit_purchase_price = 0
+        self.assertFalse(wizard.selected_cost_after_known)
+        self.assertFalse(wizard.selected_cost_delta_known)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.unit_purchase_price = 17
+        self.assertEqual(wizard.selected_cost_delta, 84)
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.action_apply()
+        self.assertEqual(lines.mapped('odoo_product_id'), self.replacement.odoo_product_id)
+        self.assertFalse(lines.mapped('product_id'))
+        self.assertFalse(lines.mapped('supplier_product_id'))
+        self.assertEqual(lines.mapped('quantity'), [6, 6])
+        self.assertEqual(lines.mapped('unit_purchase_price'), [17, 17])
+        self.assertEqual(cabinets[1].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for bom in cabinets[0] | cabinets[2]:
+            self.assertEqual(bom.sab_material_revision, before[bom.id] + 1)
+            self.assertEqual(bom.sab_material_current_ek, 102)
+            self.assertIn('Geprüfter Ersatz', bom.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertEqual(cabinets[1].sab_material_revision, before[cabinets[1].id])
+        self.assertEqual(sum(cabinets.mapped('sab_material_current_ek')), 264)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix replacement without roles', 'login': 'sab-matrix-replace-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            lines.with_user(user).action_sab_matrix_replace_selected()
+        cabinets[0].action_release()
+        with self.assertRaises(ValidationError):
+            lines.action_sab_matrix_replace_selected()
+
+    def test_matrix_direct_cabinet_replacement_preserves_other_scopes(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = cabinets.line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        unchanged = [bom.line_ids._sab_material_row() for bom in cabinets[1:]]
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', 0, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', cabinets[0].id, 'odoo:999999999:pcs:0')
+        foreign = self.cabinets(self.order(names=('Foreign',)))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', foreign.id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix replacement without roles', 'login': 'sab-direct-matrix-replace-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-replace', cabinets[0].id, key)
+        action = order.action_sab_matrix_cell('technical-replace', cabinets[0].id, key)
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['res_model'], 'sab.matrix.technical.replace')
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(wizard.line_ids, cabinets[0].line_ids)
+        wizard.write({'product_id': self.replacement.odoo_product_id.id,
+                      'unit_purchase_price': 17, 'reason': 'Direkter Austausch UV1'})
+        self.assertEqual((wizard.selected_cost_before, wizard.selected_cost_after,
+                          wizard.selected_cost_delta), (60, 102, 42))
+        wizard.action_apply()
+        self.assertEqual(cabinets[0].line_ids.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(cabinets[0].line_ids.quantity, 6)
+        self.assertEqual([bom.line_ids._sab_material_row() for bom in cabinets[1:]], unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [102, 60, 60])
+        self.assertEqual([bom.sab_material_revision - before[bom.id] for bom in cabinets], [1, 0, 0])
+        self.assertIn('Direkter Austausch UV1', cabinets[0].sab_material_change_ids.sorted('id')[-1].reason)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', cabinets[0].id, key)
+        cabinets[1].action_release()
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-replace', cabinets[1].id, key)
+
+    def test_matrix_direct_cabinet_removal_preserves_other_scopes(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = cabinets[0].line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        unchanged = [bom.line_ids._sab_material_row() for bom in cabinets[1:]]
+        key = material_key(lines._sab_material_row())
+        for bad in (0, False):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell('technical-remove', bad, key)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', cabinets[0].id, 'odoo:999999999:pcs:0')
+        foreign = self.cabinets(self.order(names=('Foreign',)))
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', foreign.id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix removal without roles', 'login': 'sab-direct-matrix-remove-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-remove', cabinets[0].id, key)
+
+        def open_removal():
+            action = order.action_sab_matrix_cell('technical-remove', cabinets[0].id, key)
+            self.assertEqual(action['target'], 'new')
+            self.assertEqual(action['res_model'], 'sab.matrix.technical.replace')
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.operation, 'remove')
+            self.assertEqual(wizard.line_ids, lines)
+            self.assertEqual((wizard.selected_cost_before, wizard.selected_cost_after,
+                              wizard.selected_cost_delta), (60, 0, -60))
+            return wizard
+
+        stale = open_removal()
+        stale.write({'reason': 'Nicht benötigt', 'confirm_removal': True})
+        lines.note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        wizard = open_removal()
+        wizard.reason = 'Direkt aus UV1 entfernt'
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_removal = True
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.action_apply()
+        self.assertFalse(lines.exists())
+        self.assertFalse(cabinets[0].line_ids)
+        self.assertEqual([bom.line_ids._sab_material_row() for bom in cabinets[1:]], unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [0, 60, 60])
+        self.assertEqual([bom.sab_material_revision - before[bom.id] for bom in cabinets], [1, 0, 0])
+        self.assertIn('Direkt aus UV1 entfernt', cabinets[0].sab_material_change_ids.sorted('id')[-1].reason)
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', cabinets[0].id, key)
+        cabinets[1].action_release()
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_cell('technical-remove', cabinets[1].id, key)
+        with self.assertRaises(ValidationError):
+            cabinets[0].action_release()
+
+    def test_matrix_direct_all_replacement_removal_and_scope_guard(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        original = cabinets[0].line_ids.odoo_product_id
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[2].action_release()
+        unchanged = cabinets[2].line_ids._sab_material_row()
+        revision = cabinets.mapped('sab_material_revision')
+        selected = (cabinets[0] | cabinets[1]).line_ids
+        for kind in ('technical-replace-all', 'technical-remove-all'):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell(kind, cabinets[0].id, key)
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell(kind, 0, 'odoo:999999999:pcs:0')
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix all without roles', 'login': 'sab-direct-matrix-all-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-replace-all', 0, key)
+        action = order.action_sab_matrix_cell('technical-replace-all', 0, key)
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(set(wizard.line_ids.ids), set(selected.ids))
+        self.assertEqual(wizard.matrix_scope, {'order_id': order.id, 'cabinet_id': 0, 'key': key})
+        self.assertEqual(wizard.selected_cost_before, 120)
+        with self.assertRaises(ValidationError):
+            wizard.write({'matrix_scope': False})
+        with self.assertRaises(ValidationError):
+            self.env[wizard._name].create({'matrix_scope': {}})
+        with self.assertRaises(ValidationError):
+            self.env[wizard._name].with_context(default_matrix_scope={}).create({})
+        wizard.write({'product_id': self.replacement.odoo_product_id.id,
+                      'unit_purchase_price': 17, 'reason': 'Ersatz in allen bearbeitbaren Verteilern'})
+        self.assertEqual((wizard.selected_cost_after, wizard.selected_cost_delta), (204, 84))
+        wizard.action_apply()
+        self.assertEqual(selected.mapped('odoo_product_id'), self.replacement.odoo_product_id)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [102, 102, 60])
+        self.assertEqual(cabinets[2].line_ids._sab_material_row(), unchanged)
+        new_key = material_key(selected[0]._sab_material_row())
+        removal_action = order.action_sab_matrix_cell('technical-remove-all', 0, new_key)
+        removal = self.env[removal_action['res_model']].browse(removal_action['res_id'])
+        self.assertEqual(set(removal.line_ids.ids), set(selected.ids))
+        self.assertEqual((removal.selected_cost_before, removal.selected_cost_delta), (204, -204))
+        removal.reason = 'Entfall in allen bearbeitbaren Verteilern'
+        with self.assertRaises(ValidationError):
+            removal.action_apply()
+        removal.confirm_removal = True
+        removal.action_apply()
+        self.assertFalse(selected.exists())
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [0, 0, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets[2].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets[2].line_ids.odoo_product_id, original)
+        self.assertEqual(cabinets[2].sab_material_release_ek, 60)
+        self.assertEqual([b.sab_material_revision - rev for b, rev in zip(cabinets, revision)], [2, 2, 0])
+
+    def test_matrix_direct_all_rejects_new_matching_scope(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        selected = (cabinets[0] | cabinets[1]).line_ids
+        original = selected[0].odoo_product_id
+        key = material_key(selected[0]._sab_material_row())
+        third = cabinets[2].line_ids
+        third.write({'odoo_product_id': self.replacement.odoo_product_id.id, 'product_id': False,
+                     'supplier_product_id': False, 'unit_purchase_price': 17})
+        action = order.action_sab_matrix_cell('technical-remove-all', 0, key)
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(set(wizard.line_ids.ids), set(selected.ids))
+        wizard.write({'reason': 'Veraltete Gesamtauswahl', 'confirm_removal': True})
+        before = [line._sab_material_row() for line in selected]
+        third.write({'odoo_product_id': original.id, 'product_id': False,
+                     'supplier_product_id': False, 'unit_purchase_price': 10})
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual([line._sab_material_row() for line in selected], before)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
+
+    def test_matrix_direct_quantity_scopes_and_basis(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        key = material_key(cabinets[0].line_ids._sab_material_row())
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[2].action_release()
+        unchanged = cabinets[2].line_ids._sab_material_row()
+        revision = cabinets.mapped('sab_material_revision')
+        selected = (cabinets[0] | cabinets[1]).line_ids
+
+        for kind, cabinet_id in (('technical-quantity', 0),
+                                 ('technical-quantity-all', cabinets[0].id),
+                                 ('technical-quantity', cabinets[2].id)):
+            with self.assertRaises(ValidationError):
+                order.action_sab_matrix_cell(kind, cabinet_id, key)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Direct matrix quantity without roles', 'login': 'sab-direct-matrix-qty-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_cell('technical-quantity', cabinets[0].id, key)
+
+        def open_quantity(kind, cabinet_id, lines, quantity):
+            action = order.action_sab_matrix_cell(kind, cabinet_id, key)
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.operation, 'quantity')
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            self.assertEqual(wizard.matrix_scope, {'order_id': order.id, 'cabinet_id': cabinet_id, 'key': key})
+            wizard.write({'new_quantity': quantity, 'reason': 'Direkte technische Mengenänderung'})
+            return wizard
+
+        single = open_quantity('technical-quantity', cabinets[0].id, cabinets[0].line_ids, 8)
+        self.assertEqual((single.selected_cost_before, single.selected_cost_after, single.selected_cost_delta),
+                         (60, 80, 20))
+        with self.assertRaises(ValidationError):
+            single.action_apply()
+        single.confirm_quantity = True
+        single.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [80, 60, 60])
+
+        stale = open_quantity('technical-quantity-all', 0, selected, 9)
+        stale.confirm_quantity = True
+        cabinets[1].line_ids.note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        all_wizard = open_quantity('technical-quantity-all', 0, selected, 9)
+        self.assertEqual((all_wizard.selected_cost_before, all_wizard.selected_cost_after,
+                          all_wizard.selected_cost_delta), (140, 180, 40))
+        all_wizard.confirm_quantity = True
+        all_wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [90, 90, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets[2].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets[2].sab_material_release_ek, 60)
+        self.assertEqual(cabinets[0].sab_material_revision, revision[0] + 2)
+        self.assertEqual(cabinets[2].sab_material_revision, revision[2])
+        self.assertIn('Direkte technische Mengenänderung', cabinets[1].sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertCountEqual(selected.mapped('quantity'), [9, 9])
+
+    def test_matrix_selected_technical_quantity_preview_and_apply(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = (cabinets[0] | cabinets[2]).line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        cabinets[0].line_ids.write({'quantity': 6, 'unit_purchase_price': 10})
+        cabinets[2].line_ids.write({'quantity': 2, 'unit_purchase_price': 15})
+        unchanged = cabinets[1].line_ids._sab_material_row()
+        key = material_key(lines[0]._sab_material_row())
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        self.assertIn('action_sab_matrix_quantity_selected',
+                      self.env['ir.ui.view'].browse(action['views'][0][0]).arch_db)
+        self.assertIn('action_sab_matrix_quantity_selected',
+                      self.env.ref('sab_project.sab_matrix_technical_line_form').arch_db)
+
+        def open_wizard():
+            result = lines.action_sab_matrix_quantity_selected()
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(wizard.operation, 'quantity')
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            wizard.write({'new_quantity': 8, 'reason': 'Geprüfter Mehrbedarf'})
+            return wizard
+
+        stale = open_wizard()
+        stale.confirm_quantity = True
+        lines[0].note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        wizard = open_wizard()
+        self.assertEqual(wizard.selected_cost_before, 90)
+        self.assertEqual(wizard.selected_cost_after, 200)
+        self.assertEqual(wizard.selected_cost_delta, 110)
+        self.assertIn('60,0000 → 80,0000', wizard.selected_cabinet_cost_preview)
+        self.assertIn('30,0000 → 120,0000', wizard.selected_cabinet_cost_preview)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_quantity = True
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.action_apply()
+        self.assertEqual(lines.mapped('quantity'), [8, 8])
+        self.assertCountEqual(lines.mapped('unit_purchase_price'), [10, 15])
+        self.assertEqual(cabinets[1].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for bom, cost in ((cabinets[0], 80), (cabinets[2], 120)):
+            self.assertEqual(bom.sab_material_revision, before[bom.id] + 1)
+            self.assertEqual(bom.sab_material_current_ek, cost)
+            self.assertIn('Geprüfter Mehrbedarf', bom.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertEqual(cabinets[1].sab_material_revision, before[cabinets[1].id])
+        tree = etree.HTML(str(order.sab_material_matrix_html))
+        for cabinet in (cabinets[0] | cabinets[2]):
+            self.assertEqual(tree.xpath('//a[@href=$href]/text()',
+                href='#sab-matrix/technical/%s/%s' % (cabinet.id, key)), ['8'])
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+
+    def test_matrix_selected_technical_removal_preserves_scope_and_basis(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        lines = (cabinets[0] | cabinets[2]).line_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        unchanged = cabinets[1].line_ids._sab_material_row()
+        key = material_key(lines[0]._sab_material_row())
+        action = order.action_sab_matrix_cell('technical-all', 0, key)
+        view = self.env['ir.ui.view'].browse(action['views'][0][0])
+        self.assertIn('action_sab_matrix_remove_selected', view.arch_db)
+
+        def open_wizard():
+            result = lines.action_sab_matrix_remove_selected()
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(wizard.operation, 'remove')
+            self.assertEqual(set(wizard.line_ids.ids), set(lines.ids))
+            return wizard
+
+        stale = open_wizard()
+        stale.write({'reason': 'Nicht benötigt', 'confirm_removal': True})
+        lines[0].note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        self.assertEqual(len(lines.exists()), 2)
+        wizard = open_wizard()
+        self.assertEqual(wizard.selected_quantity, 12)
+        self.assertTrue(wizard.selected_cost_delta_known)
+        self.assertEqual(wizard.selected_cost_before, 120)
+        self.assertEqual(wizard.selected_cost_after, 0)
+        self.assertEqual(wizard.selected_cost_delta, -120)
+        with self.assertRaises(ValidationError):
+            wizard.write({'operation': 'replace'})
+        wizard.reason = 'Nicht benötigt'
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_removal = True
+        wizard.reason = ' '
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix removal without roles', 'login': 'sab-matrix-remove-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            lines.with_user(user).action_sab_matrix_remove_selected()
+        before = {bom.id: bom.sab_material_revision for bom in cabinets}
+        wizard.reason = 'Nicht benötigt'
+        wizard.action_apply()
+        self.assertFalse(lines.exists())
+        self.assertFalse((cabinets[0] | cabinets[2]).line_ids)
+        self.assertEqual(cabinets[1].line_ids._sab_material_row(), unchanged)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for bom in cabinets[0] | cabinets[2]:
+            self.assertEqual(bom.sab_material_revision, before[bom.id] + 1)
+            self.assertEqual(bom.sab_material_current_ek, 0)
+            self.assertIn('Nicht benötigt', bom.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertEqual(cabinets[1].sab_material_revision, before[cabinets[1].id])
+        self.assertEqual(sum(cabinets.mapped('sab_material_current_ek')), 60)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        with self.assertRaises(ValidationError):
+            cabinets[0].action_release()
+

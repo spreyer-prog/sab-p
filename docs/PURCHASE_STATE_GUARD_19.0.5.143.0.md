@@ -1,0 +1,9 @@
+# Schutz nativer Bestellzustände (19.0.5.143.0)
+
+Stand 08.12.2026; Ausgangs-HEAD `3d05b335e947eb102ceafeadf2d5e6003c0d5d7a`. Schnelltests und Community-Integration des Ausgangsstands melden success (48126692016 und 48126692306); keine kombinierte Odoo.sh-Statusmeldung.
+
+SAB-P-Bestellungen müssen als Entwurf angelegt werden, auch bei Kontextdefaults. Direkte Statusänderungen (außer Entwurf → gesendet) und Entfernung des SAB-P-Kennzeichens sind gesperrt. Normale Bestellungen werden nur bei einer nachträglichen Kennzeichnung geprüft; diese ist ausschließlich im Entwurf zulässig. Keine zweite Technikfreigabe. Die bestehenden nativen Bestätigungs-, Freigabe- und Stornoaktionen erhalten erst nach ihren vorhandenen Prüfungen einen kurzlebigen serverseitigen ContextVar-Schreibbereich für Cursor, Benutzer, konkrete Bestell-IDs und Zielzustand. Ein RPC-Kontext kann ihn nicht erzeugen. Bei Ausnahmen wird er zurückgesetzt. Unveränderte Zustände werden nicht erneut genehmigt; keine Migration oder Änderung historischer Buchungen.
+
+Lokale Syntaxprüfung der fünf geänderten/neuen Python-Dateien und sieben neue isolierte Ausführungstests sowie sechs bestehende isolierte Aktionstests erfolgreich. Zwei neue Methoden in der bereits ausgewählten Odoo-Community-Testklasse TestSabStandardPurchaseApproval ergänzt. Diese Odoo-Tests wurden lokal nicht ausgeführt. Odoo, PostgreSQL und Docker sind lokal nicht verfügbar.
+
+Offen: tatsächlicher RFQ-/Bestellversand (Entwurf → gesendet bleibt bewusst zulässig), Zuordnung SAB-P-gebundener Materialpositionen zu unmarkierten Bestellungen, nachträgliche Positionsänderungen und konkurrierende Transaktionen (insbesondere gleichzeitige Kennzeichen-/Statusänderung). Keine zusätzlichen Datenbanksperren in diesem Paket; native Transaktionsisolation, MRO, Upgrade und Enterprise-Integration müssen nachgewiesen werden. Noch keine Produktivfreigabe.
