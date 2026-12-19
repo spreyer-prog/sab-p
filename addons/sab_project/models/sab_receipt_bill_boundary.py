@@ -5,6 +5,8 @@ from contextvars import ContextVar
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
+from .sab_odoo_receipt_security_fix import _has_suite_supplier_move
+
 
 # A server-owned, call-local scope, not an RPC context flag. Nested native
 # validation and elevated accounting calls must retain it; always reset it.
@@ -29,8 +31,9 @@ class StockPickingSabReceiptBillBoundary(models.Model):
     _inherit = 'stock.picking'
 
     def _sab_requires_receipt_bill_boundary(self):
-        return any(p.sab_is_suite_receipt and p.state not in ('done', 'cancel')
-                   and p.picking_type_id.code == 'incoming' for p in self)
+        return any(p.state not in ('done', 'cancel') and (
+            (p.sab_is_suite_receipt and p.picking_type_id.code == 'incoming')
+            or _has_suite_supplier_move(p)) for p in self)
 
     def button_validate(self):
         with _receipt_bill_scope(self._sab_requires_receipt_bill_boundary()):

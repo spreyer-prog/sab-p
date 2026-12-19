@@ -32,9 +32,23 @@ class Parent:
         return [SimpleNamespace(move_type=v.get('actual_type', v.get('move_type', 'entry'))) for v in vals_list]
 
 
+def movement(*, ident=1, suite=False, source='internal', destination='supplier',
+             state='assigned', origin=False):
+    return SimpleNamespace(id=ident, state=state,
+        location_id=SimpleNamespace(usage=source), location_dest_id=SimpleNamespace(usage=destination),
+        purchase_line_id=SimpleNamespace(order_id=SimpleNamespace(sab_is_suite_order=suite)),
+        origin_returned_move_id=origin)
+
+
 namespace = {'contextmanager': contextmanager, 'ContextVar': ContextVar,
              'api': SimpleNamespace(model_create_multi=lambda f: f),
              'models': SimpleNamespace(Model=Parent), 'ValidationError': ValidationError}
+role_source = SOURCE.with_name('sab_odoo_receipt_security_fix.py')
+role_helper = [n for n in ast.parse(role_source.read_text()).body
+               if isinstance(n, ast.FunctionDef) and n.name == '_has_suite_supplier_move']
+# Allow running the original model during regression comparison.
+if role_helper:
+    exec(compile(ast.Module(body=role_helper, type_ignores=[]), str(role_source), 'exec'), namespace)
 parsed = ast.parse(SOURCE.read_text())
 body = [n for n in parsed.body if not isinstance(n, (ast.Import, ast.ImportFrom))]
 exec(compile(ast.Module(body=body, type_ignores=[]), str(SOURCE), 'exec'), namespace)
@@ -58,10 +72,12 @@ class TestReceiptBillBoundary(unittest.TestCase):
         account.created = 0
         return account
 
-    def picking(self, callback, *, suite=True, state='assigned', code='incoming'):
+    def picking(self, callback, *, suite=True, state='assigned', code='incoming', moves=()):
         picking = Picking()
-        picking.rows = [SimpleNamespace(sab_is_suite_receipt=suite, state=state,
-                                        picking_type_id=SimpleNamespace(code=code))]
+        row = SimpleNamespace(sab_is_suite_receipt=suite, state=state,
+                              picking_type_id=SimpleNamespace(code=code), move_ids=moves)
+        row.sudo = lambda: row
+        picking.rows = [row]
         picking.callback = callback
         return picking
 
@@ -121,6 +137,43 @@ class TestReceiptBillBoundary(unittest.TestCase):
             with scope(True):
                 raise RuntimeError('test')
         self.assertFalse(active.get())
+
+    def test_supplier_return_and_replacement_block_automatic_credit(self):
+        original = movement(ident=10, suite=True, source='supplier', destination='internal', state='done')
+        returned = movement(ident=11, origin=original)
+        replacement = movement(ident=12, origin=returned, source='supplier', destination='internal')
+        for move, code in ((movement(suite=True), 'outgoing'), (returned, 'outgoing'),
+                           (replacement, 'incoming')):
+            for method in ('button_validate', '_action_done'):
+                with self.subTest(move=move.id, code=code, method=method):
+                    account = self.account()
+                    picking = self.picking(lambda: account.create([{'move_type': 'in_refund'}]),
+                                           suite=False, code=code, moves=(move,))
+                    with self.assertRaises(ValidationError):
+                        getattr(picking, method)()
+                    self.assertEqual(account.created, 0)
+                    self.assertFalse(active.get())
+                    self.assertEqual(account.create([{'move_type': 'in_refund'}])[0].move_type, 'in_refund')
+
+    def test_supplier_return_cannot_invoke_purchase_invoice_action(self):
+        original = movement(ident=10, suite=True, state='done')
+        picking = self.picking(Purchase().action_create_invoice, suite=False, code='outgoing',
+                               moves=(movement(origin=original),))
+        with self.assertRaises(ValidationError):
+            picking._action_done()
+        self.assertEqual(Purchase().action_create_invoice(), 'invoice action')
+
+    def test_supplier_return_allows_stock_valuation_not_customer_scope(self):
+        original = movement(ident=10, suite=True, state='done')
+        account = self.account()
+        picking = self.picking(lambda: account.create([{'move_type': 'entry'}]), suite=False,
+                               code='outgoing', moves=(movement(origin=original),))
+        self.assertEqual(picking._action_done()[0].move_type, 'entry')
+        for move in (movement(origin=original, destination='customer'),
+                     movement(origin=original, state='cancel'), movement()):
+            picking = self.picking(lambda: account.create([{'move_type': 'in_refund'}]), suite=False,
+                                   code='outgoing', moves=(move,))
+            self.assertEqual(picking.button_validate()[0].move_type, 'in_refund')
 
 
 if __name__ == '__main__':

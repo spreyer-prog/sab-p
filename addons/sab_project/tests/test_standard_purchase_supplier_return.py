@@ -123,7 +123,53 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         # Its verified original completed move is still authoritative.
         return_move.write({'purchase_line_id': False})
         self.assertFalse(return_move.purchase_line_id)
+        # Native stock access alone is insufficient even before the direct
+        # purchase line is restored from the booked source movement.
+        from unittest.mock import patch
+        from odoo import Command
+        from odoo.exceptions import AccessError
+
+        native_user = self.env['res.users'].sudo().create({
+            'name': 'Synthetische native Lagerrolle ohne SAB-P',
+            'login': 'native-return-without-sab@example.invalid',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set([self.env.company.id])],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('stock.group_stock_user').id])],
+        })
+        restricted = return_picking.with_user(native_user)
+        for method in ('button_validate', '_action_done'):
+            with self.subTest(method=method):
+                with self.assertRaisesRegex(AccessError, 'SAB-P-Wareneingänge'), self.env.cr.savepoint():
+                    getattr(restricted, method)()
+                return_picking.invalidate_recordset()
+                self.assertFalse(return_move.purchase_line_id)
+                self.assertNotEqual(return_picking.state, 'done')
+                self.assertEqual(line.qty_received, 6.0)
+
+        # Simulate an inherited automatic credit hook in both actual native
+        # picking entry points. Even sudo must remain inside the bill gate.
+        def automatic_credit(picking):
+            picking.env['account.move'].sudo().create({'move_type': 'in_refund'})
+
+        before_invoices = purchase_order.invoice_ids
+        for method in ('button_validate', '_action_done'):
+            with self.subTest(method=method):
+                with patch.object(type(return_picking), '_sab_check_receipt_booking_role', automatic_credit):
+                    with self.assertRaisesRegex(ValidationError, 'bitte separat'), self.env.cr.savepoint():
+                        getattr(return_picking, method)()
+                return_picking.invalidate_recordset()
+                self.assertFalse(return_move.purchase_line_id)
+                self.assertNotEqual(return_picking.state, 'done')
+                self.assertEqual(line.qty_received, 6.0)
+                self.assertEqual(purchase_order.invoice_ids, before_invoices)
+                self.assertFalse(self.env['sab.stock.movement'].search([
+                    ('odoo_stock_move_id', '=', return_move.id)]))
+
+        # With the proper SAB-P role, the unchanged return booking restores
+        # the link and creates no credit note.
         return_picking.button_validate()
+        self.assertEqual(purchase_order.invoice_ids, before_invoices)
         self.assertEqual(return_move.purchase_line_id, line)
         self.assertEqual(original_move.purchase_line_id, line)
 
