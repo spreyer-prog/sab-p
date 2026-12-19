@@ -1086,6 +1086,21 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                 finally:
                     record.write({"active": True})
 
+        # Invalid references, including Unicode line breaks, fail at source
+        # validation before native creation or material use is committed.
+        article = self.supplier_product.with_context(skip_sab_supplierinfo_sync=True)
+        original_number = article.supplier_article_number
+        for invalid_number in ("A\u20281", "A\u20291", "A\n1"):
+            with self.subTest(reference=invalid_number):
+                article.write({"supplier_article_number": invalid_number})
+                try:
+                    with self.assertRaisesRegex(ValidationError, "Lagerzusatz: Artikel, Lieferant und gültige Lieferantenartikelnummer"), self.env.cr.savepoint():
+                        wizard.action_add()
+                    self.assertFalse(order.order_line or order.picking_ids or order.invoice_ids)
+                    self.assertFalse(wizard.completed or wizard.result_line_id)
+                finally:
+                    article.write({"supplier_article_number": original_number})
+
         # An internal exception after native creation must roll back the
         # entire addition, even when the caller catches the exception.
         # Deliberately do not put an external savepoint around the action.

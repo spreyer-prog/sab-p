@@ -139,6 +139,30 @@ class TestFreeStockExtra(unittest.TestCase):
     def test_matching_source(self):
         self.source(self.order, self.article, self.product)
 
+    def test_supplier_reference_is_single_line_before_native_creation(self):
+        for number in (False, '', '  ', 'A\n1', 'A\r1', 'A\u20281', 'A\u20291', 'A\v1', 'A\x851', 'A\n'):
+            self.article.supplier_article_number = number
+            with self.subTest(number=number), self.assertRaisesRegex(ValidationError, 'Lieferantenartikelnummer'):
+                self.source(self.order, self.article, self.product)
+
+    def test_source_returns_normalized_commercial_reference(self):
+        self.article.supplier_article_number = ' 0001 '
+        self.assertEqual(self.source(self.order, self.article, self.product), '0001')
+
+    def test_stock_description_has_one_reference_and_no_seller_context(self):
+        self.partner.lang = 'de_DE'
+        calls = []
+        self.product.with_context = lambda **ctx: (calls.append(ctx) or NS(display_name='[ART] Platte'))
+        text = context['_stock_supplier_line_description'](self.product, self.partner, 'en_US', '0001')
+        self.assertEqual(text, '[ART] Platte\nLieferanten-Art.-Nr.: 0001')
+        self.assertEqual(calls, [dict(lang='de_DE', partner_id=False, seller_id=False, display_default_code=True)])
+
+    def test_stock_description_rejects_duplicate_reference_before_creation(self):
+        self.partner.lang = 'de_DE'
+        self.product.with_context = lambda **ctx: NS(display_name='Artikel\nLieferanten-Art.-Nr.: 2')
+        with self.assertRaisesRegex(ValidationError, 'bereits eine Lieferantenartikelnummer'):
+            context['_stock_supplier_line_description'](self.product, self.partner, 'en_US', '0001')
+
     def test_wrong_supplier(self):
         self.order.partner_id = 88
         with self.assertRaises(ValidationError):

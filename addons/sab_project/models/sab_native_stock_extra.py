@@ -44,6 +44,7 @@ def _check_stock_source(order, article, product):
         raise ValidationError(_("Lagerzusatz: Lieferant oder Lieferantenkontakt ist inaktiv oder fehlt."))
     if partner.company_id and partner.company_id != order.company_id:
         raise ValidationError(_("Lagerzusatz: Lieferantenkontakt gehört zu einem anderen Unternehmen."))
+    number = article.supplier_article_number or ""
     if (not product or not product.active or not product.purchase_ok or not product.is_storable
             or (product.company_id and product.company_id != order.company_id)
             or not article.active or article.odoo_product_id != product
@@ -51,12 +52,20 @@ def _check_stock_source(order, article, product):
             or partner != order.partner_id
             or (article.valid_from and article.valid_from > today)
             or (article.valid_until and article.valid_until < today)
-            or not (article.supplier_article_number or "").strip()
-            or "\n" in article.supplier_article_number or "\r" in article.supplier_article_number):
+            or not number.strip() or number.splitlines() != [number]):
         raise ValidationError(_("Lagerzusatz: Artikel, Lieferant und gültige Lieferantenartikelnummer müssen übereinstimmen."))
     _ledger_unit(order.env, product.uom_id)
     if article._sab_odoo_uom() != product.uom_id:
         raise ValidationError(_("Lagerzusatz: Lieferanten- und Lagereinheit stimmen nicht überein."))
+    return number.strip()
+
+
+def _stock_supplier_line_description(product, partner, user_lang, number):
+    description = product.with_context(lang=partner.lang or user_lang,
+                                       partner_id=False, seller_id=False, display_default_code=True).display_name
+    if any(part.strip().startswith("Lieferanten-Art.-Nr.:") for part in description.splitlines()):
+        raise ValidationError(_("Der Artikeltext enthält bereits eine Lieferantenartikelnummer."))
+    return description + "\nLieferanten-Art.-Nr.: " + number
 
 
 def _free_stock_net_cost(line):
@@ -460,7 +469,7 @@ class SabNativeStockExtra(models.TransientModel):
         if order.state != "draft" or order.company_id != self.env.company:
             raise ValidationError(_("Zusatzmaterial benötigt einen unversendeten Entwurf der aktiven Firma."))
         article, product = self.article_id, self.product_id
-        _check_stock_source(order, article, product)
+        number = _check_stock_source(order, article, product)
         quantity = _exact_quantity(self.quantity)
         if not isfinite(self.price_unit) or self.price_unit < 0:
             raise ValidationError(_("Ungültiger Einkaufspreis für Lagerzusatz."))
@@ -471,13 +480,12 @@ class SabNativeStockExtra(models.TransientModel):
                 line = self._sab_add_project_purchase_extra(self.package_id, self.cabinet_id, order, article, product, quantity)
                 super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
             return {"type": "ir.actions.act_window_close"}
-        description = product.with_context(lang=order.partner_id.lang or self.env.user.lang,
-                                           partner_id=False, seller_id=False, display_default_code=True).display_name
+        description = _stock_supplier_line_description(product, order.partner_id, self.env.user.lang, number)
         with self.env.cr.savepoint():
             line = self.env["purchase.order.line"].create({
                 "order_id": order.id, "product_id": product.id, "product_uom_id": product.uom_id.id,
                 "product_qty": quantity, "price_unit": self.price_unit, "discount": 0.0,
-                "name": description + "\nLieferanten-Art.-Nr.: " + article.supplier_article_number.strip(),
+                "name": description,
                 "date_planned": fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
                 "sab_free_stock_article_id": article.id,
             })

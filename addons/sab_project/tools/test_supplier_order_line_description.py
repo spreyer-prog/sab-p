@@ -9,6 +9,10 @@ MODULE = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_bri
 BRIDGE = MODULE.with_name('sab_odoo_purchase_bridge.py')
 
 
+class ValidationError(Exception):
+    pass
+
+
 def description_code():
     tree = ast.parse(MODULE.read_text(encoding='utf-8'))
     method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
@@ -28,20 +32,22 @@ def description_method():
     tree = ast.parse(BRIDGE.read_text(encoding='utf-8'))
     method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                   and n.name == '_sab_native_supplier_line_description')
-    scope = {}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(BRIDGE), 'exec'), scope)
+    validator = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                     and n.name == '_validated_supplier_article_number')
+    scope = {'ValidationError': ValidationError, '_': lambda value: value}
+    exec(compile(ast.Module(body=[validator, method], type_ignores=[]), str(BRIDGE), 'exec'), scope)
     return scope[method.name]
 
 
 class TestSupplierOrderLineDescription(unittest.TestCase):
-    def description(self, supplier_code):
+    def description(self, supplier_code, display_name='[ART-100] Montageplatte'):
         languages = []
         product = SimpleNamespace(with_context=lambda **ctx: (
-            languages.append(ctx['lang']) or SimpleNamespace(display_name='[ART-100] Montageplatte')))
+            languages.append(ctx['lang']) or SimpleNamespace(display_name=display_name)))
         env = SimpleNamespace(user=SimpleNamespace(lang='en_US'))
         supplier_product = SimpleNamespace(supplier_article_number=supplier_code)
         requirement = SimpleNamespace(odoo_product_id=product, env=env,
-                                      supplier_product_id=supplier_product,
+                                      supplier_product_id=supplier_product, name='SYN Bedarf',
                                       ensure_one=lambda: None,
                                       project_id=SimpleNamespace(sab_project_reference='INTERN-P123'),
                                       source_cabinet_bom_id=SimpleNamespace(name='INTERN-UV3'))
@@ -58,8 +64,23 @@ class TestSupplierOrderLineDescription(unittest.TestCase):
         self.assertEqual(self.description('VENDOR-100'),
                          '[ART-100] Montageplatte\nLieferanten-Art.-Nr.: VENDOR-100')
 
-    def test_missing_vendor_number_is_not_invented(self):
-        self.assertEqual(self.description(False), '[ART-100] Montageplatte')
+    def test_missing_vendor_number_blocks_order_description(self):
+        for number in (False, '', '  '):
+            with self.subTest(number=number), self.assertRaisesRegex(ValidationError, 'Lieferantenartikelnummer'):
+                self.description(number)
+
+    def test_multiline_vendor_number_blocks_order_description(self):
+        for number in ('A\n1', 'A\r1', 'A\u20281', 'A\v1'):
+            with self.subTest(number=number), self.assertRaisesRegex(ValidationError, 'nicht einzeilig'):
+                self.description(number)
+
+    def test_existing_supplier_reference_blocks_duplicate(self):
+        with self.assertRaisesRegex(ValidationError, 'bereits eine Lieferantenartikelnummer'):
+            self.description('0001', 'Artikel\nLieferanten-Art.-Nr.: 2')
+
+    def test_vendor_number_padding_is_normalized(self):
+        self.assertEqual(self.description(' 0001 '),
+                         '[ART-100] Montageplatte\nLieferanten-Art.-Nr.: 0001')
 
     def test_number_with_leading_zeros_stays_unchanged(self):
         self.assertEqual(self.description('0001'),

@@ -1093,3 +1093,7 @@ Ausgang `e598537883c59e2d769811bf923fda5488febea9`: Schnelltests 50538297549 suc
 
 ### 19.12.2026 – 19.0.5.178.214: Lieferantenreferenz im Bestelltext
 Ausgang `bc3039292a0b4bd6668c401de44c8ba99f55822b`: beide CI-Workflows success (1817 Python, 21 JS, 430 native Odoo-Tests, 8 PostgreSQL-Tests, beide Mindestbestandsproben PASS). Beide Aggregationsproben KNOWN_FAIL. Operative einzeilige Lieferantenreferenz vor Projektbestellerzeugung und neue nicht gespeicherte Bestelltextspalte für Projekt-/Lagerartikel. Sieben isolierte Kandidatenprüfungen erfolgreich, bestehende native Regressionen erweitert; Kandidaten-CI, GUI und Enterprise noch offen. Keine historische oder produktive Änderung. [Nachweis](NATIVE_ORDER_SUPPLIER_REFERENCE_19.0.5.178.214.md).
+
+
+### 20.12.2026 – 19.0.5.178.215: Lieferantenreferenz und Schnelltestreparatur
+Ausgang `0abf93bdc5f8df0025fda6e1e182c7f6b760d63b`: Schnelltests 50550500022 failure (1824 Python-Tests, 3 Harness-Errors), Community 50550499979 success (430 native Tests, 8 PostgreSQL, 2 Mindestbestandsproben); separate Aggregationsproben KNOWN_FAIL. Tatsächlicher Validator im isolierten Beschreibungstest geladen, fehlende Nummer muss abbrechen. Lagerzusatz prüft alle Zeilenumbrüche und doppelte Referenz bereits vor nativer Anlage. Sechs lokale Beschreibungstests und vier Lagerreferenztests erfolgreich, native Wizard-Regression erweitert. Kandidaten-CI und Enterprise/GUI offen, keine Bestellaggregation, historische oder produktive Datenänderung. [Nachweis](NATIVE_SUPPLIER_REFERENCE_VALIDATION_19.0.5.178.215.md).
