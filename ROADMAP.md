@@ -1002,3 +1002,7 @@ Ausgang `7c27239e4521230df06dae19535c77db865e8fac`: Schnelltests [50025787435](h
 
 ### 18.12.2026 – 19.0.5.178.186: Direkter Artikelaustausch in der Verteilermatrix
 Ausgang `eab82a3eb564a44c5590f3b3a3e06116d0fe69b5`: beide Workflows erfolgreich, 1647 isolierte Python-, 415 native Odoo-Tests, 8 PostgreSQL-, 4 reale ORM-Sitzungsszenarien und 2 Mindestbestandsproben bestanden. Operativer Link „Tauschen“ je bearbeitbarem Verteiler nutzt den bestehenden auditierten Dialog; native und echte Community-GUI-Regression erweitert. Kandidaten-CI/Odoo.sh noch offen. Aggregation 7 statt 3 / 2 statt 1 bleibt offen; keine vollständige Abnahme. [Nachweis](docs/MATERIAL_MATRIX_DIRECT_CABINET_REPLACEMENT_19.0.5.178.186.md).
+
+
+### 19.12.2026 – 19.0.5.178.194: Vertragsobergrenze nach Nachtragsklärung
+Ausgang `0e7721210cbabc778f6722e08488519fed556bda`: Schnelltests und reguläre Community-Integration erfolgreich, beide separaten Aggregationsproben weiterhin KNOWN_FAIL. Native Rechnungspostingprüfung für Mengen und Nettobeträge bei technischen Einkaufsnachtragsrevisionen bleibt auch nach Klärung aktiv, gültige Schlussrechnung bleibt möglich. Neun isolierte Kandidatenprüfungen erfolgreich (drei Fehler am bisherigen Aufruf); native Regression erweitert, neue CI und Enterprise offen. Keine revisionsübergreifende Abrechnungsfreigabe, keine Bestellaggregation, keine historischen Datenänderungen. [Nachweis](docs/PURCHASE_NTG_RESOLVED_BILLING_CEILING_19.0.5.178.194.md).

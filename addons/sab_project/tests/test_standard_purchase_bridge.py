@@ -473,6 +473,23 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         revision.write({'state': 'cancel'})
         self.assertFalse(order.sab_purchase_ntg_pending_billing)
         self.assertFalse(invoice_wizard.sab_purchase_ntg_pending_warning)
+        # A resolved review lifts the closing gate, not the contractual ceiling.
+        final_line = final.invoice_line_ids.filtered('sale_line_ids')
+        final_line.ensure_one()
+        final_line.quantity = 7
+        with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'), self.env.cr.savepoint():
+            final.action_post()
+        self.assertEqual(final.state, 'draft')
+        self.assertEqual(first.state, 'posted')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 400)
+        final_line.quantity = 6
+        final_line.price_unit = 101
+        self.assertEqual(final_line.price_subtotal, 606)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'), self.env.cr.savepoint():
+            final._post(soft=False)
+        self.assertEqual(final.state, 'draft')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 400)
+        final_line.price_unit = 100
         final.action_post()
         self.assertEqual(final.state, 'posted')
         self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)

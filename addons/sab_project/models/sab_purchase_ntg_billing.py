@@ -170,6 +170,20 @@ def _closes_original_quantities(lines, pending):
             or ((positive or positive_net) and all_individually_closed))
 
 
+def _check_original_purchase_ntg_billing(order, pending):
+    """Keep the contractual quantity/net ceiling after a review is resolved."""
+    if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
+        return
+    # Closing permission is not permission to charge the original twice.
+    # The existing validator also checks exact invoice-line links and units.
+    closes = _closes_original_quantities(order.order_line, pending)
+    if closes and _pending_purchase_ntg(order):
+        raise ValidationError(_(
+            'Schlussrechnung gesperrt: Technische Nachträge sind noch nicht kaufmännisch '
+            'geklärt. Bitte zuerst die Nachtragsabrechnung prüfen. Echte Teil- und '
+            'Abschlagsrechnungen auf der bisherigen Vertragsgrundlage bleiben möglich.'))
+
+
 def _acquire_billing_gates(cr, order_ids):
     # Versioned private fence: a bare row lock does not refresh a repeatable-
     # read snapshot. Never write invoice history or contractual order values.
@@ -343,10 +357,5 @@ class AccountMovePurchaseNtgBilling(models.Model):
                 _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
                 orders._sab_require_purchase_ntg_review_complete()
                 for order in orders:
-                    if (_pending_purchase_ntg(order)
-                            and _closes_original_quantities(order.order_line, pending.sudo())):
-                        raise ValidationError(_(
-                            'Schlussrechnung gesperrt: Technische Nachträge sind noch nicht kaufmännisch '
-                            'geklärt. Bitte zuerst die Nachtragsabrechnung prüfen. Echte Teil- und '
-                            'Abschlagsrechnungen auf der bisherigen Vertragsgrundlage bleiben möglich.'))
+                    _check_original_purchase_ntg_billing(order, pending.sudo())
         return super()._post(soft=soft)

@@ -344,6 +344,65 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         review.sab_purchase_ntg_review = False
         self.assertFalse(pending(order))
 
+    def check_review_billing(self, *, state='cancel', review=True, source=None):
+        rows = [NS(sab_purchase_ntg_review=review, state=state,
+                   sab_purchase_ntg_source_ids=[source] if source else [])] if review is not None else []
+        return context['_check_original_purchase_ntg_billing'](
+            NS(order_line=[self.line], sab_purchase_ntg_review_ids=rows), [self.pending])
+
+    def test_resolved_review_excess_quantity(self):
+        self.add(self.posted, 4)
+        self.add(self.pending, 7)
+        with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'):
+            self.check_review_billing()
+
+    def test_resolved_review_excess_net(self):
+        self.add(self.posted, 4)
+        self.add(self.pending, 6, net=601)
+        with self.assertRaisesRegex(ValidationError, 'über den beauftragten Nettobetrag'):
+            self.check_review_billing()
+
+    def test_documented_no_bill_cannot_overbill(self):
+        self.add(self.posted, 10)
+        self.add(self.pending, 1)
+        source = NS(sab_material_removed=False, source_cabinet_line_id=False)
+        # Isolate the posting policy; the native no-bill snapshot has separate tests.
+        original = context['_no_bill_current']
+        try:
+            context['_no_bill_current'] = lambda review: True
+            with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'):
+                self.check_review_billing(source=source)
+        finally:
+            context['_no_bill_current'] = original
+
+    def test_resolved_review_valid_final(self):
+        self.add(self.posted, 4)
+        self.add(self.pending, 6)
+        self.check_review_billing()
+
+    def test_resolved_review_posted_credit_reopens_quantity(self):
+        self.add(self.posted, 10)
+        self.add(self.refund, 1)
+        self.add(self.pending, 1)
+        self.check_review_billing()
+
+    def test_pending_review_final_still_blocks(self):
+        self.add(self.pending, 10)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'):
+            self.check_review_billing(state='draft')
+
+    def test_pending_review_partial_still_allowed(self):
+        self.add(self.pending, 4)
+        self.check_review_billing(state='draft')
+
+    def test_without_review_unchanged(self):
+        self.add(self.pending, 11)
+        self.check_review_billing(review=None)
+
+    def test_unrelated_revision_unchanged(self):
+        self.add(self.pending, 11)
+        self.check_review_billing(review=False)
+
     def test_fence_canonical_and_versioned(self):
         calls = []
         cr = NS(execute=lambda sql, params: calls.append((sql, params)))
