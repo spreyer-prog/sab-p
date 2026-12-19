@@ -3,7 +3,8 @@
 Admit empty stock and exactly reconciled direct project receipts, including
 completed deliveries and their verified free surplus, and explicit free-stock
 receipts/returns with matched native evidence and ledger entries. Project returns
-require exact origin splits, issues and releases; consumption, ambiguous routes
+require exact origin splits, issues and releases. Completed direct suite
+commissioning requires exact native and journal evidence; ambiguous routes
 and unmatched history remain blocked.
 Explicit quantities are not silently changed.
 """
@@ -118,6 +119,62 @@ def _verified_bound_incoming(scope, evidence, state, shortage, *, allow_verified
     return history.open_incoming
 
 
+def _verified_native_commissions(warehouse, product, owners, commissioned):
+    """Prove direct completed suite commissioning; never infer consumption from the ledger."""
+    env = warehouse.env
+    company = warehouse.company_id
+    model = env['stock.move'].with_context(active_test=False)
+    moves = _complete(model, [
+        ('product_id', '=', product.id), ('company_id', '=', company.id),
+        ('state', '=', 'done'), '|', ('picking_id.sab_is_suite_commissioning', '=', True),
+        '&', ('location_id.usage', '=', 'internal'), ('location_dest_id.usage', '=', 'production'),
+    ])
+    error = 'Native Kommissionierung und SAB-P-Lagerhistorie sind nicht abgeglichen.'
+    expected, totals = {}, dict.fromkeys(owners, Fraction(0))
+    if moves:
+        destination = env.ref('stock.stock_location_production')
+        related = _complete(model, [
+            ('state', '!=', 'cancel'), '|', '|',
+            ('origin_returned_move_id', 'in', moves.ids),
+            ('move_orig_ids', 'in', moves.ids), ('move_dest_ids', 'in', moves.ids),
+        ])
+        if related:
+            raise ValueError(error)
+        for move in moves:
+            owner = owners.get(move.sab_purchase_requirement_id.id)
+            picking = move.picking_id
+            if not owner or not picking:
+                raise ValueError(error)
+            picking.check_access('read')
+            operation = picking.picking_type_id
+            if (not picking.sab_is_suite_commissioning or picking.state != 'done'
+                    or picking.company_id != company or operation.code != 'internal'
+                    or operation.warehouse_id != warehouse or operation.company_id != company
+                    or picking.sab_procurement_bom_id != owner.bom_id
+                    or move.state != 'done' or move.picking_type_id != operation
+                    or move.company_id != company or move.product_id != product
+                    or move.sab_project_id != owner.project_id
+                    or move.sab_procurement_bom_id != owner.bom_id
+                    or move.sab_source_cabinet_bom_id != owner.source_cabinet_bom_id
+                    or picking.location_id != warehouse.lot_stock_id or picking.location_dest_id != destination
+                    or move.location_id != warehouse.lot_stock_id
+                    or move.location_dest_id != destination or destination.usage != 'production'
+                    or destination.company_id and destination.company_id != company
+                    or move.product_uom != product.uom_id or move.purchase_line_id
+                    or move.origin_returned_move_id or move.move_orig_ids or move.move_dest_ids
+                    or move.restrict_partner_id or move.scrap_id):
+                raise ValueError(error)
+            quantity = _quantity(move.quantity)
+            key = (move.id, owner.id)
+            if not quantity or key in expected:
+                raise ValueError(error)
+            expected[key] = quantity
+            totals[owner.id] += quantity
+    if totals != commissioned:
+        raise ValueError(error)
+    return expected
+
+
 def _fresh_scope(warehouse, product, selected):
     """Establish a complete direct scope; refuse unsupported history, not guesses."""
     from .sab_minimum_stock_native_quants import read_native_quant_evidence
@@ -156,7 +213,7 @@ def _fresh_scope(warehouse, product, selected):
         ('state', 'in', ['open', 'ordered', 'received']),
         '|', ('order_id.company_id', '=', company.id), ('order_id', '=', False),
     ])
-    needs, links, reservations, owners = {}, {}, {}, {}
+    needs, links, reservations, owners, commissioned = {}, {}, {}, {}, {}
     for requirement in demands:
         if (not requirement.order_id or requirement.order_id.company_id != company
                 or requirement.unit not in ('pcs', 'm', 'kg')
@@ -165,11 +222,12 @@ def _fresh_scope(warehouse, product, selected):
         quantity = _quantity(requirement.quantity)
         reserved = _quantity(requirement.project_reserved_quantity)
         shortage = _quantity(requirement.shortage_quantity)
-        if (not quantity or _quantity(requirement.commissioned_quantity)
-                or reserved + shortage != quantity):
+        issued = _quantity(requirement.commissioned_quantity)
+        if not quantity or reserved + shortage + issued != quantity:
             raise ValueError('Bedarf und offene physische Menge sind nicht abgeglichen.')
         needs[requirement.id] = shortage
         reservations[requirement.id] = reserved
+        commissioned[requirement.id] = issued
         owners[requirement.id] = requirement
         linked = requirement.odoo_purchase_line_id
         if requirement.state == 'received' and (shortage or not linked
@@ -179,6 +237,7 @@ def _fresh_scope(warehouse, product, selected):
             if linked.id in links:
                 raise ValueError('Mehrfach verknüpfte native Bestellposition.')
             links[linked.id] = requirement.id
+    expected_commissions = _verified_native_commissions(warehouse, product, owners, commissioned)
     lines = _complete(env['purchase.order.line'], [
         ('product_id', '=', product.id), ('order_id.company_id', '=', company.id),
         ('display_type', '=', False), ('order_id.state', 'in',
@@ -261,7 +320,8 @@ def _fresh_scope(warehouse, product, selected):
     free_stock = _reconcile_reserved_receipts(expected_receipts, reservations, journal, quant.on_hand,
                                                expected_free=expected_free,
                                                expected_bound_returns=expected_bound_returns,
-                                               receipt_splits=receipt_splits)
+                                               receipt_splits=receipt_splits,
+                                               expected_commissions=expected_commissions)
     if any(_quantity(owner.warehouse_available) != free_stock
            for owner in owners.values()):
         raise ValueError('SAB-P-Verfügbarkeit und physischer freier Bestand sind nicht abgeglichen.')

@@ -79,7 +79,8 @@ def _free_net(expected):
 
 
 def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journal, on_hand, *,
-                                 expected_free=None, expected_bound_returns=None, receipt_splits=None):
+                                 expected_free=None, expected_bound_returns=None, receipt_splits=None,
+                                 expected_commissions=None):
     """Reconcile exact native receipts/returns and the current reserved balance.
 
     Return tuples keyed by (native return move, requirement): (origin move, qty).
@@ -107,6 +108,15 @@ def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journ
         if returned_by_origin[source] > original:
             raise ValueError(_ERROR)
     bound_net_returned = sum(issue_remaining.values(), Fraction(0))
+    commission_issues = dict(expected_commissions or {})
+    commission_releases = dict(commission_issues)
+    commission_total = sum(commission_issues.values(), Fraction(0))
+    seen_moves = {move for move, _ in expected_receipts} | set(issue_remaining) | {
+        move for move, _, _ in free_remaining}
+    for (move, owner), quantity in commission_issues.items():
+        if move in seen_moves or owner not in expected_reservations or quantity <= 0:
+            raise ValueError(_ERROR)
+        seen_moves.add(move)
     reserved = dict.fromkeys(expected_reservations, Fraction(0))
     for move, event, owner, kind, quantity in journal:
         if quantity <= 0:
@@ -133,6 +143,15 @@ def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journ
                 raise ValueError('SAB-P-Lagerhistorie stimmt nicht mit dem nativen Zugang überein.')
         elif kind == 'reserve' and not move and not event:
             reserved[owner] += quantity
+        elif kind == 'release' and event == 'commission_release':
+            key = (move, owner)
+            if commission_releases.pop(key, None) != quantity or quantity > reserved[owner]:
+                raise ValueError(_ERROR)
+            reserved[owner] -= quantity
+        elif kind == 'issue' and event == 'commission_issue':
+            key = (move, owner)
+            if key in commission_releases or commission_issues.pop(key, None) != quantity:
+                raise ValueError(_ERROR)
         elif kind == 'release' and event == 'return_release':
             key = (move, owner)
             if (key not in bound_returns or key in release_by_return or move not in issue_remaining
@@ -151,8 +170,10 @@ def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journ
         if released_by_origin.get(source, Fraction(0)) != max(quantity - free_share, Fraction(0)):
             raise ValueError(_ERROR)
     total_reserved = sum(reserved.values(), Fraction(0))
-    if (remaining or free_remaining or issue_remaining or reserved != expected_reservations
-            or sum(expected_receipts.values(), Fraction(0)) - bound_net_returned + free_net != on_hand
+    if (remaining or free_remaining or issue_remaining or commission_issues or commission_releases
+            or reserved != expected_reservations
+            or sum(expected_receipts.values(), Fraction(0)) - bound_net_returned
+            - commission_total + free_net != on_hand
             or total_reserved > on_hand):
         raise ValueError('SAB-P-Lagerhistorie und physische Reservierungen sind nicht abgeglichen.')
     return on_hand - total_reserved

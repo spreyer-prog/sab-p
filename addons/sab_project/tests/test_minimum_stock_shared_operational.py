@@ -611,6 +611,49 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
     def test_shared_bound_project_share_return_replacement_counts_once(self):
         self._check_bound_return_topup(6.0, 5.0)
 
+    def _check_shared_commissioned_stock(self, delivered, commissioned):
+        first, second = self._shared_requirements()
+        order, receipt = self._shared_first_receipt(first, 11.0, delivered, auto=True)
+        self.assertEqual(first.project_reserved_quantity, commissioned)
+        package = first.bom_id
+        package.write({'picking_user_id': self.env.user.id})
+        action = package.action_complete_picking()
+        picking = self.env['stock.picking'].browse(action['domain'][0][2])
+        self.assertEqual(picking.state, 'done')
+        self.assertEqual(picking.move_ids.sab_purchase_requirement_id, first)
+        self.env.invalidate_all()
+        self.assertEqual(first.commissioned_quantity, commissioned)
+        self.assertEqual(first.project_reserved_quantity, 0.0)
+        self.assertEqual(first.shortage_quantity, 6.0 - commissioned)
+        self.assertEqual(first.warehouse_available, delivered - commissioned)
+        self.assertEqual(second.project_reserved_quantity, 0.0)
+        self.assertEqual(second.warehouse_available, delivered - commissioned)
+        location = order.picking_type_id.warehouse_id.lot_stock_id
+        self.assertAlmostEqual(first.odoo_product_id.with_context(location=location.id).qty_available,
+                               delivered - commissioned)
+        events = self.env['sab.stock.movement'].search([
+            ('purchase_requirement_id', '=', first.id),
+            ('odoo_stock_move_id', 'in', picking.move_ids.ids),
+        ])
+        self.assertEqual(set(events.mapped('odoo_bridge_event')), {'commission_release', 'commission_issue'})
+        self.assertEqual(len(events), 2)
+        self.assertTrue(all(row.quantity == commissioned for row in events))
+        second.write({'include_minimum_stock_replenishment': True})
+        second._sab_prepare_order_quantities(force=True)
+        new_order = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(new_order), {second.id: 4.0})
+        self.assertEqual(order.order_line.qty_received, delivered)
+        self.assertEqual(order.order_line.product_qty, 11.0)
+        self.assertEqual(receipt.state, 'done')
+        self.assertEqual(picking.state, 'done')
+        self.assertFalse(order.invoice_ids or new_order.invoice_ids)
+
+    def test_shared_full_commission_preserves_minimum_stock(self):
+        self._check_shared_commissioned_stock(11.0, 6.0)
+
+    def test_shared_partial_commission_keeps_open_topup_once(self):
+        self._check_shared_commissioned_stock(3.0, 3.0)
+
     def test_shared_stale_minimum_only_proposal_does_not_create_zero_order(self):
         first, second = self._shared_requirements()
         order_a, receipt = self._shared_first_receipt(first, 15.0, 15.0, auto=False)
@@ -654,6 +697,10 @@ class TestSabSharedMinimumStockPending(TestSabSharedMinimumStock):
     test_shared_stale_minimum_only_proposal_does_not_create_zero_order = None
     test_shared_explicit_stock_full_receipt_counts_once = None
     test_shared_explicit_stock_partial_receipt_counts_once = None
+    test_shared_bound_free_share_return_replacement_counts_once = None
+    test_shared_bound_project_share_return_replacement_counts_once = None
+    test_shared_full_commission_preserves_minimum_stock = None
+    test_shared_partial_commission_keeps_open_topup_once = None
 
     def test_pending_shared_topup_batch(self):
         first, second = self._shared_requirements()

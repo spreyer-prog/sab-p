@@ -1076,3 +1076,12 @@ Explizite freie Lagerzugänge mit nativen Bewegungs- und SAB-P-Spiegelnachweisen
 - [ ] Neue native Retouren-/Ersatzlieferungsregressionen in der Community-CI und Odoo.sh nachweisen; praktische Rollenabnahme, weitere Mehrlager-/Parallelfälle und offene Ersatzbewegungen separat prüfen. Keine historischen Korrekturen.
 - [ ] Native projektbezogene Mehrfachallokation, revisionsübergreifende Nachtragsabrechnung und Enterprise-Gesamtabnahme weiterhin offen.
 [Paketnachweis](MINIMUM_STOCK_BOUND_PROJECT_RETURNS_19.0.5.178.211.md).
+
+
+## 19.12.2026 – 19.0.5.178.212: Mindestbestandsplanung nach echter Kommissionierung
+
+- [x] Ausgang 88d0bf3284e7ff1beaeded558c7c7c3cb68c8168: Schnelltests/Community success; 428 native Tests mit 0 Fehlern, 8 PostgreSQL-Tests, beide Mindestbestandsdiagnosen PASS.
+- [x] Operative native Mengenplanung für nachweislich abgeschlossene direkte SAB-P-Kommissionierung erweitert: exakte native Zuordnung und passende Freigabe-/Entnahmebuchungen, physische Quants und Reservierungen. Elf isolierte Kandidatenprüfungen erfolgreich.
+- [ ] Zwei neue native Kommissionierungsregressionen sowie vollständige Kandidaten-CI, Enterprise-/Rollenabnahme nachweisen. Mehrlager, nicht belegte Entnahmen und Kommissionierungsrückbuchungen weiter gesperrt.
+- [ ] Native projektbezogene Aggregation (7 statt 3 und 2 statt 1), revisionsübergreifende Abrechnung und Gesamtfreigabe offen.
+[Paketnachweis](MINIMUM_STOCK_COMMISSION_HISTORY_19.0.5.178.212.md).
