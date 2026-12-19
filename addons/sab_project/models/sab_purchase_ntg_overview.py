@@ -109,7 +109,8 @@ _REVIEW_FIELDS = ('state', 'sab_offer_release_state', 'sab_revision_of_id', 'sab
     'sab_project_id', 'partner_id', 'company_id', 'currency_id', 'sab_purchase_ntg_approved_at',
     'sab_purchase_ntg_approved_by_id', 'sab_purchase_ntg_approval_reference', 'sab_purchase_ntg_approved_snapshot',
     'sab_purchase_ntg_approved_net', 'sab_purchase_ntg_no_bill_at', 'sab_purchase_ntg_no_bill_by_id',
-    'sab_purchase_ntg_no_bill_reason', 'sab_purchase_ntg_no_bill_snapshot')
+    'sab_purchase_ntg_no_bill_reason', 'sab_purchase_ntg_no_bill_snapshot',
+    'sab_purchase_ntg_no_bill_reassessments')
 _SOURCE = 'sab_purchase_ntg_source_ids.'
 _LINE = _SOURCE + 'sab_purchase_ntg_calculation_ids.'
 _REVIEW_DEPENDS = (_REVIEW_FIELDS + ('sab_purchase_ntg_source_ids', 'sab_calculation_line_ids',

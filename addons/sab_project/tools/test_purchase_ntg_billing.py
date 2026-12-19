@@ -22,6 +22,8 @@ class ValidationError(Exception):
 context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text, 'isfinite': isfinite}
 context.update({key: value for key, value in run_path(str(path.with_name('sab_purchase_ntg_scope.py'))).items()
                 if key in ('review_has_active_material', 'nonbilling_scope_aligned', 'invoice_customer_matches')})
+context['effective_no_bill_snapshot'] = run_path(
+    str(path.with_name('sab_purchase_ntg_decision_history.py')))['effective_no_bill_snapshot']
 funcs = [node for node in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(node, ast.FunctionDef)]
 exec(compile(ast.Module(body=funcs, type_ignores=[]), str(path), 'exec'), context)
 

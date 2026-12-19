@@ -952,6 +952,8 @@ class TestMaterialControl(TransactionCase):
                                        self.env.ref('sales_team.group_sale_manager').id,
                                        self.env.ref('project.group_project_manager').id])]})
         commercial = revision.with_user(manager)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_reassess_no_bill()
         commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN intern entschieden: nicht abrechnen'})
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
         commercial.action_sab_purchase_ntg_no_bill()
@@ -984,6 +986,50 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN overwrite'})
+        # Synthetic evidence drift: change both descriptions, not quantities,
+        # bookings or frozen commercial values. Reassessment requires a fresh
+        # explicit reason bound to the exact current source snapshot.
+        changed_rows = source_rows[0] | physical
+        def change_note(note):
+            changed_rows.flush_recordset(['note'])
+            self.env.cr.execute('UPDATE sab_project_bom_line SET note = %s WHERE id IN %s',
+                                [note, tuple(changed_rows.ids)])
+            changed_rows.invalidate_recordset(['note'])
+            changed_rows.modified(['note'])
+
+        change_note('SYN material review updated')
+        self.assertFalse(revision.sab_purchase_ntg_no_bill_current)
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).action_sab_purchase_ntg_reassess_no_bill()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(purchaser).write({'sab_purchase_ntg_no_bill_reassessment_reason': 'SYN unauthorized'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_reassess_no_bill()
+        commercial.write({'sab_purchase_ntg_no_bill_reassessment_reason': 'SYN erneut geprüft'})
+        change_note('SYN material review updated again')
+        with self.assertRaisesRegex(ValidationError, 'seit Erfassung'), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_reassess_no_bill()
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        commercial.write({'sab_purchase_ntg_no_bill_reassessment_reason': 'SYN aktueller Stand erneut geprüft'})
+        commercial.action_sab_purchase_ntg_reassess_no_bill()
+        self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'no_bill')
+        self.assertEqual(order.sab_purchase_ntg_open_count, 0)
+        history = revision.sab_purchase_ntg_no_bill_reassessments
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]['actor_id'], manager.id)
+        self.assertEqual(history[0]['reason'], 'SYN aktueller Stand erneut geprüft')
+        self.assertIn('SYN material review updated again', next(row for row in history[0]['snapshot'] if row[0] == source_rows[0].id))
+        self.assertEqual((revision.sab_purchase_ntg_no_bill_at, revision.sab_purchase_ntg_no_bill_snapshot), decision)
+        self.assertFalse(revision.sab_purchase_ntg_no_bill_reassessment_reason)
+        self.assertFalse(revision.sab_purchase_ntg_no_bill_reassessment_proposal)
+        commercial.action_sab_purchase_ntg_reassess_no_bill()
+        self.assertEqual(revision.sab_purchase_ntg_no_bill_reassessments, history)
+        for key in ('sab_purchase_ntg_no_bill_reassessments', 'sab_purchase_ntg_no_bill_reassessment_proposal'):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                commercial.write({key: False})
         self.assertEqual(purchase.order_line.ids, before_purchase_ids)
         self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
         self.assertEqual(package.sab_material_current_ek, current + 52)

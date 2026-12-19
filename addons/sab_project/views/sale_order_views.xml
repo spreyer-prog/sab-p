@@ -134,6 +134,14 @@
                         <button name="action_sab_purchase_ntg_no_bill" type="object" string="Nachtrag nicht abrechnen" class="btn-secondary"
                                 invisible="sab_purchase_ntg_no_bill_at or state not in ('draft', 'cancel')"
                                 confirm="Diesen konkreten Zusatzmaterialstand nicht zusätzlich abrechnen? Der interne Nachtragsentwurf wird storniert. Bestellungen, Material und der bisherige Auftrag bleiben unverändert."/>
+                        <field name="sab_purchase_ntg_no_bill_reassessment_reason"
+                               invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current or state != 'cancel'"/>
+                        <button name="action_sab_purchase_ntg_reassess_no_bill" type="object"
+                                string="Erneut entscheiden: nicht abrechnen" class="btn-secondary"
+                                invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current or state != 'cancel'"
+                                confirm="Den geänderten, geprüften Materialstand ausdrücklich nicht zusätzlich abrechnen? Die vorherigen Entscheidungen bleiben unverändert nachvollziehbar. Kein Versand und keine Rechnung."/>
+                        <field name="sab_purchase_ntg_no_bill_reassessment_log" readonly="1"
+                               invisible="not sab_purchase_ntg_no_bill_at or not sab_purchase_ntg_no_bill_reassessment_log"/>
                     </group>
                     <field name="sab_purchase_ntg_overview_status" readonly="1" invisible="not sab_purchase_ntg_review"/>
                     <group string="Nachtrags- und Abrechnungsübersicht" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_review_ids">

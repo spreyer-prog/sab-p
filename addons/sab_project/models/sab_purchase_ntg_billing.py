@@ -6,6 +6,9 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import float_compare
 
+from .sab_purchase_ntg_decision_history import (
+    effective_no_bill_snapshot, append_no_bill_reassessment, describe_no_bill_reassessments)
+
 from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_material,
                                      nonbilling_scope_aligned, invoice_warnings,
                                      invoice_customer_matches)
@@ -14,7 +17,9 @@ from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_m
 _NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
 _NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
 _NO_BILL_FIELDS = {'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
-                   'sab_purchase_ntg_no_bill_by_id', 'sab_purchase_ntg_no_bill_current'}
+                   'sab_purchase_ntg_no_bill_by_id', 'sab_purchase_ntg_no_bill_current',
+                   'sab_purchase_ntg_no_bill_reassessments', 'sab_purchase_ntg_no_bill_reassessment_proposal',
+                   'sab_purchase_ntg_no_bill_reassessment_log'}
 _SOURCE_FIELDS = ('bom_id', 'source_cabinet_bom_id', 'source_cabinet_line_id',
                   'odoo_product_id', 'product_id', 'supplier_product_id')
 _SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
@@ -22,7 +27,7 @@ _SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
 _SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES + PHYSICAL_SCOPE_DEPENDS
 _DECISION_DEPENDS = ('state', 'sab_purchase_ntg_review', 'sab_revision_of_id', _NO_BILL_REASON,
                      'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
-                     'sab_purchase_ntg_no_bill_by_id')
+                     'sab_purchase_ntg_no_bill_by_id', 'sab_purchase_ntg_no_bill_reassessments')
 
 
 def _purchase_ntg_source_snapshot(review):
@@ -34,12 +39,17 @@ def _purchase_ntg_source_snapshot(review):
 
 
 def _no_bill_current(review):
-    return bool(review.sab_purchase_ntg_review and review.state == 'cancel'
-                and review.sab_purchase_ntg_no_bill_at and review.sab_purchase_ntg_no_bill_by_id
-                and (review.sab_purchase_ntg_no_bill_reason or '').strip()
-                and review.sab_purchase_ntg_no_bill_snapshot
-                and review.sab_purchase_ntg_no_bill_snapshot == _purchase_ntg_source_snapshot(review)
-                and nonbilling_scope_aligned(review))
+    if not (review.sab_purchase_ntg_review and review.state == 'cancel'
+            and review.sab_purchase_ntg_no_bill_at and review.sab_purchase_ntg_no_bill_by_id
+            and (review.sab_purchase_ntg_no_bill_reason or '').strip()):
+        return False
+    try:
+        snapshot = effective_no_bill_snapshot(
+            review.sab_purchase_ntg_no_bill_snapshot, review.sab_purchase_ntg_no_bill_reassessments)
+    except ValueError:
+        return False
+    return (snapshot == _purchase_ntg_source_snapshot(review)
+            and nonbilling_scope_aligned(review))
 
 
 def _pending_purchase_ntg(order):
@@ -249,6 +259,23 @@ class SaleOrderPurchaseNtgBilling(models.Model):
     sab_purchase_ntg_no_bill_snapshot = fields.Json(string='Entschiedener Materialstand', readonly=True, copy=False)
     sab_purchase_ntg_no_bill_current = fields.Boolean(string='Nichtabrechnung entschieden',
         compute='_compute_purchase_ntg_no_bill_current', compute_sudo=True)
+    sab_purchase_ntg_no_bill_reassessment_reason = fields.Text(
+        string='Begründung der erneuten Nichtabrechnung', copy=False)
+    sab_purchase_ntg_no_bill_reassessment_proposal = fields.Json(
+        string='Geprüfter Materialstand für erneute Entscheidung', readonly=True, copy=False)
+    sab_purchase_ntg_no_bill_reassessments = fields.Json(
+        string='Erneute Nichtabrechnungsentscheidungen', readonly=True, copy=False)
+    sab_purchase_ntg_no_bill_reassessment_log = fields.Text(
+        string='Verlauf erneuter Entscheidungen', compute='_compute_purchase_ntg_no_bill_reassessment_log')
+
+    @api.depends('sab_purchase_ntg_no_bill_reassessments')
+    def _compute_purchase_ntg_no_bill_reassessment_log(self):
+        for review in self:
+            try:
+                review.sab_purchase_ntg_no_bill_reassessment_log = describe_no_bill_reassessments(
+                    review.sab_purchase_ntg_no_bill_reassessments)
+            except ValueError:
+                review.sab_purchase_ntg_no_bill_reassessment_log = _('Entscheidungsverlauf prüfen.')
 
     @api.depends(*_DECISION_DEPENDS, 'sab_purchase_ntg_source_ids',
                  *('sab_purchase_ntg_source_ids.' + key for key in _SOURCE_DEPENDS))
@@ -271,7 +298,7 @@ class SaleOrderPurchaseNtgBilling(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        protected = _NO_BILL_FIELDS | {_NO_BILL_REASON}
+        protected = _NO_BILL_FIELDS | {_NO_BILL_REASON, 'sab_purchase_ntg_no_bill_reassessment_reason'}
         if (any(any(vals.get(key) for key in protected) for vals in vals_list)
                 or any(self.env.context.get('default_' + key) for key in protected)):
             raise AccessError(_('Nachtragsentscheidungen können nur an einem vorhandenen technischen Entwurf erfasst werden.'))
@@ -285,10 +312,31 @@ class SaleOrderPurchaseNtgBilling(models.Model):
                 self._sab_check_no_bill_user()
                 if any(not row.sab_purchase_ntg_review or row.sab_purchase_ntg_no_bill_at for row in self):
                     raise ValidationError(_('Die Begründung darf nur vor der Entscheidung am technischen Nachtragsentwurf erfasst werden.'))
+            if 'sab_purchase_ntg_no_bill_reassessment_reason' in vals:
+                self.ensure_one()
+                self._sab_check_no_bill_user()
+                self.check_access('write')
+                if (not self.sab_purchase_ntg_review or self.state != 'cancel'
+                        or not self.sab_purchase_ntg_no_bill_at or self.sab_purchase_ntg_approved_at
+                        or _no_bill_current(self.sudo())):
+                    raise ValidationError(_('Eine erneute Entscheidung ist nur für einen abweichenden, bereits entschiedenen Nachtragsstand möglich.'))
+                reason = (vals['sab_purchase_ntg_no_bill_reassessment_reason'] or '').strip()
+                if reason and not nonbilling_scope_aligned(self.sudo()):
+                    raise ValidationError(_('Die erneute Entscheidung benötigt eindeutig zugeordnetes, aktives Zusatzmaterial mit übereinstimmender Einzelstückliste.'))
+                vals = dict(vals, sab_purchase_ntg_no_bill_reassessment_reason=reason or False,
+                            sab_purchase_ntg_no_bill_reassessment_proposal=(
+                                _purchase_ntg_source_snapshot(self.sudo()) if reason else False))
         return super().write(vals)
 
     def action_sab_purchase_ntg_no_bill(self):
-        """Explicit internal non-billing decision, not a customer order/release."""
+        """Explicit first non-billing decision, not a customer order/release."""
+        return self._sab_decide_purchase_ntg_no_bill(reassess=False)
+
+    def action_sab_purchase_ntg_reassess_no_bill(self):
+        """Append a distinct decision for a changed, explicitly reviewed scope."""
+        return self._sab_decide_purchase_ntg_no_bill(reassess=True)
+
+    def _sab_decide_purchase_ntg_no_bill(self, *, reassess):
         self.ensure_one()
         self._sab_check_no_bill_user()
         self.check_access('write')
@@ -315,7 +363,34 @@ class SaleOrderPurchaseNtgBilling(models.Model):
             if self.sab_purchase_ntg_no_bill_at:
                 if _no_bill_current(self.sudo()):
                     return True
-                raise ValidationError(_('Der entschiedene Materialstand wurde verändert. Eine neue dokumentierte Klärung ist erforderlich.'))
+                if not reassess:
+                    raise ValidationError(_('Der entschiedene Materialstand wurde verändert. Eine neue dokumentierte Klärung ist erforderlich.'))
+                if (self.state != 'cancel' or not self.sab_purchase_ntg_no_bill_by_id
+                        or not (self.sab_purchase_ntg_no_bill_reason or '').strip()):
+                    raise ValidationError(_('Der ursprüngliche Nachtragsentscheidungsstand ist unvollständig.'))
+                reason = (self.sab_purchase_ntg_no_bill_reassessment_reason or '').strip()
+                snapshot = _purchase_ntg_source_snapshot(self.sudo())
+                if not reason:
+                    raise ValidationError(_('Bitte die erneute Nichtabrechnung begründen.'))
+                if self.sab_purchase_ntg_no_bill_reassessment_proposal != snapshot:
+                    raise ValidationError(_('Der Materialstand hat sich seit Erfassung der Begründung geändert. Bitte erneut prüfen und die Begründung speichern.'))
+                try:
+                    history = append_no_bill_reassessment(
+                        self.sab_purchase_ntg_no_bill_snapshot, self.sab_purchase_ntg_no_bill_reassessments,
+                        snapshot, reason, self.env.user.id, self.env.user.display_name,
+                        fields.Datetime.to_string(fields.Datetime.now()))
+                except ValueError as error:
+                    raise ValidationError(str(error)) from error
+                token = _NO_BILL_WRITE.set(True)
+                try:
+                    self.write({'sab_purchase_ntg_no_bill_reassessments': history,
+                                'sab_purchase_ntg_no_bill_reassessment_reason': False,
+                                'sab_purchase_ntg_no_bill_reassessment_proposal': False})
+                finally:
+                    _NO_BILL_WRITE.reset(token)
+                return True
+            if reassess:
+                raise ValidationError(_('Eine erneute Entscheidung benötigt eine bereits dokumentierte Nichtabrechnung.'))
             reason = (self.sab_purchase_ntg_no_bill_reason or '').strip()
             if not reason:
                 raise ValidationError(_('Bitte die Entscheidung, den Nachtrag nicht abzurechnen, begründen.'))

@@ -11,6 +11,8 @@ if not path.exists():
 parsed = ast.parse(path.read_text(encoding='utf-8'))
 scope = run_path(str(path.with_name('sab_purchase_ntg_scope.py')))
 context = {key: scope[key] for key in ('PHYSICAL_SCOPE_DEPENDS', 'review_has_active_material', 'nonbilling_scope_aligned')}
+history_policy = run_path(str(path.with_name('sab_purchase_ntg_decision_history.py')))
+context['effective_no_bill_snapshot'] = history_policy['effective_no_bill_snapshot']
 # Execute the actual candidate constants and helpers, not an Odoo runtime.
 constants = [n for n in parsed.body if isinstance(n, ast.Assign)
              and all(isinstance(t, ast.Name) and t.id in ('_NO_BILL_REASON', '_NO_BILL_FIELDS', '_SOURCE_FIELDS', '_SOURCE_VALUES', '_SOURCE_DEPENDS', '_DECISION_DEPENDS') for t in n.targets)]
@@ -36,7 +38,7 @@ class NoBillDecision(unittest.TestCase):
         self.review = NS(sab_purchase_ntg_review=True, state='cancel', sab_revision_of_id=origin,
                          sab_purchase_ntg_source_ids=[self.row], sab_purchase_ntg_no_bill_reason='SYN',
                          sab_purchase_ntg_no_bill_at='2026-12-13 06:00:00', sab_purchase_ntg_no_bill_by_id=NS(id=1),
-                         sab_purchase_ntg_no_bill_snapshot=False)
+                         sab_purchase_ntg_no_bill_snapshot=False, sab_purchase_ntg_no_bill_reassessments=False)
         self.order = NS(sab_purchase_ntg_review_ids=[self.review])
 
     def decide(self):
@@ -115,6 +117,35 @@ class NoBillDecision(unittest.TestCase):
     def test_removed_procurement_only_stays_pending(self):
         self.decide()
         self.row.sab_material_removed = True
+        self.assertFalse(current(self.review))
+        self.assertTrue(pending(self.order))
+
+    def test_latest_decision_only_controls_billing(self):
+        self.decide()
+        initial = self.review.sab_purchase_ntg_no_bill_snapshot
+        self.row.note = 'SYN geändert'
+        self.assertTrue(pending(self.order))
+        history = history_policy['append_no_bill_reassessment'](
+            initial, False, snapshot(self.review), 'SYN erneut entschieden', 1, 'SYN Manager', '2026-12-19 18:47:00')
+        self.review.sab_purchase_ntg_no_bill_reassessments = history
+        self.assertTrue(current(self.review))
+        self.assertFalse(pending(self.order))
+        self.assertEqual(self.review.sab_purchase_ntg_no_bill_snapshot, initial)
+        self.row.note = 'SYN'
+        self.assertFalse(current(self.review))
+        self.assertTrue(pending(self.order))
+        self.review.sab_purchase_ntg_no_bill_reassessments = {'invalid': True}
+        self.assertFalse(current(self.review))
+        self.assertTrue(pending(self.order))
+
+    def test_reassessment_does_not_override_physical_mismatch(self):
+        self.decide()
+        self.row.note = 'SYN erneut'
+        self.review.sab_purchase_ntg_no_bill_reassessments = history_policy['append_no_bill_reassessment'](
+            self.review.sab_purchase_ntg_no_bill_snapshot, False, snapshot(self.review),
+            'SYN', 1, 'SYN Manager', '2026-12-19 18:47:00')
+        self.assertTrue(current(self.review))
+        self.row.source_cabinet_line_id.quantity += 1
         self.assertFalse(current(self.review))
         self.assertTrue(pending(self.order))
 

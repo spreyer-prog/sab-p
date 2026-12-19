@@ -1058,3 +1058,7 @@ Ausgang `7c27239e4521230df06dae19535c77db865e8fac`: Schnelltests [50025787435](h
 
 ### 17.12.2026 – 19.0.5.178.164: Lieferantenstatus und dauerhafte Zuordnung
 Ausgang `ea887886f8bb7e64c4ada5e2c9775c2d27da71a4`: Schnelltests 50068927280 / Community 50068927265 success; 1515 Python, 398 native Tests, 5 PostgreSQL, 2 Mindestbestandsproben PASS. Matrix-GUI 60/90/100 und Lieferantendialog mit Verwerfen PASS. Beide Aggregationsproben weiterhin 7 statt 3 und 2 statt 1. Operative Matrix kennzeichnet fehlende/nicht auswählbare/ungeklärte Lieferantenzuordnung anhand vorhandener Kandidatenregel. 8 isolierte lokale Helferprüfungen erfolgreich; neue Rollen-/Rendererregression und positive Browser-Zuordnung (60/90/80) ergänzt. Kandidaten-CI, Enterprise und vollständige Abnahme offen. [Nachweis](MATERIAL_MATRIX_SUPPLIER_STATUS_19.0.5.178.164.md). Keine native Aggregation, keine historische oder produktive Datenänderung.
+
+
+### 19.12.2026 — 19.0.5.178.209
+Operative erneute dokumentierte Nichtabrechnungsentscheidung bei abweichendem Materialstand, mit unverändertem Erstnachweis, rollenbezogener Aktion und erneutem Snapshot-Abgleich. Details, Testnachweise und offene Grenzen: [PURCHASE_NTG_NO_BILL_REASSESSMENT_19.0.5.178.209.md](PURCHASE_NTG_NO_BILL_REASSESSMENT_19.0.5.178.209.md). Native Kandidaten-CI/Enterprise-/GUI-Abnahme noch offen; projektbezogene Aggregation und verbindliche revisionsübergreifende Abrechnung nicht gelöst.
