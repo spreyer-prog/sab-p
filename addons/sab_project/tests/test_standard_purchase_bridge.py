@@ -459,6 +459,47 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         # immutable contract. Roll each synthetic cycle back so the following
         # existing regular-invoice/credit regression keeps its original amounts.
         contract_ids = order.order_line.filtered(lambda line: not line.is_downpayment).ids
+        # A caller-controlled RPC context must never unlock native contract
+        # lines, including a line's calculation-source identity.
+        forged = contract_line.with_user(sales_user).with_context(sab_offer_release_write=True)
+        for vals in ({'price_unit': 999}, {'sab_generated_from_calculation': True},
+                     {'sab_calculation_source_line_id': False}):
+            with self.subTest(forged_write=vals):
+                with self.assertRaisesRegex(ValidationError, 'festgeschrieben'), self.env.cr.savepoint():
+                    forged.write(vals)
+        with self.assertRaisesRegex(ValidationError, 'nicht gelöscht'), self.env.cr.savepoint():
+            forged.unlink()
+        SaleLine = self.env['sale.order.line'].with_user(sales_user).with_context(sab_offer_release_write=True)
+        for explicit in (True, False):
+            with self.subTest(explicit_order=explicit):
+                values = {'product_id': product.id, 'product_uom_qty': 1, 'price_unit': 999}
+                target = SaleLine
+                if explicit:
+                    values['order_id'] = order.id
+                else:
+                    target = target.with_context(default_order_id=order.id)
+                with self.assertRaisesRegex(ValidationError, 'keine Auftragspositionen'), self.env.cr.savepoint():
+                    target.create(values)
+        self.assertEqual(order.order_line.filtered(lambda line: not line.is_downpayment).ids, contract_ids)
+        self.assertEqual(contract_line.price_unit, 100)
+        self.assertEqual(contract_line.product_uom_qty, 10)
+        # Native removal of a never-posted draft may remove only the derived
+        # down-payment lines, not contractual lines or historical invoices.
+        draft_wizard = Wizard.with_context(default_journal_id=journal.id).create({
+            'sale_order_ids': [Command.set(order.ids)], 'advance_payment_method': 'fixed',
+            'fixed_amount': 50,
+        })
+        draft_advance = draft_wizard._create_invoices(draft_wizard.sale_order_ids).with_env(self.env)
+        draft_dp_lines = draft_advance.sudo().invoice_line_ids.sale_line_ids
+        self.assertTrue(draft_dp_lines)
+        self.assertTrue(all(line.is_downpayment and not line.product_id for line in draft_dp_lines))
+        self.assertEqual(draft_advance.state, 'draft')
+        draft_advance.unlink()
+        self.assertFalse(draft_advance.exists())
+        self.assertFalse(draft_dp_lines.exists())
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 0)
+        self.assertEqual(order.amount_untaxed, 1000)
+        self.assertEqual(order.order_line.filtered(lambda line: not line.is_downpayment).ids, contract_ids)
         for method, extra, expected in [('fixed', {'fixed_amount': 50}, 50),
                                        ('percentage', {'amount': 10}, 100)]:
             with self.subTest(advance=method):

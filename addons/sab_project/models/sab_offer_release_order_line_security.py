@@ -123,20 +123,26 @@ class SaleOrderLineOfferReleaseSecurity(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         native_rows = []
-        if not self.env.context.get("sab_offer_release_write"):
-            for index, vals in enumerate(vals_list):
-                order_id = vals.get('order_id', self.env.context.get('default_order_id'))
-                if not order_id:
-                    continue
-                order = self.env['sale.order'].browse(order_id)
-                if _is_released_sab_order(order):
-                    if not _native_dp_create_allowed(self.env, order, vals):
-                        raise ValidationError(_(
-                            "Zu einem zum Verschicken freigegebenen Angebot dürfen "
-                            "keine Auftragspositionen mehr ergänzt werden. Bitte eine "
-                            "neue Revision anlegen."
-                        ))
-                    native_rows.append((index, order.id, vals.get('display_type')))
+        # Resolve the same order default as the native ORM. An RPC context
+        # flag is not an authorization to mutate a released contract.
+        if any('order_id' not in vals for vals in vals_list):
+            default_order_id = self.default_get(['order_id']).get('order_id')
+            if default_order_id:
+                vals_list = [dict(vals, order_id=default_order_id)
+                             if 'order_id' not in vals else vals for vals in vals_list]
+        for index, vals in enumerate(vals_list):
+            order_id = vals.get('order_id')
+            if not order_id:
+                continue
+            order = self.env['sale.order'].browse(order_id)
+            if _is_released_sab_order(order):
+                if not _native_dp_create_allowed(self.env, order, vals):
+                    raise ValidationError(_(
+                        "Zu einem zum Verschicken freigegebenen Angebot dürfen "
+                        "keine Auftragspositionen mehr ergänzt werden. Bitte eine "
+                        "neue Revision anlegen."
+                    ))
+                native_rows.append((index, order.id, vals.get('display_type')))
         if not native_rows:
             return super().create(vals_list)
         with self.env.cr.savepoint():
@@ -164,8 +170,10 @@ class SaleOrderLineOfferReleaseSecurity(models.Model):
             "tax_ids",
             "is_downpayment",
             "order_id",
+            "sab_generated_from_calculation",
+            "sab_calculation_source_line_id",
         }
-        if not self.env.context.get("sab_offer_release_write") and commercial_fields.intersection(vals):
+        if commercial_fields.intersection(vals):
             if vals.get('order_id') and _is_released_sab_order(self.env['sale.order'].browse(vals['order_id'])):
                 raise ValidationError(_('Die kaufmännischen Positionen eines zum Verschicken freigegebenen Angebots sind festgeschrieben.'))
             if any(_is_released_sab_order(line.order_id) and not _native_dp_sync_allowed(line, vals)
@@ -180,9 +188,8 @@ class SaleOrderLineOfferReleaseSecurity(models.Model):
         return super().write(vals)
 
     def unlink(self):
-        if (not self.env.context.get("sab_offer_release_write")
-                and any(_is_released_sab_order(line.order_id) and not _native_dp_unlink_allowed(line)
-                        for line in self)):
+        if any(_is_released_sab_order(line.order_id) and not _native_dp_unlink_allowed(line)
+               for line in self):
             raise ValidationError(
                 _(
                     "Auftragspositionen eines zum Verschicken freigegebenen "
