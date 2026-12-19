@@ -1136,6 +1136,91 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertTrue(order.picking_ids)
         self.assertFalse(order.invoice_ids)
 
+    def test_explicit_merge_normalizes_existing_free_stock_draft_groups(self):
+        from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
+
+        target = self.env['purchase.order'].create({
+            'partner_id': self.supplier.partner_id.id,
+            'sab_supplier_id': self.supplier.id, 'sab_is_suite_order': True,
+        })
+        _cabinet, _total, _package, requirement, source = self._create_standard_purchase_order()
+        target.write({name: getattr(source[name], 'id', source[name]) or False
+                      for name in _sab_merge_header_fields(source)})
+        bound = requirement.odoo_purchase_line_id
+        bound_snapshot = (bound.product_qty, bound.price_unit, bound.date_planned,
+                          bound.sab_purchase_requirement_id)
+        bound_allocations = bound._sab_allocation_rows()
+        dialogs = []
+
+        def add_stock(quantity, price):
+            dialog = self.env['sab.native.stock.extra'].browse(
+                target.action_sab_add_free_stock()['res_id'])
+            dialog.write({'article_id': self.supplier_product.id,
+                          'quantity': quantity, 'price_unit': price})
+            dialog.action_add()
+            dialogs.append(dialog)
+            return dialog.result_line_id
+
+        first, second, third = add_stock(2, 25), add_stock(3, 26), add_stock(4, 27)
+        distinct = add_stock(1, 28)
+        planned = first.date_planned
+        (second | third).write({'price_unit': 25, 'date_planned': planned})
+        distinct.write({'price_unit': 25, 'date_planned': planned + timedelta(hours=1)})
+        self.env.flush_all()
+        self.assertEqual(len(target.order_line), 4)
+        target.action_sab_merge_selected_orders()
+        self.assertEqual(target.order_line, first | distinct)
+        self.assertFalse((second | third).exists())
+        self.assertEqual(first.product_qty, 9)
+        self.assertEqual(first.date_planned, planned)
+        self.assertEqual(distinct.product_qty, 1)
+        self.assertEqual(distinct.date_planned, planned + timedelta(hours=1))
+        self.assertEqual(first._sab_allocation_rows().quantity, 9)
+        self.assertEqual(first._sab_allocation_rows().initial_quantity, 2)
+        self.assertFalse(target.picking_ids or target.invoice_ids)
+        target.action_sab_merge_selected_orders()
+        for dialog in dialogs:
+            dialog.action_add()
+        self.assertEqual(first.product_qty, 9)
+        self.assertEqual(target.order_line, first | distinct)
+
+        # No incoming stock line triggers the old relocation helper: the
+        # target already contains both duplicates when the project RFQ merges.
+        duplicate = add_stock(2, 29)
+        duplicate.write({'price_unit': 25, 'date_planned': planned})
+        self.env.flush_all()
+        self.assertEqual(len(target.order_line), 3)
+        (target | source).action_sab_merge_selected_orders()
+        self.assertEqual(source.state, 'cancel')
+        self.assertEqual(target.order_line, first | distinct | bound)
+        self.assertFalse(duplicate.exists())
+        self.assertEqual(first.product_qty, 11)
+        self.assertEqual(first.price_unit, 25)
+        self.assertEqual(first.date_planned, planned)
+        self.assertAlmostEqual(first.price_subtotal, 275, places=2)
+        self.assertEqual(first._sab_allocation_rows().quantity, 11)
+        self.assertEqual(first._sab_allocation_rows().initial_quantity, 2)
+        self.assertEqual(requirement.odoo_purchase_line_id, bound)
+        self.assertEqual(bound._sab_allocation_rows(), bound_allocations)
+        self.assertEqual((bound.product_qty, bound.price_unit, bound.date_planned,
+                          bound.sab_purchase_requirement_id), bound_snapshot)
+        self.assertTrue(target.order_line._sab_check_persisted_material_allocations())
+        self.assertFalse(target.picking_ids or target.invoice_ids)
+        target.button_approve()
+        self.assertEqual(target.state, 'purchase')
+        receipt = target.picking_ids.filtered(lambda row: row.picking_type_id.code == 'incoming')
+        self.assertEqual(len(receipt), 1)
+        receipt.write({'sab_supplier_delivery_note_number': 'SYN-MERGE-STOCK',
+                       'sab_supplier_delivery_note_date': fields.Date.today()})
+        for move in receipt.move_ids:
+            move.quantity = move.product_uom_qty
+        receipt.button_validate()
+        self.assertEqual(receipt.state, 'done')
+        self.assertEqual(first.qty_received, 11)
+        self.assertEqual(distinct.qty_received, 1)
+        self.assertEqual(bound.qty_received, bound.product_qty)
+        self.assertFalse(target.invoice_ids)
+
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields

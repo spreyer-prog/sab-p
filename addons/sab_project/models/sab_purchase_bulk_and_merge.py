@@ -4,7 +4,8 @@ from odoo import models, _
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
-from .sab_free_stock_aggregation import relocate_free_stock_draft_line
+from .sab_free_stock_aggregation import (relocate_free_stock_draft_line,
+                                         consolidate_existing_free_stock_draft_lines)
 from .sab_draft_line_relocation import relocate_nonstock_draft_lines
 
 
@@ -87,6 +88,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                 target = supplier_orders[0]
                 sources = supplier_orders - target
                 if not sources:
+                    consolidate_existing_free_stock_draft_lines(target)
                     targets |= target
                     continue
 
@@ -127,6 +129,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                         raise ValidationError(_("Nicht alle Bestellpositionen wurden übertragen. Zusammenführung abgebrochen."))
 
                 target.invalidate_recordset(["order_line"])
+                consolidate_existing_free_stock_draft_lines(target)
                 _sab_assert_merge_group_material(target)
                 # Cancel only emptied, history-free sources after the complete
                 # target identity has been verified inside the same savepoint.

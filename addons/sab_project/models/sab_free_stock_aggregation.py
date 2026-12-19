@@ -90,6 +90,50 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
     return target
 
 
+def consolidate_existing_free_stock_draft_lines(order):
+    """Normalize exact stock-only duplicates already in a selected RFQ.
+
+    The caller holds the order/member gates and the complete merge savepoint.
+    Never collapse project requirements, sections or any order with history.
+    Use reviewed timestamps, not the wizard's looser delivery-day rule.
+    """
+    order.ensure_one()
+    if (order.state != 'draft' or not order.sab_is_suite_order
+            or order.picking_ids or order.invoice_ids
+            or any(row.display_type or row.move_ids or row.invoice_lines
+                   or row.qty_received or row.qty_invoiced for row in order.order_line)):
+        return False
+    rows = sorted((row for row in order.order_line if row.sab_free_stock_article_id),
+                  key=lambda row: row.id, reverse=True)
+    seen = set()
+    changed = validated = False
+    for line in rows:
+        if line.id in seen:
+            continue
+        key = _key(line)
+        if key is None:
+            continue
+        members = [row for row in rows if row.id not in seen and _key(row) == key
+                   and row.date_planned == line.date_planned]
+        seen.update(row.id for row in members)
+        if len(members) < 2:
+            continue
+        if not validated:
+            order.order_line._sab_check_current_material_identity()
+            order.order_line._sab_check_bound_material_line()
+            validated = True
+        # Start from the highest ID so the existing helper keeps the lowest
+        # reviewed row. Never retry a rejected monetary merge via another row.
+        target = consolidate_new_free_stock_line(line, same_timestamp=True)
+        if target != line:
+            changed = True
+    if changed:
+        order.invalidate_recordset(['order_line'])
+        order.order_line._sab_check_current_material_identity()
+        order.order_line._sab_check_bound_material_line()
+    return changed
+
+
 def free_stock_draft_move_allowed(line, vals):
     """An RPC context or an unrelated line cannot authorize a reassignment."""
     scope = _MOVE_SCOPE.get()
