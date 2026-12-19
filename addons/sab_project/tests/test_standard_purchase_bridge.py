@@ -455,6 +455,50 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             first.action_post()
         self.assertEqual(first.state, 'draft')
         self.assertEqual(first.partner_id, order.partner_invoice_id)
+        # Native fixed and percentage advances must remain possible on the
+        # immutable contract. Roll each synthetic cycle back so the following
+        # existing regular-invoice/credit regression keeps its original amounts.
+        contract_ids = order.order_line.filtered(lambda line: not line.is_downpayment).ids
+        for method, extra, expected in [('fixed', {'fixed_amount': 50}, 50),
+                                       ('percentage', {'amount': 10}, 100)]:
+            with self.subTest(advance=method):
+                with self.assertRaisesRegex(RuntimeError, 'SAB synthetic advance rollback'), self.env.cr.savepoint():
+                    advance_wizard = Wizard.with_context(default_journal_id=journal.id).create({
+                        'sale_order_ids': [Command.set(order.ids)],
+                        'advance_payment_method': method, **extra,
+                    })
+                    advance = advance_wizard._create_invoices(advance_wizard.sale_order_ids).with_env(self.env)
+                    advance.invoice_date = fields.Date.today()
+                    dp_lines = advance.sudo().invoice_line_ids.sale_line_ids
+                    self.assertTrue(dp_lines)
+                    self.assertTrue(all(line.is_downpayment and not line.product_id
+                                        and line.product_uom_qty == 0 for line in dp_lines))
+                    self.assertEqual(advance.amount_untaxed, expected)
+                    self.assertEqual(order.order_line.filtered(lambda line: not line.is_downpayment).ids, contract_ids)
+                    with self.assertRaisesRegex(ValidationError, 'festgeschrieben'), self.env.cr.savepoint():
+                        dp_lines.with_user(sales_user).write({'price_unit': 999})
+                    with self.assertRaisesRegex(ValidationError, 'keine Auftragspositionen'), self.env.cr.savepoint():
+                        self.env['sale.order.line'].with_user(sales_user).create({
+                            'order_id': order.id, 'is_downpayment': True,
+                            'product_uom_qty': 0, 'price_unit': 999,
+                        })
+                    with self.assertRaisesRegex(ValidationError, 'festgeschrieben'), self.env.cr.savepoint():
+                        contract_line.with_user(sales_user).write({'is_downpayment': True})
+                    with self.assertRaisesRegex(ValidationError, 'Rechnungsempfänger'), self.env.cr.savepoint():
+                        advance.partner_id = foreign.id
+                        advance.action_post()
+                    self.assertEqual(advance.state, 'draft')
+                    self.assertEqual(advance.partner_id, order.partner_invoice_id)
+                    advance.action_post()
+                    self.assertEqual(advance.state, 'posted')
+                    self.assertEqual(order.sab_purchase_ntg_posted_net, expected)
+                    self.assertTrue(order.sab_purchase_ntg_pending_billing)
+                    self.assertEqual(order.amount_untaxed, 1000)
+                    self.assertEqual(contract_line.product_uom_qty, 10)
+                    self.assertEqual(contract_line.price_unit, 100)
+                    self.assertEqual(order.order_line.filtered(lambda line: not line.is_downpayment).ids, contract_ids)
+                    raise RuntimeError('SAB synthetic advance rollback')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 0)
         # A partial quantity may not conceal a complete or excessive net bill.
         # Both drafts use actual native account.move.line subtotals.
         first_line.price_unit = 250

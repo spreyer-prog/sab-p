@@ -174,6 +174,18 @@ def _closes_original_quantities(lines, pending):
             or ((positive or positive_net) and all_individually_closed))
 
 
+def _check_purchase_ntg_document_identity(order, move):
+    """Check every linked customer document, including native down payments."""
+    if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
+        return
+    if move.company_id != order.company_id or move.currency_id != order.currency_id:
+        raise ValidationError(_('Nachtragsabrechnung gesperrt: Firma oder Währung des Belegs weichen von der Vertragsgrundlage ab.'))
+    if not invoice_customer_matches(order, move):
+        if move.move_type == 'out_refund':
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Der Gutschriftempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+        raise ValidationError(_('Nachtragsabrechnung gesperrt: Der Rechnungsempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+
+
 def _check_original_purchase_ntg_billing(order, pending):
     """Keep the contractual quantity/net ceiling after a review is resolved."""
     if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
@@ -336,6 +348,13 @@ class SaleAdvancePaymentPurchaseNtg(models.TransientModel):
         # The native percentage/fixed advance branch bypasses sale.order's
         # _create_invoices. Guard before it can create down-payment lines.
         sale_orders._sab_require_purchase_ntg_review_complete()
+        if self.advance_payment_method in ('fixed', 'percentage') and any(
+                order.sab_project_id and order.sab_offer_release_state == 'released' for order in sale_orders):
+            self._check_amount_is_positive()
+            # Creation of the technical section, derived rows and invoice is
+            # atomic even when a server-side caller catches an exception.
+            with self.env.cr.savepoint():
+                return super()._create_invoices(sale_orders)
         return super()._create_invoices(sale_orders)
 
 
@@ -365,14 +384,12 @@ class AccountMovePurchaseNtgBilling(models.Model):
                 self.env.invalidate_all(flush=False)
                 rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
                 _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
-                # A correct native credit remains a correction, not a final
-                # invoice. A credit for a different customer must never
-                # create additional room under the original contract.
-                for refund in refunds:
-                    for order in refund.invoice_line_ids.sale_line_ids.order_id & refund_orders:
-                        if not invoice_customer_matches(order, refund):
-                            raise ValidationError(_(
-                                'Nachtragsabrechnung gesperrt: Der Gutschriftempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+                # Check the whole document, including advances which have no
+                # positive contractual sale-line quantity. Valid corrections
+                # remain corrections, not final invoices.
+                for move in pending | refunds:
+                    for order in move.invoice_line_ids.sale_line_ids.order_id & orders:
+                        _check_purchase_ntg_document_identity(order, move)
                 invoice_orders._sab_require_purchase_ntg_review_complete()
                 for order in invoice_orders:
                     _check_original_purchase_ntg_billing(order, pending)

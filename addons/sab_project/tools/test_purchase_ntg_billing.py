@@ -176,6 +176,26 @@ class TestPurchaseNtgBilling(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, 'Artikel, Firma oder Währung'):
                     self.closes()
 
+    def test_document_identity_for_advance_and_credit(self):
+        check = context['_check_purchase_ntg_document_identity']
+        order = self.line.order_id
+        order.sab_purchase_ntg_review_ids = [NS(sab_purchase_ntg_review=True)]
+        check(order, self.pending)
+        for move, message in ((self.pending, 'Rechnungsempfänger'), (self.refund, 'Gutschriftempfänger')):
+            move.partner_id = NS(commercial_partner_id=99)
+            with self.assertRaisesRegex(ValidationError, message):
+                check(order, move)
+            move.partner_id = NS(commercial_partner_id=5)
+            for field in ('company_id', 'currency_id'):
+                original = getattr(move, field)
+                setattr(move, field, 99)
+                with self.assertRaisesRegex(ValidationError, 'Firma oder Währung'):
+                    check(order, move)
+                setattr(move, field, original)
+        order.sab_purchase_ntg_review_ids = []
+        self.pending.partner_id = NS(commercial_partner_id=99)
+        check(order, self.pending)
+
     def test_foreign_invoice_recipient_blocks_posting(self):
         self.pending.partner_id = NS(commercial_partner_id=99)
         self.add(self.pending, 4)
