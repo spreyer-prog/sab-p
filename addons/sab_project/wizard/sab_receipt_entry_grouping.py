@@ -25,11 +25,13 @@ class ReceiptGroup(NamedTuple):
 
 def _group_key(row, combine):
     line, moves, opened, uom, ordered, received = row
-    # Do not infer the source of old/unclassified lines, merge project and
-    # stock usage, or combine a surplus with another line's open demand.
+    # Group only explicitly classified uses of the same supplier article.
+    # Native PO/move identities still carry each project or free-stock share.
+    # Unknown or conflicting classifications and prior surpluses stay separate.
     source = line.sab_purchase_requirement_id
-    article = source.supplier_product_id if source else line.sab_free_stock_article_id
-    if (not combine or not article or not line.date_planned
+    stock = line.sab_free_stock_article_id
+    article = source.supplier_product_id if source else stock
+    if (not combine or bool(source) == bool(stock) or not article or not line.date_planned
             or not all(isfinite(x) for x in (line.price_unit, line.discount))
             or _entry_grid_quantity(received, uom.rounding) > _entry_grid_quantity(ordered, uom.rounding)
             or any(getattr(line, key) for key in ('analytic_distribution', 'move_dest_ids',
@@ -38,7 +40,7 @@ def _group_key(row, combine):
         return ('single', line.id)
     terms = tuple((key, tuple(sorted(getattr(line, key).ids)))
                   for key in ('tax_ids', 'taxes_id') if key in line._fields)
-    return ('compatible', line.order_id.id, bool(source), article.id,
+    return ('compatible', line.order_id.id, article.id,
             line.product_id.id, line.product_uom_id.id, uom.id, line.name,
             line.price_unit, line.discount, line.date_planned, terms)
 

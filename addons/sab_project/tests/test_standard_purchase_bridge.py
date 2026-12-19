@@ -218,7 +218,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(line.price_unit, 25)
         self.assertEqual(bill.state, 'draft')
 
-    def _create_released_package(self, cabinet_released=False):
+    def _create_released_package(self, cabinet_released=False, quantity=6.0):
         cabinet_heading = self.env["sab.offer.calculation.line"].create(
             {
                 "order_id": self.sale_order.id,
@@ -231,7 +231,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             "sequence": 10,
             "product_id": self.product.id,
             "odoo_product_id": self.product.odoo_product_id.id,
-            "quantity": 6.0,
+            "quantity": quantity,
             "unit": "pcs",
             "supplier_product_id": self.supplier_product.id,
             "unit_purchase_price": 25.0,
@@ -1390,6 +1390,100 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 10)
         self.assertEqual(template.sab_stock_on_hand, ledger_before + 10)
         self.assertFalse(purchase_order.invoice_ids)
+
+    def test_receipt_entry_combines_classified_project_and_free_stock(self):
+        from odoo.tests import Form
+        _cabinet, _total, _package, requirement = self._create_released_package(quantity=2.0)
+        action = requirement.action_create_standard_purchase_orders()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        self.assertEqual(len(order), 1)
+        bound = requirement.odoo_purchase_line_id
+        self.assertEqual(bound.product_qty, 2)
+        extra = self.env['sab.native.stock.extra'].browse(order.action_sab_add_free_stock()['res_id'])
+        extra.write({'article_id': self.supplier_product.id, 'quantity': 5,
+                     'price_unit': bound.price_unit})
+        extra.action_add()
+        free = extra.result_line_id
+        free.write({'date_planned': bound.date_planned})
+        self.env.flush_all()
+        self.assertEqual(free.name, bound.name)
+        self.assertEqual(free.date_planned, bound.date_planned)
+        self.assertEqual(free.product_uom_id, bound.product_uom_id)
+        self.assertEqual(free.price_unit, bound.price_unit)
+        self.assertEqual(free.discount, bound.discount)
+        self.assertLess(bound.id, free.id)
+        self.assertEqual(len(order.order_line), 2)
+        self.assertEqual(bound.sab_material_usage_state, 'project')
+        self.assertEqual(free.sab_material_usage_state, 'stock')
+        product = requirement.odoo_product_id
+        template = product.product_tmpl_id
+        location = order.picking_type_id.warehouse_id.lot_stock_id
+        native_before = product.with_context(location=location.id).qty_available
+        ledger_before = template.sab_stock_on_hand
+        allocations = order.order_line._sab_allocation_rows()
+        self.assertEqual(len(allocations), 2)
+        order.button_approve()
+        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(entry.line_ids), 1)
+        self.assertEqual(entry.line_ids.member_line_ids, [bound.id, free.id])
+        self.assertEqual((entry.line_ids.ordered_qty, entry.line_ids.received_qty,
+                          entry.line_ids.open_qty), (7, 0, 7))
+        self.assertIn('Lager', entry.line_ids.allocation_label)
+        self.assertIn(requirement.source_cabinet_bom_id.name, entry.line_ids.allocation_label)
+        entry.delivery_note = 'SYN-MIXED-1'
+        entry.line_ids.delivery_qty = 3
+        individual = self.env['sab.receipt.entry'].browse(entry.action_show_individual()['res_id'])
+        self.assertEqual({row.purchase_line_id.id: row.delivery_qty for row in individual.line_ids},
+                         {bound.id: 2, free.id: 1})
+        entry = self.env['sab.receipt.entry'].browse(individual.action_show_grouped()['res_id'])
+        self.assertEqual(entry.line_ids.delivery_qty, 3)
+        self.assertEqual(entry.delivery_note, 'SYN-MIXED-1')
+        entry.action_book()
+        self.assertEqual((bound.qty_received, free.qty_received), (2, 1))
+        self.assertEqual(requirement.project_reserved_quantity, 2)
+        self.assertFalse(order.invoice_ids)
+        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(len(entry.line_ids), 1)
+        self.assertEqual(entry.line_ids.purchase_line_id, free)
+        self.assertEqual(entry.line_ids.open_member_count, 1)
+        self.assertEqual((entry.line_ids.ordered_qty, entry.line_ids.received_qty,
+                          entry.line_ids.open_qty, entry.line_ids.delivery_qty), (7, 3, 4, 4))
+        entry.delivery_note = 'SYN-MIXED-2'
+        entry.action_book()
+        self.assertEqual((bound.qty_received, free.qty_received), (2, 5))
+        requirement.invalidate_recordset()
+        product.invalidate_recordset()
+        template.invalidate_recordset()
+        self.assertEqual(requirement.project_reserved_quantity, 2)
+        self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 7)
+        self.assertEqual(template.sab_stock_on_hand, ledger_before + 7)
+        self.assertEqual(order.order_line._sab_allocation_rows(), allocations)
+        assignments = order.picking_ids.mapped('sab_receipt_assignment_list_ids.line_ids')
+        free_assignments = assignments.filtered(lambda row: row.stock_move_id.purchase_line_id == free)
+        self.assertEqual(sum(free_assignments.mapped('quantity_free_stock')), 5)
+        self.assertFalse(free_assignments.mapped('project_id'))
+        # Return only the free-stock unit from the mixed first receipt.
+        origin = free.move_ids.filtered(lambda move: move.state == 'done' and move.quantity == 1)
+        self.assertEqual(len(origin), 1)
+        receipt = origin.picking_id
+        returned = Form(self.env['stock.return.picking'].with_context(
+            active_ids=receipt.ids, active_id=receipt.id, active_model='stock.picking')).save()
+        for row in returned.product_return_moves:
+            row.write({'quantity': 1 if row.move_id == origin else 0, 'to_refund': True})
+        picking = self.env['stock.picking'].browse(returned.action_create_returns()['res_id'])
+        picking.move_line_ids.write({'quantity': 1})
+        picking.move_ids.picked = True
+        picking.button_validate()
+        self.assertEqual(picking.state, 'done')
+        self.assertEqual(picking.move_ids.purchase_line_id, free)
+        requirement.invalidate_recordset()
+        product.invalidate_recordset()
+        template.invalidate_recordset()
+        self.assertEqual((bound.qty_received, free.qty_received), (2, 4))
+        self.assertEqual(requirement.project_reserved_quantity, 2)
+        self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 6)
+        self.assertEqual(template.sab_stock_on_hand, ledger_before + 6)
+        self.assertFalse(order.invoice_ids)
 
     def test_receipt_entry_preserves_project_requirement_on_partial_and_rest(self):
         _cabinet, _total, _package, requirement, purchase_order = self._confirm_standard_purchase_order()

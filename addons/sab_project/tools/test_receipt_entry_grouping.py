@@ -57,10 +57,11 @@ class TestReceiptGrouping(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(len(module.receipt_groups([row(1),row(2,**changes)])),2)
 
-    def test_stock_usage_and_unknown_source_separate(self):
+    def test_explicit_mixed_usage_and_unknown_source(self):
         stock = row(2, sab_purchase_requirement_id=False, sab_free_stock_article_id=NS(id=11))
         unknown = row(3, sab_purchase_requirement_id=False)
-        self.assertEqual(len(module.receipt_groups([row(1),stock,unknown])),3)
+        groups = module.receipt_groups([row(1),stock,unknown])
+        self.assertEqual([group.member_ids for group in groups], [[1,2], [3]])
 
     def test_overdelivery_requires_individual_view(self):
         rows = [row(1),row(2)]

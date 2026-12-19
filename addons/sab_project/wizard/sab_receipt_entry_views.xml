@@ -25,7 +25,7 @@
                 </div>
                 <field name="group_compatible" invisible="1"/>
                 <div class="alert alert-info" role="alert" invisible="not group_compatible">
-                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst. Teilmengen werden in der angezeigten Reihenfolge der offenen Bestellpositionen verteilt. Für eine andere Projektzuordnung „Einzelpositionen anzeigen“ wählen. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Projekt- und freie Lagermengen werden getrennt geführt.
+                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst, auch bei Projekt- und freien Lagermengen. Die Spalte „Interne Zuordnung / offen“ zeigt jede offene Verwendung mit ihrer Restmenge. Teilmengen werden in genau dieser Reihenfolge verteilt. Für eine andere Projekt- oder Lagerzuordnung „Einzelpositionen anzeigen“ wählen. Bereits erhaltene Mengen bleiben in den kumulierten Artikelsummen enthalten, sind aber nicht erneut buchbar. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Die internen Zuordnungen bleiben getrennt.
                 </div>
                 <div class="text-muted mb-2">
                     Beim Ansichtswechsel bleiben Lieferscheindaten, Liefermengen und eindeutige Rückstellungen erhalten. Eine individuelle Mengenverteilung wird nicht automatisch geändert. Überlieferungen nach dem Wechsel erneut bestätigen.
