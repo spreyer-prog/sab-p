@@ -1067,3 +1067,12 @@ Operative erneute dokumentierte Nichtabrechnungsentscheidung bei abweichendem Ma
 ### 19.12.2026 – Mindestbestand .210
 
 Explizite freie Lagerzugänge mit nativen Bewegungs- und SAB-P-Spiegelnachweisen operativ in gemeinsame Mindestbestandsauffüllung eingebunden; keine Änderung von Lagerhistorie oder Projektreservierungen. 7 isolierte Kandidatentests erfolgreich, 2 native Regressionen ergänzt (CI/Enterprise noch nicht nachgewiesen). Ausgang .209 reguläre CI erfolgreich, projektbezogene Aggregationsproben weiterhin 7 statt 3 und 2 statt 1. Details und Abnahmegrenzen: [MINIMUM_STOCK_EXPLICIT_FREE_RECEIPTS_19.0.5.178.210.md](MINIMUM_STOCK_EXPLICIT_FREE_RECEIPTS_19.0.5.178.210.md).
+
+
+## 19.12.2026 – 19.0.5.178.211: gemeinsame Auffüllung nach Projektretouren
+
+- [x] Ausgangs-SHA bcd47c9162ca0d605e927814743d99df6bdb9515: GitHub-Schnelltests und reguläre Community-Integration erfolgreich; getrennte Aggregationsdiagnosen weiterhin 7 statt 3 und 2 statt 1.
+- [x] Operative Planung um exakt belegte Projektretouren mit nachvollziehbarer ursprünglicher Aufteilung, Entnahme, Reservierungsfreigabe und tatsächlicher Ersatzversorgung erweitert; 10 isolierte Journalprüfungen und 2 rekonstruierte Methodenprüfungen lokal erfolgreich.
+- [ ] Neue native Retouren-/Ersatzlieferungsregressionen in der Community-CI und Odoo.sh nachweisen; praktische Rollenabnahme, weitere Mehrlager-/Parallelfälle und offene Ersatzbewegungen separat prüfen. Keine historischen Korrekturen.
+- [ ] Native projektbezogene Mehrfachallokation, revisionsübergreifende Nachtragsabrechnung und Enterprise-Gesamtabnahme weiterhin offen.
+[Paketnachweis](MINIMUM_STOCK_BOUND_PROJECT_RETURNS_19.0.5.178.211.md).

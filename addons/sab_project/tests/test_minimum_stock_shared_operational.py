@@ -553,6 +553,64 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
     def test_shared_explicit_stock_partial_receipt_counts_once(self):
         self._check_explicit_stock_topup(1.0)
 
+    def _check_bound_return_topup(self, returned_quantity, expected_reserved):
+        first, second = self._shared_requirements()
+        order, receipt = self._shared_first_receipt(first, 11.0, 11.0, auto=True)
+        origin = receipt.move_ids
+        origin.ensure_one()
+        self.assertEqual(first.project_reserved_quantity, 6.0)
+        self.assertEqual(first.warehouse_available, 5.0)
+        wizard = Form(self.env['stock.return.picking'].with_context(
+            active_model='stock.picking', active_id=receipt.id, active_ids=receipt.ids,
+        )).save()
+        wizard.product_return_moves.ensure_one()
+        wizard.product_return_moves.write({'quantity': returned_quantity, 'to_refund': True})
+        returned = self.env['stock.picking'].browse(wizard.action_create_returns()['res_id'])
+        self.assertEqual(returned.move_ids.sab_purchase_requirement_id, first)
+        returned.move_line_ids.write({'quantity': returned_quantity})
+        returned.move_ids.picked = True
+        returned.button_validate()
+        self.assertEqual(returned.state, 'done')
+        self.env.invalidate_all()
+        self.assertEqual(order.order_line.qty_received, 11.0 - returned_quantity)
+        self.assertEqual(first.project_reserved_quantity, expected_reserved)
+        self.assertEqual(first.warehouse_available, 11.0 - returned_quantity - expected_reserved)
+        self.assertEqual(second.project_reserved_quantity, 0.0)
+        second.write({'include_minimum_stock_replenishment': True})
+        second._sab_prepare_order_quantities(force=True)
+        # Missing replacement is not future supply. No new order may be created
+        # while the original confirmed order's receipt history is incomplete.
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            second.action_create_standard_purchase_orders_from_selection()
+        self.assertFalse(second.odoo_purchase_line_id)
+        replacement = self.env['stock.picking'].browse(order.action_sab_recover_receipt()['res_id'])
+        self.assertEqual(replacement.move_ids.sab_purchase_requirement_id, first)
+        self.assertEqual(sum(replacement.move_ids.mapped('product_uom_qty')), returned_quantity)
+        self.assertEqual(order.order_line.qty_received, 11.0 - returned_quantity)
+        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(sum(entry.line_ids.mapped('open_qty')), returned_quantity)
+        entry.delivery_note = 'SYN-MIN-BOUND-RETURN-REPLACEMENT'
+        entry.action_book_full()
+        self.env.invalidate_all()
+        self.assertEqual(first.project_reserved_quantity, 6.0)
+        self.assertEqual(first.warehouse_available, 5.0)
+        self.assertEqual(order.order_line.qty_received, 11.0)
+        # The verified, replaced receipt history must not block a new RFQ or
+        # cause the existing minimum to be ordered again.
+        second._sab_prepare_order_quantities(force=True)
+        new_order = self._native_order(second, second)
+        self.assertEqual(self._ordered_by_requirement(new_order), {second.id: 4.0})
+        self.assertEqual(order.order_line.product_qty, 11.0)
+        self.assertEqual(origin.state, 'done')
+        self.assertEqual(returned.state, 'done')
+        self.assertFalse(order.invoice_ids or new_order.invoice_ids)
+
+    def test_shared_bound_free_share_return_replacement_counts_once(self):
+        self._check_bound_return_topup(1.0, 6.0)
+
+    def test_shared_bound_project_share_return_replacement_counts_once(self):
+        self._check_bound_return_topup(6.0, 5.0)
+
     def test_shared_stale_minimum_only_proposal_does_not_create_zero_order(self):
         first, second = self._shared_requirements()
         order_a, receipt = self._shared_first_receipt(first, 15.0, 15.0, auto=False)

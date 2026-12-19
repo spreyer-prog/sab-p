@@ -182,6 +182,30 @@ class TestVerifiedPhysicalFreeStock(unittest.TestCase):
                 evidence = Evidence(self.scope, History(*map(Fraction, values)))
                 m._verified_bound_incoming(self.scope, evidence, state, Fraction(shortage))
 
+    def test_reconciled_return_history_counts_only_native_replacement(self):
+        for state, values, shortage, expected in (
+            ('received', (12, 1, 11, 0, 0, 0), 0, 0),
+            ('ordered', (11, 1, 10, 1, 0, 0), 0, 1),
+            ('ordered', (6, 6, 0, 6, 0, 0), 6, 6),
+        ):
+            with self.subTest(state=state, values=values):
+                evidence = Evidence(self.scope, History(*map(Fraction, values)))
+                self.assertEqual(m._verified_bound_incoming(
+                    self.scope, evidence, state, Fraction(shortage),
+                    allow_verified_returns=True), Fraction(expected))
+
+    def test_return_without_replacement_still_rejected(self):
+        for state, values, shortage in (
+            ('ordered', (11, 1, 10, 0, 1, 0), 0),
+            ('ordered', (6, 6, 0, 0, 6, 0), 6),
+            ('received', (6, 1, 5, 1, 0, 0), 1),
+        ):
+            with self.subTest(state=state, values=values), self.assertRaises(ValueError):
+                evidence = Evidence(self.scope, History(*map(Fraction, values)))
+                m._verified_bound_incoming(
+                    self.scope, evidence, state, Fraction(shortage),
+                    allow_verified_returns=True)
+
     def test_full_and_partial_stock_count_once(self):
         for received, reserved, open_qty, expected in (
                 (6, 6, 0, 9), (11, 6, 0, 4), (8, 6, 3, 4), (3, 3, 8, 4)):

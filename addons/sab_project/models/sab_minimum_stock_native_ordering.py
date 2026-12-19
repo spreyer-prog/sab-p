@@ -2,8 +2,9 @@
 
 Admit empty stock and exactly reconciled direct project receipts, including
 completed deliveries and their verified free surplus, and explicit free-stock
-receipts/returns with matched native evidence and ledger entries. Project returns,
-consumption, ambiguous routes and unmatched history remain blocked.
+receipts/returns with matched native evidence and ledger entries. Project returns
+require exact origin splits, issues and releases; consumption, ambiguous routes
+and unmatched history remain blocked.
 Explicit quantities are not silently changed.
 """
 from fractions import Fraction
@@ -103,10 +104,12 @@ def _verified_open_incoming(scope, evidence, bound):
     return history.open_incoming
 
 
-def _verified_bound_incoming(scope, evidence, state, shortage):
+def _verified_bound_incoming(scope, evidence, state, shortage, *, allow_verified_returns=False):
     """Use only outstanding moves; a completed receipt is not incoming supply."""
     history = evidence.history
-    if (evidence.scope != scope or not history.net_received or history.returned
+    if (evidence.scope != scope
+            or (not history.net_received and not (allow_verified_returns and history.received and history.returned))
+            or (history.returned and not allow_verified_returns)
             or history.uncovered_order or history.excess_order
             or state not in ('ordered', 'received')
             or (state == 'ordered' and not history.open_incoming)
@@ -185,7 +188,7 @@ def _fresh_scope(warehouse, product, selected):
         raise ValueError('Native Bedarfsverknüpfung liegt außerhalb des Planungsumfangs.')
     lines._sab_check_persisted_material_allocations()
     drafts = {row.line_id: row for row in read_native_rfq_commitments(warehouse, product)}
-    prior, expected_receipts, expected_free = [], {}, {}
+    prior, expected_receipts, expected_free, expected_bound_returns = [], {}, {}, {}
     for line in lines:
         owner = line.sab_purchase_requirement_id
         if owner:
@@ -202,11 +205,11 @@ def _fresh_scope(warehouse, product, selected):
             history = evidence.history
             if not owner and line.sab_free_stock_article_id:
                 quantity = record_free_stock_history(scope, evidence, line, expected_free)
-            elif owner and history.net_received:
+            elif owner and history.received:
                 quantity = _verified_bound_incoming(
-                    scope, evidence, owner.state, needs[owner.id])
+                    scope, evidence, owner.state, needs[owner.id], allow_verified_returns=True)
                 for row in evidence.moves:
-                    if row.kind != 'receipt':
+                    if row.kind not in ('receipt', 'return'):
                         continue
                     move = env['stock.move'].browse(row.move_id)
                     if (move.sab_purchase_requirement_id != owner
@@ -215,9 +218,17 @@ def _fresh_scope(warehouse, product, selected):
                             or move.sab_source_cabinet_bom_id != owner.source_cabinet_bom_id):
                         raise ValueError('Native Projektzuordnung der Lagerhistorie ist nicht eindeutig.')
                     key = (row.move_id, owner.id)
-                    if key in expected_receipts:
-                        raise ValueError('Doppelter nativer Zugang.')
-                    expected_receipts[key] = row.quantity
+                    if row.kind == 'return':
+                        if (key in expected_bound_returns or not row.origin_id
+                                or move.origin_returned_move_id.id != row.origin_id
+                                or move.location_id != warehouse.lot_stock_id
+                                or move.origin_returned_move_id.location_dest_id != warehouse.lot_stock_id):
+                            raise ValueError('Native Projektretoure ist nicht eindeutig.')
+                        expected_bound_returns[key] = (row.origin_id, row.quantity)
+                    else:
+                        if key in expected_receipts:
+                            raise ValueError('Doppelter nativer Zugang.')
+                        expected_receipts[key] = row.quantity
             else:
                 if owner and owner.state == 'received':
                     raise ValueError('Gelieferter Bedarf hat keinen bestätigten Nettozugang.')
@@ -226,6 +237,8 @@ def _fresh_scope(warehouse, product, selected):
     if drafts:
         raise ValueError('Widersprüchliche native Bestellnachweise.')
     journal = []
+    receipt_splits = {}
+    returned_origins = {(origin, owner) for (_, owner), (origin, _) in expected_bound_returns.items()}
     stock_unit = next((owner.unit for owner in owners.values()), None)
     for movement in ledger:
         if not movement.purchase_requirement_id:
@@ -237,10 +250,18 @@ def _fresh_scope(warehouse, product, selected):
                 or (movement.product_id and movement.product_id.odoo_product_id != product)
                 or movement.unit != owner.unit or movement.project_id != owner.project_id):
             raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+        key = (movement.odoo_stock_move_id.id, owner.id)
+        if (key in returned_origins and movement.movement_type == 'receipt'
+                and movement.odoo_bridge_event == 'receipt' and movement.sab_receipt_allocation_known):
+            if key in receipt_splits:
+                raise ValueError('Doppelter Nachweis der Projektzuordnung.')
+            receipt_splits[key] = _quantity(movement.sab_receipt_project_quantity)
         journal.append((movement.odoo_stock_move_id.id or None, movement.odoo_bridge_event or None,
                         owner.id, movement.movement_type, _quantity(movement.quantity)))
     free_stock = _reconcile_reserved_receipts(expected_receipts, reservations, journal, quant.on_hand,
-                                               expected_free=expected_free)
+                                               expected_free=expected_free,
+                                               expected_bound_returns=expected_bound_returns,
+                                               receipt_splits=receipt_splits)
     if any(_quantity(owner.warehouse_available) != free_stock
            for owner in owners.values()):
         raise ValueError('SAB-P-Verfügbarkeit und physischer freier Bestand sind nicht abgeglichen.')

@@ -53,7 +53,7 @@ def record_free_stock_history(scope, evidence, line, expected):
 
 
 def free_stock_journal_row(movement, product, unit, quantity):
-    """Accept only the existing explicit free-stock mirror, not a legacy guess."""
+    """Normalize an unassigned receipt or return issue; provenance is checked later."""
     event, kind = movement.odoo_bridge_event, movement.movement_type
     if (not movement.odoo_stock_move_id or movement.purchase_requirement_id
             or movement.project_id or movement.purchase_order_line_id
@@ -78,22 +78,52 @@ def _free_net(expected):
     return net
 
 
-def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journal, on_hand, *, expected_free=None):
-    """Match every project/free mirror and reserve; count physical stock once.
+def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journal, on_hand, *,
+                                 expected_free=None, expected_bound_returns=None, receipt_splits=None):
+    """Reconcile exact native receipts/returns and the current reserved balance.
 
-    Journal tuples: (move ID or None, event or None, requirement ID or None,
-    movement kind, positive quantity). Free receipts/returns require distinct
-    exact native proof. Other issues, releases and unmatched history stay blocked.
+    Return tuples keyed by (native return move, requirement): (origin move, qty).
+    The original receipt's persisted project split is required for every returned
+    receipt. Never infer a return release from the current reservation alone.
     """
     remaining = dict(expected_receipts)
     free_remaining = dict(expected_free or {})
     free_net = _free_net(free_remaining)
+    bound_returns = dict(expected_bound_returns or {})
+    splits = dict(receipt_splits or {})
+    issue_remaining, release_by_return, returned_by_origin = {}, {}, {}
+    bound_by_move, processed_by_origin = {}, {}
+    for (move, owner), (origin, quantity) in bound_returns.items():
+        source = (origin, owner)
+        original = expected_receipts.get(source)
+        split = splits.get(source)
+        if (move in issue_remaining or owner not in expected_reservations or quantity <= 0
+                or original is None or split is None or not 0 <= split <= original
+                or (move, 'return_issue', 'issue') in free_remaining):
+            raise ValueError(_ERROR)
+        issue_remaining[move] = quantity
+        bound_by_move[move] = (owner, source)
+        returned_by_origin[source] = returned_by_origin.get(source, Fraction(0)) + quantity
+        if returned_by_origin[source] > original:
+            raise ValueError(_ERROR)
+    bound_net_returned = sum(issue_remaining.values(), Fraction(0))
     reserved = dict.fromkeys(expected_reservations, Fraction(0))
     for move, event, owner, kind, quantity in journal:
         if quantity <= 0:
             raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
         if owner is None:
-            if free_remaining.pop((move, event, kind), None) != quantity:
+            if event == 'return_issue' and kind == 'issue' and move in issue_remaining:
+                if issue_remaining.pop(move) != quantity:
+                    raise ValueError(_ERROR)
+                bound_owner, source = bound_by_move[move]
+                free_share = expected_receipts[source] - splits[source]
+                previous = processed_by_origin.get(source, Fraction(0))
+                current = previous + quantity
+                release = max(current - free_share, Fraction(0)) - max(previous - free_share, Fraction(0))
+                if release_by_return.get((move, bound_owner), Fraction(0)) != release:
+                    raise ValueError(_ERROR)
+                processed_by_origin[source] = current
+            elif free_remaining.pop((move, event, kind), None) != quantity:
                 raise ValueError(_ERROR)
             continue
         if owner not in reserved:
@@ -103,11 +133,26 @@ def _reconcile_reserved_receipts(expected_receipts, expected_reservations, journ
                 raise ValueError('SAB-P-Lagerhistorie stimmt nicht mit dem nativen Zugang überein.')
         elif kind == 'reserve' and not move and not event:
             reserved[owner] += quantity
+        elif kind == 'release' and event == 'return_release':
+            key = (move, owner)
+            if (key not in bound_returns or key in release_by_return or move not in issue_remaining
+                    or quantity > bound_returns[key][1] or quantity > reserved[owner]):
+                raise ValueError(_ERROR)
+            release_by_return[key] = quantity
+            reserved[owner] -= quantity
         else:
             raise ValueError('SAB-P-Lagerhistorie muss zuerst abgeglichen werden.')
+    released_by_origin = {}
+    for (move, owner), quantity in release_by_return.items():
+        source = (bound_returns[(move, owner)][0], owner)
+        released_by_origin[source] = released_by_origin.get(source, Fraction(0)) + quantity
+    for source, quantity in returned_by_origin.items():
+        free_share = expected_receipts[source] - splits[source]
+        if released_by_origin.get(source, Fraction(0)) != max(quantity - free_share, Fraction(0)):
+            raise ValueError(_ERROR)
     total_reserved = sum(reserved.values(), Fraction(0))
-    if (remaining or free_remaining or reserved != expected_reservations
-            or sum(expected_receipts.values(), Fraction(0)) + free_net != on_hand
+    if (remaining or free_remaining or issue_remaining or reserved != expected_reservations
+            or sum(expected_receipts.values(), Fraction(0)) - bound_net_returned + free_net != on_hand
             or total_reserved > on_hand):
         raise ValueError('SAB-P-Lagerhistorie und physische Reservierungen sind nicht abgeglichen.')
     return on_hand - total_reserved
