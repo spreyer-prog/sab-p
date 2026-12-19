@@ -21,7 +21,10 @@
                 </div>
                 <field name="group_compatible" invisible="1"/>
                 <div class="alert alert-info" role="alert" invisible="not group_compatible">
-                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst. Teilmengen werden in der angezeigten Reihenfolge der offenen Bestellpositionen verteilt. Für eine andere Projektzuordnung oder Überlieferung einer Gruppe bitte „Einzelpositionen anzeigen“ wählen. Projekt- und freie Lagermengen werden getrennt geführt.
+                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst. Teilmengen werden in der angezeigten Reihenfolge der offenen Bestellpositionen verteilt. Für eine andere Projektzuordnung „Einzelpositionen anzeigen“ wählen. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Projekt- und freie Lagermengen werden getrennt geführt.
+                </div>
+                <div class="text-muted mb-2">
+                    Beim Ansichtswechsel bleiben Lieferscheindaten, Liefermengen und eindeutige Rückstellungen erhalten. Eine individuelle Mengenverteilung wird nicht automatisch geändert. Überlieferungen nach dem Wechsel erneut bestätigen.
                 </div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="not is_open or is_skipped" decoration-danger="overdelivery_qty &gt; 0">
@@ -59,9 +62,9 @@
                     <button name="action_restore_all" type="object" string="Alle offenen Mengen wiederherstellen" class="btn-secondary"
                             confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
                     <button name="action_show_individual" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"
-                            invisible="not group_compatible" confirm="Bisherige Eingaben verwerfen und Einzelpositionen neu laden?"/>
+                            invisible="not group_compatible"/>
                     <button name="action_show_grouped" type="object" string="Artikel zusammenfassen" class="btn-secondary"
-                            invisible="group_compatible" confirm="Bisherige Eingaben verwerfen und Artikel neu laden?"/>
+                            invisible="group_compatible"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

@@ -166,12 +166,39 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertEqual(row.member_line_ids, lines.ids)
         self.assertEqual(row.open_member_count, 2)
         self.assertEqual((row.ordered_qty, row.received_qty, row.open_qty), (10, 0, 10))
+        entry.write({'delivery_note': 'SYN-GROUP-PARTIAL', 'delivery_date': '2026-12-18'})
+        row.delivery_qty = 7
         individual = wizard_model.browse(entry.action_show_individual()['res_id'])
         self.assertEqual(len(individual.line_ids), 2)
         self.assertEqual(individual.line_ids.mapped('purchase_line_id'), lines)
+        expected_split = {lines[0].id: lines[0].product_qty,
+                          lines[1].id: 7 - lines[0].product_qty}
+        self.assertEqual({line.purchase_line_id.id: line.delivery_qty for line in individual.line_ids},
+                         expected_split)
+        self.assertEqual(individual.delivery_note, entry.delivery_note)
+        self.assertEqual(individual.delivery_date, entry.delivery_date)
+        first_row = individual.line_ids.filtered(lambda line: line.purchase_line_id == lines[0])
+        first_row.delivery_qty = 0
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            individual.action_show_grouped()
+        self.assertEqual(first_row.delivery_qty, 0)
+        first_row.delivery_qty = expected_split[lines[0].id]
         grouped = wizard_model.browse(individual.action_show_grouped()['res_id'])
         self.assertEqual(len(grouped.line_ids), 1)
-        grouped.delivery_note = 'SYN-GROUP-PARTIAL'
+        self.assertEqual(grouped.line_ids.delivery_qty, 7)
+        self.assertEqual(grouped.delivery_note, entry.delivery_note)
+        grouped.line_ids.action_skip_delivery()
+        skipped = wizard_model.browse(grouped.action_show_individual()['res_id'])
+        self.assertTrue(all(skipped.line_ids.mapped('is_skipped')))
+        self.assertEqual({line.purchase_line_id.id: line.previous_delivery_qty for line in skipped.line_ids},
+                         expected_split)
+        for skipped_row in skipped.line_ids:
+            skipped_row.action_restore_delivery()
+        grouped = wizard_model.browse(skipped.action_show_grouped()['res_id'])
+        self.assertEqual(grouped.line_ids.delivery_qty, 7)
+        self.assertEqual(grouped.delivery_note, entry.delivery_note)
+        self.assertEqual(grouped.delivery_date, entry.delivery_date)
+        self.assertFalse(any(lines.mapped('qty_received')))
         grouped.line_ids.write({'delivery_qty': 11, 'confirm_overdelivery': True})
         self.assertEqual(grouped.booking_kind, 'invalid')
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -187,6 +214,8 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         entry.delivery_note = 'SYN-GROUP-STALE'
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             entry.action_book_full()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            entry.action_show_individual()
         rest = wizard_model.browse(order.action_sab_receipt_entry()['res_id'])
         self.assertEqual(len(rest.line_ids), 1)
         self.assertEqual((rest.line_ids.ordered_qty, rest.line_ids.received_qty, rest.line_ids.open_qty),

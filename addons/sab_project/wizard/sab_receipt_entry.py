@@ -12,6 +12,7 @@ from ..models.sab_odoo_purchase_project_status import (
 )
 from .sab_receipt_move_distribution import _entry_grid_quantity, _entry_move_distribution
 from .sab_receipt_entry_grouping import receipt_groups, distribute_group_deliveries
+from .sab_receipt_entry_transfer import transfer_group_entries
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -152,12 +153,35 @@ class PurchaseOrderReceiptEntry(models.Model):
     def action_sab_receipt_entry(self):
         return self._sab_open_receipt_entry(True)
 
-    def _sab_open_receipt_entry(self, combine):
+    def _sab_open_receipt_entry(self, combine, *, source_entry=None):
         picking, rows, snapshot = self._sab_receipt_entry_data()
+        carried = {}
+        document = {}
         try:
             groups = receipt_groups(rows, combine)
+            if source_entry is not None:
+                source_entry.ensure_one()
+                source_entry.check_access('write')
+                if (source_entry.order_id != self or source_entry.picking_id != picking
+                        or source_entry.snapshot != snapshot):
+                    raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
+                old_groups = source_entry._sab_checked_groups(rows)
+                carried = transfer_group_entries(
+                    rows, old_groups, groups,
+                    {row.purchase_line_id.id: (row.delivery_qty, row.is_skipped, row.previous_delivery_qty)
+                     for row in source_entry.line_ids},
+                )
+                document = {'delivery_note': source_entry.delivery_note,
+                            'delivery_date': source_entry.delivery_date}
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+
+        def entry_state(group):
+            delivery, skipped, previous = carried.get(
+                group.leader.id, (group.opened, False, 0.0),
+            )
+            return {'delivery_qty': delivery, 'is_skipped': skipped,
+                    'previous_delivery_qty': previous, 'confirm_overdelivery': False}
 
         def assignment_label(group):
             labels = []
@@ -178,13 +202,14 @@ class PurchaseOrderReceiptEntry(models.Model):
         wizard = self.env['sab.receipt.entry'].create({
             'order_id': self.id, 'picking_id': picking.id, 'snapshot': snapshot,
             'group_compatible': combine,
+            **document,
             'line_ids': [Command.create({
                 'purchase_line_id': group.leader.id, 'product_id': group.leader.product_id.id,
                 'member_line_ids': group.member_ids, 'open_member_count': group.open_count,
                 'allocation_label': assignment_label(group),
                 'uom_id': group.uom.id, 'ordered_qty': group.ordered,
                 'received_qty': group.received, 'open_qty': group.opened,
-                'is_open': True, 'delivery_qty': group.opened,
+                'is_open': True, **entry_state(group),
             }) for group in groups],
         })
         return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
@@ -271,12 +296,12 @@ class SabReceiptEntry(models.TransientModel):
     def action_show_individual(self):
         self.ensure_one()
         self.check_access('write')
-        return self.order_id._sab_open_receipt_entry(False)
+        return self.order_id._sab_open_receipt_entry(False, source_entry=self)
 
     def action_show_grouped(self):
         self.ensure_one()
         self.check_access('write')
-        return self.order_id._sab_open_receipt_entry(True)
+        return self.order_id._sab_open_receipt_entry(True, source_entry=self)
 
     def action_restore_all(self):
         """Reset only the transient entry quantities, never native stock moves."""
