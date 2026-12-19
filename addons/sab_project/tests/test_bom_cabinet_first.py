@@ -745,6 +745,29 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
         self.assertEqual(outgoing.action_sab_book_cabinets()['tag'], 'reload')
+        # Fault injection on this synthetic fixture only; rollback before any
+        # subsequent real posting. Neither the native movement nor the quant is changed.
+        with self.assertRaisesRegex(ValidationError, 'SYN-Rollback Buchungsnachweis'), self.env.cr.savepoint():
+            self.env.cr.execute(
+                "UPDATE stock_picking SET sab_dispatch_booked_at = date_done + interval '1 minute' WHERE id = %s",
+                [outgoing.id])
+            outgoing.invalidate_recordset(['sab_dispatch_booked_at'], flush=False)
+            invalid = row(new_wizard(), 'UV1')
+            self.assertTrue(invalid.review)
+            self.assertEqual(invalid.available_quantity, 0)
+            self.assertEqual(invalid.open_quantity_display, 'Ungeklärt')
+            for operation in (outgoing.action_sab_book_cabinets,
+                              outgoing.action_sab_prepare_cabinet_return,
+                              outgoing.action_sab_open_partial_cabinet_return,
+                              outgoing.action_sab_print_cabinet_delivery_draft):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    operation()
+            self.assertTrue(outgoing.sab_cabinet_report_review_reason())
+            raise ValidationError('SYN-Rollback Buchungsnachweis')
+        self.env.invalidate_all()
+        self.assertEqual(outgoing.sab_dispatch_booked_at, outgoing.date_done)
+        self.assertFalse(outgoing.sab_cabinet_report_review_reason())
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
         final_html, _format = report._render_qweb_html(report.report_name, outgoing.ids)
         self.assertNotIn('ENTWURF', ' '.join(etree.HTML(final_html).xpath('//body//text()')))
         self.assertIn(order.name, ' '.join(etree.HTML(final_html).xpath('//body//text()')))

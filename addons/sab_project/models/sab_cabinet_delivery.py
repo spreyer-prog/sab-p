@@ -90,25 +90,53 @@ def cabinet_history_totals(approved, entries):
     return reserved, delivered, 0 if review else max(approved - reserved - delivered, 0), review
 
 
+def _cabinet_posting_evidence_is_consistent(picking):
+    """Only a completed native picking may have the matching SAB-P posting evidence."""
+    if not picking:
+        return False
+    booked_at = picking.sab_dispatch_booked_at
+    booked_by = picking.sab_dispatch_booked_by_id
+    if picking.state == 'done':
+        return bool(booked_at and booked_by and picking.date_done == booked_at)
+    return not (booked_at or booked_by or picking.date_done)
+
+
 def _cabinet_history_totals(production, moves, approved):
     active = moves.filtered(lambda m: m.state != 'cancel')
     invalid = False
-    for move in active:
+    for move in moves:
         picking, origin = move.picking_id, move.origin_returned_move_id
+        if move.state == 'cancel':
+            # Never silently reopen contractual capacity from a canceled move
+            # whose parent still bears posting evidence.
+            if picking and (picking.state == 'done' or picking.sab_dispatch_booked_at
+                            or picking.sab_dispatch_booked_by_id):
+                invalid = True
+            continue
         if (not picking or picking.sab_dispatch_order_id != production.order_id
+                or picking.company_id != production.order_id.company_id
                 or move.company_id != production.order_id.company_id
+                or move.sab_dispatch_production_id != production
+                or move.state != picking.state
+                or not _cabinet_posting_evidence_is_consistent(picking)
+                or move.location_id != picking.location_id
+                or move.location_dest_id != picking.location_dest_id
                 or move.product_uom != move.product_id.uom_id
                 or move.returned_move_ids.filtered(lambda m: m.state != 'cancel') - active):
             invalid = True
+        if not picking:
+            continue
         if origin:
             if (origin not in active or origin.origin_returned_move_id or picking.return_id != origin.picking_id
+                    or move.sab_dispatch_cabinet_label != origin.sab_dispatch_cabinet_label
                     or move.product_id != origin.product_id or move.location_id != origin.location_dest_id
                     or move.location_dest_id != origin.location_id):
                 invalid = True
         elif picking.return_id or move.location_dest_id.usage != 'customer' or move.location_id.usage != 'internal':
             invalid = True
     entries = [(m.id, m.state, m.product_uom_qty, m.quantity,
-                bool(m.picking_id.sab_dispatch_booked_at and m.picking_id.sab_dispatch_booked_by_id),
+                bool(m.picking_id and m.picking_id.state == 'done'
+                     and _cabinet_posting_evidence_is_consistent(m.picking_id)),
                 m.origin_returned_move_id.id) for m in moves]
     reserved, delivered, available, review = cabinet_history_totals(approved, entries)
     return reserved, delivered, 0 if invalid else available, review or invalid
@@ -179,7 +207,7 @@ def _cabinet_return_remaining(origin, exclude=None):
     original = origin.picking_id
     if (not qty or origin.state != 'done' or qty != dispatch_quantity(origin.product_uom_qty)
             or not original or original.state != 'done' or original.return_id
-            or not original.sab_dispatch_booked_at or not original.sab_dispatch_booked_by_id):
+            or not _cabinet_posting_evidence_is_consistent(original)):
         raise ValueError('Keine eindeutig gebuchte ursprüngliche Lieferposition.')
     others = origin.sudo().returned_move_ids.filtered(lambda m: m.state != 'cancel')
     if exclude:
@@ -198,10 +226,10 @@ def _cabinet_return_remaining(origin, exclude=None):
                 or move.state != picking.state):
             raise ValueError('Vorhandene Rücknahme ist nicht eindeutig zugeordnet.')
         if move.state == 'done':
-            if (not picking.sab_dispatch_booked_at or not picking.sab_dispatch_booked_by_id
+            if (not _cabinet_posting_evidence_is_consistent(picking)
                     or dispatch_quantity(move.quantity) != amount):
                 raise ValueError('Vorhandene Rücknahme ist nicht eindeutig gebucht.')
-        elif (picking.sab_dispatch_booked_at or picking.sab_dispatch_booked_by_id
+        elif (not _cabinet_posting_evidence_is_consistent(picking)
                 or not _cabinet_return_is_exact(move, picking)):
             raise ValueError('Vorhandene offene Rücknahme ist nicht eindeutig vorbereitet.')
         qty -= amount
@@ -639,8 +667,9 @@ class StockPickingCabinetDelivery(models.Model):
     def _sab_cabinet_return_review_reason(self):
         self.ensure_one()
         original = self.return_id
-        if (not original or original.return_id or original.state != 'done' or not original.sab_dispatch_booked_at
-                or not original.sab_dispatch_booked_by_id or self.state != 'assigned'
+        if (not original or original.return_id or original.state != 'done'
+                or not _cabinet_posting_evidence_is_consistent(original) or self.state != 'assigned'
+                or not _cabinet_posting_evidence_is_consistent(self)
                 or self.sab_dispatch_order_id != original.sab_dispatch_order_id
                 or self.company_id != original.company_id or self.company_id != self.env.company
                 or self.partner_id != original.partner_id or self.owner_id
@@ -679,7 +708,7 @@ class StockPickingCabinetDelivery(models.Model):
         try:
             with env.cr.savepoint():
                 picking._sab_lock_cabinet_booking_scope()
-                if picking.state == 'done' and picking.sab_dispatch_booked_at and picking.sab_dispatch_booked_by_id:
+                if picking.state == 'done' and _cabinet_posting_evidence_is_consistent(picking):
                     return {'type': 'ir.actions.client', 'tag': 'reload'}
                 if picking.state != 'assigned' or picking.sab_dispatch_booked_at or picking.owner_id:
                     raise ValidationError(_('Nur vollständig vorbereitete Lieferungen oder Rücknahmen sind buchbar.'))
@@ -739,8 +768,7 @@ class StockPickingCabinetDelivery(models.Model):
     def action_sab_open_partial_cabinet_return(self):
         self._sab_check_cabinet_booking_role()
         if (not self.sab_dispatch_order_id or self.company_id != self.env.company
-                or self.state != 'done' or self.return_id or not self.sab_dispatch_booked_at
-                or not self.sab_dispatch_booked_by_id):
+                or self.state != 'done' or self.return_id or not _cabinet_posting_evidence_is_consistent(self)):
             raise ValidationError(_('Nur gebuchte SAB-P-Auslieferungen können zurückgenommen werden.'))
         commands = []
         try:
@@ -762,8 +790,8 @@ class StockPickingCabinetDelivery(models.Model):
         try:
             with env.cr.savepoint():
                 original._sab_lock_cabinet_booking_scope()
-                if (original.state != 'done' or original.return_id or not original.sab_dispatch_booked_at
-                        or not original.sab_dispatch_booked_by_id or not original.move_ids):
+                if (original.state != 'done' or original.return_id
+                        or not _cabinet_posting_evidence_is_consistent(original) or not original.move_ids):
                     raise ValidationError(_('Nur eine nachweislich gebuchte SAB-P-Auslieferung kann zurückgenommen werden.'))
                 active = env['stock.picking'].sudo().search([('return_id', '=', original.id), ('state', '!=', 'cancel')], order='id')
                 if any(p.sab_dispatch_order_id != original.sab_dispatch_order_id or not p.move_ids
@@ -838,7 +866,7 @@ class StockPickingCabinetDelivery(models.Model):
         if self.state != 'done':
             return self.sab_cabinet_draft_review_reason()
         self.check_access('read')
-        if (not self.sab_dispatch_order_id or not self.sab_dispatch_booked_at or not self.sab_dispatch_booked_by_id
+        if (not self.sab_dispatch_order_id or not _cabinet_posting_evidence_is_consistent(self)
                 or not self.sab_dispatch_document_order or not self.move_ids
                 or any(m.state != 'done' or not dispatch_quantity(m.quantity)
                        or dispatch_quantity(m.quantity) != dispatch_quantity(m.product_uom_qty) for m in self.move_ids)):
