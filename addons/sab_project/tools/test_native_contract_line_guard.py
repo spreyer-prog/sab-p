@@ -12,14 +12,35 @@ class ValidationError(Exception):
     pass
 
 
+class AccessError(Exception):
+    pass
+
+
 class Base:
-    def __init__(self, env, rows=()):
+    def __init__(self, env, rows=(), calls=None, su=False):
         self.env = env
         self.rows = rows
-        self.calls = []
+        self.calls = [] if calls is None else calls
+        self.su = su
 
     def __iter__(self):
         return iter(self.rows)
+
+    def __bool__(self):
+        return bool(self.rows)
+
+    def filtered(self, predicate):
+        return type(self)(self.env, [row for row in self if predicate(row)], self.calls, self.su)
+
+    def __sub__(self, other):
+        return self.filtered(lambda row: row not in other.rows)
+
+    def sudo(self):
+        return type(self)(self.env, self.rows, self.calls, True)
+
+    def check_access(self, operation):
+        if not self.env.can_unlink:
+            raise AccessError('native ACL')
 
     def default_get(self, names):
         return {'order_id': self.env.default_order_id}
@@ -36,7 +57,9 @@ class Base:
         return True
 
     def unlink(self):
-        self.calls.append(('unlink', None))
+        if not self.su and not self.env.can_unlink:
+            raise AccessError('native ACL')
+        self.calls.append(('unlink', (self.su, [line.id for line in self])))
         return True
 
 
@@ -44,6 +67,7 @@ class Env:
     def __init__(self):
         self.cr = NS(savepoint=nullcontext)
         self.uid = 7
+        self.can_unlink = True
         self.context = {}
         self.default_order_id = 1
         self.orders = {
@@ -68,7 +92,8 @@ context = {'ContextVar': ContextVar, 'contextmanager': contextmanager, 'isfinite
 exec(compile(ast.Module(body=[node for node in nodes if isinstance(node, ast.FunctionDef)
     or (isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in
         ('_NATIVE_DP_SCOPE', '_DP_SYNC_FIELDS') for t in node.targets))
-    or (isinstance(node, ast.ClassDef) and node.name == 'SaleOrderLineOfferReleaseSecurity')],
+    or (isinstance(node, ast.ClassDef) and node.name in
+        ('SaleOrderLineOfferReleaseSecurity', 'AccountMoveNativeDownPaymentSecurity'))],
     type_ignores=[]), str(path), 'exec'), context)
 Guard = context['SaleOrderLineOfferReleaseSecurity']
 scope = context['_native_dp_scope']
@@ -139,6 +164,50 @@ class TestNativeContractLineGuard(unittest.TestCase):
             self.line.invoice_lines = [1]
             with self.assertRaises(ValidationError):
                 self.guard.unlink()
+
+
+    def test_scoped_cleanup_bypasses_missing_sales_acl(self):
+        self.env.can_unlink = False
+        self.line.is_downpayment = True
+        self.line.product_id = False
+        self.line.product_uom_qty = 0
+        with scope(self.env, 'unlink', [20]):
+            self.assertTrue(self.guard.unlink())
+        self.assertEqual(self.guard.calls, [('unlink', (True, [20]))])
+
+    def test_mixed_cleanup_never_elevates_unrelated_rows(self):
+        self.line.is_downpayment = True
+        self.line.product_id = False
+        self.line.product_uom_qty = 0
+        normal = NS(**{**vars(self.line), 'id': 21, 'order_id': self.env.orders[3]})
+        guard = Guard(self.env, [self.line, normal])
+        self.env.can_unlink = False
+        with scope(self.env, 'unlink', [20]):
+            with self.assertRaises(AccessError):
+                guard.unlink()
+        self.assertEqual(guard.calls, [])
+        self.env.can_unlink = True
+        with scope(self.env, 'unlink', [20]):
+            self.assertTrue(guard.unlink())
+        self.assertEqual(guard.calls, [('unlink', (False, [21])), ('unlink', (True, [20]))])
+
+    def test_wrong_scope_cannot_elevate_cleanup(self):
+        self.env.can_unlink = False
+        self.line.is_downpayment = True
+        self.line.product_id = False
+        self.line.product_uom_qty = 0
+        for other_env, ids in ((self.env, [21]), (NS(cr=self.env.cr, uid=8), [20]),
+                               (NS(cr=object(), uid=7), [20])):
+            with self.subTest(ids=ids, uid=other_env.uid):
+                with scope(other_env, 'unlink', ids):
+                    self.assert_blocked(self.guard.unlink)
+
+    def test_invoice_access_checked_before_scope(self):
+        self.env.can_unlink = False
+        move = context['AccountMoveNativeDownPaymentSecurity'](self.env, [NS(id=30)])
+        with self.assertRaises(AccessError):
+            move.unlink()
+        self.assertIsNone(context['_NATIVE_DP_SCOPE'].get())
 
 
 if __name__ == '__main__':

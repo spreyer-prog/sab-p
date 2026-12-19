@@ -197,7 +197,23 @@ class SaleOrderLineOfferReleaseSecurity(models.Model):
                     "Revision anlegen."
                 )
             )
-        return super().unlink()
+        # Native account.move.unlink has already removed the invoice links.
+        # Only the exact scoped, now orphaned, derived rows may need elevated
+        # unlink rights: accounting users have no sale.order.line unlink ACL.
+        scoped = self.filtered(lambda line: _is_released_sab_order(line.order_id)
+                               and _native_dp_unlink_allowed(line))
+        if not scoped:
+            return super().unlink()
+        with self.env.cr.savepoint():
+            remaining = self - scoped
+            if remaining:
+                super(SaleOrderLineOfferReleaseSecurity, remaining).unlink()
+            derived = scoped.sudo()
+            # Recheck with full visibility, not record-rule-filtered links.
+            if any(not _is_released_sab_order(line.order_id) or not _native_dp_unlink_allowed(line)
+                   for line in derived):
+                raise ValidationError(_('Native Abschlagsposition ist nicht eindeutig verwaist.'))
+            return super(SaleOrderLineOfferReleaseSecurity, derived).unlink()
 
 
 class AccountMoveNativeDownPaymentSecurity(models.Model):
@@ -207,11 +223,11 @@ class AccountMoveNativeDownPaymentSecurity(models.Model):
         # Read exact linked identities only; native operations keep their
         # own access checks and original environment. No privileged writes.
         moves = self.sudo().filtered(lambda move: move.move_type in ('out_invoice', 'out_refund')
-                                    and (not draft_only or move.state == 'draft'))
+                                    and (not draft_only or (move.state == 'draft' and not move.posted_before)))
         lines = moves.line_ids.sale_line_ids.filtered(
             lambda line: _is_released_sab_order(line.order_id) and _is_native_dp_line(line))
         if draft_only:
-            lines = lines.filtered(lambda line: line.invoice_lines <= moves.line_ids)
+            lines = lines.filtered(lambda line: line.invoice_lines and line.invoice_lines <= moves.line_ids)
         return lines
 
     def action_post(self):
@@ -227,5 +243,7 @@ class AccountMoveNativeDownPaymentSecurity(models.Model):
             return super().button_cancel()
 
     def unlink(self):
-        with _native_dp_scope(self.env, 'unlink', self._sab_native_dp_lines(draft_only=True).ids):
-            return super().unlink()
+        self.check_access('unlink')
+        with self.env.cr.savepoint():
+            with _native_dp_scope(self.env, 'unlink', self._sab_native_dp_lines(draft_only=True).ids):
+                return super().unlink()

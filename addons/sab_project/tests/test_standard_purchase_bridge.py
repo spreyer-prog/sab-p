@@ -494,6 +494,14 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertTrue(draft_dp_lines)
         self.assertTrue(all(line.is_downpayment and not line.product_id for line in draft_dp_lines))
         self.assertEqual(draft_advance.state, 'draft')
+        self.assertFalse(draft_advance.posted_before)
+        # Reproduce the actual accounting-only user ACL from the failed CI.
+        # The technical cleanup must not grant a general sale-line unlink ACL.
+        self.assertFalse(draft_dp_lines.with_env(self.env).has_access('unlink'))
+        with self.assertRaisesRegex(ValidationError, 'nicht gelöscht'), self.env.cr.savepoint():
+            draft_dp_lines.with_user(sales_user).with_context(sab_offer_release_write=True).unlink()
+        self.assertTrue(draft_dp_lines.exists())
+        self.assertTrue(draft_advance.exists())
         draft_advance.unlink()
         self.assertFalse(draft_advance.exists())
         self.assertFalse(draft_dp_lines.exists())
@@ -532,6 +540,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                     self.assertEqual(advance.partner_id, order.partner_invoice_id)
                     advance.action_post()
                     self.assertEqual(advance.state, 'posted')
+                    self.assertTrue(advance.posted_before)
+                    self.assertFalse(advance._sab_native_dp_lines(draft_only=True))
                     self.assertEqual(order.sab_purchase_ntg_posted_net, expected)
                     self.assertTrue(order.sab_purchase_ntg_pending_billing)
                     self.assertEqual(order.amount_untaxed, 1000)
