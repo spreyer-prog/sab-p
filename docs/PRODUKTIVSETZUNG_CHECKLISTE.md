@@ -1085,3 +1085,7 @@ Explizite freie Lagerzugänge mit nativen Bewegungs- und SAB-P-Spiegelnachweisen
 - [ ] Zwei neue native Kommissionierungsregressionen sowie vollständige Kandidaten-CI, Enterprise-/Rollenabnahme nachweisen. Mehrlager, nicht belegte Entnahmen und Kommissionierungsrückbuchungen weiter gesperrt.
 - [ ] Native projektbezogene Aggregation (7 statt 3 und 2 statt 1), revisionsübergreifende Abrechnung und Gesamtfreigabe offen.
 [Paketnachweis](MINIMUM_STOCK_COMMISSION_HISTORY_19.0.5.178.212.md).
+
+
+### 19.12.2026 – 19.0.5.178.213: tatsächlicher Produktionslagerort im Kommissionierungsabgleich
+Ausgang `e598537883c59e2d769811bf923fda5488febea9`: Schnelltests 50538297549 success (1814 Python, 21 JS), Community 50538297550 failure (0 failed, 2 errors of 430; fehlende XML-ID stock.stock_location_production in beiden neuen Kommissionierungsregressionen). Lesender Abgleich verwendet tatsächlichen abgeschlossenen Picking-Zielort mit Firmen-, Nutzungs-, Lese- und Move-Identitätsprüfung statt Legacy-XML-ID. 8 lokale isolierte Prüfungen bestanden (Ausgang: 3 Errors); beide nativen Regressionen bleiben aktiv und um Zielortassertionen erweitert. Kandidaten-CI/Enterprise offen; keine historische/produktive Änderung, native Aggregation und revisionsübergreifende Abrechnung nicht gelöst. [Paketnachweis](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/MINIMUM_STOCK_COMMISSION_DESTINATION_19.0.5.178.213.md).

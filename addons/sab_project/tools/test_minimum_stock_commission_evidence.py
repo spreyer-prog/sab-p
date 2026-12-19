@@ -19,7 +19,7 @@ class Environment(dict):
     def ref(self, name):
         if name != 'stock.stock_location_production':
             raise AssertionError(name)
-        return self.destination
+        raise ValueError('External ID not found in the system: ' + name)
 
 
 class CommissionEvidence(unittest.TestCase):
@@ -28,7 +28,8 @@ class CommissionEvidence(unittest.TestCase):
         self.product = Record(id=3, uom_id=unit)
         root = Record(id=4, usage='internal', company_id=company)
         self.env = Environment({'stock.move': Records()})
-        self.env.destination = Record(id=5, usage='production', company_id=False)
+        self.env.destination = Record(id=5, usage='production', company_id=False,
+                                      check_access=lambda mode: None)
         self.warehouse = Record(id=6, env=self.env, company_id=company, lot_stock_id=root)
         self.owner = Record(id=7, bom_id=Record(id=8), project_id=Record(id=9),
                             source_cabinet_bom_id=Record(id=10))
@@ -105,6 +106,32 @@ class CommissionEvidence(unittest.TestCase):
         for expected in (0, 5, 7):
             with self.subTest(expected=expected), self.assertRaises(ValueError):
                 self.verify_quantity(expected)
+
+    def test_company_specific_historical_destination(self):
+        destination = Record(id=20, usage='production', company_id=self.warehouse.company_id,
+                             check_access=lambda mode: None)
+        self.move.picking_id.location_dest_id = destination
+        self.move.location_dest_id = destination
+        self.assertEqual(self.verify_quantity(), {(11, 7): F(6)})
+
+    def test_inconsistent_or_invalid_destination_rejected(self):
+        for picking_location, move_location in (
+                (False, self.env.destination),
+                (self.env.destination, Record(id=20)),
+                (Record(id=21, usage='internal', company_id=False, check_access=lambda mode: None), None),
+                (Record(id=22, usage='production', company_id=Record(id=99), check_access=lambda mode: None), None)):
+            with self.subTest(picking_location=picking_location):
+                self.move.picking_id.location_dest_id = picking_location
+                self.move.location_dest_id = picking_location if move_location is None else move_location
+                with self.assertRaises(ValueError):
+                    self.verify_quantity()
+
+    def test_destination_access_checked(self):
+        def denied(mode):
+            raise PermissionError(mode)
+        self.env.destination.check_access = denied
+        with self.assertRaises(PermissionError):
+            self.verify_quantity()
 
 
 if __name__ == '__main__':

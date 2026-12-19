@@ -621,6 +621,12 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         picking = self.env['stock.picking'].browse(action['domain'][0][2])
         self.assertEqual(picking.state, 'done')
         self.assertEqual(picking.move_ids.sab_purchase_requirement_id, first)
+        # Native Odoo 19 commission uses the actual company production location.
+        # The next RFQ must reconcile this booked route without a legacy XML ID.
+        destination = picking.location_dest_id
+        self.assertEqual(destination.usage, 'production')
+        self.assertTrue(not destination.company_id or destination.company_id == picking.company_id)
+        self.assertEqual(picking.move_ids.location_dest_id, destination)
         self.env.invalidate_all()
         self.assertEqual(first.commissioned_quantity, commissioned)
         self.assertEqual(first.project_reserved_quantity, 0.0)

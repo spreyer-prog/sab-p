@@ -132,7 +132,6 @@ def _verified_native_commissions(warehouse, product, owners, commissioned):
     error = 'Native Kommissionierung und SAB-P-Lagerhistorie sind nicht abgeglichen.'
     expected, totals = {}, dict.fromkeys(owners, Fraction(0))
     if moves:
-        destination = env.ref('stock.stock_location_production')
         related = _complete(model, [
             ('state', '!=', 'cancel'), '|', '|',
             ('origin_returned_move_id', 'in', moves.ids),
@@ -146,6 +145,13 @@ def _verified_native_commissions(warehouse, product, owners, commissioned):
             if not owner or not picking:
                 raise ValueError(error)
             picking.check_access('read')
+            # Odoo 19 selects a company production location when commissioning.
+            # Reconcile the actual completed route, not a legacy XML ID or
+            # today's default location (which may differ from historical moves).
+            destination = picking.location_dest_id
+            if not destination:
+                raise ValueError(error)
+            destination.check_access('read')
             operation = picking.picking_type_id
             if (not picking.sab_is_suite_commissioning or picking.state != 'done'
                     or picking.company_id != company or operation.code != 'internal'
@@ -156,7 +162,7 @@ def _verified_native_commissions(warehouse, product, owners, commissioned):
                     or move.sab_project_id != owner.project_id
                     or move.sab_procurement_bom_id != owner.bom_id
                     or move.sab_source_cabinet_bom_id != owner.source_cabinet_bom_id
-                    or picking.location_id != warehouse.lot_stock_id or picking.location_dest_id != destination
+                    or picking.location_id != warehouse.lot_stock_id
                     or move.location_id != warehouse.lot_stock_id
                     or move.location_dest_id != destination or destination.usage != 'production'
                     or destination.company_id and destination.company_id != company
