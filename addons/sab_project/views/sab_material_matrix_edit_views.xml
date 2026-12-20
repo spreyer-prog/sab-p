@@ -169,4 +169,36 @@
             </form>
         </field>
     </record>
+    <record id="sab_matrix_technical_add_form" model="ir.ui.view">
+        <field name="name">sab.matrix.technical.add.form</field>
+        <field name="model">sab.matrix.technical.add</field>
+        <field name="arch" type="xml">
+            <form string="Material mehreren Verteilern hinzufügen">
+                <group>
+                    <field name="order_id" readonly="1"/>
+                    <field name="available_cabinet_ids" invisible="1"/>
+                    <field name="applied" invisible="1"/>
+                    <field name="cabinet_ids" widget="many2many_tags" required="1"
+                           domain="[('id', 'in', available_cabinet_ids)]"
+                           options="{'no_create': True, 'no_create_edit': True}" readonly="applied"/>
+                    <field name="product_id" required="1" domain="[('active', '=', True), ('type', '!=', 'service')]"
+                           options="{'no_create': True, 'no_create_edit': True}" readonly="applied"/>
+                    <field name="quantity" readonly="applied"/>
+                    <field name="unit_purchase_price" readonly="applied"/>
+                    <field name="reason" required="1" readonly="applied"/>
+                    <field name="preview_known" invisible="1"/>
+                    <field name="preview_each" invisible="not preview_known"/>
+                    <field name="preview_total" invisible="not preview_known"/>
+                    <field name="confirm_add" readonly="applied"/>
+                </group>
+                <div class="text-muted" invisible="preview_known">Zusätzlicher Netto-EK nicht erfasst. Bitte Verteiler, Menge und geprüften positiven EK eingeben.</div>
+                <div class="text-muted">Die Menge gilt je ausgewähltem Verteiler. Nur neue normale Materialartikel in technischen Entwürfen; vorhandene Artikel über die Mengenbearbeitung ändern. Keine Änderung der Angebotsbasis.</div>
+                <footer>
+                    <button name="action_apply" type="object" string="Material ergänzen" class="btn-primary"
+                            invisible="applied or not confirm_add or not preview_known"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
 </odoo>

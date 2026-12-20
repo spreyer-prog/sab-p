@@ -1,0 +1,151 @@
+"""Explicit audited addition of a material article to selected cabinet drafts."""
+import math
+from decimal import Decimal
+
+from odoo import api, fields, models, _
+from odoo.fields import Command
+from odoo.exceptions import ValidationError
+
+from .sab_bom_material_control import _engineer, _window
+from .sab_bom_material_technical_audit import _technical_edit
+
+def _matrix_add_amounts(count, quantity, price):
+    """Return the same material EK as the persisted BOM, not a quote price."""
+    if (count < 1 or not math.isfinite(quantity) or quantity <= 0
+            or not math.isfinite(price) or price <= 0):
+        return False, 0.0, 0.0
+    each = Decimal(str(quantity)) * Decimal(str(price))
+    total = each * count
+    if not math.isfinite(float(each)) or not math.isfinite(float(total)):
+        return False, 0.0, 0.0
+    return True, float(each), float(total)
+
+
+class MatrixTechnicalAdd(models.TransientModel):
+    _name = 'sab.matrix.technical.add'
+    _description = 'Material mehreren technischen Verteilern hinzufügen'
+
+    order_id = fields.Many2one('sale.order', required=True, readonly=True, ondelete='cascade')
+    available_cabinet_ids = fields.Many2many('sab.project.bom', 'sab_matrix_add_available_rel',
+        'wizard_id', 'bom_id', readonly=True, string='Bearbeitbare Verteiler')
+    cabinet_ids = fields.Many2many('sab.project.bom', 'sab_matrix_add_selected_rel',
+        'wizard_id', 'bom_id', string='Ausgewählte Verteiler')
+    source_revisions = fields.Json(readonly=True)
+    applied = fields.Boolean(readonly=True, copy=False)
+    product_id = fields.Many2one('product.product', string='Materialartikel')
+    quantity = fields.Float(string='Menge je Verteiler', digits=(16, 3), default=1.0, required=True)
+    unit_purchase_price = fields.Float(string='Netto-EK je Einheit', digits=(16, 4), required=True)
+    reason = fields.Char(string='Änderungsgrund')
+    confirm_add = fields.Boolean(string='Menge und Netto-EK für jeden ausgewählten Verteiler bestätigen')
+    preview_known = fields.Boolean(compute='_compute_preview')
+    preview_each = fields.Float(string='Zusätzlicher Netto-EK je Verteiler', digits=(16, 4), compute='_compute_preview')
+    preview_total = fields.Float(string='Zusätzlicher Netto-EK gesamt', digits=(16, 4), compute='_compute_preview')
+
+    @api.depends('cabinet_ids', 'quantity', 'unit_purchase_price')
+    def _compute_preview(self):
+        for wizard in self:
+            wizard.preview_known, wizard.preview_each, wizard.preview_total = _matrix_add_amounts(
+                len(wizard.cabinet_ids), wizard.quantity, wizard.unit_purchase_price)
+
+    @api.onchange('cabinet_ids', 'product_id', 'quantity', 'unit_purchase_price', 'reason')
+    def _onchange_reset_confirmation(self):
+        for wizard in self:
+            wizard.confirm_add = False
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        _engineer(self.env)
+        protected = {'available_cabinet_ids', 'source_revisions', 'applied'}
+        if any('default_' + key in self.env.context for key in protected):
+            raise ValidationError(_('Der Ausgangsumfang wird serverseitig festgeschrieben.'))
+        prepared = []
+        for incoming in vals_list:
+            if protected.intersection(incoming) or not incoming.get('order_id'):
+                raise ValidationError(_('Der Ausgangsumfang wird serverseitig festgeschrieben.'))
+            order = self.env['sale.order'].browse(incoming['order_id']).exists()
+            order.ensure_one()
+            cabinets = order._sab_matrix_editable_cabinets().filtered('sab_material_baseline_known')
+            if not cabinets:
+                raise ValidationError(_('Keine bearbeitbare Einzelstückliste mit Angebotsbasis vorhanden.'))
+            prepared.append(dict(incoming, available_cabinet_ids=[Command.set(cabinets.ids)],
+                source_revisions={str(b.id): b.sab_material_revision for b in cabinets}, applied=False))
+        return super().create(prepared)
+
+    def write(self, vals):
+        if {'order_id', 'available_cabinet_ids', 'source_revisions', 'applied'}.intersection(vals):
+            raise ValidationError(_('Der Ausgangsumfang darf nicht geändert werden.'))
+        if self:
+            self.check_access('write')
+            self.env.cr.execute('SELECT id FROM sab_matrix_technical_add WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(sorted(self.ids))])
+            self.invalidate_recordset(['applied'])
+        if self.filtered('applied'):
+            raise ValidationError(_('Diese Materialergänzung wurde bereits ausgeführt.'))
+        if ('confirm_add' not in vals and
+                {'cabinet_ids', 'product_id', 'quantity', 'unit_purchase_price', 'reason'}.intersection(vals)):
+            vals = dict(vals, confirm_add=False)
+        return super().write(vals)
+
+    def action_apply(self):
+        self.ensure_one()
+        _engineer(self.env)
+        self.check_access('write')
+        with self.env.cr.savepoint():
+            self.env.cr.execute('SELECT id FROM sab_matrix_technical_add WHERE id = %s FOR UPDATE', [self.id])
+            self.invalidate_recordset()
+            if self.applied:
+                raise ValidationError(_('Diese Materialergänzung wurde bereits ausgeführt.'))
+            order = self.order_id
+            order._sab_lock_bom_order()
+            order.invalidate_recordset(['state', 'sab_matrix_cabinet_ids'])
+            selected = self.cabinet_ids
+            if not selected or selected - self.available_cabinet_ids or selected - order._sab_matrix_editable_cabinets():
+                raise ValidationError(_('Bitte die betroffenen bearbeitbaren Verteiler ausdrücklich auswählen.'))
+            selected._sab_lock_technical_boms()
+            selected.invalidate_recordset(['state', 'sab_handover_package_id', 'sab_material_revision', 'sab_material_baseline_known', 'line_ids'])
+            if (selected - order._sab_matrix_editable_cabinets()
+                    or any(not b.sab_material_baseline_known or
+                           self.source_revisions.get(str(b.id)) != b.sab_material_revision for b in selected)):
+                raise ValidationError(_('Verteiler wurden zwischenzeitlich geändert. Bitte Matrix neu laden.'))
+            product = self.product_id.exists()
+            if not product:
+                raise ValidationError(_('Bitte einen Materialartikel auswählen.'))
+            product.check_access('read')
+            if (not product.active or product.type == 'service' or product.sab_is_montage_time
+                    or product.company_id and product.company_id != order.company_id):
+                raise ValidationError(_('Bitte einen aktiven Materialartikel dieses Unternehmens auswählen.'))
+            unit = next((name for name, xmlid in (
+                ('pcs', 'uom.product_uom_unit'), ('m', 'uom.product_uom_meter'),
+                ('kg', 'uom.product_uom_kgm')) if product.uom_id == self.env.ref(xmlid)), None)
+            if not unit:
+                raise ValidationError(_('Für diese Einheit bitte den Einzelpositionseditor verwenden.'))
+            reason = (self.reason or '').strip()
+            known, _, _total = _matrix_add_amounts(len(selected), self.quantity, self.unit_purchase_price)
+            if not known or not reason or not self.confirm_add:
+                raise ValidationError(_('Bitte Menge, positiven geprüften Netto-EK, Grund und Bestätigung eingeben.'))
+            lines = selected.line_ids
+            lines.check_access('read')
+            lines.invalidate_recordset()
+            if lines.filtered(lambda row: not row.sab_material_removed and
+                    (row.odoo_product_id or row.product_id.odoo_product_id) == product):
+                raise ValidationError(_('Artikel bereits in mindestens einem ausgewählten Verteiler vorhanden. Bitte Menge bearbeiten oder Einzelposition ergänzen.'))
+            with _technical_edit(self.env, selected, _('Technik: Material in mehreren Verteilern ergänzt') + ': ' + reason):
+                self.env['sab.project.bom.line'].create([{
+                    'bom_id': bom.id, 'odoo_product_id': product.id, 'product_id': False,
+                    'quantity': self.quantity, 'unit': unit, 'optional': False,
+                    'unit_purchase_price': self.unit_purchase_price, 'note': reason,
+                } for bom in selected])
+            super(MatrixTechnicalAdd, self).write({'applied': True})
+        return {'type': 'ir.actions.act_window_close'}
+
+
+class MatrixTechnicalAddOrder(models.Model):
+    _inherit = 'sale.order'
+
+    def action_sab_matrix_add_multiple(self):
+        self.ensure_one()
+        wizard = self.env['sab.matrix.technical.add'].create({
+            'order_id': self.id, 'cabinet_ids': [Command.clear()], 'product_id': False,
+            'quantity': 1.0, 'unit_purchase_price': 0.0, 'reason': False, 'confirm_add': False,
+        })
+        return _window(wizard._name, wizard, _('Material mehreren Verteilern hinzufügen'),
+                       'sab_project.sab_matrix_technical_add_form')

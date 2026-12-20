@@ -2956,6 +2956,73 @@ class TestMaterialControl(TransactionCase):
         self.assertIn('Direkte technische Mengenänderung', cabinets[1].sab_material_change_ids.sorted('id')[-1].reason)
         self.assertCountEqual(selected.mapped('quantity'), [9, 9])
 
+    def test_matrix_multiple_material_add_explicit_scope_and_cost(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        cabinets[1].action_release()
+        original = deepcopy(cabinets.mapped('sab_material_baseline'))
+        revisions = cabinets.mapped('sab_material_revision')
+        action = order.action_sab_matrix_add_multiple()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(set(wizard.available_cabinet_ids.ids), {cabinets[0].id, cabinets[2].id})
+        self.assertFalse(wizard.cabinet_ids)
+        wizard.write({'cabinet_ids': [Command.set([cabinets[0].id, cabinets[2].id])],
+                      'product_id': self.replacement.odoo_product_id.id, 'quantity': 2,
+                      'unit_purchase_price': 13, 'reason': 'Synthetische Sammelergänzung'})
+        self.assertTrue(wizard.preview_known)
+        self.assertEqual((wizard.preview_each, wizard.preview_total), (26, 52))
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.confirm_add = True
+        wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [86, 60, 86])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
+        self.assertEqual(cabinets.mapped('sab_material_revision'), [revisions[0] + 1, revisions[1], revisions[2] + 1])
+        self.assertEqual(cabinets[1].sab_material_release_ek, 60)
+        for cabinet in (cabinets[0], cabinets[2]):
+            added = cabinet.line_ids.filtered(lambda line: line.odoo_product_id == self.replacement.odoo_product_id)
+            self.assertEqual(len(added), 1)
+            self.assertEqual((added.quantity, added.unit_purchase_price, added.unit), (2, 13, 'pcs'))
+            self.assertIn('Synthetische Sammelergänzung', cabinet.sab_material_change_ids.sorted('id')[-1].reason)
+        self.assertTrue(wizard.applied)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [86, 60, 86])
+
+    def test_matrix_multiple_material_add_rejects_stale_or_foreign_scope(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        foreign = self.cabinets(self.order(names=('UV4',)))
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        def open_wizard(selected):
+            action = order.action_sab_matrix_add_multiple()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            wizard.write({'cabinet_ids': [Command.set(selected.ids)],
+                          'product_id': self.replacement.odoo_product_id.id, 'quantity': 2,
+                          'unit_purchase_price': 13, 'reason': 'Synthetische Scopeprüfung', 'confirm_add': True})
+            return wizard
+        wizard = open_wizard(cabinets[0] | foreign)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        stale = open_wizard(cabinets[0] | cabinets[2])
+        cabinets[2].line_ids.note = 'Zwischenzeitlich geändert'
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        duplicate = open_wizard(cabinets[0] | cabinets[2])
+        duplicate.write({'product_id': self.product.odoo_product_id.id, 'confirm_add': True})
+        with self.assertRaises(ValidationError):
+            duplicate.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(foreign.sab_material_current_ek, 60)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Matrix multi-add without roles', 'login': 'sab-matrix-multi-add-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_add_multiple()
+
     def test_matrix_selected_technical_quantity_preview_and_apply(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 
