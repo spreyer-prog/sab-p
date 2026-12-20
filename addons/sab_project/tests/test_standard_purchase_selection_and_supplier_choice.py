@@ -117,6 +117,63 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         requirements._sab_prepare_order_quantities(force=True)
         return requirements.sorted("sequence")
 
+    def test_supplier_master_sync_rolls_back_caught_errors(self):
+        from unittest.mock import patch
+
+        def fail_after_sync(model, method_name):
+            original = getattr(type(model), method_name)
+
+            def failing(records):
+                original(records)
+                records.env.flush_all()
+                raise ValidationError('SAB synthetic supplier sync failure')
+
+            return patch.object(type(model), method_name, failing)
+
+        supplier = self.supplier_a
+        partner = supplier.partner_id
+        old_names = (supplier.name, partner.name)
+        with fail_after_sync(supplier, '_sab_ensure_partner'):
+            # No caller savepoint: the bridge must roll back caught errors.
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic supplier sync failure'):
+                supplier.write({'name': 'SAB synthetic changed supplier'})
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic supplier sync failure'):
+                self.env['sab.supplier'].create([
+                    {'name': 'SAB synthetic atomic supplier 1', 'supplier_number': 'SAB-AT-S1'},
+                    {'name': 'SAB synthetic atomic supplier 2', 'supplier_number': 'SAB-AT-S2'},
+                ])
+        self.env.flush_all()
+        self.assertEqual((supplier.name, partner.name), old_names)
+        self.assertFalse(self.env['sab.supplier'].sudo().search_count([
+            ('supplier_number', 'in', ['SAB-AT-S1', 'SAB-AT-S2'])]))
+        self.assertFalse(self.env['res.partner'].sudo().search_count([
+            ('ref', 'in', ['SAB-AT-S1', 'SAB-AT-S2'])]))
+
+        article = self.supplier_a_product_b
+        info = article.odoo_supplierinfo_id.sudo()
+        self.assertTrue(info)
+        old_prices = (article.purchase_price, info.price)
+        codes = ['SAB-AT-P1', 'SAB-AT-P2']
+        extra_product = self.env['sab.product'].create({
+            'name': 'SAB synthetic atomic extra product',
+            'manufacturer_article_number': 'SAB-AT-PROD',
+        })
+        with fail_after_sync(article, '_sab_sync_supplierinfo'):
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic supplier sync failure'):
+                article.write({'purchase_price': 43.0})
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic supplier sync failure'):
+                self.env['sab.supplier.product'].create([
+                    {'supplier_id': self.supplier_b.id, 'product_id': product.id,
+                     'supplier_article_number': code, 'purchase_price': 17.0}
+                    for code, product in zip(codes, (self.product_b, extra_product))
+                ])
+        self.env.flush_all()
+        self.assertEqual((article.purchase_price, info.price), old_prices)
+        self.assertFalse(self.env['sab.supplier.product'].sudo().search_count([
+            ('supplier_article_number', 'in', codes)]))
+        self.assertFalse(self.env['product.supplierinfo'].sudo().search_count([
+            ('product_code', 'in', codes)]))
+
     def test_only_explicitly_selected_requirement_is_ordered(self):
         requirements = self._create_released_requirements()
         first, second = requirements[0], requirements[1]

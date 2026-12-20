@@ -44,17 +44,19 @@ class SabSupplierOdooPurchaseBridge(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        suppliers = super().create(vals_list)
-        if not self.env.context.get("skip_sab_supplier_partner_sync"):
+        if self.env.context.get("skip_sab_supplier_partner_sync"):
+            return super().create(vals_list)
+        with self.env.cr.savepoint():
+            suppliers = super().create(vals_list)
             suppliers._sab_ensure_partner()
         return suppliers
 
     def write(self, vals):
-        result = super().write(vals)
-        if (
-            not self.env.context.get("skip_sab_supplier_partner_sync")
-            and set(vals) & {"name", "supplier_number", "website", "partner_id"}
-        ):
+        if (self.env.context.get("skip_sab_supplier_partner_sync")
+                or not set(vals) & {"name", "supplier_number", "website", "partner_id"}):
+            return super().write(vals)
+        with self.env.cr.savepoint():
+            result = super().write(vals)
             self._sab_ensure_partner()
         return result
 
@@ -154,13 +156,14 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        supplier_products = super().create(vals_list)
-        if not self.env.context.get("skip_sab_supplierinfo_sync"):
+        if self.env.context.get("skip_sab_supplierinfo_sync"):
+            return super().create(vals_list)
+        with self.env.cr.savepoint():
+            supplier_products = super().create(vals_list)
             supplier_products._sab_sync_supplierinfo()
         return supplier_products
 
     def write(self, vals):
-        result = super().write(vals)
         watched = {
             "active",
             "supplier_id",
@@ -178,10 +181,10 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
             "valid_until",
             "preferred",
         }
-        if (
-            not self.env.context.get("skip_sab_supplierinfo_sync")
-            and set(vals) & watched
-        ):
+        if self.env.context.get("skip_sab_supplierinfo_sync") or not set(vals) & watched:
+            return super().write(vals)
+        with self.env.cr.savepoint():
+            result = super().write(vals)
             self._sab_sync_supplierinfo()
         return result
 
