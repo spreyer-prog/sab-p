@@ -74,6 +74,15 @@ def exercise_multi_add(page, context, expect, evidence, fixture, package, read, 
     for field, value in (('preview_each', 26), ('preview_total', 52)):
         expect(dialog.locator(f'.o_field_widget[name="{field}"]:visible')).to_contain_text(
             re.compile(rf'(?<![0-9]){value}[.,]00'))
+    projection = dialog.locator('.o_field_widget[name="projected_cost_html"]:visible')
+    expect(projection).to_have_count(1)
+    for label, base, current in (('Gesamt', 180, 216), ('UV1', 60, 110), ('UV2', 60, 26), ('UV3', 60, 80)):
+        row = projection.locator('tr').filter(has=page.get_by_role('cell', name=label, exact=True)).filter(
+            has=page.get_by_role('cell', name='Verbindlich', exact=True))
+        expect(row).to_have_count(1)
+        for index, value in ((2, base), (3, current)):
+            expect(row.locator('td').nth(index)).to_contain_text(re.compile(rf'(?<![0-9]){value}[.,]00'))
+    assert read(context.request, 'sab.project.bom', bom_ids, cost_fields) == before
     confirm = dialog.locator('.o_field_widget[name="confirm_add"] input[type="checkbox"]')
     confirm.check()
     page.screenshot(path=str(evidence / 'matrix-gui-multi-add-preview.png'), full_page=True)

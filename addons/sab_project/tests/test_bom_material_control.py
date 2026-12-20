@@ -2972,6 +2972,20 @@ class TestMaterialControl(TransactionCase):
                       'unit_purchase_price': 13, 'reason': 'Synthetische Sammelergänzung'})
         self.assertTrue(wizard.preview_known)
         self.assertEqual((wizard.preview_each, wizard.preview_total), (26, 52))
+        tree = etree.HTML(str(wizard.projected_cost_html))
+        currency = order.company_id.currency_id.name
+        def cells(label):
+            row = tree.xpath("//tr[td[1]=$label and td[2]='Verbindlich']/td", label=label)
+            self.assertEqual(len(row), 9)
+            return [''.join(cell.itertext()).strip() for cell in row]
+        self.assertEqual(cells('UV1')[2:5], ['60.00 ' + currency, '86.00 ' + currency, '+26.00 ' + currency])
+        self.assertEqual(cells('UV2')[2:7], ['60.00 ' + currency, '60.00 ' + currency, '+0.00 ' + currency,
+                                             '60.00 ' + currency, '+0.00 ' + currency])
+        self.assertEqual(cells('UV3')[2:5], ['60.00 ' + currency, '86.00 ' + currency, '+26.00 ' + currency])
+        self.assertEqual(cells('Gesamt')[2:5], ['180.00 ' + currency, '232.00 ' + currency, '+52.00 ' + currency])
+        self.assertEqual(cells('Gesamt')[5:7], ['Nicht erfasst', 'Nicht erfasst'])
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
         with self.assertRaises(ValidationError):
             wizard.action_apply()
         wizard.confirm_add = True
@@ -2989,6 +3003,35 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             wizard.action_apply()
         self.assertEqual(cabinets.mapped('sab_material_current_ek'), [86, 60, 86])
+
+    def test_matrix_multiple_material_add_projection_keeps_unknown_existing_costs(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        # Existing unpriced material is not a saving; the new article's cost is
+        # known independently. Do not change any original reference.
+        cabinets[1].line_ids.unit_purchase_price = 0
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        action = order.action_sab_matrix_add_multiple()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'cabinet_ids': [Command.set([cabinets[0].id, cabinets[2].id])],
+                      'product_id': self.replacement.odoo_product_id.id, 'quantity': 2,
+                      'unit_purchase_price': 13, 'reason': 'Synthetische Kostenvorschau'})
+        self.assertTrue(wizard.preview_known)
+        self.assertEqual(wizard.preview_total, 52)
+        tree = etree.HTML(str(wizard.projected_cost_html))
+        currency = order.company_id.currency_id.name
+        def cells(label):
+            row = tree.xpath("//tr[td[1]=$label and td[2]='Verbindlich']/td", label=label)
+            self.assertEqual(len(row), 9)
+            return [''.join(cell.itertext()).strip() for cell in row]
+        self.assertEqual(cells('UV1')[2:5], ['60.00 ' + currency, '86.00 ' + currency, '+26.00 ' + currency])
+        self.assertEqual(cells('UV2')[2:5], ['60.00 ' + currency, 'Nicht erfasst', 'Nicht erfasst'])
+        self.assertEqual(cells('Gesamt')[2:5], ['180.00 ' + currency, 'Nicht erfasst', 'Nicht erfasst'])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 0, 60])
+        wizard.quantity = 3
+        tree = etree.HTML(str(wizard.projected_cost_html))
+        self.assertEqual(cells('UV1')[2:5], ['60.00 ' + currency, '99.00 ' + currency, '+39.00 ' + currency])
 
     def test_matrix_multiple_material_add_rejects_stale_or_foreign_scope(self):
         order = self.order(names=('UV1', 'UV2', 'UV3'))

@@ -196,6 +196,11 @@
                 <div class="text-muted" invisible="not product_id or material_add_allowed">Dieser Artikel oder seine Einheit ist für die Sammelergänzung nicht zulässig. Bitte einen anderen Artikel oder die Einzelpositionsbearbeitung verwenden.</div>
                 <div class="text-muted" invisible="preview_known or (product_id and not material_add_allowed)">Zusätzlicher Netto-EK nicht erfasst. Bitte Artikel, Verteiler, Menge und geprüften positiven EK eingeben.</div>
                 <div class="text-muted">Die Menge gilt je ausgewähltem Verteiler. Nur neue normale Materialartikel in technischen Entwürfen; vorhandene Artikel über die Mengenbearbeitung ändern. Keine Änderung der Angebotsbasis.</div>
+                <div invisible="not preview_known or applied" class="mt-3">
+                    <h5>Kostenvorschau nach Ergänzung</h5>
+                    <p class="text-muted">Alle Verteiler dieses Auftrags; aktueller EK in der Tabelle ist der vorgesehene Stand nach Übernahme. Andere Aufträge bleiben außerhalb dieses Umfangs.</p>
+                    <field name="projected_cost_html" widget="html" readonly="1" nolabel="1"/>
+                </div>
                 <footer>
                     <button name="action_apply" type="object" string="Material ergänzen" class="btn-primary"
                             invisible="applied or not confirm_add or not preview_known"/>

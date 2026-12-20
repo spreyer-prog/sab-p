@@ -1,6 +1,7 @@
 """Explicit audited addition of a material article to selected cabinet drafts."""
 import math
 from decimal import Decimal
+from markupsafe import Markup
 
 from odoo import api, fields, models, _
 from odoo.fields import Command
@@ -8,6 +9,7 @@ from odoo.exceptions import ValidationError
 
 from .sab_bom_material_control import _engineer, _window
 from .sab_bom_material_technical_audit import _technical_edit
+from .sab_material_matrix_costs import render_cabinet_costs
 
 def _matrix_add_amounts(count, quantity, price):
     """Return the same material EK as the persisted BOM, not a quote price."""
@@ -43,6 +45,20 @@ def _matrix_add_suggested_price(env, product, company):
     return price if math.isfinite(price) and price > 0 else 0.0
 
 
+def _matrix_add_projected_rows(rows, selected_ids, cabinet_ids, product_id, unit, quantity, price):
+    """Project the actual addition without changing any saved allocation or reference."""
+    selected = set(selected_ids)
+    if (len(selected) != len(selected_ids) or not selected or not selected <= set(cabinet_ids)
+            or not product_id or not unit or not _matrix_add_amounts(len(selected), quantity, price)[0]):
+        raise ValueError('Keine eindeutige Materialergänzung für die Kostenvorschau.')
+    if any(row.get('cabinet_id') in selected and not row.get('removed')
+           and row.get('odoo_product_id') == product_id for row in rows):
+        raise ValueError('Artikel bereits in mindestens einem ausgewählten Verteiler vorhanden.')
+    return list(rows) + [dict(cabinet_id=cid, odoo_product_id=product_id,
+        unit=unit, quantity=quantity, unit_purchase_price=price, optional=False, removed=False)
+        for cid in sorted(selected)]
+
+
 class MatrixTechnicalAdd(models.TransientModel):
     _name = 'sab.matrix.technical.add'
     _description = 'Material mehreren technischen Verteilern hinzufügen'
@@ -64,6 +80,8 @@ class MatrixTechnicalAdd(models.TransientModel):
     preview_known = fields.Boolean(compute='_compute_preview')
     preview_each = fields.Float(string='Zusätzlicher Netto-EK je Verteiler', digits=(16, 4), compute='_compute_preview')
     preview_total = fields.Float(string='Zusätzlicher Netto-EK gesamt', digits=(16, 4), compute='_compute_preview')
+    projected_cost_html = fields.Html(string='Kostenvorschau nach Ergänzung',
+        compute='_compute_projected_costs', compute_sudo=False, sanitize=True)
 
     @api.depends('cabinet_ids', 'quantity', 'unit_purchase_price', 'order_id.company_id',
                  'product_id', 'product_id.active', 'product_id.type', 'product_id.company_id',
@@ -75,6 +93,57 @@ class MatrixTechnicalAdd(models.TransientModel):
             wizard.preview_known, wizard.preview_each, wizard.preview_total = _matrix_add_amounts(
                 len(wizard.cabinet_ids) if wizard.material_add_allowed else 0,
                 wizard.quantity, wizard.unit_purchase_price)
+
+    @api.depends('preview_known', 'applied', 'cabinet_ids', 'available_cabinet_ids',
+                 'product_id', 'product_id.uom_id', 'quantity', 'unit_purchase_price',
+                 'order_id.company_id.currency_id', 'order_id.state', 'order_id.sab_bom_ids',
+                 'order_id.sab_bom_ids.state', 'order_id.sab_bom_ids.bom_scope',
+                 'order_id.sab_bom_ids.sab_cabinet_first', 'order_id.sab_bom_ids.sab_handover_package_id',
+                 'order_id.sab_bom_ids.name', 'order_id.sab_bom_ids.cabinet_line_id.description',
+                 'order_id.sab_bom_ids.line_ids', 'order_id.sab_bom_ids.line_ids.quantity',
+                 'order_id.sab_bom_ids.line_ids.unit_purchase_price', 'order_id.sab_bom_ids.line_ids.optional',
+                 'order_id.sab_bom_ids.line_ids.odoo_product_id', 'order_id.sab_bom_ids.line_ids.product_id.odoo_product_id',
+                 'order_id.sab_bom_ids.line_ids.sab_material_removed', 'order_id.sab_bom_ids.sab_material_baseline',
+                 'order_id.sab_bom_ids.sab_material_baseline_known', 'order_id.sab_bom_ids.sab_material_release_rows',
+                 'order_id.sab_bom_ids.sab_material_release_rows_known', 'order_id.sab_bom_ids.sab_material_revision')
+    @api.depends_context('uid', 'company')
+    def _compute_projected_costs(self):
+        for wizard in self:
+            wizard.projected_cost_html = False
+            if not wizard.preview_known or wizard.applied:
+                continue
+            order = wizard.order_id
+            order.check_access('read')
+            selected = wizard.cabinet_ids
+            if (not selected or selected - wizard.available_cabinet_ids
+                    or selected - order._sab_matrix_editable_cabinets()
+                    or any(wizard.source_revisions.get(str(b.id)) != b.sab_material_revision for b in selected)):
+                wizard.projected_cost_html = Markup('<p class="text-warning">%s</p>') % _(
+                    'Verteilerauswahl nicht mehr aktuell. Bitte Matrix neu laden.')
+                continue
+            cabinets = order.sab_matrix_cabinet_ids.sorted('id')
+            cabinets.check_access('read')
+            cabinets.line_ids.check_access('read')
+            product = wizard.product_id
+            product.check_access('read')
+            unit = _matrix_add_unit(wizard.env, product, order.company_id)
+            rows = [r for cabinet in cabinets for r in cabinet._sab_material_rows()]
+            try:
+                projected = _matrix_add_projected_rows(rows, selected.ids, cabinets.ids,
+                    product.id, unit, wizard.quantity, wizard.unit_purchase_price)
+                columns = [(b.id, b.cabinet_line_id.description or b.name) for b in cabinets]
+                references = {
+                    b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
+                           (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
+                    for b in cabinets}
+                offer = ([r for b in cabinets for r in (b.sab_material_baseline or [])]
+                         if all(cabinets.mapped('sab_material_baseline_known')) else None)
+                technical = ([r for b in cabinets for r in (b.sab_material_release_rows or [])]
+                             if all(cabinets.mapped('sab_material_release_rows_known')) else None)
+                wizard.projected_cost_html = render_cabinet_costs(columns, projected, offer, technical,
+                    references, order.company_id.currency_id.name)
+            except ValueError as error:
+                wizard.projected_cost_html = Markup('<p class="text-warning">%s</p>') % str(error)
 
     @api.onchange('product_id')
     def _onchange_material_product(self):
