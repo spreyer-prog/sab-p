@@ -470,6 +470,28 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         # Set only its release metadata through the private persistence step.
         _store_offer_release(order)
         order.write({'state': 'sale'})
+        from unittest.mock import patch
+        from odoo.addons.sab_project.models import sab_purchase_ntg_billing
+        # A first review may appear concurrently with a linked credit. Even
+        # an order with no current review must enter the same billing fence.
+        with self.assertRaisesRegex(RuntimeError, 'SAB synthetic unreviewed credit fixture'), self.env.cr.savepoint():
+            unreviewed = self.env['account.move'].with_company(company).create({
+                'move_type': 'out_refund', 'partner_id': partner.id,
+                'journal_id': journal.id, 'invoice_date': fields.Date.today(),
+                'invoice_line_ids': [Command.create({
+                    'product_id': product.id, 'quantity': 1, 'price_unit': 100,
+                    'account_id': income.id, 'tax_ids': [Command.clear()],
+                    'sale_line_ids': [Command.set(order.order_line.ids)],
+                })],
+            })
+            self.assertFalse(order.sab_purchase_ntg_review_ids)
+            with patch.object(sab_purchase_ntg_billing, '_acquire_billing_gates',
+                              side_effect=ValidationError('SAB synthetic billing fence')) as gate:
+                with self.assertRaisesRegex(ValidationError, 'SAB synthetic billing fence'):
+                    unreviewed._post(soft=False)
+                gate.assert_called_once_with(self.env.cr, order.ids)
+            self.assertEqual(unreviewed.state, 'draft')
+            raise RuntimeError('SAB synthetic unreviewed credit fixture')
         revision = Sale.browse(order.action_create_sab_revision()['res_id'])
         revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         order._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': revision.id})
@@ -689,6 +711,31 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             first.action_post()
         self.assertEqual(first.state, 'draft')
         first_line.price_unit = 100
+        # Fail after the real native posting, without an outer test savepoint.
+        # The SAB boundary must undo the document and its accounting effects.
+        billing_class = sab_purchase_ntg_billing.AccountMovePurchaseNtgBilling
+        mro = type(first).__mro__
+        native_class = next(cls for cls in mro[mro.index(billing_class) + 1:]
+                            if '_post' in cls.__dict__)
+        native_post = native_class.__dict__['_post']
+
+        def fail_after_native_post(records, soft=True):
+            result = native_post(records, soft=soft)
+            if first.id in records.ids:
+                self.assertEqual(first.state, 'posted')
+                raise ValidationError('SAB synthetic native posting rollback')
+            return result
+
+        with patch.object(native_class, '_post', fail_after_native_post):
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic native posting rollback'):
+                billing_class._post(first, soft=False)
+        self.env.invalidate_all()
+        self.assertEqual(first.state, 'draft')
+        self.assertFalse(first.posted_before)
+        self.assertEqual(final.state, 'draft')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 0)
+        self.assertEqual(contract_line.product_uom_qty, 10)
+        self.assertEqual(contract_line.price_unit, 100)
         # An unrelated draft is not counted against an actual partial posting.
         first.action_post()
         self.assertEqual(first.state, 'posted')

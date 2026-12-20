@@ -516,25 +516,29 @@ class AccountMovePurchaseNtgBilling(models.Model):
             # Accountants need not have sales ACLs. Read only the order links
             # of the moves they can post; no new sales access is granted.
             invoice_orders = pending.invoice_line_ids.sale_line_ids.order_id.filtered('sab_project_id')
-            refund_orders = refunds.invoice_line_ids.sale_line_ids.order_id.filtered(
-                lambda order: order.sab_project_id
-                and any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids))
+            # A review may be created concurrently. Do not decide whether
+            # a linked credit needs the billing fence before acquiring it.
+            refund_orders = refunds.invoice_line_ids.sale_line_ids.order_id.filtered('sab_project_id')
             orders = invoice_orders | refund_orders
             if orders:
-                orders._sab_lock_bom_order()
-                _acquire_billing_gates(self.env.cr, orders.ids)
-                self.env.invalidate_all(flush=False)
-                rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
-                _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
-                # Check the whole document, including advances which have no
-                # positive contractual sale-line quantity. Valid corrections
-                # remain corrections, not final invoices.
-                for move in pending | refunds:
-                    for order in move.invoice_line_ids.sale_line_ids.order_id & orders:
-                        _check_purchase_ntg_document_identity(order, move)
-                for order in refund_orders:
-                    _check_original_purchase_ntg_refunds(order, refunds)
-                invoice_orders._sab_require_purchase_ntg_review_complete()
-                for order in invoice_orders:
-                    _check_original_purchase_ntg_billing(order, pending)
+                # Keep the fence, all checks and native posting atomic even
+                # if a server-side caller catches a posting exception.
+                with self.env.cr.savepoint():
+                    orders._sab_lock_bom_order()
+                    _acquire_billing_gates(self.env.cr, orders.ids)
+                    self.env.invalidate_all(flush=False)
+                    rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
+                    _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+                    # Check the whole document, including advances which have no
+                    # positive contractual sale-line quantity. Valid corrections
+                    # remain corrections, not final invoices.
+                    for move in pending | refunds:
+                        for order in move.invoice_line_ids.sale_line_ids.order_id & orders:
+                            _check_purchase_ntg_document_identity(order, move)
+                    for order in refund_orders:
+                        _check_original_purchase_ntg_refunds(order, refunds)
+                    invoice_orders._sab_require_purchase_ntg_review_complete()
+                    for order in invoice_orders:
+                        _check_original_purchase_ntg_billing(order, pending)
+                    return super()._post(soft=soft)
         return super()._post(soft=soft)
