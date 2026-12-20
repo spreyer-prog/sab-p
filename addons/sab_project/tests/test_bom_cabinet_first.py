@@ -646,8 +646,17 @@ class TestCabinetFirstBom(TransactionCase):
         # Real native quant data, only synthetic product/warehouse fixture.
         Quant = self.env['stock.quant']
         self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['shortage'], 2)
-        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 3)
+        # Older packaged and consigned quants are not eligible for this
+        # explicitly loose, firm-owned direct cabinet delivery.
+        package = self.env['stock.package'].create({'name': 'SYN cabinet package'})
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 10, package_id=package)
         Quant._update_available_quantity(finished, warehouse.lot_stock_id, 10, owner_id=order.partner_id)
+        self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['free'], 0)
+        with self.assertRaisesRegex(ValidationError, 'Fertigproduktbestand'), self.env.cr.savepoint():
+            second_picking.action_sab_reserve_cabinets()
+        self.assertEqual(second_picking.state, 'draft')
+        self.assertFalse(second_picking.move_line_ids)
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, 3)
         self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['free'], 3)
         Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, 2)
         try:
@@ -667,13 +676,21 @@ class TestCabinetFirstBom(TransactionCase):
         # Explicit reservation, not delivery. A competitor cannot take the
         # same firm-owned stock and two cabinet identities must never merge.
         owner_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', order.partner_id.id)])
-        own_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', False)])
+        own_quant = Quant.search([('product_id', '=', finished.id), ('owner_id', '=', False), ('package_id', '=', False)])
+        package_quant = Quant.search([('product_id', '=', finished.id), ('package_id', '=', package.id)])
+        self.assertEqual(sum(package_quant.mapped('quantity')), 10)
         self.assertEqual(sum(own_quant.mapped('quantity')), 3)
         self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
         self.assertEqual(second_picking.state, 'assigned')
         self.assertEqual(sum(own_quant.mapped('quantity')), 3)
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
         self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
+        self.assertEqual(sum(package_quant.mapped('reserved_quantity')), 0)
+        self.assertFalse(second_picking.move_line_ids.package_id)
+        self.assertFalse(second_picking.move_line_ids.owner_id)
+        # Remove only the synthetic packaged fixture after proving the native
+        # reservation chose loose stock; subsequent posting checks stay intact.
+        Quant._update_available_quantity(finished, warehouse.lot_stock_id, -10, package_id=package)
         self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
         self.assertFalse(second_picking.sab_cabinet_draft_review_reason())

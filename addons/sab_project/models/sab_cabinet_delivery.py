@@ -6,6 +6,7 @@ import math
 
 from odoo import api, Command, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
 from psycopg2.errors import LockNotAvailable
 
 from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dispatch_rows
@@ -13,7 +14,15 @@ from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dis
 _CREATION = ContextVar('sab_cabinet_delivery_creation', default=False)
 _CANCELLATION = ContextVar('sab_cabinet_delivery_cancellation', default=frozenset())
 _RESERVATION = ContextVar('sab_cabinet_delivery_reservation', default=frozenset())
+_CABINET_QUANT_SCOPE = ContextVar('sab_cabinet_quant_scope', default=None)
 _POSTING = ContextVar('sab_cabinet_delivery_posting', default=frozenset())
+
+
+def _cabinet_quant_eligibility(company_id):
+    """The direct whole-cabinet path accepts only loose firm-owned stock."""
+    return [('company_id', '=', company_id), ('location_id.company_id', '=', company_id),
+            ('location_id.usage', '=', 'internal'), ('owner_id', '=', False),
+            ('lot_id', '=', False), ('package_id', '=', False)]
 
 
 def whole_free_cabinet_quantity(quantity, reserved):
@@ -455,14 +464,13 @@ class StockPickingCabinetDelivery(models.Model):
         products.check_access('read')
         for move in self.move_ids:
             demands[move.product_id.id] += dispatch_quantity(move.product_uom_qty)
-        # Deliberately exclude consigned stock, other companies and non-internal
-        # locations. No sudo, no quant update, no native reservation or procurement.
+        # The same eligible stock is used during native reservation. No sudo,
+        # no quant update, no native reservation or procurement in this read.
         Quant = self.env['stock.quant'].with_context({}, allowed_company_ids=[self.company_id.id])
         Quant.check_access('read')
         grouped = Quant._read_group([
-            ('product_id', 'in', products.ids), ('company_id', '=', self.company_id.id),
-            ('location_id', 'child_of', source.id), ('location_id.usage', '=', 'internal'),
-            ('owner_id', '=', False),
+            ('product_id', 'in', products.ids), ('location_id', 'child_of', source.id),
+            *_cabinet_quant_eligibility(self.company_id.id),
         ], ['product_id'], ['quantity:sum', 'reserved_quantity:sum'])
         try:
             available = {product.id: whole_free_cabinet_quantity(quantity or 0, reserved or 0)
@@ -881,6 +889,18 @@ class StockPickingCabinetDelivery(models.Model):
         return self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft').report_action(self)
 
 
+class StockQuantCabinetReservation(models.Model):
+    _inherit = 'stock.quant'
+
+    def _get_gather_domain(self, product_id, location_id, lot_id=None, package_id=None, owner_id=None, strict=False):
+        domain = super()._get_gather_domain(product_id, location_id, lot_id, package_id, owner_id, strict)
+        scope = _CABINET_QUANT_SCOPE.get()
+        if (scope and not strict and scope[0] is self.env.cr and scope[1] == self.env.uid
+                and scope[3:] == (product_id.id, location_id.id)):
+            domain &= Domain(_cabinet_quant_eligibility(scope[2]))
+        return domain
+
+
 class StockMoveCabinetDelivery(models.Model):
     _inherit = 'stock.move'
 
@@ -958,6 +978,20 @@ class StockMoveCabinetDelivery(models.Model):
                 _blocked()
             merge, create_proc = False, False
         return super()._action_confirm(merge=merge, merge_into=merge_into, create_proc=create_proc)
+
+    def _update_reserved_quantity_vals(self, need, location_id, lot_id=None, package_id=None, owner_id=None, strict=True):
+        self.ensure_one()
+        if (strict or self.id not in _RESERVATION.get() or not self.sab_dispatch_production_id
+                or self.origin_returned_move_id or location_id != self.location_id):
+            return super()._update_reserved_quantity_vals(need, location_id, lot_id, package_id, owner_id, strict)
+        # Scope the non-strict native quant search to this exact protected move.
+        # Strict quant updates, ordinary moves and returns retain native behavior.
+        token = _CABINET_QUANT_SCOPE.set((self.env.cr, self.env.uid, self.company_id.id,
+                                          self.product_id.id, location_id.id))
+        try:
+            return super()._update_reserved_quantity_vals(need, location_id, lot_id, package_id, owner_id, strict)
+        finally:
+            _CABINET_QUANT_SCOPE.reset(token)
 
     def _action_assign(self, *args, **kwargs):
         if self.filtered('sab_dispatch_production_id') and not _reservation_covers(self):
