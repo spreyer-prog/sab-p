@@ -20,11 +20,12 @@ path = Path(__file__).resolve().parents[1] / 'models/sab_cabinet_delivery.py'
 tree = ast.parse(path.read_text(encoding='utf-8'))
 picking = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'StockPickingCabinetDelivery')
 helper = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'whole_free_cabinet_quantity')
+eligibility = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_cabinet_quant_eligibility')
 method = next(n for n in picking.body if isinstance(n, ast.FunctionDef) and n.name == '_sab_cabinet_stock_readiness')
 namespace = {'math': math, 'Decimal': Decimal, 'defaultdict': defaultdict,
              'ValidationError': ValidationError, 'AccessError': AccessError,
              '_': lambda x: x, 'dispatch_quantity': lambda n: int(n)}
-exec(compile(ast.Module(body=[helper, method], type_ignores=[]), str(path), 'exec'), namespace)
+exec(compile(ast.Module(body=[eligibility, helper, method], type_ignores=[]), str(path), 'exec'), namespace)
 whole_free_cabinet_quantity = namespace['whole_free_cabinet_quantity']
 check = namespace['_sab_cabinet_stock_readiness']
 
@@ -91,6 +92,10 @@ class CabinetStockReadiness(unittest.TestCase):
         self.assertIn(('company_id', '=', 4), domain)
         self.assertIn(('location_id', 'child_of', 5), domain)
         self.assertIn(('owner_id', '=', False), domain)
+        self.assertIn(('location_id.company_id', '=', 4), domain)
+        self.assertIn(('location_id.usage', '=', 'internal'), domain)
+        self.assertIn(('lot_id', '=', False), domain)
+        self.assertIn(('package_id', '=', False), domain)
         self.assertEqual(self.quant.context, {'allowed_company_ids': [4]})
         self.assertEqual(groups, ['product_id'])
         self.assertEqual(sums, ['quantity:sum', 'reserved_quantity:sum'])
