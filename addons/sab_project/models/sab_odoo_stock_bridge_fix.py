@@ -1,3 +1,5 @@
+from math import isfinite
+
 from odoo import models, _
 from odoo.exceptions import ValidationError
 
@@ -14,10 +16,44 @@ class StockPickingSabReturnBridgeFix(models.Model):
             origin, requirement, received, require_known=tracked)
         return received, project
 
+    def _sab_return_is_tracked(self, move, requirement):
+        origin = move.origin_returned_move_id
+        return any(line and line.sab_material_allocation_tracked for line in (
+            move.purchase_line_id, requirement.odoo_purchase_line_id,
+            origin.purchase_line_id if origin else False,
+        ))
+
+    def _sab_check_return_events(self, move, requirement, quantity, events):
+        """Validate the existing ledger, never repair or recompute a release."""
+        issues = events.filtered(lambda row: row.odoo_bridge_event == "return_issue")
+        releases = events.filtered(lambda row: row.odoo_bridge_event == "return_release")
+        tolerance = 0.000500001  # ledger quantities are stored with three decimals
+        if (len(issues) != 1 or len(releases) > 1
+                or move.sab_purchase_requirement_id != requirement
+                or not isfinite(quantity) or quantity <= 0
+                or any(row.odoo_product_id != move.product_id or row.unit != requirement.unit
+                       or not isfinite(row.quantity) or row.quantity <= 0 for row in events)
+                or issues.movement_type != "issue" or issues.purchase_requirement_id
+                or abs(issues.quantity - quantity) > tolerance
+                or (releases and (releases.movement_type != "release"
+                                  or releases.purchase_requirement_id != requirement
+                                  or releases.quantity > issues.quantity + tolerance))
+                or (self._sab_return_is_tracked(move, requirement)
+                    and (issues.project_id or (releases and releases.project_id != requirement.project_id)))):
+            raise ValidationError(_("Die bisherige Retourenzuordnung ist nicht eindeutig. Bitte zuerst die Lagerhistorie prüfen."))
+        return issues.quantity, releases.quantity if releases else 0.0
+
     def _sab_return_project_quantity(self, move, requirement, quantity):
         """Use the original receipt split; never release project stock for its free share."""
         reserved = max(requirement.project_reserved_quantity or 0.0, 0.0)
         origin = move.origin_returned_move_id
+        if self._sab_return_is_tracked(move, requirement):
+            if (not origin or origin.sab_purchase_requirement_id != requirement
+                    or not origin.purchase_line_id
+                    or not origin.purchase_line_id.sab_material_allocation_tracked
+                    or origin.purchase_line_id != requirement.odoo_purchase_line_id
+                    or (move.purchase_line_id and move.purchase_line_id != origin.purchase_line_id)):
+                raise ValidationError(_("Retourenzuordnung nicht eindeutig. Bitte ursprünglichen Wareneingang und Materialzuordnung prüfen."))
         if not origin or not origin.sab_purchase_requirement_id:
             # Legacy returns without a verified receipt split retain the old behavior.
             return min(quantity, reserved)
@@ -43,20 +79,10 @@ class StockPickingSabReturnBridgeFix(models.Model):
             if not events and prior.picking_id == move.picking_id:
                 # Native Odoo marks all moves done before mirroring each one.
                 continue
-            issues = events.filtered(lambda row: row.odoo_bridge_event == "return_issue")
-            releases = events.filtered(lambda row: row.odoo_bridge_event == "return_release")
-            if (len(issues) != 1 or len(releases) > 1
-                    or prior.sab_purchase_requirement_id != requirement
-                    or any(row.odoo_product_id != move.product_id or row.unit != requirement.unit for row in events)
-                    or issues.movement_type != "issue" or issues.purchase_requirement_id
-                    or abs(issues.quantity - self._sab_move_quantity_in_requirement_uom(prior, requirement)) > tolerance
-                    or (releases and (releases.movement_type != "release"
-                                      or releases.purchase_requirement_id != requirement
-                                      or releases.quantity > issues.quantity + tolerance))):
-                raise ValidationError(_("Die bisherige Retourenzuordnung ist nicht eindeutig. Bitte zuerst die Lagerhistorie prüfen."))
-            released = releases.quantity if releases else 0.0
+            issued, released = self._sab_check_return_events(
+                prior, requirement, self._sab_move_quantity_in_requirement_uom(prior, requirement), events)
             project_returned += released
-            free_returned += max(issues.quantity - released, 0.0)
+            free_returned += max(issued - released, 0.0)
 
         free_remaining = received - project - free_returned
         project_remaining = project - project_returned
@@ -95,17 +121,13 @@ class StockPickingSabReturnBridgeFix(models.Model):
         # method. An existing issue is the terminal event, even when no release
         # was required at posting time. Never recompute that release on retry.
         Movement = self.env["sab.stock.movement"].sudo()
-        domain = [
+        events = Movement.search([
             ("odoo_stock_move_id", "=", move.id),
-            ("odoo_bridge_event", "=", "return_issue"),
-        ]
-        if Movement.search_count(domain):
+            ("odoo_bridge_event", "in", ["return_issue", "return_release"]),
+        ])
+        if events:
+            self._sab_check_return_events(move, requirement, quantity, events)
             return
-        if Movement.search_count([
-            ("odoo_stock_move_id", "=", move.id),
-            ("odoo_bridge_event", "=", "return_release"),
-        ]):
-            raise ValidationError(_("Die Retoure enthält eine Freigabe ohne Entnahme. Bitte die Lagerhistorie prüfen."))
 
         requirement.invalidate_recordset(
             ["project_reserved_quantity", "commissioned_quantity"]

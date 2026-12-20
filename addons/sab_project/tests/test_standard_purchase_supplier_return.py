@@ -222,6 +222,35 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(len(return_release), 1)
         self.assertEqual(return_release.quantity, 2.0)
 
+        # A second bridge invocation must verify existing journal evidence,
+        # not just the presence of a return_issue. No historical repair.
+        return_events = self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', return_move.id),
+            ('odoo_bridge_event', 'in', ['return_issue', 'return_release'])])
+        issue = return_events.filtered(lambda row: row.odoo_bridge_event == 'return_issue')
+        self.assertEqual(len(issue), 1)
+        self.assertEqual(issue.quantity, 2.0)
+        for field, wrong in [('quantity', 1.0), ('project_id', requirement.project_id.id)]:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValidationError, 'bisherige Retourenzuordnung'), self.env.cr.savepoint():
+                    self.env.flush_all()
+                    if field == 'quantity':
+                        self.env.cr.execute('UPDATE sab_stock_movement SET quantity = %s WHERE id = %s', [wrong, issue.id])
+                    else:
+                        self.env.cr.execute('UPDATE sab_stock_movement SET project_id = %s WHERE id = %s', [wrong, issue.id])
+                    self.env.invalidate_all(flush=False)
+                    return_picking._sab_bridge_done_purchase_move(return_move)
+                self.env.invalidate_all(flush=False)
+                self.assertEqual(issue.quantity, 2.0)
+                self.assertFalse(issue.project_id)
+                self.assertEqual(line.qty_received, 4.0)
+                self.assertEqual(requirement.project_reserved_quantity, 4.0)
+        return_picking._sab_bridge_done_purchase_move(return_move)
+        self.assertEqual(self.env['sab.stock.movement'].search([
+            ('odoo_stock_move_id', '=', return_move.id),
+            ('odoo_bridge_event', 'in', ['return_issue', 'return_release'])]), return_events)
+        self.assertEqual(return_release.quantity, 2.0)
+
         # Explicit recovery after the completed, quantity-effective return.
         # It restores a native incoming movement, not a new order or a booking.
         self.assertTrue(purchase_order.sab_receipt_recovery_needed)

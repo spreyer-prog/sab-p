@@ -1,5 +1,6 @@
 """Isolated execution of the actual return allocation and replay guard."""
 import ast
+from math import isfinite
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -30,6 +31,7 @@ class Store:
         def matches(row):
             for field, op, value in domain:
                 actual = getattr(row, field)
+                actual = getattr(actual, "id", actual)
                 if op == '=' and actual != value:
                     return False
                 if op == '!=' and actual == value:
@@ -44,7 +46,7 @@ class Store:
 
     def create(self, vals):
         self.created.append(vals)
-        self.rows.append(NS(**vals))
+        self.rows.append(NS(**dict(vals, odoo_product_id=NS(id=vals["odoo_product_id"]))))
 
 
 class Requirement:
@@ -62,7 +64,7 @@ def load_actual_class():
     source = Path(__file__).resolve().parents[1] / 'models/sab_odoo_stock_bridge_fix.py'
     tree = ast.parse(source.read_text(encoding='utf-8'))
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef))
-    namespace = {'ValidationError': ValidationError, '_': lambda message: message}
+    namespace = {'ValidationError': ValidationError, '_': lambda message: message, 'isfinite': isfinite}
     cls.bases = [ast.Name(id='object', ctx=ast.Load())]
     exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(source), 'exec'), namespace)
     return namespace[cls.name]
@@ -74,6 +76,7 @@ class ReturnAllocationTest(unittest.TestCase):
         self.product = NS(id=42)
         self.origin = NS(id=1, sab_purchase_requirement_id=self.req, quantity=6,
                          purchase_line_id=NS(sab_material_allocation_tracked=False))
+        self.req.odoo_purchase_line_id = self.origin.purchase_line_id
         self.move = self.make_move(2, 2)
         self.stock = Store()
         self.events = Store()
@@ -93,19 +96,19 @@ class ReturnAllocationTest(unittest.TestCase):
     def make_move(self, identity, quantity):
         return NS(id=identity, quantity=quantity, sab_purchase_requirement_id=self.req,
                   origin_returned_move_id=self.origin, product_id=self.product,
+                  purchase_line_id=self.req.odoo_purchase_line_id,
                   location_dest_id=NS(usage='supplier'), _is_purchase_return=lambda: True,
                   picking_id=NS(id=identity, name='RETURN'), state='done')
 
     def add_prior(self, qty, release):
         prior = self.make_move(3, qty)
-        prior.origin_returned_move_id = self.origin.id
         self.stock.rows.append(prior)
         self.events.rows.append(NS(odoo_stock_move_id=prior.id, odoo_bridge_event='return_issue',
-                                   movement_type='issue', quantity=qty, purchase_requirement_id=False,
+                                   movement_type='issue', quantity=qty, purchase_requirement_id=False, project_id=False,
                                    odoo_product_id=self.product, unit=self.req.unit))
         if release:
             self.events.rows.append(NS(odoo_stock_move_id=prior.id, odoo_bridge_event='return_release',
-                                       movement_type='release', quantity=release, purchase_requirement_id=self.req,
+                                       movement_type='release', quantity=release, purchase_requirement_id=self.req, project_id=self.req.project_id,
                                        odoo_product_id=self.product, unit=self.req.unit))
 
     def allocate(self, qty):
@@ -179,6 +182,62 @@ class ReturnAllocationTest(unittest.TestCase):
         self.picking._sab_bridge_done_purchase_move(self.move)
         self.assertEqual(self.released, [])
         self.assertEqual(len(self.events.created), 1)
+
+    def test_tracked_missing_origin_cannot_fall_back(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.move.origin_returned_move_id = False
+        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung nicht eindeutig'):
+            self.picking._sab_bridge_done_purchase_move(self.move)
+        self.assertFalse(self.released or self.events.created)
+
+    def test_tracked_missing_origin_requirement_cannot_fall_back(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.origin.sab_purchase_requirement_id = False
+        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung nicht eindeutig'):
+            self.allocate(2)
+
+    def test_tracked_missing_origin_purchase_line_cannot_fall_back(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.origin.purchase_line_id = False
+        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung nicht eindeutig'):
+            self.allocate(2)
+
+    def test_replay_rejects_wrong_quantity_or_project(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.picking._sab_bridge_done_purchase_move(self.move)
+        issue = self.events.rows[0]
+        for field, wrong in [('quantity', 1), ('quantity', float('nan')),
+                             ('odoo_product_id', NS(id=99)), ('project_id', self.req.project_id)]:
+            with self.subTest(field=field, wrong=wrong):
+                old = getattr(issue, field)
+                setattr(issue, field, wrong)
+                try:
+                    with self.assertRaisesRegex(ValidationError, 'bisherige Retourenzuordnung'):
+                        self.picking._sab_bridge_done_purchase_move(self.move)
+                finally:
+                    setattr(issue, field, old)
+        self.assertEqual(len(self.events.created), 1)
+        self.assertFalse(self.released)
+        self.picking._sab_bridge_done_purchase_move(self.move)
+        self.assertEqual(len(self.events.created), 1)
+
+    def test_prior_nonfinite_or_negative_release_rejected(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.add_prior(3, 1)
+        issue, release = self.events.rows
+        for row, field, wrong in [(issue, 'quantity', float('nan')),
+                                  (release, 'quantity', float('nan')),
+                                  (release, 'quantity', -1),
+                                  (release, 'project_id', NS(id=99))]:
+            with self.subTest(field=field, wrong=wrong):
+                old = getattr(row, field)
+                setattr(row, field, wrong)
+                try:
+                    with self.assertRaisesRegex(ValidationError, 'bisherige Retourenzuordnung'):
+                        self.allocate(2)
+                finally:
+                    setattr(row, field, old)
+        self.assertEqual(self.allocate(2), 2)
 
     def test_project_issue(self):
         self.move.quantity = 3
