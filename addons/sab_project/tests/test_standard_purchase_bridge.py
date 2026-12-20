@@ -319,27 +319,54 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         _cabinet, _total, _package, requirement, purchase = self._create_standard_purchase_order()
         line = purchase.order_line
         previous_state = requirement.state
-        original = type(purchase)._sab_sync_standard_requirement_states
+        original_post = type(purchase).message_post
 
-        def fail_after_sync(orders):
-            original(orders)
-            orders.env.flush_all()
-            raise ValidationError('SAB synthetic late order lifecycle failure')
+        def check_rollback(expected_state, expected_message_ids):
+            self.env.flush_all()
+            self.assertEqual(purchase.state, expected_state)
+            self.assertFalse(purchase.picking_ids)
+            self.assertFalse(line.move_ids)
+            self.assertEqual(requirement.state, previous_state)
+            self.assertEqual(requirement.odoo_purchase_line_id, line)
+            self.assertEqual(set(purchase.message_ids.ids), expected_message_ids)
+            line._sab_check_persisted_material_allocations()
 
-        for action in ('button_confirm', 'button_approve'):
-            with self.subTest(action=action):
-                with patch.object(type(purchase), '_sab_sync_standard_requirement_states', fail_after_sync):
-                    # Intentionally no caller savepoint: a caught server error
-                    # must not leave the native order or SAB material advanced.
-                    with self.assertRaisesRegex(ValidationError, 'SAB synthetic late order lifecycle failure'):
-                        getattr(purchase, action)()
-                self.env.flush_all()
-                self.assertEqual(purchase.state, 'draft')
-                self.assertFalse(purchase.picking_ids)
-                self.assertFalse(line.move_ids)
-                self.assertEqual(requirement.state, previous_state)
-                self.assertEqual(requirement.odoo_purchase_line_id, line)
-                line._sab_check_persisted_material_allocations()
+        def assert_atomic_failure(action, expected_state, new_state, marker):
+            self.assertEqual(purchase.state, expected_state)
+            message_ids = set(purchase.message_ids.ids)
+            reached = []
+
+            def fail_after_post(orders, *args, **kwargs):
+                result = original_post(orders, *args, **kwargs)
+                if purchase.id in orders.ids and marker in str(kwargs.get('body', '')):
+                    orders.env.flush_all()
+                    self.assertEqual(purchase.state, new_state)
+                    if new_state == 'purchase':
+                        self.assertTrue(purchase.picking_ids)
+                        self.assertTrue(line.move_ids)
+                    reached.append(purchase.state)
+                    raise ValidationError('SAB synthetic late order lifecycle failure')
+                return result
+
+            with patch.object(type(purchase), 'message_post', fail_after_post):
+                # Intentionally no caller savepoint. Fail only after the actual
+                # SAB action has changed state and posted its explicit audit.
+                with self.assertRaisesRegex(ValidationError, 'SAB synthetic late order lifecycle failure'):
+                    getattr(purchase, action)()
+            self.assertEqual(reached, [new_state])
+            check_rollback(expected_state, message_ids)
+
+        # Legacy native confirmation has its own audit path and does not call
+        # the standard requirement-state sync on this SAB-P branch.
+        assert_atomic_failure('button_confirm', 'draft', 'to approve',
+                              'Bestellfreigabe vorgelegt.')
+        assert_atomic_failure('button_approve', 'draft', 'purchase',
+                              'Bestellung freigegeben durch ')
+        # Old pending proposals must also remain retryable after a caught error.
+        purchase.button_confirm()
+        self.assertEqual(purchase.state, 'to approve')
+        assert_atomic_failure('button_approve', 'to approve', 'purchase',
+                              'Bestellung freigegeben durch ')
         purchase.button_approve()
         self.assertEqual(purchase.state, 'purchase')
         self.assertEqual(len(purchase.picking_ids), 1)
