@@ -2443,6 +2443,7 @@ from odoo.tests import tagged
 class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
     def test_pending_native_seven_to_three(self):
         # Synthetic products and source lines only; never use P00130 itself.
+        from .native_material_allocation_assertions import assert_project_allocation_snapshot
         products = {}
         for code, price in (('1SL1920A00', 34.70), ('1SL1921A00', 68.50), ('1SL1931A00', 24.30)):
             product = self.env['sab.product'].create({
@@ -2495,6 +2496,7 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertEqual(len(requirements), 7)
         requirements._sab_prepare_order_quantities(force=True)
         self.assertEqual(requirements.mapped('quantity_to_order'), [1.0] * 7)
+        allocation_expected = {r.id: r.quantity_to_order for r in requirements}
         original = {r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
                            r.unit_purchase_price, r.quantity) for r in requirements}
         action = requirements.action_create_standard_purchase_orders()
@@ -2502,6 +2504,11 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertEqual(len(order), 1)
         self.assertEqual(order.state, 'draft')
         lines = order.order_line.filtered(lambda line: not line.display_type)
+        allocation_snapshot = assert_project_allocation_snapshot(self, lines, requirements, allocation_expected)
+
+        def check_allocations():
+            assert_project_allocation_snapshot(self, lines, requirements, allocation_expected,
+                                               snapshot=allocation_snapshot)
         self.assertEqual(set(requirements.mapped('odoo_purchase_line_id').ids), set(lines.ids))
         for line in lines:
             linked = requirements.filtered(lambda r: r.odoo_purchase_line_id == line)
@@ -2536,6 +2543,7 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
                             'property_account_expense_id': self.product.odoo_product_id.product_tmpl_id.property_account_expense_id.id})
 
         def assert_balances(expected):
+            check_allocations()
             requirements.invalidate_recordset()
             lines.invalidate_recordset()
             for code, quantity in expected.items():
@@ -2560,6 +2568,7 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         if order.state == 'to approve':
             order.button_approve()
         self.assertEqual(order.state, 'purchase')
+        check_allocations()
         self.assertEqual(order.sab_requirement_count, 7)
         self.assertEqual(set(order.sab_source_cabinet_bom_ids.ids), set(cabinets.ids))
         entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
@@ -2617,6 +2626,7 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertEqual(replacement.move_ids.sab_purchase_requirement_id, returned_requirement)
         self.assertAlmostEqual(sum(replacement.move_ids.mapped('product_uom_qty')), 1)
         self.assertAlmostEqual(sum(replacement.move_ids.mapped('quantity')), 0)
+        check_allocations()
         refill = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
         self.assertEqual(len(refill.line_ids), 1)
         self.assertEqual(refill.line_ids.open_qty, 1)
@@ -2636,5 +2646,6 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertAlmostEqual(sum(linked.mapped('price_subtotal')), 255.90, places=2)
         self.assertEqual(bill.sab_three_way_match_state, 'matched')
         self.assertEqual(bill.state, 'draft')
+        check_allocations()
         logging.getLogger(__name__).info('SAB_NATIVE_AGGREGATION_E2E: receipt-return-recovery-bill verified')
         self.assertEqual(len(lines), 3, 'SAB_NATIVE_AGGREGATION: expected 3, observed %s' % len(lines))

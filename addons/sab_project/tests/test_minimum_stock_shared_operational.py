@@ -140,6 +140,8 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         return {r.id: r.sab_native_ordered_requirement_qty for r in requirements}
 
     def test_shared_product_different_reviewed_prices_stay_separate(self):
+        from .native_material_allocation_assertions import assert_project_allocation_snapshot
+
         first, second = self._shared_requirements(prices=(20.0, 21.0))
         self.assertEqual(first.unit_purchase_price, 20.0)
         self.assertEqual(second.unit_purchase_price, 21.0)
@@ -149,6 +151,8 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertEqual(first.odoo_purchase_line_id.price_unit, 20.0)
         self.assertEqual(second.odoo_purchase_line_id.price_unit, 21.0)
         self.assertAlmostEqual(sum(order.order_line.mapped("price_subtotal")), 204.0)
+        assert_project_allocation_snapshot(self, order.order_line.filtered(lambda row: not row.display_type),
+                                           first | second, {first.id: 6.0, second.id: 4.0})
         self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0, second.id: 4.0})
 
     def test_shared_product_grouped_receipt_entry_preserves_native_allocation(self):
@@ -738,6 +742,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
 
     def test_pending_cross_project_aggregation(self):
         import logging
+        from .native_material_allocation_assertions import assert_project_allocation_snapshot
 
         first, second = self._shared_requirements()
         requirements = first | second
@@ -747,6 +752,12 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
                            r.unit_purchase_price, r.quantity) for r in requirements}
         order = self._native_order(requirements, requirements)
         lines = order.order_line.filtered(lambda row: not row.display_type)
+        allocation_expected = {first.id: 11.0, second.id: 4.0}
+        allocation_snapshot = assert_project_allocation_snapshot(self, lines, requirements, allocation_expected)
+
+        def check_allocations():
+            assert_project_allocation_snapshot(self, lines, requirements, allocation_expected,
+                                               snapshot=allocation_snapshot)
         self.assertEqual(self._ordered_by_requirement(order), {first.id: 11.0, second.id: 4.0})
         self.assertAlmostEqual(sum(lines.mapped("price_subtotal")), 300.0)
         location = order.picking_type_id.warehouse_id.lot_stock_id
@@ -756,6 +767,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         if order.state == "to approve":
             order.button_approve()
         self.assertEqual(order.state, "purchase")
+        check_allocations()
         self.assertEqual(order.sab_requirement_count, 2)
         self.assertFalse(order.invoice_ids)
 
@@ -768,6 +780,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         self.assertAlmostEqual(remaining, 0.0)
         entry.action_book_partial()
         self.env.invalidate_all()
+        check_allocations()
         self.assertAlmostEqual(sum(lines.mapped("qty_received")), 6.0)
         self.assertAlmostEqual(sum(requirements.mapped("sab_native_received_requirement_qty")), 6.0)
         self.assertFalse(any(requirements.mapped("sab_native_quantity_issue")))
@@ -782,6 +795,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         rest.delivery_note = "SYN-CROSS-PROJECT-REST"
         rest.action_book_full()
         self.env.invalidate_all()
+        check_allocations()
         self.assertAlmostEqual(sum(lines.mapped("qty_received")), 15.0)
         self.assertAlmostEqual(first.sab_native_received_requirement_qty, 11.0)
         self.assertAlmostEqual(second.sab_native_received_requirement_qty, 4.0)
@@ -822,6 +836,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
             returned.button_validate()
             self.assertEqual(returned.state, 'done')
             self.env.invalidate_all()
+            check_allocations()
             self.assertAlmostEqual(sum(lines.mapped('qty_received')), 14.0)
             self.assertEqual(self._ordered_by_requirement(order), {first.id: 11.0, second.id: 4.0})
             self.assertEqual({r.id: r.sab_native_received_requirement_qty for r in requirements}, after_receipt)
@@ -840,6 +855,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
             self.assertEqual(replacement.move_ids.sab_source_cabinet_bom_id, owner.source_cabinet_bom_id)
             self.assertAlmostEqual(sum(replacement.move_ids.mapped('product_uom_qty')), 1.0)
             self.assertAlmostEqual(sum(replacement.move_ids.mapped('quantity')), 0.0)
+            check_allocations()
             self.assertAlmostEqual(sum(lines.mapped('qty_received')), 14.0)
             self.assertAlmostEqual(product.qty_available, baseline + 14.0)
             entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
@@ -849,6 +865,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
             entry.delivery_note = label
             entry.action_book_full()
             self.env.invalidate_all()
+            check_allocations()
             self.assertAlmostEqual(sum(lines.mapped('qty_received')), 15.0)
             self.assertEqual({r.id: r.sab_native_received_requirement_qty for r in requirements},
                              {first.id: 11.0, second.id: 4.0})
