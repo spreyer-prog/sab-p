@@ -119,7 +119,7 @@ class MatrixTechnicalAdd(models.TransientModel):
             if not unit:
                 raise ValidationError(_('Für diese Einheit bitte den Einzelpositionseditor verwenden.'))
             reason = (self.reason or '').strip()
-            known, _, _total = _matrix_add_amounts(len(selected), self.quantity, self.unit_purchase_price)
+            known, _each, _total = _matrix_add_amounts(len(selected), self.quantity, self.unit_purchase_price)
             if not known or not reason or not self.confirm_add:
                 raise ValidationError(_('Bitte Menge, positiven geprüften Netto-EK, Grund und Bestätigung eingeben.'))
             lines = selected.line_ids

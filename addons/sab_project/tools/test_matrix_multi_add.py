@@ -47,6 +47,92 @@ def load_writer():
     exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(SOURCE), 'exec'), ns)
     return ns['MatrixTechnicalAdd']()
 
+def load_applier():
+    """Run the actual action body with isolated recordset/transaction doubles."""
+    from contextlib import nullcontext
+
+    cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == 'MatrixTechnicalAdd')
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'action_apply')
+
+    class Records(list):
+        def __sub__(self, other):
+            return Records(x for x in self if x not in other)
+
+        def _sab_lock_technical_boms(self):
+            pass
+
+        def invalidate_recordset(self, fields=None):
+            pass
+
+        def check_access(self, mode):
+            pass
+
+        def filtered(self, predicate):
+            return Records(x for x in self if predicate(x))
+
+        @property
+        def line_ids(self):
+            return Records()
+
+    class Env:
+        def __init__(self):
+            self.cr = SimpleNamespace(execute=lambda *args: None, savepoint=nullcontext)
+            self.created = []
+            self.audit = []
+
+        def ref(self, xmlid):
+            return xmlid
+
+        def __getitem__(self, name):
+            assert name == 'sab.project.bom.line'
+            return SimpleNamespace(create=self.created.extend)
+
+    class Base:
+        id = 1
+        applied = False
+        confirm_add = False
+        quantity = 2
+        unit_purchase_price = 13
+        reason = 'Regression'
+
+        def __init__(self):
+            self.env = Env()
+            self.available_cabinet_ids = Records(
+                SimpleNamespace(id=i, sab_material_revision=1, sab_material_baseline_known=True)
+                for i in (1, 3))
+            self.cabinet_ids = Records(self.available_cabinet_ids)
+            self.source_revisions = {'1': 1, '3': 1}
+            self.order_id = SimpleNamespace(company_id=1, _sab_lock_bom_order=lambda: None,
+                invalidate_recordset=lambda fields: None,
+                _sab_matrix_editable_cabinets=lambda: self.available_cabinet_ids)
+            product = SimpleNamespace(id=42, active=True, type='consu', sab_is_montage_time=False,
+                company_id=1, uom_id='uom.product_uom_unit', check_access=lambda mode: None)
+            product.exists = lambda: product
+            self.product_id = product
+
+        def ensure_one(self):
+            pass
+
+        def check_access(self, mode):
+            pass
+
+        def invalidate_recordset(self):
+            pass
+
+        def write(self, vals):
+            self.applied = vals['applied']
+
+    def edit(env, selected, reason):
+        env.audit.append(reason)
+        return nullcontext()
+
+    cls = ast.ClassDef(name='MatrixTechnicalAdd', bases=[ast.Name(id='Base', ctx=ast.Load())],
+                       keywords=[], body=[method], decorator_list=[])
+    ns = {'Base': Base, '_': lambda v: v, 'ValidationError': ValueError,
+          '_engineer': lambda env: None, '_matrix_add_amounts': load_cost(), '_technical_edit': edit}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(SOURCE), 'exec'), ns)
+    return ns['MatrixTechnicalAdd']()
+
 
 class MatrixMultiAddTests(unittest.TestCase):
     def test_explicit_cabinet_count_and_decimal_cost(self):
@@ -76,6 +162,38 @@ class MatrixMultiAddTests(unittest.TestCase):
         self.assertEqual(wizard.write({'quantity': 4}), {'quantity': 4, 'confirm_add': False})
         self.assertEqual(wizard.write({'quantity': 4, 'confirm_add': True}),
                          {'quantity': 4, 'confirm_add': True})
+
+    def test_apply_requires_explicit_scope_and_confirmation(self):
+        wizard = load_applier()
+        selected = wizard.cabinet_ids
+        wizard.cabinet_ids = type(selected)()
+        with self.assertRaisesRegex(ValueError, 'Verteiler ausdrücklich auswählen'):
+            wizard.action_apply()
+        wizard.cabinet_ids = selected
+        with self.assertRaisesRegex(ValueError, 'Bestätigung eingeben'):
+            wizard.action_apply()
+        self.assertFalse(wizard.env.created)
+        self.assertFalse(wizard.applied)
+
+    def test_apply_rejects_stale_revision(self):
+        wizard = load_applier()
+        wizard.confirm_add = True
+        wizard.source_revisions['3'] = 0
+        with self.assertRaisesRegex(ValueError, 'zwischenzeitlich geändert'):
+            wizard.action_apply()
+        self.assertFalse(wizard.env.created)
+
+    def test_apply_creates_selected_rows_once_with_audit(self):
+        wizard = load_applier()
+        wizard.confirm_add = True
+        self.assertEqual(wizard.action_apply(), {'type': 'ir.actions.act_window_close'})
+        self.assertTrue(wizard.applied)
+        self.assertEqual([(r['bom_id'], r['odoo_product_id'], r['quantity'], r['unit_purchase_price'])
+                          for r in wizard.env.created], [(1, 42, 2, 13), (3, 42, 2, 13)])
+        self.assertEqual(wizard.env.audit, ['Technik: Material in mehreren Verteilern ergänzt: Regression'])
+        with self.assertRaisesRegex(ValueError, 'bereits ausgeführt'):
+            wizard.action_apply()
+        self.assertEqual(len(wizard.env.created), 2)
 
 
 if __name__ == '__main__':
