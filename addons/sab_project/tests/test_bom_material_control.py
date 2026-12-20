@@ -2967,6 +2967,31 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(action['target'], 'new')
         self.assertEqual(set(wizard.available_cabinet_ids.ids), {cabinets[0].id, cabinets[2].id})
         self.assertFalse(wizard.cabinet_ids)
+        # Odoo onchange uses an in-memory copy of the wizard and NewIds
+        # for x2many selections. The preview must work before saving.
+        pseudo = wizard.new({
+            'order_id': order.id,
+            'cabinet_ids': [Command.set([cabinets[0].id, cabinets[2].id])],
+            'product_id': self.replacement.odoo_product_id.id,
+            'quantity': 2, 'unit_purchase_price': 13,
+        }, origin=wizard)
+        self.assertFalse(pseudo.id)
+        self.assertTrue(all(not b.id for b in pseudo.cabinet_ids))
+        self.assertTrue(pseudo.preview_known)
+        currency = order.company_id.currency_id.name
+        def projected_total():
+            tree = etree.HTML(str(pseudo.projected_cost_html))
+            cells = tree.xpath("//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
+            self.assertEqual(len(cells), 9, str(pseudo.projected_cost_html))
+            return [''.join(cell.itertext()).strip() for cell in cells]
+        self.assertEqual(projected_total()[2:5], ['180.00 ' + currency, '232.00 ' + currency, '+52.00 ' + currency])
+        pseudo.quantity = 3
+        self.assertEqual(projected_total()[2:5], ['180.00 ' + currency, '258.00 ' + currency, '+78.00 ' + currency])
+        pseudo.cabinet_ids = [Command.set([cabinets[1].id])]
+        self.assertIn('Verteilerauswahl nicht mehr aktuell', str(pseudo.projected_cost_html))
+        self.assertFalse(wizard.cabinet_ids)
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), original)
         wizard.write({'cabinet_ids': [Command.set([cabinets[0].id, cabinets[2].id])],
                       'product_id': self.replacement.odoo_product_id.id, 'quantity': 2,
                       'unit_purchase_price': 13, 'reason': 'Synthetische Sammelergänzung'})

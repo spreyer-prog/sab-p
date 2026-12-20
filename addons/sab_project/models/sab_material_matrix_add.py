@@ -59,6 +59,26 @@ def _matrix_add_projected_rows(rows, selected_ids, cabinet_ids, product_id, unit
         for cid in sorted(selected)]
 
 
+def _matrix_add_preview_scope(wizard):
+    """Use durable cabinet identities for the readonly onchange projection."""
+    source = wizard._origin
+    requested = wizard.cabinet_ids
+    selected = requested._origin
+    if not source or not selected or len(selected) != len(requested):
+        return None
+    source.check_access('read')
+    order = source.order_id
+    order.check_access('read')
+    if (source.applied or wizard.order_id._origin != order
+            or selected - source.available_cabinet_ids
+            or selected - order._sab_matrix_editable_cabinets()):
+        return None
+    selected.check_access('read')
+    if any((source.source_revisions or {}).get(str(b.id)) != b.sab_material_revision for b in selected):
+        return None
+    return order, selected
+
+
 class MatrixTechnicalAdd(models.TransientModel):
     _name = 'sab.matrix.technical.add'
     _description = 'Material mehreren technischen Verteilern hinzufügen'
@@ -112,15 +132,12 @@ class MatrixTechnicalAdd(models.TransientModel):
             wizard.projected_cost_html = False
             if not wizard.preview_known or wizard.applied:
                 continue
-            order = wizard.order_id
-            order.check_access('read')
-            selected = wizard.cabinet_ids
-            if (not selected or selected - wizard.available_cabinet_ids
-                    or selected - order._sab_matrix_editable_cabinets()
-                    or any(wizard.source_revisions.get(str(b.id)) != b.sab_material_revision for b in selected)):
+            scope = _matrix_add_preview_scope(wizard)
+            if scope is None:
                 wizard.projected_cost_html = Markup('<p class="text-warning">%s</p>') % _(
                     'Verteilerauswahl nicht mehr aktuell. Bitte Matrix neu laden.')
                 continue
+            order, selected = scope
             cabinets = order.sab_matrix_cabinet_ids.sorted('id')
             cabinets.check_access('read')
             cabinets.line_ids.check_access('read')

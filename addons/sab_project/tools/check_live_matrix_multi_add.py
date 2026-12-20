@@ -76,12 +76,22 @@ def exercise_multi_add(page, context, expect, evidence, fixture, package, read, 
             re.compile(rf'(?<![0-9]){value}[.,]00'))
     projection = dialog.locator('.o_field_widget[name="projected_cost_html"]:visible')
     expect(projection).to_have_count(1)
+    page.screenshot(path=str(evidence / 'matrix-gui-multi-add-projection-before-confirm.png'), full_page=True)
+    expect(projection).not_to_contain_text('Verteilerauswahl nicht mehr aktuell')
     for label, base, current in (('Gesamt', 180, 216), ('UV1', 60, 110), ('UV2', 60, 26), ('UV3', 60, 80)):
         row = projection.locator('tr').filter(has=page.get_by_role('cell', name=label, exact=True)).filter(
             has=page.get_by_role('cell', name='Verbindlich', exact=True))
         expect(row).to_have_count(1)
         for index, value in ((2, base), (3, current)):
             expect(row.locator('td').nth(index)).to_contain_text(re.compile(rf'(?<![0-9]){value}[.,]00'))
+    quantity.fill('3')
+    quantity.press('Tab')
+    total_row = projection.locator('tr').filter(has=page.get_by_role('cell', name='Gesamt', exact=True)).filter(
+        has=page.get_by_role('cell', name='Verbindlich', exact=True))
+    expect(total_row.locator('td').nth(3)).to_contain_text(re.compile(r'(?<![0-9])242[.,]00'))
+    quantity.fill('2')
+    quantity.press('Tab')
+    expect(total_row.locator('td').nth(3)).to_contain_text(re.compile(r'(?<![0-9])216[.,]00'))
     assert read(context.request, 'sab.project.bom', bom_ids, cost_fields) == before
     confirm = dialog.locator('.o_field_widget[name="confirm_add"] input[type="checkbox"]')
     confirm.check()
