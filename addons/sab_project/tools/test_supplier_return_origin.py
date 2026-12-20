@@ -77,6 +77,7 @@ class SupplierReturnOriginTest(unittest.TestCase):
         self.requirement = Record(id=8, odoo_product_id=self.product, project_id=self.project,
                                   bom_id=self.package, source_cabinet_bom_id=self.cabinet)
         self.line = Record(id=9, sab_purchase_requirement_id=self.requirement,
+                           sab_material_allocation_tracked=False,
                            product_id=self.product, order_id=Record(sab_is_suite_order=True, company_id=self.company))
         self.line._sab_check_persisted_material_allocations = lambda: True
         self.requirement.odoo_purchase_line_id = self.line
@@ -122,6 +123,31 @@ class SupplierReturnOriginTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             action._action_done()
         self.assertEqual(self.move.state, 'assigned')
+
+    def test_tracked_origin_requires_original_ledger_before_booking(self):
+        self.line.sab_material_allocation_tracked = True
+        def reject(*args):
+            raise ValidationError('Neue Projektlieferung ohne nachgewiesene Lagerzuordnung.')
+        self.source.picking_id = NS(_sab_return_receipt_project_share=reject)
+        wizard = self.wizard()
+        with self.assertRaisesRegex(ValidationError, 'nachgewiesene Lagerzuordnung'):
+            wizard.action_create_returns()
+        self.assertFalse(self.writes)
+        picking = NS(move_ids=Rows([self.move]), _sab_bridge_done_purchase_move=lambda move: None)
+        action = self.ns['StockPickingSabSupplierReturnFinalize']([picking])
+        with self.assertRaisesRegex(ValidationError, 'nachgewiesene Lagerzuordnung'):
+            action._action_done()
+        self.assertEqual(self.move.state, 'assigned')
+
+    def test_tracked_known_origin_uses_exact_ledger(self):
+        self.line.sab_material_allocation_tracked = True
+        seen = []
+        self.source.picking_id = NS(_sab_return_receipt_project_share=lambda origin, req: seen.append((origin.id, req.id)) or (6, 4))
+        self.assertEqual(self.check(check_existing=True), dict(zip(self.fields, (8, 5, 6, 7))))
+        self.assertEqual(seen, [(10, 8)])
+        self.source.picking_id = False
+        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung'):
+            self.check(check_existing=True)
 
     def test_native_booking_mirrors_valid_return_only_once(self):
         mirrored = []

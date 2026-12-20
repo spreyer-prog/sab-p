@@ -72,7 +72,8 @@ class ReturnAllocationTest(unittest.TestCase):
     def setUp(self):
         self.req = Requirement()
         self.product = NS(id=42)
-        self.origin = NS(id=1, sab_purchase_requirement_id=self.req, quantity=6)
+        self.origin = NS(id=1, sab_purchase_requirement_id=self.req, quantity=6,
+                         purchase_line_id=NS(sab_material_allocation_tracked=False))
         self.move = self.make_move(2, 2)
         self.stock = Store()
         self.events = Store()
@@ -80,9 +81,14 @@ class ReturnAllocationTest(unittest.TestCase):
         self.picking.env = {'stock.move': self.stock, 'sab.stock.movement': self.events}
         self.picking._sab_move_quantity_in_requirement_uom = lambda move, requirement: move.quantity
         self.project_share = 4
-        self.picking._sab_receipt_project_assignment = lambda *args: self.project_share
+        self.picking._sab_receipt_project_assignment = self.resolve_share
         self.released = []
         self.picking._sab_create_bridge_movement = lambda **vals: self.released.append(vals['quantity'])
+
+    def resolve_share(self, *args, require_known=False):
+        if require_known and self.project_share is None:
+            raise ValidationError('Neue Projektlieferung ohne nachgewiesene Lagerzuordnung.')
+        return self.project_share
 
     def make_move(self, identity, quantity):
         return NS(id=identity, quantity=quantity, sab_purchase_requirement_id=self.req,
@@ -137,6 +143,20 @@ class ReturnAllocationTest(unittest.TestCase):
     def test_legacy_unknown(self):
         self.project_share = None
         self.assertEqual(self.allocate(2), 2)
+
+    def test_tracked_unknown_split_is_not_legacy(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.project_share = None
+        with self.assertRaisesRegex(ValidationError, 'nachgewiesene Lagerzuordnung'):
+            self.allocate(2)
+        with self.assertRaisesRegex(ValidationError, 'nachgewiesene Lagerzuordnung'):
+            self.picking._sab_bridge_done_purchase_move(self.move)
+        self.assertFalse(self.released or self.events.created)
+
+    def test_tracked_known_free_split(self):
+        self.origin.purchase_line_id.sab_material_allocation_tracked = True
+        self.assertEqual(self.allocate(2), 0)
+        self.assertEqual(self.allocate(3), 1)
 
     def test_wrong_requirement(self):
         self.origin.sab_purchase_requirement_id = NS(id=123)

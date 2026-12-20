@@ -76,6 +76,24 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         self.assertEqual(original_move.quantity, 6.0)
         self.assertEqual(requirement.project_reserved_quantity, 6.0)
 
+        # A new tracked receipt may never fall back to a guessed project
+        # share when its original allocation evidence is missing. Fault
+        # injection is confined to this synthetic transaction/savepoint.
+        self.assertTrue(line.sab_material_allocation_tracked)
+        receipt_event = before_events.filtered(lambda row: row.odoo_bridge_event == 'receipt')
+        self.assertEqual(len(receipt_event), 1)
+        self.assertTrue(receipt_event.sab_receipt_allocation_known)
+        with self.assertRaisesRegex(ValidationError, 'nachgewiesene Lagerzuordnung'), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute('UPDATE sab_stock_movement SET sab_receipt_allocation_known = FALSE WHERE id = %s', [receipt_event.id])
+            self.env.invalidate_all(flush=False)
+            return_wizard.action_create_returns()
+        self.env.invalidate_all(flush=False)
+        self.assertTrue(receipt_event.sab_receipt_allocation_known)
+        self.assertEqual(purchase_order.picking_ids, before_pickings)
+        self.assertEqual(line.qty_received, 6.0)
+        self.assertEqual(requirement.project_reserved_quantity, 6.0)
+
         action = return_wizard.action_create_returns()
         return_picking = self.env["stock.picking"].browse(action["res_id"])
         self.assertEqual(len(return_picking.move_ids), 1)
@@ -98,6 +116,20 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
 
         return_picking.move_line_ids.write({"quantity": 2.0})
         return_picking.move_ids.picked = True
+        for method in ('button_validate', '_action_done'):
+            with self.subTest(method=method):
+                with self.assertRaisesRegex(ValidationError, 'nachgewiesene Lagerzuordnung'), self.env.cr.savepoint():
+                    self.env.flush_all()
+                    self.env.cr.execute('UPDATE sab_stock_movement SET sab_receipt_allocation_known = FALSE WHERE id = %s', [receipt_event.id])
+                    self.env.invalidate_all(flush=False)
+                    getattr(return_picking, method)()
+                self.env.invalidate_all(flush=False)
+                self.assertTrue(receipt_event.sab_receipt_allocation_known)
+                self.assertNotEqual(return_picking.state, 'done')
+                self.assertEqual(line.qty_received, 6.0)
+                self.assertEqual(requirement.project_reserved_quantity, 6.0)
+                self.assertFalse(self.env['sab.stock.movement'].search([
+                    ('odoo_stock_move_id', '=', return_move.id)]))
         # A direct booking entry must independently enforce the original
         # allocation, even after the wizard has correctly prepared the return.
         with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung'), self.env.cr.savepoint():

@@ -72,6 +72,7 @@ class DirectReturnPurchaseLinkTest(unittest.TestCase):
         requirement = Record(id=8, odoo_product_id=self.product, project_id=project,
                              bom_id=package, source_cabinet_bom_id=cabinet)
         self.project_line = Record(id=9, sab_purchase_requirement_id=requirement,
+                                   sab_material_allocation_tracked=False,
                                    sab_free_stock_article_id=False, product_id=self.product,
                                    order_id=self.order, _sab_check_persisted_material_allocations=lambda: True)
         requirement.odoo_purchase_line_id = self.project_line

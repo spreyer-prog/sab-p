@@ -47,6 +47,13 @@ def _project_return_assignment(move, *, check_existing=False):
         raise ValidationError(error) from exc
     if check_existing and actual != original:
         raise ValidationError(error)
+    # Validate the original ledger split before a new tracked return reaches
+    # native booking (and again in the ledger bridge). Legacy rows stay legacy.
+    if source_line.sab_material_allocation_tracked:
+        if not source.picking_id:
+            raise ValidationError(error)
+        source.picking_id._sab_return_receipt_project_share(
+            source, source.sab_purchase_requirement_id)
     return {name: value.id if value else False
             for name, value in zip(_ASSIGNMENT_FIELDS, original)}
 

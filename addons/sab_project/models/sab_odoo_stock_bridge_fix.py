@@ -5,6 +5,15 @@ from odoo.exceptions import ValidationError
 class StockPickingSabReturnBridgeFix(models.Model):
     _inherit = "stock.picking"
 
+    def _sab_return_receipt_project_share(self, origin, requirement):
+        """A tracked receipt must retain its original project/free split."""
+        line = origin.purchase_line_id
+        tracked = bool(line and line.sab_material_allocation_tracked)
+        received = self._sab_move_quantity_in_requirement_uom(origin, requirement)
+        project = self._sab_receipt_project_assignment(
+            origin, requirement, received, require_known=tracked)
+        return received, project
+
     def _sab_return_project_quantity(self, move, requirement, quantity):
         """Use the original receipt split; never release project stock for its free share."""
         reserved = max(requirement.project_reserved_quantity or 0.0, 0.0)
@@ -14,8 +23,7 @@ class StockPickingSabReturnBridgeFix(models.Model):
             return min(quantity, reserved)
         if origin.sab_purchase_requirement_id != requirement:
             raise ValidationError(_("Die Retoure gehört zu einer anderen Materialposition als der ursprüngliche Wareneingang."))
-        received = self._sab_move_quantity_in_requirement_uom(origin, requirement)
-        project = self._sab_receipt_project_assignment(origin, requirement, received)
+        received, project = self._sab_return_receipt_project_share(origin, requirement)
         if project is None:
             return min(quantity, reserved)
 
