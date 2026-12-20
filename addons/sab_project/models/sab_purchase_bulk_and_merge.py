@@ -59,6 +59,26 @@ def _sab_assert_merge_group_material(orders):
 class PurchaseOrderSabBulkAndMerge(models.Model):
     _inherit = "purchase.order"
 
+    def action_merge(self):
+        """Use the protected supplier merge from Odoo's standard RFQ action too."""
+        orders = self.exists()
+        if not orders:
+            return super().action_merge()
+        # Classify after locking the same order heads used by membership writes.
+        # A normal RFQ must not become a SAB-P RFQ during the native merge.
+        with self.env.cr.savepoint():
+            orders._sab_lock_membership_heads()
+            orders.invalidate_recordset(["sab_is_suite_order"])
+            protected = orders.filtered("sab_is_suite_order")
+            if not protected:
+                return super().action_merge()
+            if protected != orders:
+                raise ValidationError(_(
+                    "SAB-P-Bestellvorschläge und normale Odoo-Angebotsanfragen "
+                    "bitte getrennt zusammenführen."
+                ))
+            return orders.action_sab_merge_selected_orders()
+
     def _sab_merge_by_supplier(self):
         orders = self.exists()
         if not orders:

@@ -1353,6 +1353,32 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertTrue(order.picking_ids)
         self.assertFalse(order.invoice_ids)
 
+    def test_native_merge_ordinary_orders_remains_native(self):
+        Order = self.env['purchase.order']
+        product = self.product.odoo_product_id
+        now = fields.Datetime.now()
+        def ordinary(quantity, deadline):
+            return Order.create({
+                'partner_id': self.supplier.partner_id.id,
+                'sab_is_suite_order': False, 'date_order': deadline,
+                'order_line': [Command.create({
+                    'product_id': product.id, 'product_uom_id': product.uom_id.id,
+                    'name': 'SYN native ordinary RFQ', 'product_qty': quantity,
+                    'price_unit': 25.0, 'discount': 0.0, 'date_planned': now,
+                })],
+            })
+        first = ordinary(2, now)
+        second = ordinary(3, now + timedelta(seconds=1))
+        action = (first | second).action_merge()
+        self.assertEqual(action['res_id'], first.id)
+        self.assertEqual(first.state, 'draft')
+        self.assertEqual(second.state, 'cancel')
+        self.assertEqual(len(first.order_line), 1)
+        self.assertEqual(first.order_line.product_qty, 5)
+        self.assertFalse(first.order_line.sab_purchase_requirement_id)
+        self.assertFalse(first.order_line._sab_allocation_rows())
+        self.assertFalse(first.picking_ids or first.invoice_ids)
+
     def test_explicit_merge_normalizes_existing_free_stock_draft_groups(self):
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
 
@@ -1374,7 +1400,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                 ('reminder_date_before_receipt', source.reminder_date_before_receipt + 1)):
             with self.subTest(header=field):
                 target.write({field: value})
-                result = (target | source).action_sab_merge_selected_orders()
+                result = (target | source).action_merge()
                 self.assertEqual(set(result['domain'][0][2]), set((target | source).ids))
                 self.assertEqual(source.state, 'draft')
                 self.assertEqual(target.state, 'draft')
@@ -1386,7 +1412,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             'order_id': target.id, 'display_type': 'line_section',
             'name': 'SYN separate Bestellgruppe', 'sequence': 1,
         })
-        result = (target | source).action_sab_merge_selected_orders()
+        result = (target | source).action_merge()
         self.assertEqual(set(result['domain'][0][2]), set((target | source).ids))
         self.assertEqual(target.order_line, section)
         self.assertEqual(source.order_line, bound)
@@ -1395,6 +1421,17 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(bound._sab_allocation_rows(), bound_allocations)
         self.assertFalse((source | target).picking_ids or (source | target).invoice_ids)
         section.unlink()
+        ordinary = self.env['purchase.order'].create({
+            'partner_id': source.partner_id.id, 'sab_is_suite_order': False,
+        })
+        with self.assertRaisesRegex(ValidationError, 'getrennt'):
+            (target | source | ordinary).action_merge()
+        self.assertEqual(source.state, 'draft')
+        self.assertEqual(ordinary.state, 'draft')
+        self.assertEqual(source.order_line, bound)
+        self.assertFalse(target.order_line)
+        self.assertEqual(bound._sab_allocation_rows(), bound_allocations)
+        self.assertEqual(requirement.odoo_purchase_line_id, bound)
         dialogs = []
 
         def totals(orders):
@@ -1444,7 +1481,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.env.flush_all()
         self.assertEqual(len(target.order_line), 3)
         before_totals = totals(target | source)
-        (target | source).action_sab_merge_selected_orders()
+        (target | source).action_merge()
         for before, after in zip(before_totals, totals(target)):
             self.assertAlmostEqual(before, after, places=8)
         self.assertEqual(source.state, 'cancel')
