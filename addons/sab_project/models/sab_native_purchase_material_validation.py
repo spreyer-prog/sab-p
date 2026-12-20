@@ -3,6 +3,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 
 from .sab_odoo_purchase_project_status import _reconciled_native_requirement_quantities
+from .sab_receipt_cost import project_purchase_net_cost
 
 
 def _assert_bound_material_line(line):
@@ -32,6 +33,7 @@ def _assert_bound_supplier_line(line):
             "Die Bestellwährung weicht ab; bitte die Einkaufskonditionen "
             "vor Freigabe oder Versand klären: %s"
         ) % requirement.name)
+    project_purchase_net_cost(line, requirement)
     requirement._sab_check_native_supplier_articles(company=order.company_id)
     article = requirement.supplier_product_id
     if article._sab_odoo_uom() != requirement._sab_expected_odoo_uom():

@@ -60,6 +60,24 @@ class TestSabNativePurchaseRequirementIdentity(TestSabStandardPurchaseSelectionA
         self.assertEqual(line.sab_material_allocation_status, 'valid')
         self.assertTrue(order._sab_check_bound_purchase_sources())
         self.assertFalse(first.odoo_purchase_line_id)
+        # Simulate malformed old draft terms only on this synthetic fixture.
+        # Both release and open dispatch must refuse before any stock change.
+        for price, discount in ((-1, 0), (10, 101)):
+            with self.assertRaisesRegex(ValidationError, 'Einkaufspreis oder Rabatt'), self.env.cr.savepoint():
+                line.flush_recordset(['price_unit', 'discount'])
+                self.env.cr.execute('UPDATE purchase_order_line SET price_unit = %s, discount = %s WHERE id = %s',
+                                    [price, discount, line.id])
+                line.invalidate_recordset(['price_unit', 'discount'], flush=False)
+                with self.assertRaisesRegex(ValidationError, 'Einkaufspreis oder Rabatt'):
+                    order._sab_check_bound_purchase_sources()
+                order._sab_check_nonempty_purchase()
+            line.invalidate_recordset()
+            self.assertEqual(order.state, 'draft')
+            self.assertFalse(order.picking_ids)
+            self.assertFalse(order.invoice_ids)
+            self.assertEqual(second.odoo_purchase_line_id, line)
+            self.assertEqual(row.quantity, line.product_qty)
+            self.assertTrue(order._sab_check_bound_purchase_sources())
         for operation in (lambda: row.write({'quantity': 999}),
                           lambda: row.unlink(),
                           lambda: line.write({'sab_material_allocation_tracked': False})):

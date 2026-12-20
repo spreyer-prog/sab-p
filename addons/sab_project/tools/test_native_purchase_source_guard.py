@@ -12,7 +12,8 @@ class ValidationError(Exception): pass
 source = Path(__file__).resolve().parents[1] / "models" / "sab_native_purchase_material_validation.py"
 node, = [node for node in ast.parse(source.read_text(encoding="utf-8")).body
          if isinstance(node, ast.FunctionDef) and node.name == "_assert_bound_supplier_line"]
-scope = {"ValidationError": ValidationError, "_": lambda message: message}
+scope = {"ValidationError": ValidationError, "_": lambda message: message,
+         "project_purchase_net_cost": Mock()}
 exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), scope)
 check_source = scope[node.name]
 
@@ -31,7 +32,9 @@ class SupplierSourceTests(unittest.TestCase):
         self.line = N(sab_purchase_requirement_id=self.requirement, order_id=self.order,
                       name='Synthetic article\nLieferanten-Art.-Nr.: 1SL1922A00')
         self.material = Mock()
+        self.cost = Mock()
         scope["_assert_bound_material_line"] = self.material
+        scope["project_purchase_net_cost"] = self.cost
 
     def check(self): check_source(self.line)
     def reject(self):
@@ -40,6 +43,7 @@ class SupplierSourceTests(unittest.TestCase):
     def test_correct_source(self):
         self.check()
         self.material.assert_called_once_with(self.line)
+        self.cost.assert_called_once_with(self.line, self.requirement)
         self.requirement._sab_check_native_supplier_articles.assert_called_once_with(company=self.order.company_id)
     def test_wrong_partner(self):
         self.order.partner_id = N(id=2); self.reject()
