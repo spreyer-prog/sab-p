@@ -92,6 +92,38 @@ def _check_invoice_quantity_units(source, target):
             'der Vertrags- oder Rechnungsposition. Bitte kaufmännisch klären.'))
 
 
+def _linked_invoice_entry_amounts(line, entry):
+    """Validate one exact ordinary contractual invoice or credit line."""
+    move = entry.move_id
+    if entry.sale_line_ids.ids != [line.id]:
+        raise ValidationError(_(
+            'Nachtragsabrechnung gesperrt: Eine relevante Rechnungszeile '
+            'ist nicht eindeutig einer Vertragsposition zugeordnet. '
+            'Bitte die Mengenaufteilung kaufmännisch klären.'))
+    if (entry.product_id != line.product_id
+            or move.company_id != line.order_id.company_id
+            or move.currency_id != line.order_id.currency_id):
+        raise ValidationError(_(
+            'Nachtragsabrechnung gesperrt: Artikel, Firma oder Währung '
+            'der Rechnungszeile weichen von der Vertragsposition ab.'))
+    if not invoice_customer_matches(line.order_id, move):
+        raise ValidationError(_(
+            'Nachtragsabrechnung gesperrt: Der Rechnungsempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
+    if not isfinite(entry.quantity) or entry.quantity < 0:
+        raise ValidationError(_(
+            'Nachtragsabrechnung gesperrt: Negative oder ungültige '
+            'Rechnungsmengen bitte über einen eindeutigen Korrekturbeleg klären.'))
+    _check_invoice_quantity_units(entry.product_uom_id, line.product_uom_id)
+    quantity = entry.product_uom_id._compute_quantity(
+        entry.quantity, line.product_uom_id, round=False)
+    if not isfinite(quantity) or quantity < 0:
+        raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige umgerechnete Rechnungsmenge.'))
+    net = entry.price_subtotal
+    if not isfinite(net) or (line.price_subtotal >= 0 and net < 0):
+        raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Nettobetrag der Rechnungsposition.'))
+    return quantity, net
+
+
 def _linked_invoice_quantities(line, pending):
     """Use exact native sale-line links for quantities and net subtotals."""
     posted = current = posted_net = current_net = 0.0
@@ -106,32 +138,7 @@ def _linked_invoice_quantities(line, pending):
         # A many-to-many link alone does not allocate the invoice quantity.
         # Never assign the entire quantity (particularly a credit) to every
         # linked contractual line while deciding whether a final bill is safe.
-        if entry.sale_line_ids.ids != [line.id]:
-            raise ValidationError(_(
-                'Nachtragsabrechnung gesperrt: Eine relevante Rechnungszeile '
-                'ist nicht eindeutig einer Vertragsposition zugeordnet. '
-                'Bitte die Mengenaufteilung kaufmännisch klären.'))
-        if (entry.product_id != line.product_id
-                or move.company_id != line.order_id.company_id
-                or move.currency_id != line.order_id.currency_id):
-            raise ValidationError(_(
-                'Nachtragsabrechnung gesperrt: Artikel, Firma oder Währung '
-                'der Rechnungszeile weichen von der Vertragsposition ab.'))
-        if not invoice_customer_matches(line.order_id, move):
-            raise ValidationError(_(
-                'Nachtragsabrechnung gesperrt: Der Rechnungsempfänger gehört nicht zum vereinbarten Rechnungskunden.'))
-        if not isfinite(entry.quantity) or entry.quantity < 0:
-            raise ValidationError(_(
-                'Nachtragsabrechnung gesperrt: Negative oder ungültige '
-                'Rechnungsmengen bitte über einen eindeutigen Korrekturbeleg klären.'))
-        _check_invoice_quantity_units(entry.product_uom_id, line.product_uom_id)
-        quantity = entry.product_uom_id._compute_quantity(
-            entry.quantity, line.product_uom_id, round=False)
-        if not isfinite(quantity) or quantity < 0:
-            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige umgerechnete Rechnungsmenge.'))
-        net = entry.price_subtotal
-        if not isfinite(net) or (line.price_subtotal >= 0 and net < 0):
-            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Nettobetrag der Rechnungsposition.'))
+        quantity, net = _linked_invoice_entry_amounts(line, entry)
         if is_current:
             current += quantity
             current_net += net
@@ -142,6 +149,38 @@ def _linked_invoice_quantities(line, pending):
         if not all(isfinite(v) for v in (posted, current, posted_net, current_net)):
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge oder Nettobetrag.'))
     return posted, current, posted_net, current_net
+
+
+def _check_original_purchase_ntg_refunds(order, refunds):
+    """A new linked credit must not invent an original contractual balance."""
+    if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
+        return
+    for line in order.order_line:
+        if line.display_type or line.is_downpayment:
+            continue
+        current_entries = [entry for entry in line.invoice_lines if entry.move_id in refunds]
+        if not current_entries:
+            continue
+        if not isfinite(line.price_subtotal):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Vertragsnettobetrag.'))
+        # Only already posted history funds a credit. Pending invoices or
+        # unrelated draft credits do not increase that balance. All selected
+        # refunds are evaluated together under the same billing gate.
+        posted, current_invoice_qty, posted_net, current_invoice_net = _linked_invoice_quantities(line, refunds)
+        quantity = net = 0.0
+        for entry in current_entries:
+            amount, subtotal = _linked_invoice_entry_amounts(line, entry)
+            quantity += amount
+            net += subtotal
+        if not isfinite(quantity) or not isfinite(net):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Gutschrift.'))
+        if float_compare(quantity, posted, precision_rounding=line.product_uom_id.rounding) > 0:
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Die Gutschrift überschreitet die bereits netto fakturierte Menge der Vertragsposition.'))
+        # Negative contract lines and native down-payment deductions are not
+        # ordinary positive contractual balances. Retain their existing policy.
+        if (line.price_subtotal >= 0
+                and line.order_id.currency_id.compare_amounts(net, posted_net) > 0):
+            raise ValidationError(_('Nachtragsabrechnung gesperrt: Die Gutschrift überschreitet den bereits netto fakturierten Betrag der Vertragsposition.'))
 
 
 def _closes_original_quantities(lines, pending):
@@ -493,6 +532,8 @@ class AccountMovePurchaseNtgBilling(models.Model):
                 for move in pending | refunds:
                     for order in move.invoice_line_ids.sale_line_ids.order_id & orders:
                         _check_purchase_ntg_document_identity(order, move)
+                for order in refund_orders:
+                    _check_original_purchase_ntg_refunds(order, refunds)
                 invoice_orders._sab_require_purchase_ntg_review_complete()
                 for order in invoice_orders:
                     _check_original_purchase_ntg_billing(order, pending)

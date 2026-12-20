@@ -749,7 +749,46 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         })
         self.assertEqual(address.commercial_partner_id, order.partner_invoice_id.commercial_partner_id)
         credit.write({'partner_id': address.id})
-        self.assertEqual(credit.invoice_line_ids.filtered('sale_line_ids').sale_line_ids, contract_line)
+        credit_line = credit.invoice_line_ids.filtered('sale_line_ids')
+        self.assertEqual(credit_line.sale_line_ids, contract_line)
+        # A new credit must be validated before it becomes posted contract
+        # history, not only on the next invoice. All fixtures are synthetic.
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'), self.env.cr.savepoint():
+            credit_line.write({'sale_line_ids': [Command.link(other_line.id)]})
+            credit.action_post()
+        self.assertEqual(credit.state, 'draft')
+        self.assertEqual(credit_line.sale_line_ids, contract_line)
+        with self.assertRaisesRegex(ValidationError, 'Mengeneinheit'), self.env.cr.savepoint():
+            credit_line.flush_recordset(['product_uom_id'])
+            self.env.cr.execute('UPDATE account_move_line SET product_uom_id = %s WHERE id = %s',
+                                [wrong_unit.id, credit_line.id])
+            credit_line.invalidate_recordset(['product_uom_id'])
+            credit.action_post()
+        self.assertEqual(credit.state, 'draft')
+        with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'), self.env.cr.savepoint():
+            credit_line.quantity = 11
+            credit.action_post()
+        self.assertEqual(credit.state, 'draft')
+        with self.assertRaisesRegex(ValidationError, 'netto fakturierten Betrag'), self.env.cr.savepoint():
+            credit_line.price_unit = 1001
+            credit.action_post()
+        self.assertEqual(credit.state, 'draft')
+        with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'), self.env.cr.savepoint():
+            credit_line.quantity = 6
+            second_credit = self.env['account.move'].with_company(company).create({
+                'move_type': 'out_refund', 'partner_id': address.id,
+                'journal_id': journal.id, 'invoice_date': fields.Date.today(),
+                'invoice_line_ids': [Command.create({
+                    'product_id': product.id, 'quantity': 6, 'price_unit': 100,
+                    'account_id': income.id, 'tax_ids': [Command.clear()],
+                    'sale_line_ids': [Command.set(contract_line.ids)],
+                })],
+            })
+            (credit | second_credit)._post(soft=False)
+        self.assertEqual(credit.state, 'draft')
+        self.assertEqual(credit_line.quantity, 1)
+        self.assertEqual(credit_line.price_unit, 100)
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 1000)
         credit.action_post()
         self.assertEqual(credit.state, 'posted')
         self.assertEqual(order.sab_purchase_ntg_posted_net, 900)
