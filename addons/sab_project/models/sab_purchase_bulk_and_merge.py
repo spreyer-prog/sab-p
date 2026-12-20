@@ -18,7 +18,8 @@ def _sab_merge_header_fields(order):
         "partner_id", "company_id", "currency_id", "picking_type_id",
         "dest_address_id", "sab_supplier_id", "payment_term_id",
         "fiscal_position_id", "incoterm_id", "incoterm_location",
-        "partner_ref", "note",
+        "partner_ref", "note", "user_id", "priority",
+        "receipt_reminder_email", "reminder_date_before_receipt",
     ) if name in order._fields)
 
 
@@ -27,6 +28,11 @@ def _sab_merge_group_key(order):
     for name in _sab_merge_header_fields(order):
         value = getattr(order, name)
         key.append((name, getattr(value, "id", value) or False))
+    # Sequence values are local to each document. Relocation may otherwise
+    # interleave products with another RFQ's sections or notes. Keep the
+    # complete structured document separate; plain compatible drafts still merge.
+    if any(line.display_type for line in order.order_line):
+        key.append(("structured_document_id", order.id))
     return tuple(key)
 
 

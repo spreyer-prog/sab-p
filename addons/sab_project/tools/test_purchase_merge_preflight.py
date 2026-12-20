@@ -34,7 +34,7 @@ def order(state='draft', **overrides):
     values.update(overrides)
     attrs = {name: NS(id=value) for name, value in ids.items()}
     attrs.update(values)
-    return NS(state=state, _fields=dict.fromkeys(attrs), **attrs)
+    return NS(state=state, id=1, order_line=[], _fields=dict.fromkeys(attrs), **attrs)
 
 
 class MergePreflight(unittest.TestCase):

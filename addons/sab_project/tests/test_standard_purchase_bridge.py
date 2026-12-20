@@ -1367,6 +1367,34 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bound_snapshot = (bound.product_qty, bound.price_unit, bound.date_planned,
                           bound.sab_purchase_requirement_id)
         bound_allocations = bound._sab_allocation_rows()
+        # Distinct header settings and structured documents must remain separate.
+        for field, value in (
+                ('priority', '1' if source.priority == '0' else '0'),
+                ('receipt_reminder_email', not source.receipt_reminder_email),
+                ('reminder_date_before_receipt', source.reminder_date_before_receipt + 1)):
+            with self.subTest(header=field):
+                target.write({field: value})
+                result = (target | source).action_sab_merge_selected_orders()
+                self.assertEqual(set(result['domain'][0][2]), set((target | source).ids))
+                self.assertEqual(source.state, 'draft')
+                self.assertEqual(target.state, 'draft')
+                self.assertFalse(target.order_line)
+                self.assertEqual(bound.order_id, source)
+                self.assertEqual(bound._sab_allocation_rows(), bound_allocations)
+                target.write({field: source[field]})
+        section = self.env['purchase.order.line'].create({
+            'order_id': target.id, 'display_type': 'line_section',
+            'name': 'SYN separate Bestellgruppe', 'sequence': 1,
+        })
+        result = (target | source).action_sab_merge_selected_orders()
+        self.assertEqual(set(result['domain'][0][2]), set((target | source).ids))
+        self.assertEqual(target.order_line, section)
+        self.assertEqual(source.order_line, bound)
+        self.assertEqual(source.state, 'draft')
+        self.assertEqual(requirement.odoo_purchase_line_id, bound)
+        self.assertEqual(bound._sab_allocation_rows(), bound_allocations)
+        self.assertFalse((source | target).picking_ids or (source | target).invoice_ids)
+        section.unlink()
         dialogs = []
 
         def totals(orders):
