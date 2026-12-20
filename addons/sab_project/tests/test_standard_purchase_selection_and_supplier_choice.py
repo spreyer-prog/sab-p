@@ -295,9 +295,26 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
                     source.write({"active": True})
         requirements.invalidate_recordset()
         self.assertEqual(requirements.read(tracked), before)
+        company_currency = self.env.company.currency_id
+        foreign = self.env.ref('base.USD') if company_currency != self.env.ref('base.USD') else self.env.ref('base.EUR')
+        foreign.active = True
+        partner = self.supplier_a.partner_id.with_company(self.env.company)
+        old_currency = partner.property_purchase_currency_id
+        try:
+            partner.property_purchase_currency_id = foreign
+            # No caller savepoint: the real RFQ action must restore the batch.
+            with self.assertRaisesRegex(ValidationError, 'Firmenwährung'):
+                requirements.action_create_standard_purchase_orders()
+            self.assertEqual(orders.search_count(domain), count)
+            self.assertEqual(requirements.read(tracked), before)
+        finally:
+            partner.property_purchase_currency_id = old_currency
         # Both selected lines can be ordered normally after correcting the source.
-        action = requirements.action_create_standard_purchase_orders()
+        # A foreign context default must not re-label reviewed company EK.
+        action = requirements.with_context(default_currency_id=foreign.id).action_create_standard_purchase_orders()
         order = orders.browse(action["domain"][0][2])
+        self.assertEqual(order.currency_id, company_currency)
+        self.assertEqual(sorted(order.order_line.mapped('price_unit')), [10.0, 20.0])
         self.assertEqual(len(order), 1)
         self.assertEqual(len(order.order_line), 2)
         self.assertEqual(set(order.order_line.mapped("sab_supplier_article_number")),
@@ -328,6 +345,20 @@ class TestSabStandardPurchaseSelectionAndSupplierChoice(TransactionCase):
         line = order.order_line
         original_name = line.name
         original_partner = order.partner_id
+        currency = order.company_id.currency_id
+        foreign = self.env.ref('base.USD') if currency != self.env.ref('base.USD') else self.env.ref('base.EUR')
+        foreign.active = True
+        original_price = line.price_unit
+        order.write({'currency_id': foreign.id})
+        with self.assertRaisesRegex(ValidationError, 'Firmenwährung'), self.env.cr.savepoint():
+            order._sab_check_open_order_dispatch()
+        with self.assertRaisesRegex(ValidationError, 'Firmenwährung'), self.env.cr.savepoint():
+            order.button_approve()
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+        self.assertEqual(requirement.odoo_purchase_line_id, line)
+        order.write({'currency_id': currency.id})
+        line.write({'name': original_name, 'price_unit': original_price})
         order.write({"partner_id": self.supplier_b.partner_id.id})
         with self.assertRaisesRegex(ValidationError, "Lieferant der Bestellposition"), self.env.cr.savepoint():
             order._sab_check_open_order_dispatch()

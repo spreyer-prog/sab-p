@@ -277,6 +277,17 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
             for requirement in requirements:
                 supplier = requirement.supplier_product_id.supplier_id
                 supplier._sab_ensure_partner()
+                # SAB-P material EK and the synchronized supplierinfo are in
+                # company currency. Never label those amounts with a foreign
+                # vendor default or an inherited context default.
+                partner = supplier.partner_id.with_company(self.env.company)
+                preferred_currency = partner.property_purchase_currency_id
+                if preferred_currency and preferred_currency != self.env.company.currency_id:
+                    raise ValidationError(_(
+                        "SAB-P-Materialbestellungen verwenden Firmenwährung. "
+                        "Der Lieferant hat eine abweichende Bestellwährung; "
+                        "bitte die Einkaufskonditionen vor der Bestellung klären."
+                    ))
                 requirement.supplier_product_id._sab_sync_supplierinfo()
                 grouped[supplier.id] |= requirement
 
@@ -353,6 +364,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
                 order = self.env["purchase.order"].create(
                     {
                         "company_id": self.env.company.id,
+                        "currency_id": self.env.company.currency_id.id,
                         **({"picking_type_id": picking_type_id, "dest_address_id": False}
                            if picking_type_id else {}),
                         "partner_id": partner.id,

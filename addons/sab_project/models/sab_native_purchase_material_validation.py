@@ -26,6 +26,12 @@ def _assert_bound_supplier_line(line):
         return
     _assert_bound_material_line(line)
     order = line.order_id
+    if order.currency_id != order.company_id.currency_id:
+        raise ValidationError(_(
+            "SAB-P-Materialbestellungen verwenden Firmenwährung. "
+            "Die Bestellwährung weicht ab; bitte die Einkaufskonditionen "
+            "vor Freigabe oder Versand klären: %s"
+        ) % requirement.name)
     requirement._sab_check_native_supplier_articles(company=order.company_id)
     article = requirement.supplier_product_id
     if article._sab_odoo_uom() != requirement._sab_expected_odoo_uom():

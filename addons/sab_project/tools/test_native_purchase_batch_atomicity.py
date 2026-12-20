@@ -43,13 +43,15 @@ class Scenario:
         self.orders = []
         self.links = {}
         self.env = self
-        self.company = NS(id=1)
+        self.company = NS(id=1, currency_id=NS(id=10))
         self.user = NS(id=2)
         self.cr = self
         self.requirements = Records()
         self.suppliers = {}
         for i in (1, 2):
-            supplier = NS(id=i, partner_id=NS(id=i + 10))
+            partner = NS(id=i + 10, property_purchase_currency_id=False)
+            partner.with_company = lambda company, partner=partner: partner
+            supplier = NS(id=i, partner_id=partner)
             supplier._sab_ensure_partner = lambda i=i: self.events.append(('partner', i))
             def sync(i=i):
                 self.events.append(('supplierinfo', i))
@@ -163,6 +165,22 @@ class TestNativePurchaseBatchAtomicity(unittest.TestCase):
         self.assertEqual([o['picking_type_id'] for o in scenario.orders], [7, 7])
         self.assertEqual([o['order_line'][0]['product_qty'] for o in scenario.orders], [3, 2])
         self.assertEqual(scenario.links, {1: 100, 2: 101})
+        self.assertEqual([o['currency_id'] for o in scenario.orders], [10, 10])
+
+    def test_foreign_supplier_currency_rolls_back_whole_batch(self):
+        scenario = Scenario()
+        partner = scenario.suppliers[2].partner_id
+        partner.property_purchase_currency_id = NS(id=20)
+        with self.assertRaisesRegex(ValidationError, 'Firmenwährung'):
+            scenario.run()
+        self.assertEqual(scenario.events, [])
+        self.assertEqual(scenario.orders, [])
+        self.assertEqual(scenario.links, {})
+        self.assertEqual([r.quantity_to_order for r in scenario.requirements], [2, 2])
+        partner.property_purchase_currency_id = scenario.company.currency_id
+        scenario.run()
+        self.assertEqual([o['currency_id'] for o in scenario.orders], [10, 10])
+        self.assertEqual([o['order_line'][0]['price_unit'] for o in scenario.orders], [10.0, 10.0])
 
 
 if __name__ == '__main__':

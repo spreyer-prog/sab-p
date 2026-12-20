@@ -25,7 +25,9 @@ class SupplierSourceTests(unittest.TestCase):
         self.requirement = N(name='SYN-1', supplier_product_id=self.article,
                              _sab_check_native_supplier_articles=Mock(),
                              _sab_expected_odoo_uom=lambda: 'pcs')
-        self.order = N(partner_id=self.partner, sab_supplier_id=self.supplier, company_id=N(id=2))
+        currency = N(id=10)
+        self.order = N(partner_id=self.partner, sab_supplier_id=self.supplier,
+                       company_id=N(id=2, currency_id=currency), currency_id=currency)
         self.line = N(sab_purchase_requirement_id=self.requirement, order_id=self.order,
                       name='Synthetic article\nLieferanten-Art.-Nr.: 1SL1922A00')
         self.material = Mock()
@@ -61,5 +63,13 @@ class SupplierSourceTests(unittest.TestCase):
         self.requirement._sab_check_native_supplier_articles.side_effect = ValidationError('expired'); self.reject()
     def test_changed_supplier_unit(self):
         self.article._sab_odoo_uom = lambda: 'm'; self.reject()
+    def test_foreign_order_currency_rejected(self):
+        self.order.currency_id = N(id=20)
+        with self.assertRaisesRegex(ValidationError, 'Firmenwährung'):
+            self.check()
+    def test_unbound_text_with_foreign_currency_unchanged(self):
+        self.line.sab_purchase_requirement_id = False
+        self.order.currency_id = N(id=20)
+        self.check(); self.material.assert_not_called()
 
 if __name__ == '__main__': unittest.main()
