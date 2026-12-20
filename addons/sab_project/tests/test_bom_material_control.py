@@ -956,7 +956,27 @@ class TestMaterialControl(TransactionCase):
             commercial.action_sab_purchase_ntg_reassess_no_bill()
         commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN intern entschieden: nicht abrechnen'})
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        proposal = revision.sab_purchase_ntg_no_bill_proposal
+        self.assertEqual(proposal['reason'], 'SYN intern entschieden: nicht abrechnen')
+        self.assertEqual(len(proposal['snapshot']), 2)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            commercial.write({'sab_purchase_ntg_no_bill_proposal': False})
+        # Synthetic scope drift between saving the first reason and deciding:
+        # only a descriptive field changes, never stock or commercial history.
+        changed = source_rows[0] | source_rows[0].source_cabinet_line_id
+        changed.flush_recordset(['note'])
+        self.env.cr.execute('UPDATE sab_project_bom_line SET note = %s WHERE id IN %s',
+                            ['SYN changed before initial decision', tuple(changed.ids)])
+        changed.invalidate_recordset(['note'])
+        changed.modified(['note'])
+        with self.assertRaisesRegex(ValidationError, 'seit Erfassung'), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_no_bill()
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        self.assertFalse(revision.sab_purchase_ntg_no_bill_at)
+        self.assertEqual(revision.sab_purchase_ntg_no_bill_proposal, proposal)
+        commercial.write({'sab_purchase_ntg_no_bill_reason': 'SYN aktualisiert: nicht abrechnen'})
         commercial.action_sab_purchase_ntg_no_bill()
+        self.assertFalse(revision.sab_purchase_ntg_no_bill_proposal)
         self.assertEqual(revision.state, 'cancel')
         self.assertTrue(revision.sab_purchase_ntg_no_bill_current)
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'no_bill')
