@@ -183,15 +183,18 @@
                            options="{'no_create': True, 'no_create_edit': True}" readonly="applied"/>
                     <field name="product_id" required="1" domain="[('active', '=', True), ('type', '!=', 'service')]"
                            options="{'no_create': True, 'no_create_edit': True}" readonly="applied"/>
+                    <field name="material_uom_id" readonly="1" invisible="not product_id"/>
+                    <field name="material_add_allowed" invisible="1"/>
                     <field name="quantity" readonly="applied"/>
-                    <field name="unit_purchase_price" readonly="applied"/>
+                    <field name="unit_purchase_price" readonly="applied" help="Vorschlag aus den Artikelkosten des Auftragsunternehmens. Bitte prüfen und bei Bedarf überschreiben."/>
                     <field name="reason" required="1" readonly="applied"/>
                     <field name="preview_known" invisible="1"/>
                     <field name="preview_each" invisible="not preview_known"/>
                     <field name="preview_total" invisible="not preview_known"/>
                     <field name="confirm_add" readonly="applied"/>
                 </group>
-                <div class="text-muted" invisible="preview_known">Zusätzlicher Netto-EK nicht erfasst. Bitte Verteiler, Menge und geprüften positiven EK eingeben.</div>
+                <div class="text-muted" invisible="not product_id or material_add_allowed">Dieser Artikel oder seine Einheit ist für die Sammelergänzung nicht zulässig. Bitte einen anderen Artikel oder die Einzelpositionsbearbeitung verwenden.</div>
+                <div class="text-muted" invisible="preview_known or (product_id and not material_add_allowed)">Zusätzlicher Netto-EK nicht erfasst. Bitte Artikel, Verteiler, Menge und geprüften positiven EK eingeben.</div>
                 <div class="text-muted">Die Menge gilt je ausgewähltem Verteiler. Nur neue normale Materialartikel in technischen Entwürfen; vorhandene Artikel über die Mengenbearbeitung ändern. Keine Änderung der Angebotsbasis.</div>
                 <footer>
                     <button name="action_apply" type="object" string="Material ergänzen" class="btn-primary"

@@ -21,6 +21,28 @@ def _matrix_add_amounts(count, quantity, price):
     return True, float(each), float(total)
 
 
+def _matrix_add_product_allowed(product, company):
+    return bool(product and company and product.active and product.type != 'service'
+                and not product.sab_is_montage_time
+                and (not product.company_id or product.company_id == company))
+
+
+def _matrix_add_unit(env, product, company):
+    if not _matrix_add_product_allowed(product, company):
+        return None
+    return next((name for name, xmlid in (
+        ('pcs', 'uom.product_uom_unit'), ('m', 'uom.product_uom_meter'),
+        ('kg', 'uom.product_uom_kgm')) if product.uom_id == env.ref(xmlid)), None)
+
+
+def _matrix_add_suggested_price(env, product, company):
+    """Company material cost is only a suggestion; never reuse another article's EK."""
+    if not _matrix_add_unit(env, product, company):
+        return 0.0
+    price = product.with_company(company).standard_price
+    return price if math.isfinite(price) and price > 0 else 0.0
+
+
 class MatrixTechnicalAdd(models.TransientModel):
     _name = 'sab.matrix.technical.add'
     _description = 'Material mehreren technischen Verteilern hinzufügen'
@@ -33,6 +55,8 @@ class MatrixTechnicalAdd(models.TransientModel):
     source_revisions = fields.Json(readonly=True)
     applied = fields.Boolean(readonly=True, copy=False)
     product_id = fields.Many2one('product.product', string='Materialartikel')
+    material_uom_id = fields.Many2one(related='product_id.uom_id', string='Materialeinheit', readonly=True)
+    material_add_allowed = fields.Boolean(compute='_compute_preview')
     quantity = fields.Float(string='Menge je Verteiler', digits=(16, 3), default=1.0, required=True)
     unit_purchase_price = fields.Float(string='Netto-EK je Einheit', digits=(16, 4), required=True)
     reason = fields.Char(string='Änderungsgrund')
@@ -41,11 +65,23 @@ class MatrixTechnicalAdd(models.TransientModel):
     preview_each = fields.Float(string='Zusätzlicher Netto-EK je Verteiler', digits=(16, 4), compute='_compute_preview')
     preview_total = fields.Float(string='Zusätzlicher Netto-EK gesamt', digits=(16, 4), compute='_compute_preview')
 
-    @api.depends('cabinet_ids', 'quantity', 'unit_purchase_price')
+    @api.depends('cabinet_ids', 'quantity', 'unit_purchase_price', 'order_id.company_id',
+                 'product_id', 'product_id.active', 'product_id.type', 'product_id.company_id',
+                 'product_id.sab_is_montage_time', 'product_id.uom_id')
     def _compute_preview(self):
         for wizard in self:
+            wizard.material_add_allowed = bool(_matrix_add_unit(
+                wizard.env, wizard.product_id, wizard.order_id.company_id))
             wizard.preview_known, wizard.preview_each, wizard.preview_total = _matrix_add_amounts(
-                len(wizard.cabinet_ids), wizard.quantity, wizard.unit_purchase_price)
+                len(wizard.cabinet_ids) if wizard.material_add_allowed else 0,
+                wizard.quantity, wizard.unit_purchase_price)
+
+    @api.onchange('product_id')
+    def _onchange_material_product(self):
+        for wizard in self:
+            wizard.unit_purchase_price = _matrix_add_suggested_price(
+                wizard.env, wizard.product_id, wizard.order_id.company_id)
+            wizard.confirm_add = False
 
     @api.onchange('cabinet_ids', 'product_id', 'quantity', 'unit_purchase_price', 'reason')
     def _onchange_reset_confirmation(self):
@@ -77,9 +113,19 @@ class MatrixTechnicalAdd(models.TransientModel):
         if self:
             self.check_access('write')
             self.env.cr.execute('SELECT id FROM sab_matrix_technical_add WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(sorted(self.ids))])
-            self.invalidate_recordset(['applied'])
+            self.invalidate_recordset(['applied', 'product_id', 'unit_purchase_price'])
         if self.filtered('applied'):
             raise ValidationError(_('Diese Materialergänzung wurde bereits ausgeführt.'))
+        if self and 'product_id' in vals and 'unit_purchase_price' not in vals:
+            # RPC writes must not retain the last article's reviewed price.
+            # When the form omits an unchanged numeric suggestion, retain its
+            # explicit confirmation only if the new suggestion is identical.
+            self.ensure_one()
+            product = self.env['product.product'].browse(vals['product_id']).exists()
+            if product != self.product_id:
+                price = _matrix_add_suggested_price(self.env, product, self.order_id.company_id)
+                vals = dict(vals, unit_purchase_price=price, confirm_add=bool(
+                    vals.get('confirm_add') and price > 0 and price == self.unit_purchase_price))
         if ('confirm_add' not in vals and
                 {'cabinet_ids', 'product_id', 'quantity', 'unit_purchase_price', 'reason'}.intersection(vals)):
             vals = dict(vals, confirm_add=False)
@@ -110,12 +156,9 @@ class MatrixTechnicalAdd(models.TransientModel):
             if not product:
                 raise ValidationError(_('Bitte einen Materialartikel auswählen.'))
             product.check_access('read')
-            if (not product.active or product.type == 'service' or product.sab_is_montage_time
-                    or product.company_id and product.company_id != order.company_id):
+            if not _matrix_add_product_allowed(product, order.company_id):
                 raise ValidationError(_('Bitte einen aktiven Materialartikel dieses Unternehmens auswählen.'))
-            unit = next((name for name, xmlid in (
-                ('pcs', 'uom.product_uom_unit'), ('m', 'uom.product_uom_meter'),
-                ('kg', 'uom.product_uom_kgm')) if product.uom_id == self.env.ref(xmlid)), None)
+            unit = _matrix_add_unit(self.env, product, order.company_id)
             if not unit:
                 raise ValidationError(_('Für diese Einheit bitte den Einzelpositionseditor verwenden.'))
             reason = (self.reason or '').strip()

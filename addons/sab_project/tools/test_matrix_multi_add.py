@@ -11,11 +11,15 @@ SOURCE = Path(__file__).resolve().parents[1] / 'models/sab_material_matrix_add.p
 TREE = ast.parse(SOURCE.read_text(encoding='utf-8'))
 
 
-def load_cost():
-    method = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == '_matrix_add_amounts')
+def load_helpers():
+    methods = [n for n in TREE.body if isinstance(n, ast.FunctionDef)]
     ns = {'math': math, 'Decimal': Decimal}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), str(SOURCE), 'exec'), ns)
-    return ns[method.name]
+    exec(compile(ast.Module(body=methods, type_ignores=[]), str(SOURCE), 'exec'), ns)
+    return ns
+
+
+def load_cost():
+    return load_helpers()['_matrix_add_amounts']
 
 
 def load_writer():
@@ -33,7 +37,7 @@ def load_writer():
             assert mode == 'write'
 
         def invalidate_recordset(self, fields):
-            assert fields == ['applied']
+            assert fields == ['applied', 'product_id', 'unit_purchase_price']
 
         def filtered(self, field):
             return self.applied
@@ -128,8 +132,8 @@ def load_applier():
 
     cls = ast.ClassDef(name='MatrixTechnicalAdd', bases=[ast.Name(id='Base', ctx=ast.Load())],
                        keywords=[], body=[method], decorator_list=[])
-    ns = {'Base': Base, '_': lambda v: v, 'ValidationError': ValueError,
-          '_engineer': lambda env: None, '_matrix_add_amounts': load_cost(), '_technical_edit': edit}
+    ns = {**load_helpers(), 'Base': Base, '_': lambda v: v, 'ValidationError': ValueError,
+          '_engineer': lambda env: None, '_technical_edit': edit}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(SOURCE), 'exec'), ns)
     return ns['MatrixTechnicalAdd']()
 

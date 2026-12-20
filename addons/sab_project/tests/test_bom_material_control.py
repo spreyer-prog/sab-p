@@ -3023,6 +3023,55 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(AccessError):
             order.with_user(user).action_sab_matrix_add_multiple()
 
+    def test_matrix_multiple_material_add_product_price_and_unit_scope(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        Product = self.env['product.product'].with_company(order.company_id)
+        piece = self.env.ref('uom.product_uom_unit')
+        metre = self.env.ref('uom.product_uom_meter')
+        first = Product.create({'name': 'Synthetic first cost', 'type': 'consu',
+                                'uom_id': piece.id, 'standard_price': 17})
+        second = Product.create({'name': 'Synthetic second cost', 'type': 'consu',
+                                 'uom_id': metre.id, 'standard_price': 13})
+        unknown = Product.create({'name': 'Synthetic unknown cost', 'type': 'consu',
+                                  'uom_id': piece.id, 'standard_price': 0})
+        service = Product.create({'name': 'Synthetic service', 'type': 'service',
+                                  'uom_id': piece.id, 'standard_price': 9})
+        action = order.action_sab_matrix_add_multiple()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'cabinet_ids': [Command.set(cabinets.ids)], 'product_id': first.id,
+                      'quantity': 2, 'reason': 'Synthetische Artikel- und Preisprüfung'})
+        self.assertEqual(wizard.unit_purchase_price, 17)
+        self.assertEqual(wizard.material_uom_id, piece)
+        self.assertEqual(wizard.preview_total, 68)
+        wizard.confirm_add = True
+        wizard.write({'product_id': second.id, 'confirm_add': True})
+        self.assertEqual(wizard.unit_purchase_price, 13)
+        self.assertEqual(wizard.material_uom_id, metre)
+        self.assertEqual(wizard.preview_total, 52)
+        self.assertFalse(wizard.confirm_add)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.write({'product_id': unknown.id, 'confirm_add': True})
+        self.assertEqual(wizard.unit_purchase_price, 0)
+        self.assertFalse(wizard.preview_known)
+        self.assertFalse(wizard.confirm_add)
+        wizard.write({'product_id': service.id, 'unit_purchase_price': 9, 'confirm_add': True})
+        self.assertFalse(wizard.material_add_allowed)
+        self.assertFalse(wizard.preview_known)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60])
+        wizard.write({'product_id': second.id, 'unit_purchase_price': 15, 'confirm_add': True})
+        wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [90, 90])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        for cabinet in cabinets:
+            added = cabinet.line_ids.filtered(lambda line: line.odoo_product_id == second)
+            self.assertEqual(len(added), 1)
+            self.assertEqual((added.quantity, added.unit, added.unit_purchase_price), (2, 'm', 15))
+
     def test_matrix_selected_technical_quantity_preview_and_apply(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key
 
