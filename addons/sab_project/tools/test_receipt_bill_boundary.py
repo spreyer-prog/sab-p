@@ -79,6 +79,7 @@ class TestReceiptBillBoundary(unittest.TestCase):
         row.sudo = lambda: row
         picking.rows = [row]
         picking.callback = callback
+        picking.env = SimpleNamespace(cr=Cursor())
         return picking
 
     def test_both_booking_paths_block_bill_and_reset(self):

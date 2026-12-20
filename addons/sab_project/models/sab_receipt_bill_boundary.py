@@ -27,6 +27,16 @@ def _receipt_bill_scope(protected):
         _RECEIPT_BILL_SCOPE.reset(token)
 
 
+@contextmanager
+def _receipt_booking_scope(picking):
+    """Roll back the whole protected native/SAB booking if a caller catches an error."""
+    if not picking._sab_requires_receipt_bill_boundary():
+        yield
+        return
+    with _receipt_bill_scope(True), picking.env.cr.savepoint():
+        yield
+
+
 class StockPickingSabReceiptBillBoundary(models.Model):
     _inherit = 'stock.picking'
 
@@ -36,13 +46,13 @@ class StockPickingSabReceiptBillBoundary(models.Model):
             or _has_suite_supplier_move(p)) for p in self)
 
     def button_validate(self):
-        with _receipt_bill_scope(self._sab_requires_receipt_bill_boundary()):
+        with _receipt_booking_scope(self):
             return super().button_validate()
 
     def _action_done(self):
         # Native follow-up actions can enter the final booking without the
         # form button. Stock valuation journal entries are not vendor bills.
-        with _receipt_bill_scope(self._sab_requires_receipt_bill_boundary()):
+        with _receipt_booking_scope(self):
             return super()._action_done()
 
 

@@ -1,5 +1,6 @@
 """Execute the actual native supplier return origin guard without Odoo."""
 import ast
+from contextlib import nullcontext
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -21,6 +22,10 @@ class Rows(list):
 
     def filtered(self, predicate):
         return Rows(row for row in self if predicate(row))
+
+
+class Env(dict):
+    cr = NS(savepoint=nullcontext)
 
 
 class WizardBase:
@@ -101,7 +106,7 @@ class SupplierReturnOriginTest(unittest.TestCase):
         self.move.check_access = lambda mode: None
         picking = NS(move_ids=[self.move])
         wizard = self.ns['StockReturnPickingSabSupplierReturnAssignment']()
-        wizard.env = {'stock.picking': NS(browse=lambda i: NS(exists=lambda: picking))}
+        wizard.env = Env({'stock.picking': NS(browse=lambda i: NS(exists=lambda: picking))})
         return wizard
 
     def test_native_wizard_does_not_infer_lost_origin(self):

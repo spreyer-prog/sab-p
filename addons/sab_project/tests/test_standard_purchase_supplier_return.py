@@ -54,9 +54,17 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         before_pickings = purchase_order.picking_ids
         before_events = self.env['sab.stock.movement'].search([
             ('odoo_stock_move_id', '=', original_move.id)])
-        with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung'), self.env.cr.savepoint():
+        # Catch the wizard error inside the synthetic fault-injection scope.
+        # Its own transaction boundary must remove even an unlinked native return.
+        return_domain = [('return_id', '=', receipt.id)]
+        return_count = self.env['stock.picking'].search_count(return_domain)
+        with self.env.cr.savepoint():
             original_move.write({'sab_purchase_requirement_id': False})
-            return_wizard.action_create_returns()
+            with self.assertRaisesRegex(ValidationError, 'Retourenzuordnung'):
+                return_wizard.action_create_returns()
+            self.env.invalidate_all()
+            self.assertEqual(self.env['stock.picking'].search_count(return_domain), return_count)
+            original_move.write({'sab_purchase_requirement_id': requirement.id})
         self.assertEqual(original_move.sab_purchase_requirement_id, requirement)
         self.assertEqual(purchase_order.picking_ids, before_pickings)
         self.assertEqual(self.env['sab.stock.movement'].search([
@@ -172,9 +180,9 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         restricted = return_picking.with_user(native_user)
         for method in ('button_validate', '_action_done'):
             with self.subTest(method=method):
-                with self.assertRaisesRegex(AccessError, 'SAB-P-Wareneingänge'), self.env.cr.savepoint():
+                with self.assertRaisesRegex(AccessError, 'SAB-P-Wareneingänge'):
                     getattr(restricted, method)()
-                return_picking.invalidate_recordset()
+                self.env.invalidate_all()
                 self.assertFalse(return_move.purchase_line_id)
                 self.assertNotEqual(return_picking.state, 'done')
                 self.assertEqual(line.qty_received, 6.0)
@@ -188,13 +196,35 @@ class TestSabStandardPurchaseSupplierReturn(TestSabStandardPurchaseBridge):
         for method in ('button_validate', '_action_done'):
             with self.subTest(method=method):
                 with patch.object(type(return_picking), '_sab_check_receipt_booking_role', automatic_credit):
-                    with self.assertRaisesRegex(ValidationError, 'bitte separat'), self.env.cr.savepoint():
+                    with self.assertRaisesRegex(ValidationError, 'bitte separat'):
                         getattr(return_picking, method)()
-                return_picking.invalidate_recordset()
+                self.env.invalidate_all()
                 self.assertFalse(return_move.purchase_line_id)
                 self.assertNotEqual(return_picking.state, 'done')
                 self.assertEqual(line.qty_received, 6.0)
                 self.assertEqual(purchase_order.invoice_ids, before_invoices)
+                self.assertFalse(self.env['sab.stock.movement'].search([
+                    ('odoo_stock_move_id', '=', return_move.id)]))
+
+        # Force an error after the real return bridge has written its journal.
+        # No outer test savepoint may conceal a partially completed booking.
+        bridge = type(return_picking)._sab_bridge_done_purchase_move
+        def fail_after_ledger(picking, move):
+            result = bridge(picking, move)
+            if move.id == return_move.id:
+                raise ValidationError('synthetic late return failure')
+            return result
+
+        for method in ('button_validate', '_action_done'):
+            with self.subTest(late_error=method):
+                with patch.object(type(return_picking), '_sab_bridge_done_purchase_move', fail_after_ledger):
+                    with self.assertRaisesRegex(ValidationError, 'synthetic late return failure'):
+                        getattr(return_picking, method)()
+                self.env.invalidate_all()
+                self.assertFalse(return_move.purchase_line_id)
+                self.assertNotEqual(return_picking.state, 'done')
+                self.assertEqual(line.qty_received, 6.0)
+                self.assertEqual(requirement.project_reserved_quantity, 6.0)
                 self.assertFalse(self.env['sab.stock.movement'].search([
                     ('odoo_stock_move_id', '=', return_move.id)]))
 
