@@ -10,6 +10,7 @@ LOGIN = 'sab_gui_ci_engineer'
 BUYER_LOGIN = 'sab_gui_ci_buyer'
 SUPPLIER_NAME = 'SAB GUI synthetic supplier'
 REPLACEMENT_NAME = 'SAB GUI replacement B'
+ADDITION_NAME = 'SAB GUI additional C'
 MARKER = 'SAB_GUI_FIXTURE='
 
 
@@ -90,10 +91,17 @@ def seed(env):
     })
     replacement_key = material_key(dict(cabinets[0].line_ids._sab_material_row(),
                                         odoo_product_id=replacement.id, product_id=False))
+    addition = env['product.product'].create({
+        'name': ADDITION_NAME, 'type': 'consu', 'uom_id': source.uom_id.id,
+        'standard_price': 13, 'purchase_ok': True,
+    })
+    addition_key = material_key(dict(cabinets[0].line_ids._sab_material_row(),
+                                     odoo_product_id=addition.id, product_id=False))
     order.with_user(engineer).action_open_sab_material_matrix()
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'rows': rows,
-        'replacement': replacement.id, 'replacement_key': replacement_key}), flush=True)
+        'replacement': replacement.id, 'replacement_key': replacement_key,
+        'addition': addition.id, 'addition_key': addition_key}), flush=True)
 
 
 def rpc(request, endpoint, params):
@@ -639,6 +647,8 @@ def run_browser(base, fixture_path, evidence):
             exercise_direct_quantity(page, context, expect, evidence, fixture, package)
             exercise_technical_replacement(page, context, expect, evidence, fixture, package)
             exercise_direct_removal(page, context, expect, evidence, fixture, package)
+            from check_live_matrix_multi_add import exercise_multi_add
+            exercise_multi_add(page, context, expect, evidence, fixture, package, read, ADDITION_NAME)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise
