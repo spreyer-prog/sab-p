@@ -12,6 +12,7 @@ from .sab_free_stock_aggregation import (
     consolidate_new_free_stock_line, free_stock_draft_move_allowed,
 )
 from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
+from .sab_receipt_cost import check_receipt_company_currency
 
 
 def _ledger_unit(env, uom):
@@ -636,6 +637,7 @@ class StockPickingSabFreeStock(models.Model):
         elif move.state != "done":
             # Validate the actual pending receipt before native quant changes.
             # Do not reprice completed moves or prevent a historical return.
+            check_receipt_company_currency(line, move.company_id)
             _free_stock_net_cost(line)
         return unit
 
@@ -669,6 +671,7 @@ class StockPickingSabFreeStock(models.Model):
                   "project_id": False, "purchase_requirement_id": False,
                   "note": "Freier Lagerbestand – Odoo: %s" % move.picking_id.name}
         if not returning:
+            check_receipt_company_currency(line, move.company_id)
             values["unit_cost"] = _free_stock_net_cost(line)
         # The native Odoo move already changed the quant. Only mirror it in the
         # existing SAB-P ledger; never create a second stock.move or quant.

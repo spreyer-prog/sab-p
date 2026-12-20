@@ -22,6 +22,11 @@ functions += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
               for node in cls.body if isinstance(node, ast.FunctionDef)
               and node.name in ('_sab_mirror_free_stock_move', 'action_sab_add_free_stock')]
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), context)
+cost_path = Path(__file__).resolve().parents[1] / 'models' / 'sab_receipt_cost.py'
+cost_tree = ast.parse(cost_path.read_text(encoding='utf-8'))
+exec(compile(ast.Module(body=[node for node in cost_tree.body if isinstance(node, ast.FunctionDef)
+                              and node.name == 'check_receipt_company_currency'],
+                        type_ignores=[]), str(cost_path), 'exec'), context)
 
 
 class Records(list):
@@ -125,9 +130,9 @@ class TestFreeStockExtra(unittest.TestCase):
         store = MovementStore()
         receiver = NS(env={'sab.stock.movement': store}, _sab_validate_free_stock_move=lambda *_: 'pcs')
         move = NS(id=100, quantity=5, product_id=NS(id=4),
-                  origin_returned_move_id=False, picking_id=NS(name='SYN'))
-        with self.assertRaises(ValidationError):
-            context['_sab_mirror_free_stock_move'](receiver, move, NS(price_unit=25, discount=101))
+                  origin_returned_move_id=False, picking_id=NS(name='SYN'), company_id=self.company)
+        with self.assertRaisesRegex(ValidationError, 'Rabatt'):
+            context['_sab_mirror_free_stock_move'](receiver, move, NS(price_unit=25, discount=101, order_id=self.order))
         self.assertFalse(store.rows)
 
     def test_exact_quantity_and_reject_invalid(self):
@@ -222,11 +227,19 @@ class TestFreeStockExtra(unittest.TestCase):
             @property
             def id(self):
                 return int(self)
-        move = NS(id=100, quantity=5, product_id=Id(4), origin_returned_move_id=False, picking_id=NS(name='SYN'))
-        line = NS(price_unit=20, discount=10)
+        move = NS(id=100, quantity=5, product_id=Id(4), origin_returned_move_id=False,
+                  picking_id=NS(name='SYN'), company_id=self.company)
+        line = NS(price_unit=20, discount=10, order_id=self.order)
         mirror = context['_sab_mirror_free_stock_move']
+        self.order.currency_id = 99
+        with self.assertRaisesRegex(ValidationError, 'Firmenwährung'):
+            mirror(receiver, move, line)
+        self.assertFalse(store.rows)
+        self.order.currency_id = self.company.currency_id
         mirror(receiver, move, line)
+        self.order.currency_id = 99
         mirror(receiver, move, line)
+        self.order.currency_id = self.company.currency_id
         self.assertEqual(len(store.rows), 1)
         row = store.rows[0]
         self.assertEqual((row.quantity, row.unit_cost, row.movement_type), (5, 18, 'receipt'))

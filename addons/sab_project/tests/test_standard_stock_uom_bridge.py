@@ -626,6 +626,33 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
 
         remainder = self._incoming(order)
         self.assertEqual(remainder.backorder_id, first)
+        # Simulate a confirmed legacy order with inconsistent currency in this
+        # isolated test transaction, not through an operational history rewrite.
+        company_currency = order.company_id.currency_id
+        foreign_currency = self.env.ref("base.USD")
+        if foreign_currency == company_currency:
+            foreign_currency = self.env.ref("base.EUR")
+        foreign_currency.active = True
+        order.flush_recordset(["currency_id"])
+        self.env.cr.execute("UPDATE purchase_order SET currency_id = %s WHERE id = %s",
+                            [foreign_currency.id, order.id])
+        order.invalidate_recordset(["currency_id"], flush=False)
+        try:
+            self.assertEqual(order.currency_id, foreign_currency)
+            # Replay of a completed receipt must not revalue that receipt.
+            first._sab_bridge_done_purchase_move(first_move)
+            with self.assertRaisesRegex(ValidationError, "Firmenwährung"):
+                self._receive(remainder, 4, reference)
+            self.assertNotEqual(remainder.state, "done")
+            requirement.invalidate_recordset()
+            self.assertAlmostEqual(requirement.project_reserved_quantity, 2)
+            self.assertEqual(self._events(requirement, "receipt").read(
+                ["quantity", "unit", "unit_cost", "total_value"]), historical_rows)
+            self.assertFalse(order.invoice_ids)
+        finally:
+            self.env.cr.execute("UPDATE purchase_order SET currency_id = %s WHERE id = %s",
+                                [company_currency.id, order.id])
+            order.invalidate_recordset(["currency_id"], flush=False)
         self._receive(remainder, 4, reference)
         requirement.invalidate_recordset()
         receipt_rows = self._events(requirement, "receipt")

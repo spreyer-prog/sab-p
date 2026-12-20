@@ -5,6 +5,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from .sab_direct_receipt_assignment import check_direct_receipt_assignment
 from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
+from .sab_receipt_cost import project_receipt_net_cost
 
 
 class SabStockMovementOdooBridge(models.Model):
@@ -322,20 +323,6 @@ class StockPickingSabCommissioningBridge(models.Model):
             return
 
         if move.location_dest_id.usage in ("internal", "transit"):
-            purchase_line = move.purchase_line_id or requirement.odoo_purchase_line_id
-            net_unit_cost = (
-                (purchase_line.price_unit or 0.0)
-                * (1.0 - (purchase_line.discount or 0.0) / 100.0)
-                if purchase_line
-                else 0.0
-            )
-            if purchase_line:
-                target_uom = requirement._sab_check_stock_uoms(
-                    purchase_line.product_uom_id,
-                )
-                net_unit_cost = purchase_line.product_uom_id._compute_price(
-                    net_unit_cost, target_uom,
-                )
             # Only a genuinely new receipt may establish allocation evidence.
             # Re-entering a historical bridge event must not reserve again.
             existing = self.env["sab.stock.movement"].sudo().search_count([
@@ -345,6 +332,7 @@ class StockPickingSabCommissioningBridge(models.Model):
             ])
             if existing:
                 return
+            net_unit_cost = project_receipt_net_cost(move, requirement)
             receipt = self._sab_create_bridge_movement(
                 move=move,
                 requirement=requirement,
@@ -455,6 +443,9 @@ class StockPickingSabCommissioningBridge(models.Model):
                         and not picking.return_id and not move.origin_returned_move_id
                         and move.location_id.usage == "supplier"):
                     move._sab_check_direct_purchase_assignment()
+                    if (move.sab_purchase_requirement_id and move.quantity > 0
+                            and move.location_dest_id.usage in ("internal", "transit")):
+                        project_receipt_net_cost(move, move.sab_purchase_requirement_id)
                 free_line = picking._sab_free_stock_purchase_line(move)
                 if free_line:
                     picking._sab_validate_free_stock_move(move, free_line)

@@ -1650,6 +1650,37 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         free.write({"discount": 20})
         purchase_order.button_approve()
         self.assertEqual(purchase_order.state, "purchase")
+        # A legacy confirmed order must not turn a foreign price into company EK.
+        # SQL is restricted to this synthetic fixture; restore before receipt.
+        company_currency = purchase_order.company_id.currency_id
+        foreign_currency = self.env.ref("base.USD")
+        if foreign_currency == company_currency:
+            foreign_currency = self.env.ref("base.EUR")
+        foreign_currency.active = True
+        purchase_order.flush_recordset(["currency_id"])
+        self.env.cr.execute("UPDATE purchase_order SET currency_id = %s WHERE id = %s",
+                            [foreign_currency.id, purchase_order.id])
+        purchase_order.invalidate_recordset(["currency_id"], flush=False)
+        try:
+            self.assertEqual(purchase_order.currency_id, foreign_currency)
+            with self.assertRaisesRegex(ValidationError, "Firmenwährung"):
+                entry = self.env["sab.receipt.entry"].browse(
+                    purchase_order.action_sab_receipt_entry()["res_id"])
+                entry.delivery_note = "SYN-FOREIGN"
+                for row in entry.line_ids:
+                    row.delivery_qty = 1 if row.purchase_line_id == free else 0
+                entry.action_book()
+            product.invalidate_recordset()
+            template.invalidate_recordset()
+            self.assertEqual(product.with_context(location=location.id).qty_available, native_before)
+            self.assertEqual(template.sab_stock_on_hand, ledger_before)
+            self.assertEqual(free.qty_received, 0)
+            self.assertEqual(bound.qty_received, 0)
+            self.assertFalse(purchase_order.invoice_ids)
+        finally:
+            self.env.cr.execute("UPDATE purchase_order SET currency_id = %s WHERE id = %s",
+                                [company_currency.id, purchase_order.id])
+            purchase_order.invalidate_recordset(["currency_id"], flush=False)
         for project_qty, free_qty, note in ((2, 3, "SYN-FREE-1"), (4, 2, "SYN-FREE-2")):
             entry = self.env["sab.receipt.entry"].browse(purchase_order.action_sab_receipt_entry()["res_id"])
             entry.delivery_note = note
