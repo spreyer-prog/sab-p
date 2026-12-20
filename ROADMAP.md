@@ -1013,3 +1013,7 @@ Ausgang `e598537883c59e2d769811bf923fda5488febea9`: Schnelltests 50538297549 suc
 
 ### 20.12.2026 – 19.0.5.178.216: erste Nichtabrechnung nur für gespeicherten Prüfstand
 Kaufmännische Erstentscheidung sperrt geänderten Materialstand zwischen Begründung und Entscheidung; erneutes Speichern nach Prüfung erforderlich, historische Entscheidungen unverändert. 6 lokale isolierte Prüfungen bestanden, native Kandidatenabnahme/Enterprise offen. Beide native Aggregationsdiagnosen am Ausgang weiterhin KNOWN_FAIL. [Paketnachweis](docs/PURCHASE_NTG_INITIAL_NO_BILL_SCOPE_19.0.5.178.216.md).
+
+
+### 20.12.2026 – 19.0.5.178.217: Kundenbeauftragungsnachweis für den geprüften Nachtragsumfang
+Ausgang `01de88c09977d8adf4e28a8c4de83d19195719b6`: Schnelltests 50561712081 und Community 50561712061 success; 1837 Python-Tests ausgeführt, 21 JS, 430 native Odoo-Tests ohne Fehler, 8 PostgreSQL-Tests, beide Mindestbestandsproben PASS. Beide Aggregationsdiagnosen KNOWN_FAIL. Operative Nachweiserfassung und dokumentierte Kundenbeauftragung nutzen denselben exakten Material-/NTG-Kalkulationssnapshot; alte oder veränderte Nachweise sperren die Entscheidung bis erneuter Prüfung und Speicherung. Acht isolierte lokale Kandidatenprüfungen erfolgreich, bestehende native Regression erweitert. Kandidaten-CI, Enterprise und GUI offen. Keine historische oder produktive Änderung, keine native Aggregation, keine verbindliche revisionsübergreifende Fakturierung. [Nachweis](docs/PURCHASE_NTG_CUSTOMER_EVIDENCE_SCOPE_19.0.5.178.217.md).

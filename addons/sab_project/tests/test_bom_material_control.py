@@ -1320,6 +1320,25 @@ class TestMaterialControl(TransactionCase):
                                        self.env.ref('project.group_project_manager').id])]})
         commercial = revision.with_user(manager)
         commercial.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenbestellung 001'})
+        proposal = revision.sab_purchase_ntg_approval_proposal
+        self.assertEqual(proposal['reference'], 'SYN Kundenbestellung 001')
+        self.assertEqual(proposal['snapshot']['lines'][0]['net'], line.recommended_net_price)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            commercial.write({'sab_purchase_ntg_approval_proposal': {'forged': True}})
+        # A valid changed customer description must not inherit the previous
+        # evidence. Only synthetic calculation data in this test transaction.
+        self.env.flush_all()
+        changed_description = line.description + ' SYN changed scope'
+        self.env.cr.execute("UPDATE sab_offer_calculation_line SET description = %s WHERE id = %s",
+                            [changed_description, line.id])
+        self.env.invalidate_all(flush=False)
+        with self.assertRaisesRegex(ValidationError, 'Nachweis speichern'), self.env.cr.savepoint():
+            commercial.action_sab_purchase_ntg_approve_customer()
+        self.assertFalse(revision.sab_purchase_ntg_approved_at)
+        self.assertEqual(revision.sab_purchase_ntg_approval_proposal, proposal)
+        commercial.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenbestellung 001'})
+        self.assertEqual(revision.sab_purchase_ntg_approval_proposal['snapshot']['lines'][0]['description'],
+                         changed_description)
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'open')
         self.assertEqual(order.sab_purchase_ntg_open_count, 1)
         self.assertEqual(order.sab_purchase_ntg_documented_current_net, 0)
@@ -1352,6 +1371,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(snapshot['lines']), 1)
         self.assertEqual(snapshot['lines'][0]['calculation_line_id'], line.id)
         self.assertEqual(snapshot['lines'][0]['material_quantity'], 2)
+        self.assertEqual(snapshot['lines'][0]['description'], changed_description)
+        self.assertFalse(revision.sab_purchase_ntg_approval_proposal)
         self.assertEqual(snapshot['lines'][0]['net'], line.recommended_net_price)
         stamp = revision.sab_purchase_ntg_approved_at
         commercial.action_sab_purchase_ntg_approve_customer()
@@ -1408,6 +1429,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(order.sab_purchase_ntg_documented_count, 1)
         self.assertEqual(order.sab_purchase_ntg_documented_current_net, snapshot['lines'][0]['net'])
         next_review.with_user(manager).write({'sab_purchase_ntg_approval_reference': 'SYN ohne Kalkulation'})
+        self.assertFalse(next_review.sab_purchase_ntg_approval_proposal)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             next_review.with_user(manager).action_sab_purchase_ntg_approve_customer()
 
