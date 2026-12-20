@@ -313,6 +313,94 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(receipt.state, "done")
         return receipt
 
+    def test_native_order_approval_and_confirmation_caught_failure_are_atomic(self):
+        from unittest.mock import patch
+
+        _cabinet, _total, _package, requirement, purchase = self._create_standard_purchase_order()
+        line = purchase.order_line
+        previous_state = requirement.state
+        original = type(purchase)._sab_sync_standard_requirement_states
+
+        def fail_after_sync(orders):
+            original(orders)
+            orders.env.flush_all()
+            raise ValidationError('SAB synthetic late order lifecycle failure')
+
+        for action in ('button_confirm', 'button_approve'):
+            with self.subTest(action=action):
+                with patch.object(type(purchase), '_sab_sync_standard_requirement_states', fail_after_sync):
+                    # Intentionally no caller savepoint: a caught server error
+                    # must not leave the native order or SAB material advanced.
+                    with self.assertRaisesRegex(ValidationError, 'SAB synthetic late order lifecycle failure'):
+                        getattr(purchase, action)()
+                self.env.flush_all()
+                self.assertEqual(purchase.state, 'draft')
+                self.assertFalse(purchase.picking_ids)
+                self.assertFalse(line.move_ids)
+                self.assertEqual(requirement.state, previous_state)
+                self.assertEqual(requirement.odoo_purchase_line_id, line)
+                line._sab_check_persisted_material_allocations()
+        purchase.button_approve()
+        self.assertEqual(purchase.state, 'purchase')
+        self.assertEqual(len(purchase.picking_ids), 1)
+
+    def test_native_order_cancellation_caught_failure_is_atomic(self):
+        from unittest.mock import patch
+
+        _cabinet, _total, _package, requirement, purchase = self._confirm_standard_purchase_order()
+        line = purchase.order_line
+        picking = purchase.picking_ids
+        before = (requirement.state, picking.state, line.move_ids.mapped('state'))
+        original = type(requirement).write
+
+        def fail_after_unlink(records, values):
+            result = original(records, values)
+            if requirement.id in records.ids and values.get('odoo_purchase_line_id', True) is False:
+                records.env.flush_all()
+                raise ValidationError('SAB synthetic late cancellation failure')
+            return result
+
+        with patch.object(type(requirement), 'write', fail_after_unlink):
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic late cancellation failure'):
+                purchase.button_cancel()
+        self.env.flush_all()
+        self.assertEqual(purchase.state, 'purchase')
+        self.assertEqual(requirement.odoo_purchase_line_id, line)
+        self.assertEqual((requirement.state, picking.state, line.move_ids.mapped('state')), before)
+        line._sab_check_persisted_material_allocations()
+        purchase.button_cancel()
+        self.assertEqual(purchase.state, 'cancel')
+        self.assertFalse(requirement.odoo_purchase_line_id)
+        self.assertEqual(requirement.state, 'open')
+
+    def test_native_line_deletion_caught_membership_failure_is_atomic(self):
+        from unittest.mock import patch
+
+        _cabinet, _total, _package, requirement, purchase = self._create_standard_purchase_order()
+        line = purchase.order_line
+        allocation_ids = line._sab_allocation_rows().ids
+        revision = purchase.sab_purchase_membership_revision
+        original = type(line)._sab_advance_changed_membership
+
+        def fail_after_membership(records, before, after):
+            original(records, before, after)
+            records.env.flush_all()
+            raise ValidationError('SAB synthetic late deletion failure')
+
+        with patch.object(type(line), '_sab_advance_changed_membership', fail_after_membership):
+            with self.assertRaisesRegex(ValidationError, 'SAB synthetic late deletion failure'):
+                line.unlink()
+        self.env.flush_all()
+        self.assertTrue(line.exists())
+        self.assertEqual(purchase.order_line, line)
+        self.assertEqual(requirement.odoo_purchase_line_id, line)
+        self.assertEqual(line._sab_allocation_rows().ids, allocation_ids)
+        self.assertEqual(purchase.sab_purchase_membership_revision, revision)
+        line._sab_check_persisted_material_allocations()
+        line.unlink()
+        self.assertFalse(line.exists())
+        self.assertFalse(requirement.odoo_purchase_line_id)
+
     def test_purchase_ntg_pending_blocks_native_final_post(self):
         # The Community installation may have no chart/journal for the active
         # company. Explicitly provision only synthetic accounts for this test.
