@@ -139,6 +139,27 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertAlmostEqual(sum(lines.mapped("product_qty")), sum(requirements.mapped("sab_native_ordered_requirement_qty")))
         return {r.id: r.sab_native_ordered_requirement_qty for r in requirements}
 
+    def test_native_rfq_origin_includes_legacy_project_without_number(self):
+        first, second = self._shared_requirements()
+        legacy = second.project_id
+        reference = first.project_id.sab_project_reference
+        self.assertTrue(reference)
+        # Simulate a pre-numbering project using only the freshly generated,
+        # isolated fixture. The Odoo test transaction rolls back every row.
+        legacy.flush_recordset(["sab_project_reference"])
+        self.env.cr.execute(
+            "UPDATE project_project SET sab_project_reference = NULL WHERE id = %s",
+            [legacy.id],
+        )
+        legacy.invalidate_recordset(["sab_project_reference", "display_name"])
+        self.assertFalse(legacy.sab_project_reference)
+        self.assertTrue(legacy.display_name)
+        order = self._native_order(first | second, first | second)
+        self.assertEqual(order.origin, ", ".join(sorted({reference, legacy.display_name})))
+        self.assertEqual(set(order.sab_project_ids.ids), set((first | second).project_id.ids))
+        self.assertEqual(first.odoo_purchase_order_id, order)
+        self.assertEqual(second.odoo_purchase_order_id, order)
+
     def test_shared_product_different_reviewed_prices_stay_separate(self):
         from .native_material_allocation_assertions import assert_project_allocation_snapshot
 

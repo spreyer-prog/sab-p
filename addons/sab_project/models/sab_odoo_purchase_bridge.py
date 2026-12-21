@@ -281,6 +281,17 @@ class SabPurchaseRequirementOdooBridge(models.Model):
         requirements._sab_check_native_supplier_articles()
         return requirements
 
+    def _sab_native_project_refs(self):
+        """Keep the origin of each project, including legacy projects without numbers."""
+        references = set()
+        for project in self.mapped("project_id"):
+            reference = (project.sab_project_reference or "").strip()
+            if not reference:
+                reference = (project.display_name or "").strip()
+            if reference:
+                references.add(reference)
+        return sorted(references)
+
     def action_create_standard_purchase_orders(self):
         self._sab_check_standard_purchase_user()
         requirements = self._sab_standard_purchase_requirements()
@@ -294,12 +305,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
         for supplier_id, supplier_requirements in grouped.items():
             supplier = self.env["sab.supplier"].browse(supplier_id)
             partner = supplier.partner_id
-            project_refs = sorted(
-                set(
-                    supplier_requirements.mapped("project_id.sab_project_reference")
-                    or supplier_requirements.mapped("project_id.display_name")
-                )
-            )
+            project_refs = supplier_requirements._sab_native_project_refs()
             project_ids = supplier_requirements.mapped("project_id").ids
             procurement_bom_ids = supplier_requirements.mapped("bom_id").ids
 

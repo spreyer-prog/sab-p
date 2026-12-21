@@ -296,22 +296,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
             for supplier_id, supplier_requirements in grouped.items():
                 supplier = self.env["sab.supplier"].browse(supplier_id)
                 partner = supplier.partner_id
-                project_refs = [
-                    reference
-                    for reference in supplier_requirements.mapped(
-                        "project_id.sab_project_reference"
-                    )
-                    if reference
-                ]
-                if not project_refs:
-                    project_refs = [
-                        name
-                        for name in supplier_requirements.mapped(
-                            "project_id.display_name"
-                        )
-                        if name
-                    ]
-                project_refs = sorted(set(project_refs))
+                project_refs = supplier_requirements._sab_native_project_refs()
                 project_ids = supplier_requirements.mapped("project_id").ids
                 procurement_bom_ids = supplier_requirements.mapped("bom_id").ids
 
