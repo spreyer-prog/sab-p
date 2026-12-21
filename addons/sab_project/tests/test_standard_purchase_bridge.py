@@ -2021,6 +2021,13 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(len(lines), 1 if merged else 2)
         if merged:
             self.assertEqual(bound.product_qty, 7)
+            self.assertEqual(bound.sab_material_usage_state, 'mixed')
+            summary = bound.sab_grouped_allocation_summary
+            self.assertIn('%s / %s: 2' % (requirement.project_id.display_name,
+                                         requirement.source_cabinet_bom_id.name), summary)
+            self.assertIn('Freier Lagerbedarf: 5', summary)
+            self.assertEqual(bound.action_sab_view_line_material_requirements()['domain'],
+                             [('id', 'in', requirement.ids)])
         else:
             self.assertEqual((bound.product_qty, free.product_qty), (2, 5))
             self.assertEqual(bound.sab_material_usage_state, 'project')
@@ -3099,6 +3106,13 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
             self.assertEqual(sum(matching.mapped('product_qty')), quantity)
             self.assertTrue(all(l.price_unit == price for l in matching))
             self.assertTrue(all(supplier_product.supplier_article_number in l.name for l in matching))
+            if code == '1SL1920A00' and len(matching) == 1:
+                self.assertIn('%s / SYN Aggregation / UV1: 1' % self.project.display_name,
+                              matching.sab_grouped_allocation_summary)
+                self.assertIn('%s / SYN Aggregation / UV3: 3' % self.project.display_name,
+                              matching.sab_grouped_allocation_summary)
+                self.assertEqual(set(matching.action_sab_view_line_material_requirements()['domain'][0][2]),
+                                 set(requirements.filtered(lambda r: r.odoo_purchase_line_id == matching).ids))
         self.assertAlmostEqual(sum(lines.mapped('price_subtotal')), 255.90, places=2)
         self.assertEqual({r.id: (r.source_cabinet_line_id.id, r.source_cabinet_bom_id.id,
                                r.unit_purchase_price, r.quantity) for r in requirements}, original)

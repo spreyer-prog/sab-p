@@ -156,6 +156,60 @@ class PurchaseOrderLineSabAllocation(models.Model):
         ('legacy', 'Altbestand'), ('valid', 'Zuordnung geprüft'), ('invalid', 'Zuordnung prüfen'),
     ], compute='_compute_sab_material_allocation_status', string='Materialzuordnung')
 
+    sab_grouped_allocation_summary = fields.Char(
+        string='Interne Bestellzuordnungen', compute='_compute_sab_grouped_allocation_summary',
+        compute_sudo=False, readonly=True,
+        help='Bestellte Mengen je Materialquelle, einschließlich etwaiger Mindestbestandsauffüllung; keine gebuchten oder reservierten Mengen.')
+
+    @api.depends_context('uid', 'company', 'lang')
+    @api.depends(_MARKER, _GROUP, 'product_qty', 'product_uom_id')
+    def _compute_sab_grouped_allocation_summary(self):
+        for line in self:
+            line.sab_grouped_allocation_summary = False
+            if not line.id or not line.sab_material_allocation_grouped:
+                continue
+            try:
+                line.check_access('read')
+                rows = line._sab_allocation_rows()
+                _assert_allocations(line, rows)
+                quantities = {}
+                labels = {}
+                for row in rows:
+                    requirement = row.requirement_id.with_env(line.env)
+                    if requirement:
+                        requirement.check_access('read')
+                        project = requirement.project_id
+                        cabinet = requirement.source_cabinet_bom_id
+                        project.check_access('read')
+                        cabinet.check_access('read')
+                        key = (0, project.id or 0, cabinet.id or 0)
+                        labels[key] = '%s / %s' % (project.display_name or _('Ohne Projekt'),
+                                                    cabinet.name or _('Ohne Verteiler'))
+                    else:
+                        key = (1, 0, 0)
+                        labels[key] = _('Freier Lagerbedarf')
+                    quantities[key] = quantities.get(key, 0.0) + row.quantity
+                line.sab_grouped_allocation_summary = '; '.join(
+                    '%s: %s' % (labels[key], format(quantities[key], '.15g'))
+                    for key in sorted(quantities))
+            except AccessError:
+                line.sab_grouped_allocation_summary = _('Zuordnungen nicht vollständig einsehbar')
+            except ValidationError:
+                line.sab_grouped_allocation_summary = _('Materialzuordnung prüfen')
+
+    def action_sab_view_line_material_requirements(self):
+        self.ensure_one()
+        self.check_access('read')
+        if (not self.order_id.sab_is_suite_order or not self.sab_material_allocation_grouped
+                or not (self.env.user.has_group('sab_project.group_sab_purchasing')
+                        or self.env.user.has_group('base.group_system'))):
+            raise AccessError(_('Keine Berechtigung für diese Materialzuordnungen.'))
+        requirements = self._sab_material_requirements()
+        requirements.check_access('read')
+        action = self.order_id.action_sab_view_material_requirements()
+        action['domain'] = [('id', 'in', requirements.ids)]
+        return action
+
     def _sab_allocation_rows(self):
         return self.env['sab.purchase.material.allocation'].sudo().search([
             ('purchase_line_id', 'in', self.ids),
@@ -310,7 +364,8 @@ class PurchaseOrderLineSabAllocation(models.Model):
         self._sab_check_persisted_material_allocations()
         source_lines.unlink()
         order.invalidate_recordset(['order_line', 'sab_requirement_count', 'sab_source_cabinet_bom_ids'])
-        self.invalidate_recordset(['sab_material_allocation_status', 'sab_material_usage_state'])
+        self.invalidate_recordset(['sab_material_allocation_status', 'sab_material_usage_state',
+                                   'sab_grouped_allocation_summary'])
 
 
 def _commercial_key(line):

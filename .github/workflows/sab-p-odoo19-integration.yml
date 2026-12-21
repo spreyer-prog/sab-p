@@ -122,6 +122,7 @@ jobs:
           python3 addons/sab_project/tools/check_purchase_aggregation_pending.py \
             integration-evidence/purchase-aggregation-probe.log "$aggregation_status" \
             | tee integration-evidence/purchase-aggregation-probe-result.txt
+          grep -q '^Native aggregation diagnostic: .*: PASS$' integration-evidence/purchase-aggregation-probe-result.txt
           # Independently prove the cross-project 2-to-1 invariant with shared top-up.
           cross_project_status=0
           docker run --rm --name "$odoo" --network "$network" \
@@ -134,6 +135,7 @@ jobs:
           python3 addons/sab_project/tools/check_purchase_aggregation_pending.py \
             integration-evidence/cross-project-aggregation-probe.log "$cross_project_status" --case cross-project \
             | tee integration-evidence/cross-project-aggregation-probe-result.txt
+          grep -q '^Native aggregation diagnostic: .*: PASS$' integration-evidence/cross-project-aggregation-probe-result.txt
           # Mixed project/free-stock aggregation, using the same disposable database.
           mixed_status=0
           docker run --rm --name "$odoo" --network "$network" \
@@ -146,6 +148,7 @@ jobs:
           python3 addons/sab_project/tools/check_purchase_aggregation_pending.py \
             integration-evidence/mixed-aggregation-probe.log "$mixed_status" --case mixed \
             | tee integration-evidence/mixed-aggregation-probe-result.txt
+          grep -q '^Native aggregation diagnostic: .*: PASS$' integration-evidence/mixed-aggregation-probe-result.txt
           # Real browser against the disposable Odoo server, not a mock DOM.
           export SAB_GUI_DISPOSABLE_CI=yes
           export SAB_GUI_TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"

@@ -180,8 +180,11 @@
             <xpath expr="//field[@name='order_line']/list/field[@name='product_id']" position="after">
                 <field name="sab_purchase_signal" string="Artikel-Ampel" readonly="1" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'" optional="show"/>
                 <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" readonly="1" optional="hide"/>
-                <field name="sab_project_id" string="Projekt" readonly="1" optional="show"/>
-                <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show"/>
+                <field name="sab_material_allocation_grouped" column_invisible="True"/>
+                <field name="sab_project_id" string="Projekt" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
+                <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
+                <field name="sab_grouped_allocation_summary" readonly="1" optional="show" invisible="not sab_material_allocation_grouped" column_invisible="not parent.sab_is_suite_order"/>
+                <button name="action_sab_view_line_material_requirements" type="object" string="Zuordnungen" invisible="not sab_material_allocation_grouped" groups="sab_project.group_sab_purchasing,base.group_system" column_invisible="not parent.sab_is_suite_order"/>
                 <field name="sab_ordered_supplier_article_number" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
                 <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr. (Stamm)" readonly="1" optional="hide"/>
                 <field name="sab_material_allocation_status" readonly="1" optional="hide" widget="badge" decoration-danger="sab_material_allocation_status == 'invalid'" column_invisible="not parent.sab_is_suite_order"/>
@@ -506,6 +509,9 @@
                 <field name="order_id" readonly="1"/>
                 <field name="product_id" readonly="1"/>
                 <field name="sab_receipt_overview_uom_id" readonly="1"/>
+                <field name="sab_material_allocation_grouped" column_invisible="True"/>
+                <field name="sab_grouped_allocation_summary" readonly="1" optional="show" invisible="not sab_material_allocation_grouped"/>
+                <button name="action_sab_view_line_material_requirements" type="object" string="Zuordnungen" invisible="not sab_material_allocation_grouped" groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <field name="sab_receipt_ordered_stock_qty" readonly="1" invisible="sab_receipt_line_status == 'issue'"/>
                 <field name="sab_receipt_received_stock_qty" readonly="1" invisible="sab_receipt_line_status == 'issue'"/>
                 <field name="sab_receipt_open_stock_qty" readonly="1" invisible="sab_receipt_line_status == 'issue'"/>
