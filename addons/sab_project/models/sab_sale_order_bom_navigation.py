@@ -199,10 +199,19 @@ class SaleOrderSabBomNavigation(models.Model):
             raise ValidationError(_("Bitte zuerst die Einzelstücklisten des bestätigten Auftrags erzeugen."))
         self._sab_check_order_matrix_scope()
 
-    def _sab_matrix_export_content(self):
+    def _sab_matrix_export_source(self):
         self._sab_check_matrix_export()
-        markup = self.read(["sab_material_matrix_html"])[0]["sab_material_matrix_html"]
-        return _matrix_export_bytes(markup, self.company_id.currency_id.name)
+        return self.read(["sab_material_matrix_html"])[0]["sab_material_matrix_html"], self.company_id.currency_id.name
+
+    def _sab_matrix_export_content(self):
+        markup, currency = self._sab_matrix_export_source()
+        return _matrix_export_bytes(markup, currency)
+
+    def action_sab_print_material_matrix(self):
+        self._sab_check_matrix_export()
+        return {"type": "ir.actions.act_url",
+                "url": "/sab/material-matrix/order/%s/print" % self.id,
+                "target": "new"}
 
     def action_sab_export_material_matrix(self):
         self._sab_check_matrix_export()
@@ -246,10 +255,19 @@ class SabMaterialMatrixBomNavigation(models.Model):
                 and self.state != "cancel" and self.source_cabinet_bom_ids):
             raise ValidationError(_("Der Export ist nur für aktive Gesamtstücklisten verfügbar."))
 
-    def _sab_matrix_export_content(self):
+    def _sab_matrix_export_source(self):
         self._sab_check_matrix_export()
-        markup = self.read(["sab_material_summary"])[0]["sab_material_summary"]
-        return _matrix_export_bytes(markup, self.sab_material_currency_id.name)
+        return self.read(["sab_material_summary"])[0]["sab_material_summary"], self.sab_material_currency_id.name
+
+    def _sab_matrix_export_content(self):
+        markup, currency = self._sab_matrix_export_source()
+        return _matrix_export_bytes(markup, currency)
+
+    def action_sab_print_material_matrix(self):
+        self._sab_check_matrix_export()
+        return {"type": "ir.actions.act_url",
+                "url": "/sab/material-matrix/package/%s/print" % self.id,
+                "target": "new"}
 
     def action_sab_export_material_matrix(self):
         self._sab_check_matrix_export()
@@ -385,9 +403,18 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],
                 'target': 'current', 'context': {'create': False}}
 
-    def _sab_matrix_export_content(self):
+    def _sab_matrix_export_source(self):
         markup = self._sab_render_project_material_matrix(self._sab_project_matrix_orders())
-        return _matrix_export_bytes(markup, self.env.company.currency_id.name)
+        return markup, self.env.company.currency_id.name
+
+    def _sab_matrix_export_content(self):
+        markup, currency = self._sab_matrix_export_source()
+        return _matrix_export_bytes(markup, currency)
+
+    def action_sab_print_material_matrix(self):
+        self._sab_matrix_export_source()
+        return {'type': 'ir.actions.act_url', 'url': '/sab/material-matrix/project/%s/print' % self.id,
+                'target': 'new'}
 
     def action_sab_export_material_matrix(self):
         self._sab_render_project_material_matrix(self._sab_project_matrix_orders())
