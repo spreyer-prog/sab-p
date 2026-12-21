@@ -381,6 +381,69 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.add(self.pending, 1, net=100)
         self.assertFalse(self.closes())
 
+    def test_sub_rounding_contract_cannot_be_ignored(self):
+        for state in ('draft', 'cancel'):
+            for quantity, net, message in ((1, 0, 'über die beauftragte Menge'),
+                                           (.002, 101, 'über den beauftragten Nettobetrag')):
+                with self.subTest(state=state, quantity=quantity, net=net):
+                    self.setUp()
+                    self.line.product_uom_qty = .004
+                    self.line.price_subtotal = 100
+                    self.add(self.pending, quantity, net=net)
+                    with self.assertRaisesRegex(ValidationError, message):
+                        self.check_review_billing(state=state)
+
+    def test_sub_rounding_contract_partial_then_closes(self):
+        self.line.product_uom_qty = .004
+        self.line.price_subtotal = 100
+        self.add(self.pending, .002, net=50)
+        self.assertFalse(self.closes())
+        self.add(self.posted, .002, net=0)
+        self.assertTrue(self.closes())
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'):
+            self.check_review_billing(state='draft')
+
+    def test_sub_rounding_current_cannot_exceed_quantity_even_when_free(self):
+        for posted, current in ((10, .004), (4, 6.004)):
+            with self.subTest(posted=posted, current=current):
+                self.setUp()
+                self.add(self.posted, posted)
+                self.add(self.pending, current, net=0)
+                with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'):
+                    self.check_review_billing()
+
+    def test_sub_rounding_credit_cannot_exceed_posted_quantity(self):
+        for posted, current in ((0, .004), (4, 4.004), (4, 4)):
+            with self.subTest(posted=posted, current=current):
+                self.setUp()
+                if posted:
+                    self.add(self.posted, posted)
+                self.refund.state = 'draft'
+                self.add(self.refund, current, net=0)
+                order = NS(order_line=[self.line],
+                           sab_purchase_ntg_review_ids=[NS(sab_purchase_ntg_review=True)])
+                check = context['_check_original_purchase_ntg_refunds']
+                if current > posted:
+                    with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'):
+                        check(order, [self.refund])
+                else:
+                    check(order, [self.refund])
+
+    def test_quantity_comparison_accepts_binary_noise(self):
+        self.line.product_uom_qty = .3
+        self.add(self.posted, .1)
+        self.add(self.pending, .2)
+        self.assertTrue(self.closes())
+
+    def test_open_sub_rounding_contract_not_counted_as_quantity_closed(self):
+        self.add(self.pending, 10, net=900)
+        other = NS(**vars(self.line))
+        other.id = 20
+        other.product_uom_qty = .004
+        other.price_subtotal = 1
+        other.invoice_lines = []
+        self.assertFalse(self.closes(other))
+
     def test_zero_contract_net_cannot_charge_positive(self):
         self.line.price_subtotal = 0
         self.add(self.pending, 1, net=1)

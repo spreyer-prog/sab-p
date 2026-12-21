@@ -762,6 +762,21 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(final.state, 'draft')
         self.assertEqual(first.state, 'posted')
         self.assertEqual(order.sab_purchase_ntg_posted_net, 400)
+        # A nonzero quantity smaller than the commercial UoM rounding must
+        # not evade the ceiling. Deliberately inject an exact fractional draft
+        # quantity in this synthetic rollback fixture, never in posted history.
+        with self.assertRaisesRegex(ValidationError, 'über die beauftragte Menge'), self.env.cr.savepoint():
+            final_line.price_unit = 0
+            final_line.flush_recordset(['quantity', 'price_unit'])
+            tiny = contract_line.product_uom_id.rounding / 4
+            self.env.cr.execute('UPDATE account_move_line SET quantity = %s WHERE id = %s',
+                                [6 + tiny, final_line.id])
+            final_line.invalidate_recordset(['quantity'])
+            self.assertGreater(final_line.quantity, 6)
+            final.action_post()
+        self.assertEqual(final.state, 'draft')
+        self.assertEqual(first.state, 'posted')
+        self.assertEqual(order.sab_purchase_ntg_posted_net, 400)
         final_line.quantity = 6
         final_line.price_unit = 101
         self.assertEqual(final_line.price_subtotal, 606)
@@ -814,6 +829,16 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(credit.state, 'draft')
         with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'), self.env.cr.savepoint():
             credit_line.quantity = 11
+            credit.action_post()
+        self.assertEqual(credit.state, 'draft')
+        with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'), self.env.cr.savepoint():
+            credit_line.price_unit = 0
+            credit_line.flush_recordset(['quantity', 'price_unit'])
+            tiny = contract_line.product_uom_id.rounding / 4
+            self.env.cr.execute('UPDATE account_move_line SET quantity = %s WHERE id = %s',
+                                [10 + tiny, credit_line.id])
+            credit_line.invalidate_recordset(['quantity'])
+            self.assertGreater(credit_line.quantity, 10)
             credit.action_post()
         self.assertEqual(credit.state, 'draft')
         with self.assertRaisesRegex(ValidationError, 'netto fakturierten Betrag'), self.env.cr.savepoint():

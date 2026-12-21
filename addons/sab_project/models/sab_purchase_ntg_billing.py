@@ -151,6 +151,11 @@ def _linked_invoice_quantities(line, pending):
     return posted, current, posted_net, current_net
 
 
+def _quantity_exceeds(value, limit):
+    """Only tolerate binary arithmetic noise, not commercial UoM rounding."""
+    return value > limit and value - limit > 1e-12 * max(abs(value), abs(limit))
+
+
 def _check_original_purchase_ntg_refunds(order, refunds):
     """A new linked credit must not invent an original contractual balance."""
     if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
@@ -174,7 +179,7 @@ def _check_original_purchase_ntg_refunds(order, refunds):
             net += subtotal
         if not isfinite(quantity) or not isfinite(net):
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Gutschrift.'))
-        if float_compare(quantity, posted, precision_rounding=line.product_uom_id.rounding) > 0:
+        if _quantity_exceeds(quantity, posted):
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Die Gutschrift überschreitet die bereits netto fakturierte Menge der Vertragsposition.'))
         # Negative contract lines and native down-payment deductions are not
         # ordinary positive contractual balances. Retain their existing policy.
@@ -215,24 +220,24 @@ def _closes_original_quantities(lines, pending):
             continue
         _check_invoice_quantity_units(line.product_uom_id, line.product_uom_id)
         rounding = line.product_uom_id.rounding
-        if float_compare(line.product_uom_qty, 0, precision_rounding=rounding) <= 0:
-            continue
+        sub_rounding_contract = float_compare(line.product_uom_qty, 0, precision_rounding=rounding) <= 0
         contract_net = line.price_subtotal
         if not isfinite(contract_net):
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültiger Vertragsnettobetrag.'))
         posted, current, posted_net, current_net = _linked_invoice_quantities(line, pending)
         if not isfinite(posted + current) or not isfinite(posted_net + current_net):
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige kumulierte Rechnungsmenge oder Nettobetrag.'))
-        has_current = float_compare(current, 0, precision_rounding=rounding) > 0
-        if has_current and float_compare(posted + current, line.product_uom_qty,
-                                         precision_rounding=rounding) > 0:
+        has_current = current > 0
+        if has_current and _quantity_exceeds(posted + current, line.product_uom_qty):
             raise ValidationError(_(
                 'Nachtragsabrechnung gesperrt: Eine Vertragsposition würde '
                 'über die beauftragte Menge hinaus abgerechnet. Bitte die '
                 'Rechnungsmenge oder die verbindliche Vertragsgrundlage klären.'))
         positive = positive or has_current
-        quantity_closed = float_compare(posted + current, line.product_uom_qty,
-                                        precision_rounding=rounding) >= 0
+        quantity_closed = (not _quantity_exceeds(line.product_uom_qty, posted + current)
+                           if sub_rounding_contract else
+                           float_compare(posted + current, line.product_uom_qty,
+                                         precision_rounding=rounding) >= 0)
         all_closed = all_closed and quantity_closed
         currency = line.order_id.currency_id
         if contract_net < 0:
