@@ -13,6 +13,7 @@ from ..models.sab_odoo_purchase_project_status import (
 from .sab_receipt_move_distribution import _entry_grid_quantity, _entry_move_distribution
 from .sab_receipt_entry_grouping import receipt_groups, distribute_group_deliveries
 from .sab_receipt_entry_transfer import transfer_group_entries
+from .sab_receipt_commercial_signature import receipt_commercial_signature
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -133,7 +134,12 @@ class PurchaseOrderReceiptEntry(models.Model):
                 open_qty = 0.0
                 moves = self.env['stock.move']
             rows.append((line, moves, open_qty, uom, ordered_qty, received_qty))
+            try:
+                commercial_signature = receipt_commercial_signature(line)
+            except ValueError as exc:
+                raise ValidationError('Ungültige Bestellkonditionen oder Materialzuordnung.') from exc
             snapshot.append([line.id, line.product_id.id, uom.id, uom.rounding, uom.factor,
+                             commercial_signature,
                              line.product_uom_id.id, line.product_uom_id.factor,
                              line.product_qty, line.qty_received, ordered_qty, received_qty, open_qty,
                              line.sab_purchase_requirement_id.id,

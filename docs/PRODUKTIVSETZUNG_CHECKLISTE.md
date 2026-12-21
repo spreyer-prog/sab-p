@@ -1233,3 +1233,8 @@ Ausgang `7b6a6852391c7655d2757d3320466f1cb4292916`: Schnelltests 50764675785 fai
 ### 21.12.2026 – Mischbestellung: zusätzlicher nativer Abnahmetest (Testpaket, Modul unverändert)
 
 Ausgang `411f6ce5d3de238c05d14a7426b190aa4a008706`: Schnelltests 50774882787 success, Python-Joblog 1998 Tests. Bestehende synthetische Mischbestellung (2 Projekt + 5 Lager) prüft nun persistente exakte Mengen/Snapshots, Teil-/Restzugang und freie Retoure; separate streng ausgewertete Zielprobe verlangt eine native Zeile nach kompatibler Entwurfszusammenführung. 20 isolierte lokale Tests bestanden (7 Snapshot- und 13 Logauswertungs-Tests); nativer Ausschnitt Syntax bestanden, Kandidaten-CI und Enterprise/GUI offen. Keine operative Aggregation, keine historische oder produktive Datenänderung. [Nachweis](NATIVE_MIXED_AGGREGATION_EVIDENCE_2026-12-21.md).
+
+
+### 21.12.2026 – 19.0.5.178.242: Wareneingang an aktuelle Konditionen und Materialzuordnungen binden
+
+Ausgang `eba5c2388c25cf90befb08c77769813d2dab3e71`: Schnelltests 50786471241 und Community 50786471388 success; gelesene Logs 2008 Python, 21 JS, 444 reguläre native Tests, 8 PostgreSQL, zwei Mindestbestandsproben. Separate Aggregationsproben 7 statt 3, projektübergreifend 2 statt 1 sowie Mischbestellung 2 statt 1. Der operative Wareneingangssnapshot enthält nun einen Fingerabdruck der aktuellen Konditionen und persistenten Materialzuordnungen; veraltete Dialoge bei Ansichtswechsel/Wiederherstellen/Buchung abgewiesen. 5 isolierte lokale Tests bestanden, bestehende native Teil-/Restzugangsregression erweitert, Kandidaten-CI und Enterprise/GUI offen. Keine historische oder produktive Änderung und keine native Aggregation. [Nachweis](docs/NATIVE_RECEIPT_COMMERCIAL_SNAPSHOT_19.0.5.178.242.md)

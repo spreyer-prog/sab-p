@@ -2080,6 +2080,22 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
 
     def test_receipt_entry_preserves_project_requirement_on_partial_and_rest(self):
         _cabinet, _total, _package, requirement, purchase_order = self._confirm_standard_purchase_order()
+        # Review the commercial snapshot with a real, unbooked synthetic order.
+        # An authorized price edit must not be silently accepted by an old dialog.
+        stale = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
+        stale.delivery_note = 'SYN-STALE-TERMS'
+        line = purchase_order.order_line
+        price = line.price_unit
+        line.write({'price_unit': price + 1.0})
+        self.env.flush_all()
+        for action in (stale.action_show_individual, stale.action_restore_all, stale.action_book):
+            with self.assertRaisesRegex(ValidationError, 'zwischenzeitlich geändert'):
+                with self.env.cr.savepoint():
+                    action()
+        self.assertEqual(line.qty_received, 0)
+        self.assertFalse(purchase_order.invoice_ids)
+        self.assertFalse(stale.superseded)
+        line.write({'price_unit': price})
         for quantity, note in ((2, 'SYN-WE-PROJECT-1'), (4, 'SYN-WE-PROJECT-2')):
             wizard = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
             wizard.delivery_note = note
