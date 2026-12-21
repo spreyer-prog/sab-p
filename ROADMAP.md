@@ -1179,3 +1179,8 @@ Ausgang `627d7e863942ac4e50c0ea061efef668677102ed`: Schnelltests [50840367842](h
 ### 21.12.2026 – 19.0.5.178.246: Korrektur der isolierten Lieferentwurf-Regression
 
 Ausgang `5cf819d2845c5fe9240d2e529bb09a113336d194`: Schnelltests 50852079096 sieben Errors bei 2061 Tests (veraltete Fixture, Integer statt Lieferadressdatensatz); Community 50852079077 success, 444 native Tests, 8 PostgreSQL, 4 reale ORM-Parallelfälle, 2 Mindestbestandsproben und Community-Matrix-GUI PASS. Drei separate Aggregationsproben weiterhin negativ. Lokale Übernahme der bestehenden neun Tests und tatsächlichen Modellmethoden: 7 Errors reproduziert, nach Fixture-Anpassung 9/9 bestanden; Geschäftslogik und Version unverändert. Neue CI, Odoo.sh/GUI-Abnahme offen. Keine historische oder produktive Datenänderung. [Nachweis](docs/CABINET_DRAFT_ROUTE_REVIEW_CI_2026-12-21.md).
+
+
+### 21.12.2026 – Native GUI-Historienprüfung (Modul 19.0.5.178.246 unverändert)
+
+Ausgang `b9fb9eb3534c4d68e39f8fcefac6dfb38866fbc2`: Schnelltests 50862948866 success (2.061 Python, 21 JavaScript). Bestehender isolierter Community-Browserlauf um native Historienabnahme für synthetisches Projekt und Auftrag erweitert: eingeklappt, keine rechte Chatter-Spalte, tatsächliche interne Notiz und native Nachrichtenbuttons beim Öffnen, danach Einklappen. Lokaler Chromium-Helfer positiv und Negativkontrolle erfolgreich; neue echte GUI noch nicht ausgeführt, keine Enterprise-Abnahme. Kein Modellcode geändert; Aggregation weiter offen. [Nachweis](https://github.com/spreyer-prog/sab-p/blob/agent/leitfaden-gesamtstand/docs/LIVE_FORM_HISTORY_GUI_2026-12-21.md).

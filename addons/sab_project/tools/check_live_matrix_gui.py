@@ -12,6 +12,8 @@ SUPPLIER_NAME = 'SAB GUI synthetic supplier'
 REPLACEMENT_NAME = 'SAB GUI replacement B'
 ADDITION_NAME = 'SAB GUI additional C'
 MARKER = 'SAB_GUI_FIXTURE='
+HISTORY_ORDER_NOTE = 'SAB GUI synthetic order history note'
+HISTORY_PROJECT_NOTE = 'SAB GUI synthetic project history note'
 
 
 def require_disposable():
@@ -98,8 +100,12 @@ def seed(env):
     addition_key = material_key(dict(cabinets[0].line_ids._sab_material_row(),
                                      odoo_product_id=addition.id, product_id=False))
     order.with_user(engineer).action_open_sab_material_matrix()
+    # Synthetic internal notes only. Never send a customer message.
+    for record, marker in ((order, HISTORY_ORDER_NOTE), (project, HISTORY_PROJECT_NOTE)):
+        record.with_context(mail_notify_force_send=False).message_post(
+            body=marker, message_type='comment', subtype_xmlid='mail.mt_note', partner_ids=[])
     env.cr.commit()  # only the isolated fixture, never a business database
-    print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'rows': rows,
+    print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
         'replacement': replacement.id, 'replacement_key': replacement_key,
         'addition': addition.id, 'addition_key': addition_key}), flush=True)
 
@@ -411,7 +417,11 @@ def run_browser(base, fixture_path, evidence):
                 'db': 'sab_ci', 'login': LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
             assert session['uid'] == fixture['uid']
             rows = fixture['rows']
+            from check_live_form_history import exercise_form_history
+            page.goto(f'/odoo/project.project/{fixture["project"]}')
+            exercise_form_history(page, expect, evidence, HISTORY_PROJECT_NOTE, 'project')
             page.goto(f'/odoo/sale.order/{fixture["order"]}')
+            exercise_form_history(page, expect, evidence, HISTORY_ORDER_NOTE, 'sale-order')
             page.locator('button[name="action_open_sab_material_matrix"]:visible').click()
             links = [page.locator(f'a[href="{r["href"]}"]') for r in rows]
             for link in links:
