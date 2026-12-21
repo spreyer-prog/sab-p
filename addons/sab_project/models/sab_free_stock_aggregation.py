@@ -28,6 +28,7 @@ def _key(line):
     return (line.order_id, line.sab_free_stock_article_id, line.product_id,
             line.product_uom_id, line.name, line.price_unit, line.discount,
             line.date_planned.date(),
+            bool(getattr(line, "sab_material_allocation_tracked", False)),
             tuple((name, getattr(line, name)) for name in _TERMS if name in line._fields))
 
 

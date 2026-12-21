@@ -1379,6 +1379,94 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertFalse(first.order_line._sab_allocation_rows())
         self.assertFalse(first.picking_ids or first.invoice_ids)
 
+    def test_extra_addition_preserves_material_allocation_provenance(self):
+        from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
+
+        _cabinet, _total, _package, _requirement, project_order = self._create_standard_purchase_order()
+        header = {name: getattr(project_order[name], "id", project_order[name]) or False
+                  for name in _sab_merge_header_fields(project_order)}
+        Order = self.env["purchase.order"]
+        order = Order.create({**header, "sab_is_suite_order": True})
+
+        def dialog(target, quantity, price):
+            wizard = self.env["sab.native.stock.extra"].browse(
+                target.action_sab_add_free_stock()["res_id"])
+            wizard.write({"article_id": self.supplier_product.id, "quantity": quantity,
+                          "price_unit": price})
+            return wizard
+
+        first_w = dialog(order, 2, 25)
+        first_w.action_add()
+        first = first_w.result_line_id
+        second_w = dialog(order, 3, 26)
+        second_w.action_add()
+        second = second_w.result_line_id
+        self.assertNotEqual(first, second)
+        second.write({"price_unit": 25, "date_planned": first.date_planned})
+        third = dialog(order, 4, 25)
+        self.env.flush_all()
+        allocation = second._sab_allocation_rows()
+        self.assertEqual(len(allocation), 1)
+        before = allocation.quantity
+        # Synthetic corruption only: the row that consolidation would absorb.
+        try:
+            self.env.cr.execute(
+                "UPDATE sab_purchase_material_allocation SET quantity=%s WHERE id=%s",
+                (before + 1, allocation.id))
+            allocation.invalidate_recordset(["quantity"], flush=False)
+            with self.assertRaisesRegex(ValidationError, "persistierte Materialzuordnung"):
+                third.action_add()
+            order.invalidate_recordset(["order_line"])
+            self.assertEqual(set(order.order_line.ids), set((first | second).ids))
+            self.assertEqual((first.product_qty, second.product_qty), (2, 3))
+            self.assertFalse(third.completed or third.result_line_id)
+            self.assertEqual(second._sab_allocation_rows(), allocation)
+            self.assertFalse(order.picking_ids or order.invoice_ids)
+        finally:
+            self.env.cr.execute(
+                "UPDATE sab_purchase_material_allocation SET quantity=%s WHERE id=%s",
+                (before, allocation.id))
+            allocation.invalidate_recordset(["quantity"], flush=False)
+
+        third.action_add()
+        third.action_add()
+        self.assertEqual(order.order_line, first)
+        self.assertEqual(first.product_qty, 9)
+        self.assertEqual(first._sab_allocation_rows().quantity, 9)
+        self.assertTrue(first._sab_check_persisted_material_allocations())
+        self.assertFalse(order.picking_ids or order.invoice_ids)
+
+        legacy_order = Order.create({**header, "sab_is_suite_order": True})
+        legacy_w = dialog(legacy_order, 2, 25)
+        legacy_w.action_add()
+        legacy = legacy_w.result_line_id
+        # Model a pre-allocation draft in this synthetic transaction only.
+        self.env.flush_all()
+        self.env.cr.execute(
+            "DELETE FROM sab_purchase_material_allocation WHERE purchase_line_id=%s",
+            (legacy.id,))
+        self.env.cr.execute(
+            "UPDATE purchase_order_line SET sab_material_allocation_tracked=FALSE WHERE id=%s",
+            (legacy.id,))
+        self.env.invalidate_all(flush=False)
+        self.assertFalse(legacy.sab_material_allocation_tracked)
+        self.assertFalse(legacy._sab_allocation_rows())
+        new_w = dialog(legacy_order, 3, 25)
+        new_w.action_add()
+        new = new_w.result_line_id
+        self.assertNotEqual(new, legacy)
+        self.assertTrue(new.sab_material_allocation_tracked)
+        self.assertEqual(new._sab_allocation_rows().quantity, 3)
+        self.assertEqual(legacy.product_qty, 2)
+        self.assertFalse(legacy._sab_allocation_rows())
+        new.write({"date_planned": legacy.date_planned})
+        legacy_order.action_merge()
+        self.assertEqual(set(legacy_order.order_line.ids), set((legacy | new).ids))
+        self.assertEqual((legacy.product_qty, new.product_qty), (2, 3))
+        self.assertFalse(legacy.sab_material_allocation_tracked)
+        self.assertTrue(new._sab_check_persisted_material_allocations())
+        self.assertFalse(legacy_order.picking_ids or legacy_order.invoice_ids)
+
     def test_explicit_merge_normalizes_existing_free_stock_draft_groups(self):
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
 

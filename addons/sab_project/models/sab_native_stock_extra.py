@@ -121,6 +121,16 @@ def _check_material_usage(order):
         ) % ', '.join(missing))
 
 
+def _check_extra_order_material_identity(order, result=None):
+    """Keep every existing source intact, including rows a merge may absorb."""
+    order.invalidate_recordset(['order_line'])
+    lines = order.order_line
+    lines._sab_check_current_material_identity()
+    lines._sab_check_bound_material_line()
+    if result is not None and (result not in lines or not result.sab_material_allocation_tracked):
+        raise ValidationError(_('Zusatzmaterial benötigt eine persistierte Materialzuordnung in dieser Bestellung.'))
+
+
 def _check_extra_usage(usage, package, cabinet):
     if usage == 'stock':
         if package or cabinet:
@@ -469,6 +479,7 @@ class SabNativeStockExtra(models.TransientModel):
         order.invalidate_recordset()
         if order.state != "draft" or order.company_id != self.env.company:
             raise ValidationError(_("Zusatzmaterial benötigt einen unversendeten Entwurf der aktiven Firma."))
+        _check_extra_order_material_identity(order)
         article, product = self.article_id, self.product_id
         number = _check_stock_source(order, article, product)
         quantity = _exact_quantity(self.quantity)
@@ -479,6 +490,7 @@ class SabNativeStockExtra(models.TransientModel):
         if self.usage in ("project_internal", "project_ntg"):
             with self.env.cr.savepoint():
                 line = self._sab_add_project_purchase_extra(self.package_id, self.cabinet_id, order, article, product, quantity)
+                _check_extra_order_material_identity(order, line)
                 super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
             return {"type": "ir.actions.act_window_close"}
         description = _stock_supplier_line_description(product, order.partner_id, self.env.user.lang, number)
@@ -491,6 +503,7 @@ class SabNativeStockExtra(models.TransientModel):
                 "sab_free_stock_article_id": article.id,
             })
             line = consolidate_new_free_stock_line(line)
+            _check_extra_order_material_identity(order, line)
             super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
         return {"type": "ir.actions.act_window_close"}
 
