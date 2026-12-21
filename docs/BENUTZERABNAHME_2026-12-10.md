@@ -982,3 +982,8 @@ Ausgang `ac3ff9b8e42da4a0a45c749a21aa9a754ca5ef31`: Schnelltests 50755823860 und
 ### 21.12.2026 – CI-Korrektur zu 19.0.5.178.241 (Testpaket)
 
 Ausgang `7b6a6852391c7655d2757d3320466f1cb4292916`: Schnelltests 50764675785 failure (1996 Python, 7 Errors: fehlender Originalhelper im AST-Testkontext), JS success; Community 50764675674 success (444 native Tests, 8 PostgreSQL, 4 ORM-Szenarien, 2 Mindestbestandsproben und Matrix-GUI). Separate Aggregationsproben weiterhin 7 statt 3 und 2 statt 1. Gutschriftentests binden tatsächlichen _quantity_exceeds-Helper; zwei zusätzliche Regressionen zu Pack- und Batchmengen unter UoM-Rundung. Lokal Ausgang 7 Errors reproduziert, Kandidat 16/16; bei Rücktausch auf alten gerundeten Vergleich beide neuen Tests negativ. Keine operative Codeänderung, Modulversion unverändert, Kandidaten-CI und Enterprise/GUI offen. Keine historische oder produktive Datenänderung. [Nachweis](NATIVE_NTG_REFUND_TEST_CI_2026-12-21.md).
+
+
+### 21.12.2026 – Mischbestellung: zusätzlicher nativer Abnahmetest (Testpaket, Modul unverändert)
+
+Ausgang `411f6ce5d3de238c05d14a7426b190aa4a008706`: Schnelltests 50774882787 success, Python-Joblog 1998 Tests. Bestehende synthetische Mischbestellung (2 Projekt + 5 Lager) prüft nun persistente exakte Mengen/Snapshots, Teil-/Restzugang und freie Retoure; separate streng ausgewertete Zielprobe verlangt eine native Zeile nach kompatibler Entwurfszusammenführung. 20 isolierte lokale Tests bestanden (7 Snapshot- und 13 Logauswertungs-Tests); nativer Ausschnitt Syntax bestanden, Kandidaten-CI und Enterprise/GUI offen. Keine operative Aggregation, keine historische oder produktive Datenänderung. [Nachweis](NATIVE_MIXED_AGGREGATION_EVIDENCE_2026-12-21.md).

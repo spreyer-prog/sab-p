@@ -12,7 +12,11 @@ KNOWN = re.compile(r'AssertionError:[^\n]*SAB_NATIVE_AGGREGATION: expected 3, ob
 CHECKPOINT = re.compile(r'^.*\bINFO\b[^\n]*SAB_NATIVE_AGGREGATION_E2E: receipt-return-recovery-bill verified\s*$', re.M)
 CROSS_PROJECT_KNOWN = re.compile(r'AssertionError:[^\n]*SAB_CROSS_PROJECT_AGGREGATION: expected 1, observed 2\s*$', re.M)
 CROSS_PROJECT_CHECKPOINT = re.compile(r'^.*\bINFO\b[^\n]*SAB_CROSS_PROJECT_AGGREGATION_E2E: two-project-receipt-topup verified\s*$', re.M)
+MIXED_TEST = 'TestSabNativeAggregationPending.test_pending_native_mixed_project_stock'
+MIXED_KNOWN = re.compile(r'AssertionError:[^\n]*SAB_MIXED_AGGREGATION: expected 1, observed 2\s*$', re.M)
+MIXED_CHECKPOINT = re.compile(r'^.*\bINFO\b[^\n]*SAB_MIXED_AGGREGATION_E2E: project-stock-receipt-return verified\s*$', re.M)
 CASES = {
+    'mixed': (MIXED_TEST, MIXED_KNOWN, MIXED_CHECKPOINT, 'KNOWN_FAIL_MIXED_2_INSTEAD_OF_1'),
     'cabinet': (TEST, KNOWN, CHECKPOINT, 'KNOWN_FAIL_7_INSTEAD_OF_3'),
     'cross-project': (CROSS_PROJECT_TEST, CROSS_PROJECT_KNOWN, CROSS_PROJECT_CHECKPOINT, 'KNOWN_FAIL_2_INSTEAD_OF_1'),
 }

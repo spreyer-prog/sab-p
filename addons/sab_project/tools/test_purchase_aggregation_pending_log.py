@@ -76,3 +76,34 @@ class CrossProjectAggregationProbeEvidence(unittest.TestCase):
                             (self.cross_log(errors=1), 1)):
             with self.subTest(log=log), self.assertRaises(ValueError):
                 classify(log, status, case='cross-project')
+
+
+class MixedAggregationProbeEvidence(unittest.TestCase):
+    checkpoint = AggregationProbeEvidence.checkpoint
+    log = AggregationProbeEvidence.log
+    mixed_test = 'TestSabNativeAggregationPending.test_pending_native_mixed_project_stock'
+    mixed_checkpoint = 'INFO sab_ci odoo.test: SAB_MIXED_AGGREGATION_E2E: project-stock-receipt-return verified'
+    mixed_failure = 'AssertionError: 2 != 1 : SAB_MIXED_AGGREGATION: expected 1, observed 2'
+
+    def mixed_log(self, **kwargs):
+        kwargs.setdefault('start', self.mixed_test)
+        return self.log(**kwargs).replace(self.checkpoint, self.mixed_checkpoint)
+
+    def test_mixed_success_and_known_gap(self):
+        self.assertEqual(classify(self.mixed_log(), 0, case='mixed'), 'PASS')
+        self.assertEqual(classify(self.mixed_log(failed=1, detail=self.mixed_failure), 1, case='mixed'),
+                         'KNOWN_FAIL_MIXED_2_INSTEAD_OF_1')
+
+    def test_mixed_missing_checkpoint_or_wrong_count_rejected(self):
+        for log, status in ((self.mixed_log(checkpoint=False), 0),
+                            (self.mixed_log(failed=1, detail=self.mixed_failure, checkpoint=False), 1),
+                            (self.mixed_log(failed=1, detail=self.mixed_failure.replace('observed 2', 'observed 3')), 1),
+                            (self.mixed_log(detail=self.mixed_checkpoint), 0),
+                            (self.mixed_log(failed=1, detail=self.mixed_failure), 0)):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                classify(log, status, case='mixed')
+
+    def test_mixed_evidence_cannot_be_substituted(self):
+        for case in ('cabinet', 'cross-project'):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                classify(self.mixed_log(), 0, case=case)
