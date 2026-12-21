@@ -43,7 +43,7 @@ path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_billin
 if not path.exists():
     path = Path(__file__).with_name('candidate.py')
 selected = {'_check_invoice_quantity_units', '_linked_invoice_entry_amounts',
-            '_linked_invoice_quantities', '_check_original_purchase_ntg_refunds'}
+            '_linked_invoice_quantities', '_quantity_exceeds', '_check_original_purchase_ntg_refunds'}
 methods = [node for node in ast.parse(path.read_text(encoding='utf-8')).body
            if isinstance(node, ast.FunctionDef) and node.name in selected]
 context = dict(ValidationError=ValidationError, _=lambda x: x, isfinite=isfinite,
@@ -139,6 +139,20 @@ class RefundPostingTest(unittest.TestCase):
     def test_compatible_pack(self):
         self.add(self.refund, 2, 1000, product_uom_id=Unit(factor=5))
         check(self.order, [self.refund])
+
+    def test_compatible_pack_sub_rounding_excess(self):
+        self.add(self.refund, 2.0008, 0, product_uom_id=Unit(factor=5))
+        with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'):
+            check(self.order, [self.refund])
+
+    def test_batch_sub_rounding_excess(self):
+        second = self.move('out_refund', 'draft', 4)
+        self.add(self.refund, 5.002, 0)
+        self.add(second, 5.002, 0)
+        check(self.order, [self.refund])
+        check(self.order, [second])
+        with self.assertRaisesRegex(ValidationError, 'netto fakturierte Menge'):
+            check(self.order, [self.refund, second])
 
     def test_invalid_quantity_and_net(self):
         row = self.add(self.refund, float('nan'), 100)
