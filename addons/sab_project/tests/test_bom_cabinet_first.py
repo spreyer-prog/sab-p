@@ -618,11 +618,27 @@ class TestCabinetFirstBom(TransactionCase):
             self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_cabinet_delivery_wizard_form').id, 'form')])
             wizard = self.env[action['res_model']].browse(action['res_id'])
             self.assertEqual(wizard.order_id, order)
+            eligible = wizard._eligible_delivery_picking_types()
+            self.assertIn(warehouse.out_type_id, eligible)
+            self.assertNotIn(warehouse.in_type_id, eligible)
+            self.assertEqual(wizard.eligible_picking_type_ids, eligible)
+            self.assertEqual(wizard.picking_type_id, eligible if len(eligible) == 1 else self.env['stock.picking.type'])
             wizard.picking_type_id = warehouse.out_type_id
             return wizard
         def row(wizard, name):
             return wizard.line_ids.filtered(lambda line: line.cabinet_name == name)
         first = new_wizard()
+        first.picking_type_id = warehouse.in_type_id
+        first.action_reload_cabinets()
+        self.assertFalse(first.picking_type_id)
+        first.picking_type_id = warehouse.out_type_id
+        first.action_reload_cabinets()
+        self.assertEqual(first.picking_type_id, warehouse.out_type_id)
+        with self.assertRaisesRegex(ValidationError, 'direkte einstufige'), self.env.cr.savepoint():
+            first.picking_type_id = warehouse.in_type_id
+            row(first, 'UV1').write({'quantity': 1, 'product_id': finished.id})
+            first.action_create_delivery_draft()
+        self.assertFalse(first.picking_id)
         self.assertEqual(row(first, 'UV1').available_quantity, 3)
         self.assertEqual(row(first, 'UV2').available_quantity, 0)
         self.assertEqual(row(first, 'UV3').available_quantity, 1)

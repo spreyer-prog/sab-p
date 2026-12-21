@@ -18,6 +18,17 @@ _CABINET_QUANT_SCOPE = ContextVar('sab_cabinet_quant_scope', default=None)
 _POSTING = ContextVar('sab_cabinet_delivery_posting', default=frozenset())
 
 
+def _cabinet_delivery_type_eligible(picking_type, company):
+    """Use exactly the supported direct, firm-owned outgoing stock scope."""
+    warehouse = picking_type.warehouse_id
+    source = picking_type.default_location_src_id
+    return bool(picking_type.active and picking_type.code == 'outgoing'
+                and picking_type.company_id == company and warehouse
+                and warehouse.company_id == company and warehouse.delivery_steps == 'ship_only'
+                and source and source == warehouse.lot_stock_id
+                and source.company_id == company and source.usage == 'internal')
+
+
 def _cabinet_quant_eligibility(company_id):
     """The direct whole-cabinet path accepts only loose firm-owned stock."""
     return [('company_id', '=', company_id), ('location_id.company_id', '=', company_id),
@@ -1054,6 +1065,9 @@ class SabCabinetDeliveryWizard(models.TransientModel):
     order_id = fields.Many2one('sale.order', string='Kundenauftrag')
     company_id = fields.Many2one(related='order_id.company_id')
     picking_type_id = fields.Many2one('stock.picking.type', string='Auslieferung aus Lager')
+    eligible_picking_type_ids = fields.Many2many(
+        'stock.picking.type', compute='_compute_eligible_delivery_picking_types',
+        compute_sudo=False, string='Zulässige direkte Auslieferungslager')
     line_ids = fields.One2many('sab.cabinet.delivery.wizard.line', 'wizard_id', string='Verteiler')
     picking_id = fields.Many2one('stock.picking', readonly=True, copy=False)
 
@@ -1107,9 +1121,38 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 'product_id': products.id if len(products) == 1 else False}))
         return result
 
+    def _eligible_delivery_picking_types(self):
+        self.ensure_one()
+        PickingType = self.env['stock.picking.type']
+        order = self.order_id
+        if (not order or order.company_id != self.env.company
+                or order.sab_project_id != self.project_id
+                or order.state not in ('sale', 'done') or order.sab_purchase_ntg_review):
+            return PickingType
+        return PickingType.search([
+            ('active', '=', True), ('company_id', '=', order.company_id.id),
+            ('code', '=', 'outgoing'), ('warehouse_id.delivery_steps', '=', 'ship_only'),
+        ]).filtered(lambda picking_type: _cabinet_delivery_type_eligible(picking_type, order.company_id))
+
+    def _sab_select_delivery_picking_type(self, *, preserve=False):
+        self.ensure_one()
+        eligible = self._eligible_delivery_picking_types()
+        if preserve and self.picking_type_id:
+            if self.picking_type_id not in eligible:
+                self.picking_type_id = False
+            return
+        self.picking_type_id = eligible if len(eligible) == 1 else False
+
+    @api.depends_context('uid', 'company')
+    @api.depends('order_id', 'order_id.company_id', 'order_id.state',
+                 'order_id.sab_project_id', 'order_id.sab_purchase_ntg_review', 'project_id')
+    def _compute_eligible_delivery_picking_types(self):
+        for wizard in self:
+            wizard.eligible_picking_type_ids = wizard._eligible_delivery_picking_types()
+
     @api.onchange('order_id')
     def _onchange_order_id(self):
-        self.picking_type_id = False
+        self._sab_select_delivery_picking_type()
         self.line_ids = self._line_commands()
 
     def action_reload_cabinets(self):
@@ -1118,6 +1161,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         self._check_scope()
         if self.picking_id:
             return self._open_picking()
+        self._sab_select_delivery_picking_type(preserve=True)
         self.line_ids = self._line_commands()
         return self._open()
 
@@ -1190,12 +1234,10 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 self._check_scope()
                 order, ptype = self.order_id, self.picking_type_id
                 ptype.check_access('read')
-                warehouse = ptype.warehouse_id
                 source = ptype.default_location_src_id
                 destination = order.partner_shipping_id.with_company(order.company_id).property_stock_customer
-                if (not ptype.active or ptype.code != 'outgoing' or ptype.company_id != order.company_id
-                        or not warehouse or warehouse.delivery_steps != 'ship_only' or source != warehouse.lot_stock_id
-                        or source.usage != 'internal' or not destination or destination.usage != 'customer'):
+                if (not _cabinet_delivery_type_eligible(ptype, order.company_id)
+                        or not destination or destination.usage != 'customer'):
                     raise ValidationError(_('Nur eine direkte einstufige Kundenauslieferung aus dem Lager der aktiven Firma ist zulässig.'))
                 if self._has_unlinked_customer_delivery():
                     raise ValidationError(_('Native Kundenbewegungen ohne eindeutige Verteilerzuordnung vorhanden. Lieferhistorie vor einem neuen Entwurf prüfen.'))
@@ -1381,6 +1423,7 @@ class ProjectCabinetDelivery(models.Model):
         wizard = self.env['sab.cabinet.delivery.wizard'].with_context({}, allowed_company_ids=[self.env.company.id]).create({
             'project_id': self.id, 'order_id': orders.id if len(orders) == 1 else False})
         if wizard.order_id:
+            wizard._sab_select_delivery_picking_type()
             wizard.line_ids = wizard._line_commands()
         return wizard._open()
 

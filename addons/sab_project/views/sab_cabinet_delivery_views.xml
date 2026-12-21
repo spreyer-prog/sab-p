@@ -9,9 +9,11 @@
                     <field name="project_id"/>
                     <field name="company_id" invisible="1"/>
                     <field name="order_id" required="1" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
-                    <field name="picking_type_id" required="1" domain="[('company_id', '=', company_id), ('code', '=', 'outgoing')]" options="{'no_create': True}"/>
+                    <field name="eligible_picking_type_ids" invisible="1"/>
+                    <field name="picking_type_id" required="order_id and eligible_picking_type_ids" readonly="not order_id" domain="[('id', 'in', eligible_picking_type_ids)]" options="{'no_create': True}"/>
                     <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
                 </group>
+                <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
                 <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Lagerbestand wird erst durch die separate Reservierungsaktion reserviert. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="available_quantity == 0 and not review" decoration-danger="review">
@@ -27,12 +29,12 @@
                         <field name="available_quantity" force_save="1"/>
                         <field name="review" force_save="1"/>
                         <field name="review_reason" force_save="1" optional="show"/>
-                        <field name="product_id" readonly="available_quantity == 0 or review" domain="[('product_tmpl_id.sab_is_finished_switchboard', '=', True), ('company_id', '=', company_id)]" options="{'no_create': True}"/>
+                        <field name="product_id" readonly="available_quantity == 0 or review" domain="[('product_tmpl_id.sab_is_finished_switchboard', '=', True), ('product_tmpl_id.sab_is_cabinet_product', '=', False), ('company_id', '=', company_id), ('active', '=', True), ('type', '=', 'consu'), ('is_storable', '=', True), ('tracking', '=', 'none')]" options="{'no_create': True}"/>
                         <field name="quantity" readonly="available_quantity == 0 or review"/>
                     </list>
                 </field>
                 <footer>
-                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-primary"/>
+                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids"/>
                     <button special="cancel" string="Schließen" class="btn-secondary"/>
                 </footer>
             </form>

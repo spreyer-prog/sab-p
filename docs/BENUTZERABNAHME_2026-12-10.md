@@ -75,6 +75,8 @@ Die bereits vorhandenen UoM- und Zuordnungslistentests bleiben bestehen.
 
 ## 5. Kundenlieferschein für fertige Schaltanlagen (offen)
 
+Auslieferungslager-Auswahl 19.0.5.178.244: [Paketnachweis](CABINET_DELIVERY_WAREHOUSE_SELECTION_19.0.5.178.244.md). Eindeutige direkte Lagerauswahl und serverseitige Prüfung; native Kandidaten-CI/Enterprise-GUI separat offen.
+
 Aktion im Projektbereich mit Auswahlfenster für eindeutig identifizierte
 Schaltschränke/UVen, Sollmenge, fertig/freigegeben, bereits geliefert, offen,
 auswählbare Liefermenge. Nur fertiggestellte, freigegebene offene Mengen
