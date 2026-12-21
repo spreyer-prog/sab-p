@@ -3,9 +3,11 @@ import ast
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
 
 SOURCE = Path(__file__).resolve().parents[1] / 'wizard' / 'sab_receipt_entry.py'
+GUARD = run_path(str(SOURCE.with_name('sab_receipt_entry_guard.py')))
 
 
 class ValidationError(Exception):
@@ -44,6 +46,7 @@ def load_class():
     ns = {'Parent': Parent, 'ValidationError': ValidationError,
           'LockNotAvailable': LockNotAvailable,
           'lock_rows': lambda cr, table, ids: cr.lock(table, ids)}
+    ns.update({key: GUARD[key] for key in ('assert_review_creation', 'assert_header_edit')})
     exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(SOURCE), 'exec'), ns)
     return ns['SabReceiptEntry']
 
@@ -56,7 +59,7 @@ class TestReceiptEntryLifecycle(unittest.TestCase):
         self.entry.superseded = False
         self.entry.ids = [5]
         self.entry.line_ids = SimpleNamespace(ids=[8, 9])
-        self.entry.env = SimpleNamespace(cr=SimpleNamespace(savepoint=self.savepoint, lock=self.lock),
+        self.entry.env = SimpleNamespace(uid=1, cr=SimpleNamespace(savepoint=self.savepoint, lock=self.lock),
                                          flush_all=lambda: self.calls.append('flush'),
                                          invalidate_all=lambda **kw: self.calls.append('refresh'))
         self.entry.order_id = SimpleNamespace(_sab_open_receipt_entry=self.open)
@@ -107,9 +110,19 @@ class TestReceiptEntryLifecycle(unittest.TestCase):
 
     def test_create_protected_and_normal_default(self):
         with self.assertRaises(ValidationError):
-            self.entry.create([{'superseded': False}])
-        self.assertEqual(self.entry.create([{'delivery_note': 'SYN'}]),
+            self.entry.create([{'delivery_note': 'SYN'}])
+        with self.assertRaises(ValidationError):
+            GUARD['create_reviewed_entry'](self.entry, [{'superseded': False}])
+        self.assertEqual(GUARD['create_reviewed_entry'](self.entry, [{'delivery_note': 'SYN'}]),
                          [{'delivery_note': 'SYN', 'superseded': False}])
+
+    def test_snapshot_and_membership_immutable(self):
+        for vals in ({'snapshot': []}, {'order_id': 9}, {'picking_id': 9},
+                     {'group_compatible': False}, {'line_ids': [(5, 0, 0)]},
+                     {'line_ids': [(1, 10, {'delivery_qty': 2})]}):
+            with self.subTest(vals=vals), self.assertRaises(ValidationError):
+                self.entry.write(vals)
+        self.assertTrue(self.entry.write({'delivery_note': 'SYN'}))
 
     def test_lock_conflict(self):
         def fail(*args):

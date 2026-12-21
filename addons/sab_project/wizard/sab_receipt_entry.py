@@ -14,6 +14,8 @@ from .sab_receipt_move_distribution import _entry_grid_quantity, _entry_move_dis
 from .sab_receipt_entry_grouping import receipt_groups, distribute_group_deliveries
 from .sab_receipt_entry_transfer import transfer_group_entries
 from .sab_receipt_commercial_signature import receipt_commercial_signature
+from .sab_receipt_entry_guard import (create_reviewed_entry, assert_review_creation,
+                                      assert_header_edit, assert_line_edit)
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -205,7 +207,7 @@ class PurchaseOrderReceiptEntry(models.Model):
                 labels.append(f'{label} [{line.id}]: {opened:g}')
             return '; '.join(labels)
 
-        wizard = self.env['sab.receipt.entry'].create({
+        wizard = create_reviewed_entry(self.env['sab.receipt.entry'], {
             'order_id': self.id, 'picking_id': picking.id, 'snapshot': snapshot,
             'group_compatible': combine,
             **document,
@@ -305,13 +307,21 @@ class SabReceiptEntry(models.TransientModel):
 
     @api.model_create_multi
     def create(self, vals_list):
+        try:
+            assert_review_creation(self)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
         if any('superseded' in vals for vals in vals_list):
             raise ValidationError('Dialogstatus wird ausschließlich serverseitig gesetzt.')
         return super().create([dict(vals, superseded=False) for vals in vals_list])
 
     def write(self, vals):
-        if 'superseded' in vals:
-            raise ValidationError('Dialogstatus wird ausschließlich serverseitig gesetzt.')
+        try:
+            if 'line_ids' in vals:
+                self.ensure_one()
+            assert_header_edit(vals, self.line_ids.ids if 'line_ids' in vals else ())
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
         return super().write(vals)
 
     def _sab_lock_current_entry(self):
@@ -535,12 +545,23 @@ class SabReceiptEntryLine(models.TransientModel):
                         'previous_delivery_qty': 0.0, 'confirm_overdelivery': False})
         return self.wizard_id._sab_reopen()
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        try:
+            assert_review_creation(self)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        return super().create(vals_list)
+
     def write(self, vals):
-        # An onchange is not executed by ORM/RPC callers. Do not carry an
-        # old approval forward to a different quantity or allocation. A new
-        # explicit confirmation in the same quantity write remains valid.
-        if (set(vals) & {'delivery_qty', 'purchase_line_id', 'wizard_id', 'product_id', 'uom_id', 'member_line_ids', 'open_member_count'}
-                and 'confirm_overdelivery' not in vals):
+        try:
+            assert_line_edit(vals)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        # An onchange is not executed by ORM/RPC callers. Identity fields
+        # are immutable; a new explicit confirmation in the same quantity
+        # write remains valid.
+        if 'delivery_qty' in vals and 'confirm_overdelivery' not in vals:
             vals = dict(vals, confirm_overdelivery=False)
         return super().write(vals)
 

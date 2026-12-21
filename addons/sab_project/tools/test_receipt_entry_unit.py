@@ -92,7 +92,8 @@ def _confirmation_class():
     method = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == 'write')
     node.body = [method]
     node.bases = [ast.Name(id='_WriteParent', ctx=ast.Load())]
-    namespace = {'_WriteParent': _WriteParent}
+    namespace = {'_WriteParent': _WriteParent, 'ValidationError': ValueError,
+                 'assert_line_edit': run_path(str(SOURCE.with_name('sab_receipt_entry_guard.py')))['assert_line_edit']}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(SOURCE), 'exec'), namespace)
     return namespace['SabReceiptEntryLine']
 
@@ -117,14 +118,14 @@ class TestReceiptEntryServerConfirmation(unittest.TestCase):
         self.line.write({'delivery_qty': 4, 'confirm_overdelivery': False})
         self.assertFalse(self.line.values['confirm_overdelivery'])
 
-    def test_allocation_change_resets(self):
-        for field in ('purchase_line_id', 'wizard_id'):
-            self.line.values['confirm_overdelivery'] = True
-            self.line.write({field: 2})
-            self.assertFalse(self.line.values['confirm_overdelivery'])
+    def test_allocation_change_rejected(self):
+        for field in ('purchase_line_id', 'wizard_id', 'open_qty', 'status'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.line.write({field: 2})
+            self.assertTrue(self.line.values['confirm_overdelivery'])
 
     def test_unrelated_write_preserves(self):
-        self.line.write({'status': 'open'})
+        self.line.write({'previous_delivery_qty': 0})
         self.assertTrue(self.line.values['confirm_overdelivery'])
 
     def test_confirmation_only(self):

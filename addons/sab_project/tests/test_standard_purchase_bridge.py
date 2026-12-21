@@ -2088,6 +2088,38 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         price = line.price_unit
         line.write({'price_unit': price + 1.0})
         self.env.flush_all()
+        fresh = self.env['sab.receipt.entry'].browse(purchase_order.action_sab_receipt_entry()['res_id'])
+        old_snapshot = stale.snapshot
+        self.assertNotEqual(old_snapshot, fresh.snapshot)
+        # Readonly form attributes alone do not protect the RPC/ORM boundary.
+        for vals in ({'snapshot': fresh.snapshot}, {'order_id': fresh.order_id.id},
+                     {'picking_id': fresh.picking_id.id}, {'group_compatible': False},
+                     {'line_ids': [Command.clear()]}):
+            with self.subTest(vals=list(vals)), self.assertRaisesRegex(ValidationError, 'serverseitig'):
+                with self.env.cr.savepoint():
+                    stale.write(vals)
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'):
+            self.env['sab.receipt.entry'].with_context(sab_receipt_entry_review_creation=True).create({
+                'order_id': fresh.order_id.id, 'picking_id': fresh.picking_id.id,
+                'snapshot': fresh.snapshot, 'delivery_date': fresh.delivery_date,
+            })
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'):
+            self.env['sab.receipt.entry.line'].create({
+                'wizard_id': fresh.id, 'purchase_line_id': line.id,
+            })
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'):
+            stale.line_ids.write({'wizard_id': fresh.id})
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'):
+            stale.write({'line_ids': [Command.update(stale.line_ids.id, {'open_qty': 0})]})
+        self.assertEqual(stale.snapshot, old_snapshot)
+        # The real native inline-update command and reversible skip remain usable.
+        fresh.write({'delivery_note': 'SYN-REVIEWED',
+                     'line_ids': [Command.update(fresh.line_ids.id, {'delivery_qty': 2})]})
+        self.assertEqual(fresh.line_ids.delivery_qty, 2)
+        fresh.line_ids.action_skip_delivery()
+        self.assertEqual(fresh.line_ids.delivery_qty, 0)
+        fresh.line_ids.action_restore_delivery()
+        self.assertEqual(fresh.line_ids.delivery_qty, 2)
         for action in (stale.action_show_individual, stale.action_restore_all, stale.action_book):
             with self.assertRaisesRegex(ValidationError, 'zwischenzeitlich geändert'):
                 with self.env.cr.savepoint():
