@@ -337,6 +337,50 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         self.add(self.pending, 1, net=100)
         self.assertFalse(self.closes())
 
+    def test_zero_contract_quantity_blocks_new_invoice_before_and_after_review_resolution(self):
+        for state in ('draft', 'cancel'):
+            for quantity, net in ((1, 100), (1, 0), (.001, 0), (0, 1)):
+                with self.subTest(state=state, quantity=quantity, net=net):
+                    self.setUp()
+                    self.line.product_uom_qty = 0
+                    self.line.price_subtotal = 0
+                    self.add(self.pending, quantity, net=net)
+                    with self.assertRaisesRegex(ValidationError, 'Nullmenge'):
+                        self.check_review_billing(state=state)
+
+    def test_zero_contract_row_does_not_block_real_partial_or_close_by_itself(self):
+        self.line.product_uom_qty = 0
+        self.line.price_subtotal = 0
+        self.add(self.pending, 0, net=0)
+        self.add(self.draft, 1, net=100)
+        self.add(self.posted, 1, net=100)
+        zero = self.line
+        other = NS(**vars(zero))
+        other.id = 20
+        other.product_uom_qty = 10
+        other.price_subtotal = 1000
+        other.invoice_lines = []
+        self.line = other
+        self.add(self.pending, 4)
+        self.assertFalse(self.closes(zero))
+        self.line.invoice_lines[0].quantity = 10
+        self.line.invoice_lines[0].price_subtotal = 1000
+        self.assertTrue(self.closes(zero))
+
+    def test_zero_contract_row_still_requires_exact_current_invoice_identity(self):
+        self.line.product_uom_qty = 0
+        self.line.price_subtotal = 0
+        self.add(self.pending, 0, net=0, sale_line_ids=[10, 20])
+        with self.assertRaisesRegex(ValidationError, 'nicht eindeutig'):
+            self.closes()
+
+    def test_zero_quantity_native_down_payment_remains_excluded(self):
+        self.line.product_uom_qty = 0
+        self.line.price_subtotal = 0
+        self.line.is_downpayment = True
+        self.add(self.pending, 1, net=100)
+        self.assertFalse(self.closes())
+
     def test_zero_contract_net_cannot_charge_positive(self):
         self.line.price_subtotal = 0
         self.add(self.pending, 1, net=1)

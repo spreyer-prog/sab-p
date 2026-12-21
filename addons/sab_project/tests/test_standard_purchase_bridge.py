@@ -858,6 +858,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                     'price_unit': 100, 'tax_ids': [Command.clear()]}),
                 Command.create({'product_id': product.id, 'product_uom_qty': 2,
                     'price_unit': 100, 'tax_ids': [Command.clear()]}),
+                Command.create({'product_id': product.id, 'product_uom_qty': 0,
+                    'price_unit': 100, 'tax_ids': [Command.clear()]}),
             ],
         })
         # This synthetic accounting fixture has native lines, not a SAB calculation.
@@ -868,7 +870,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         multi_revision._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_review': True})
         multi._sab_write_purchase_ntg_metadata({'sab_purchase_ntg_open_review_id': multi_revision.id})
         self.assertTrue(multi.sab_purchase_ntg_pending_billing)
-        contract_a, contract_b = multi.order_line.filtered(lambda row: not row.display_type).sorted('id')
+        contract_a, contract_b, contract_zero = multi.order_line.filtered(lambda row: not row.display_type).sorted('id')
+        self.assertEqual(contract_zero.product_uom_qty, 0)
         invoice = multi.with_context(default_journal_id=journal.id)._create_invoices()
         invoice.invoice_date = fields.Date.today()
         invoice_a = invoice.invoice_line_ids.filtered(lambda row: contract_a in row.sale_line_ids)
@@ -921,6 +924,30 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         invoice_b.quantity = 1
         invoice_a.price_unit = 100
         invoice_b.price_unit = 100
+        # A manually added invoice row linked to an ordinary contractual
+        # zero-quantity position must not escape the same posting gate.
+        # Test both open and resolved reviews in isolated rollback fixtures.
+        before_invoice_lines = invoice.invoice_line_ids.ids
+        for resolved in (False, True):
+            with self.subTest(resolved=resolved):
+                with self.assertRaisesRegex(ValidationError, 'Nullmenge'), self.env.cr.savepoint():
+                    if resolved:
+                        multi_revision.write({'state': 'cancel'})
+                        self.assertFalse(multi.sab_purchase_ntg_pending_billing)
+                    invoice.write({'invoice_line_ids': [Command.create({
+                        'product_id': product.id, 'quantity': 1, 'price_unit': 100,
+                        'product_uom_id': contract_zero.product_uom_id.id,
+                        'account_id': income.id, 'tax_ids': [Command.clear()],
+                        'sale_line_ids': [Command.set(contract_zero.ids)],
+                    })]})
+                    self.assertTrue(invoice.invoice_line_ids.filtered(
+                        lambda row: contract_zero in row.sale_line_ids and row.quantity == 1))
+                    invoice.action_post()
+                self.assertEqual(invoice.state, 'draft')
+                self.assertEqual(invoice.invoice_line_ids.ids, before_invoice_lines)
+                self.assertTrue(multi.sab_purchase_ntg_pending_billing)
+                self.assertEqual(multi.sab_purchase_ntg_posted_net, 0)
+                self.assertEqual(contract_zero.product_uom_qty, 0)
         invoice.action_post()
         self.assertEqual(invoice.state, 'posted')
         self.assertEqual(multi.sab_purchase_ntg_posted_net, 500)

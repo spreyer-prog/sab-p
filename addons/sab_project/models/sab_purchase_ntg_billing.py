@@ -198,7 +198,20 @@ def _closes_original_quantities(lines, pending):
             continue
         if not isfinite(line.product_uom_qty):
             raise ValidationError(_('Nachtragsabrechnung gesperrt: Ungültige Vertragsmenge.'))
-        if line.product_uom_qty <= 0:
+        if line.product_uom_qty < 0:
+            continue
+        if line.product_uom_qty == 0:
+            # A zero-quantity contractual row is not a native down payment.
+            # Check only the invoices being posted, not historical documents.
+            for entry in line.invoice_lines:
+                if entry.move_id not in pending or entry.move_id.move_type != 'out_invoice':
+                    continue
+                quantity, net = _linked_invoice_entry_amounts(line, entry)
+                if quantity != 0 or net != 0:
+                    raise ValidationError(_(
+                        'Nachtragsabrechnung gesperrt: Eine Vertragsposition mit beauftragter Nullmenge '
+                        'darf nicht mit einer Menge oder einem Nettobetrag abgerechnet werden. '
+                        'Bitte die verbindliche Vertragsgrundlage klären.'))
             continue
         _check_invoice_quantity_units(line.product_uom_id, line.product_uom_id)
         rounding = line.product_uom_id.rounding
