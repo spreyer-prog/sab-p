@@ -229,12 +229,20 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         first.delivery_note = 'SYN-PACK-ENTRY-1'
         first.line_ids.delivery_qty = first_qty
         self.assertEqual(first.booking_kind, 'partial')
-        first.line_ids.uom_id = order.order_line.product_uom_id
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'), self.env.cr.savepoint():
+            first.line_ids.uom_id = order.order_line.product_uom_id
+        self.assertEqual(first.line_ids.uom_id, reference)
+        # Keep the independent booking-time UoM corruption regression, even
+        # though ordinary ORM writes now reject this before booking.
+        with patch('odoo.addons.sab_project.wizard.sab_receipt_entry.assert_line_edit'):
+            first.line_ids.uom_id = order.order_line.product_uom_id
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first.action_book_partial()
         self.assertNotEqual(first.picking_id.state, 'done')
         self.assertFalse(first.picking_id.sab_supplier_delivery_note_number)
-        first.line_ids.uom_id = reference
+        with patch('odoo.addons.sab_project.wizard.sab_receipt_entry.assert_line_edit'):
+            first.line_ids.uom_id = reference
+        self.assertEqual(first.line_ids.uom_id, reference)
         first.action_book_partial()
         self.assertEqual(first.picking_id.state, 'done')
         self.assertFalse(order.invoice_ids)

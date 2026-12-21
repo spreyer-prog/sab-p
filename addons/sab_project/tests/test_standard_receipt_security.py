@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from odoo import Command, fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
@@ -168,14 +170,23 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(second.line_ids.mapped('delivery_qty'), second.line_ids.mapped('open_qty'))
         self.assertEqual(second.booking_kind, 'full')
         second.delivery_note = 'SYN-WE-2'
-        closed = second.line_ids.create({
+        closed_vals = {
             'wizard_id': second.id,
             'purchase_line_id': order.order_line.filtered(lambda line: line.product_id == last).id,
             'delivery_qty': 1,
-        })
+        }
+        reviewed_ids = second.line_ids.ids
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'), self.env.cr.savepoint():
+            second.line_ids.create(closed_vals)
+        self.assertEqual(second.line_ids.ids, reviewed_ids)
+        # Exercise the independent booking defence with deliberately corrupt
+        # synthetic dialog data; the production creation guard stays enabled.
+        with patch('odoo.addons.sab_project.wizard.sab_receipt_entry.assert_review_creation'):
+            closed = second.line_ids.create(closed_vals)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             second.action_book()
         closed.unlink()
+        self.assertEqual(second.line_ids.ids, reviewed_ids)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             second.action_book_partial()
         second.line_ids.filtered(lambda row: row.product_id == other).delivery_qty = 0
@@ -287,14 +298,23 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(second.line_ids.product_id, other)
         self.assertEqual(second.line_ids.delivery_qty, 2)
         second.delivery_note = 'SYN-WE-EXCESS-REST'
-        closed = second.line_ids.create({
+        closed_vals = {
             'wizard_id': second.id,
             'purchase_line_id': order.order_line.filtered(lambda line: line.product_id == self.product).id,
             'delivery_qty': 1, 'confirm_overdelivery': True,
-        })
+        }
+        reviewed_ids = second.line_ids.ids
+        with self.assertRaisesRegex(ValidationError, 'serverseitig'), self.env.cr.savepoint():
+            second.line_ids.create(closed_vals)
+        self.assertEqual(second.line_ids.ids, reviewed_ids)
+        # Exercise the independent booking defence with deliberately corrupt
+        # synthetic dialog data; the production creation guard stays enabled.
+        with patch('odoo.addons.sab_project.wizard.sab_receipt_entry.assert_review_creation'):
+            closed = second.line_ids.create(closed_vals)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             second.action_book()
         closed.unlink()
+        self.assertEqual(second.line_ids.ids, reviewed_ids)
         self.assertEqual(second.booking_kind, 'full')
         second.action_book_full()
         self.assertEqual(rest.state, 'done')
