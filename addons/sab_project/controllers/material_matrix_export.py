@@ -10,7 +10,8 @@ class SabMaterialMatrixExportController(http.Controller):
                 type='http', auth='user', methods=['GET'], readonly=True)
     def material_matrix_xlsx(self, scope, record_id, **kwargs):
         models = {'order': ('sale.order', 'Auftrag'),
-                  'package': ('sab.project.bom', 'Gesamtstueckliste')}
+                  'package': ('sab.project.bom', 'Gesamtstueckliste'),
+                  'project': ('project.project', 'Projekt')}
         if scope not in models:
             raise NotFound()
         model, label = models[scope]

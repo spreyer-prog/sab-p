@@ -250,23 +250,117 @@ class SabMaterialMatrixBomNavigation(models.Model):
                 "target": "current", "context": {"create": False}}
 
 
+def _project_matrix_members(orders, project, company):
+    """Reject incomplete cabinets and ambiguous confirmed revision chains."""
+    roots = set()
+    members = []
+    for order in orders:
+        current, seen = order, set()
+        while current:
+            current.check_access('read')
+            if (current.id in seen or current.sab_project_id != project
+                    or current.company_id != company or current.sab_purchase_ntg_review):
+                raise ValidationError(_("Die Auftragsrevisionskette ist nicht eindeutig."))
+            seen.add(current.id)
+            root = current.id
+            current = current.sab_revision_of_id
+        if root in roots:
+            raise ValidationError(_("Mehrere bestätigte Aufträge derselben Revisionskette: Abrechnungsgrundlage klären."))
+        roots.add(root)
+        lines = order.sab_calculation_line_ids
+        lines.check_access('read')
+        expected = set(lines.filtered(lambda line: line.line_type == 'cabinet').ids)
+        cabinets = order.sab_matrix_cabinet_ids.sorted('id')
+        cabinets.check_access('read')
+        actual = [b.cabinet_line_id.id for b in cabinets]
+        if (not order.sab_bom_cabinet_first or not expected or len(actual) != len(expected)
+                or set(actual) != expected or any(b.order_id != order or b.project_id != project for b in cabinets)):
+            raise ValidationError(_("Nicht alle bestätigten Aufträge besitzen eindeutige aktive Einzelstücklisten: %s") % order.name)
+        members.extend((order, b) for b in cabinets)
+    return members
+
+
 class SabMaterialMatrixProjectNavigation(models.Model):
     _inherit = "project.project"
 
-    def action_open_sab_material_matrix(self):
+    sab_project_matrix_order_ids = fields.Many2many(
+        'sale.order', compute='_compute_sab_project_material_matrix', compute_sudo=False)
+    sab_project_material_matrix_html = fields.Html(
+        string='Projektmaterialmatrix', compute='_compute_sab_project_material_matrix',
+        compute_sudo=False, sanitize=True)
+    sab_project_matrix_problem = fields.Char(
+        compute='_compute_sab_project_material_matrix', compute_sudo=False)
+
+    def _sab_project_matrix_orders(self):
+        _check_matrix_export_access(self)
+        return self.env['sale.order'].search([
+            ('sab_project_id', '=', self.id), ('company_id', '=', self.env.company.id),
+            ('state', 'in', ('sale', 'done')), ('sab_purchase_ntg_review', '=', False)], order='id')
+
+    def _sab_render_project_material_matrix(self, orders):
         self.ensure_one()
-        self.check_access("read")
-        orders = self.env["sale.order"].search([
-            ("sab_project_id", "=", self.id), ("state", "in", ("sale", "done")),
-            ("sab_bom_cabinet_first", "=", True)])
-        orders = orders.filtered("sab_matrix_cabinet_ids")
         if not orders:
-            raise ValidationError(_("Für dieses Projekt wurden noch keine Einzelstücklisten erzeugt."))
+            raise ValidationError(_("Keine sichtbaren bestätigten Aufträge der aktiven Firma."))
+        members = _project_matrix_members(orders, self, self.env.company)
+        cabinets = orders.mapped('sab_matrix_cabinet_ids')
+        cabinets.line_ids.check_access('read')
+        columns = [(b.id, '%s / %s' % (order.sab_offer_reference or order.name,
+                    b.cabinet_line_id.description or b.name)) for order, b in members]
+        rows = [r for _, b in members for r in b._sab_material_rows()]
+        offer = ([r for _, b in members for r in (b.sab_material_baseline or [])]
+                 if all(cabinets.mapped('sab_material_baseline_known')) else None)
+        tech = ([r for _, b in members for r in (b.sab_material_release_rows or [])]
+                if all(cabinets.mapped('sab_material_release_rows_known')) else None)
+        references = {b.id: ((b.sab_material_baseline or []) if b.sab_material_baseline_known else None,
+                             (b.sab_material_release_rows or []) if b.sab_material_release_rows_known else None)
+                      for _, b in members}
+        try:
+            procurement = collect_procurement_details(
+                cabinets.line_ids, orders.mapped('sab_matrix_package_ids').line_ids, cabinet_view=True)
+        except AccessError:
+            procurement = {}
+        currency = self.env.company.currency_id.name
+        try:
+            return (render_matrix(columns, rows, offer, tech, currency, procurement=procurement)
+                    + render_cabinet_costs(columns, rows, offer, tech, references, currency)
+                    + render_article_cabinet_costs(columns, rows, offer, tech, references, currency))
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    @api.depends('sab_sale_order_ids.state', 'sab_sale_order_ids.company_id',
+                 'sab_sale_order_ids.sab_revision_of_id', 'sab_sale_order_ids.sab_purchase_ntg_review',
+                 'sab_sale_order_ids.sab_matrix_cabinet_ids', 'sab_sale_order_ids.sab_material_matrix_html')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_project_material_matrix(self):
+        for project in self:
+            project.sab_project_matrix_order_ids = False
+            project.sab_project_material_matrix_html = False
+            project.sab_project_matrix_problem = False
+            try:
+                orders = project._sab_project_matrix_orders()
+                project.sab_project_matrix_order_ids = orders
+                project.sab_project_material_matrix_html = project._sab_render_project_material_matrix(orders)
+            except AccessError:
+                project.sab_project_matrix_problem = _("Der Materialumfang ist mit diesen Rechten nicht vollständig lesbar.")
+            except ValidationError as exc:
+                project.sab_project_matrix_problem = str(exc)
+
+    def action_open_sab_material_matrix(self):
+        orders = self._sab_project_matrix_orders()
+        if not orders:
+            raise ValidationError(_("Keine sichtbaren bestätigten Aufträge der aktiven Firma."))
         if len(orders) == 1:
             return orders.action_open_sab_material_matrix()
-        return {"type": "ir.actions.act_window", "name": _("Materialmatrix – Auftrag auswählen"),
-                "res_model": "sale.order", "view_mode": "list,form",
-                "views": [(False, "list"),
-                          (self.env.ref("sab_project.sab_sale_order_material_matrix_form").id, "form")],
-                "domain": [("id", "in", orders.ids)], "target": "current",
-                "context": {"create": False}}
+        return {'type': 'ir.actions.act_window', 'name': _("Projektmaterialmatrix"),
+                'res_model': 'project.project', 'res_id': self.id, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],
+                'target': 'current', 'context': {'create': False}}
+
+    def _sab_matrix_export_content(self):
+        markup = self._sab_render_project_material_matrix(self._sab_project_matrix_orders())
+        return _matrix_export_bytes(markup, self.env.company.currency_id.name)
+
+    def action_sab_export_material_matrix(self):
+        self._sab_render_project_material_matrix(self._sab_project_matrix_orders())
+        return {'type': 'ir.actions.act_url', 'url': '/sab/material-matrix/project/%s/xlsx' % self.id,
+                'target': 'download'}

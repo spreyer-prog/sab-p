@@ -49,6 +49,38 @@ class TestCabinetFirstBom(TransactionCase):
         action = self.wizard(order, cabinets).action_create_procurement_package()
         return self.env['sab.project.bom'].browse(action['res_id'])
 
+    def test_project_matrix_combines_independent_confirmed_orders(self):
+        first = self.order(names=('UV1',))
+        second = self.order(names=('UV1',))
+        a = self.cabinets(first)
+        b = self.cabinets(second)
+        a.line_ids.write({'quantity': 8})
+        orders = self.project._sab_project_matrix_orders()
+        self.assertEqual(set(orders.ids), {first.id, second.id})
+        action = self.project.action_open_sab_material_matrix()
+        self.assertEqual(action['res_model'], 'project.project')
+        self.assertEqual(action['res_id'], self.project.id)
+        markup = self.project._sab_render_project_material_matrix(orders)
+        root = etree.HTML(str(markup))
+        self.assertEqual(len(root.xpath('//table')), 3)
+        currency = self.env.company.currency_id.name
+        totals = root.xpath('//table[2]/tbody/tr[td[1]="Gesamt" and td[2]="Verbindlich"]/td/text()')
+        self.assertIn('120.00 ' + currency, totals)
+        self.assertIn('140.00 ' + currency, totals)
+        self.assertFalse(root.xpath('//a[starts-with(@href, "#sab-matrix/")]'))
+        self.assertEqual(a.line_ids.quantity, 8)
+        self.assertEqual(b.line_ids.quantity, 6)
+        self.assertTrue(self.project._sab_matrix_export_content().startswith(b'PK'))
+        self.assertEqual(first.action_open_sab_material_matrix()['res_model'], 'sale.order')
+
+    def test_project_matrix_refuses_incomplete_order_scope(self):
+        first = self.order(names=('UV1',))
+        self.cabinets(first)
+        self.order(names=('UV2',))
+        self.assertEqual(self.project.action_open_sab_material_matrix()['res_model'], 'project.project')
+        with self.assertRaises(ValidationError):
+            self.project._sab_matrix_export_content()
+
     def test_initial_generation_creates_only_one_list_per_cabinet(self):
         order = self.order(); boms = self.cabinets(order)
         self.assertTrue(order.sab_bom_cabinet_first)
