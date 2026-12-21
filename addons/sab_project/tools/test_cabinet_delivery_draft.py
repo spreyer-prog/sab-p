@@ -224,23 +224,38 @@ class ExistingDraftReview(unittest.TestCase):
         tree = ast.parse((ROOT / 'models/sab_cabinet_delivery.py').read_text(encoding='utf-8'))
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'StockPickingCabinetDelivery')
         method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'sab_cabinet_draft_review_reason')
-        exec(compile(ast.Module(body=[method], type_ignores=[]), 'review.py', 'exec'), ns)
+        class EmptyMaterial(list):
+            def __or__(self, other):
+                return EmptyMaterial(self + other)
+
+        helper = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                      and n.name == '_cabinet_delivery_type_eligible')
+        exec(compile(ast.Module(body=[helper, method], type_ignores=[]), 'review.py', 'exec'), ns)
         self.check = ns['sab_cabinet_draft_review_reason']
         read = lambda mode: None
+        source = N(id=5, usage='internal', company_id=2)
+        destination = N(id=6, usage='customer')
+        partner = N(id=3, with_company=lambda company: N(property_stock_customer=destination))
+        warehouse = N(company_id=2, delivery_steps='ship_only', lot_stock_id=source)
+        picking_type = N(active=True, code='outgoing', company_id=2, warehouse_id=warehouse,
+                         default_location_src_id=source)
         order = N(state='sale', sab_purchase_ntg_review=False, sab_project_id=1, company_id=2,
-                  partner_shipping_id=3, check_access=read)
+                  partner_shipping_id=partner, check_access=read)
         production = N(id=10, order_id=order, project_id=1, status='released',
-                       sab_dispatch_approved_cabinet_name='UV1', sab_dispatch_approved_quantity=3, check_access=read)
+                       sab_dispatch_approved_cabinet_name='UV1', sab_dispatch_approved_quantity=3, check_access=read,
+                       bom_id=N(line_ids=N(mapped=lambda path: EmptyMaterial()), cabinet_line_id=N(odoo_product_id=False)))
         product = N(active=True, company_id=2, type='consu', is_storable=True, tracking='none', uom_id='unit',
                     product_tmpl_id=N(sab_is_finished_switchboard=True, sab_is_cabinet_product=False), check_access=read)
         self.move = N(sab_dispatch_production_id=production, product_id=product, sab_dispatch_cabinet_label='UV1',
-                      state='draft', quantity=0, product_uom_qty=1, company_id=2, location_id=5,
-                      location_dest_id=6, product_uom='unit')
+                      state='draft', quantity=0, product_uom_qty=1, company_id=2, location_id=source,
+                      location_dest_id=destination, product_uom='unit', move_orig_ids=False, move_dest_ids=False,
+                      rule_id=False, origin_returned_move_id=False, procure_method='make_to_stock', location_final_id=False)
         moves = Moves([self.move])
         env = Env({'stock.move': N(sudo=lambda: N(search=lambda domain: moves))})
         env.company = 2
         self.p = N(ensure_one=lambda: None, check_access=read, sab_dispatch_order_id=order, state='draft', return_id=False,
-                   company_id=2, env=env, partner_id=3, move_ids=moves, location_id=5, location_dest_id=6)
+                   company_id=2, env=env, partner_id=partner, move_ids=moves, location_id=source,
+                   location_dest_id=destination, picking_type_id=picking_type)
 
     def test_valid(self):
         self.assertFalse(self.check(self.p))
