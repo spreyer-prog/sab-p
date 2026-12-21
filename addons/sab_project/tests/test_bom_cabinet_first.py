@@ -613,6 +613,19 @@ class TestCabinetFirstBom(TransactionCase):
             'company_id': self.env.company.id, 'uom_id': unit.id,
             'sab_is_finished_switchboard': True,
         })
+        alternative_finished = self.env['product.product'].create({
+            'name': 'SYN alternatives Fertigprodukt', 'type': 'consu', 'is_storable': True,
+            'company_id': self.env.company.id, 'uom_id': unit.id,
+            'sab_is_finished_switchboard': True,
+        })
+        pack = self.env['uom.uom'].create({
+            'name': 'SYN Lieferpaket statt Stück', 'relative_uom_id': unit.id, 'relative_factor': 5,
+        })
+        wrong_uom_finished = self.env['product.product'].create({
+            'name': 'SYN Fertigprodukt falsche Einheit', 'type': 'consu', 'is_storable': True,
+            'company_id': self.env.company.id, 'uom_id': pack.id,
+            'sab_is_finished_switchboard': True,
+        })
         def new_wizard():
             action = self.project.action_sab_create_cabinet_delivery_draft()
             self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_cabinet_delivery_wizard_form').id, 'form')])
@@ -642,6 +655,16 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(row(first, 'UV1').available_quantity, 3)
         self.assertEqual(row(first, 'UV2').available_quantity, 0)
         self.assertEqual(row(first, 'UV3').available_quantity, 1)
+        self.assertIn(finished, row(first, 'UV1').eligible_product_ids)
+        self.assertIn(alternative_finished, row(first, 'UV1').eligible_product_ids)
+        self.assertNotIn(wrong_uom_finished, row(first, 'UV1').eligible_product_ids)
+        self.assertFalse(row(first, 'UV2').eligible_product_ids)
+        self.assertIn(finished, row(first, 'UV3').eligible_product_ids)
+        with self.assertRaisesRegex(ValidationError, 'Fertigprodukt'), self.env.cr.savepoint():
+            row(first, 'UV1').write({'quantity': 1, 'product_id': wrong_uom_finished.id})
+            self.assertTrue(row(first, 'UV1').product_selection_hint)
+            first.action_create_delivery_draft()
+        self.assertFalse(first.picking_id)
         self.assertEqual(row(first, 'UV1').open_quantity_display, '3')
         self.assertEqual(row(first, 'UV1').delivery_status, 'Freigegeben – auswählbar')
         self.assertEqual(row(first, 'UV2').open_quantity_display, '1')
@@ -671,6 +694,13 @@ class TestCabinetFirstBom(TransactionCase):
         second = new_wizard()
         self.assertEqual(row(second, 'UV1').available_quantity, 2)
         self.assertEqual(row(second, 'UV3').available_quantity, 0)
+        self.assertEqual(row(second, 'UV1').eligible_product_ids, finished)
+        self.assertFalse(row(second, 'UV3').eligible_product_ids)
+        with self.assertRaisesRegex(ValidationError, 'bereits durch einen Lieferentwurf'), self.env.cr.savepoint():
+            row(second, 'UV1').write({'quantity': 1, 'product_id': alternative_finished.id})
+            self.assertTrue(row(second, 'UV1').product_selection_hint)
+            second.action_create_delivery_draft()
+        self.assertFalse(second.picking_id)
         self.assertEqual(row(second, 'UV1').open_quantity_display, '3')
         self.assertEqual(row(second, 'UV3').open_quantity_display, '1')
         self.assertEqual(row(second, 'UV3').delivery_status, 'Offene Menge in Lieferentwürfen gebunden')
@@ -719,6 +749,14 @@ class TestCabinetFirstBom(TransactionCase):
         after = new_wizard()
         self.assertEqual(row(after, 'UV1').available_quantity, 1)
         self.assertEqual(row(after, 'UV3').available_quantity, 1)
+        self.assertEqual(row(after, 'UV1').eligible_product_ids, finished)
+        self.assertIn(alternative_finished, row(after, 'UV3').eligible_product_ids)
+        finished.product_tmpl_id.sab_is_finished_switchboard = False
+        invalid_product = new_wizard()
+        self.assertFalse(row(invalid_product, 'UV1').eligible_product_ids)
+        self.assertTrue(row(invalid_product, 'UV1').product_selection_hint)
+        self.assertIn(alternative_finished, row(invalid_product, 'UV3').eligible_product_ids)
+        finished.product_tmpl_id.sab_is_finished_switchboard = True
         self.assertFalse(second_picking.move_line_ids)
         self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
 

@@ -29,6 +29,18 @@ def _cabinet_delivery_type_eligible(picking_type, company):
                 and source.company_id == company and source.usage == 'internal')
 
 
+def _cabinet_finished_product_domain(company, unit, material, cabinet, fixed):
+    """Candidates for this cabinet, with the exact piece unit and prior identity."""
+    domain = [('active', '=', True), ('company_id', '=', company.id),
+              ('type', '=', 'consu'), ('is_storable', '=', True), ('tracking', '=', 'none'),
+              ('uom_id', '=', unit.id), ('product_tmpl_id.sab_is_finished_switchboard', '=', True),
+              ('product_tmpl_id.sab_is_cabinet_product', '=', False),
+              ('id', 'not in', sorted(set(material.ids + cabinet.ids)))]
+    if fixed:
+        domain.append(('id', 'in', fixed.ids if len(fixed) == 1 else []))
+    return domain
+
+
 def _cabinet_quant_eligibility(company_id):
     """The direct whole-cabinet path accepts only loose firm-owned stock."""
     return [('company_id', '=', company_id), ('location_id.company_id', '=', company_id),
@@ -1177,6 +1189,31 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
             'res_id': self.picking_id.id, 'target': 'current'}
 
+    def _eligible_finished_products(self, production):
+        """Read candidates only for a released cabinet of the actual wizard order."""
+        self.ensure_one()
+        Product = self.env['product.product']
+        order = self.order_id
+        if (not production or not order or not self.project_id
+                or order.company_id != self.env.company or order.sab_project_id != self.project_id
+                or order.state not in ('sale', 'done') or order.sab_purchase_ntg_review
+                or not self.env.user.has_group('project.group_project_manager')
+                or not self.env.user.has_group('stock.group_stock_user')):
+            return Product
+        self.project_id.check_access('read')
+        order.check_access('read')
+        production.check_access('read')
+        if (production.order_id != order or production.project_id != self.project_id
+                or dispatch_state(production) != 'released'):
+            return Product
+        material = production.bom_id.line_ids.mapped('odoo_product_id') | production.bom_id.line_ids.mapped('product_id.odoo_product_id')
+        fixed = self.env['stock.move'].sudo().search([
+            ('sab_dispatch_production_id', '=', production.id), ('state', '!=', 'cancel'),
+        ]).product_id
+        domain = _cabinet_finished_product_domain(order.company_id, self.env.ref('uom.product_uom_unit'),
+            material, production.bom_id.cabinet_line_id.odoo_product_id, fixed)
+        return Product.search(domain)
+
     def _check_finished_product(self, production, product, moves):
         product.check_access('read')
         material = production.bom_id.line_ids.mapped('odoo_product_id') | production.bom_id.line_ids.mapped('product_id.odoo_product_id')
@@ -1300,6 +1337,26 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
     review_reason = fields.Char(string='Prüfhinweis', readonly=True)
     product_id = fields.Many2one('product.product', string='Fertige Schaltanlage (Produkt)')
     quantity = fields.Float(string='Jetzt vorbereiten', default=0)
+    eligible_product_ids = fields.Many2many('product.product', compute='_compute_eligible_product_ids',
+                                           compute_sudo=False, string='Zulässige Fertigprodukte')
+    product_selection_hint = fields.Char(compute='_compute_eligible_product_ids',
+                                         compute_sudo=False, string='Produktauswahl')
+
+    @api.depends_context('uid', 'company')
+    @api.depends('wizard_id.order_id', 'wizard_id.project_id', 'production_id',
+                 'available_quantity', 'review', 'product_id')
+    def _compute_eligible_product_ids(self):
+        for line in self:
+            candidates = self.env['product.product']
+            hint = False
+            if line.wizard_id and line.available_quantity > 0 and not line.review:
+                candidates = line.wizard_id._eligible_finished_products(line.production_id)
+                if not candidates:
+                    hint = _('Kein zulässiges Fertigprodukt für diesen Verteiler. Stammdaten bzw. bisherige Produktzuordnung prüfen.')
+                elif line.product_id and line.product_id not in candidates:
+                    hint = _('Das gewählte Fertigprodukt ist nicht mehr zulässig. Bitte neu auswählen.')
+            line.eligible_product_ids = candidates
+            line.product_selection_hint = hint
 
 
 class SabCabinetReturnWizard(models.TransientModel):

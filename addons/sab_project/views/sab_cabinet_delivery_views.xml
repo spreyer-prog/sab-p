@@ -29,8 +29,10 @@
                         <field name="available_quantity" force_save="1"/>
                         <field name="review" force_save="1"/>
                         <field name="review_reason" force_save="1" optional="show"/>
-                        <field name="product_id" readonly="available_quantity == 0 or review" domain="[('product_tmpl_id.sab_is_finished_switchboard', '=', True), ('product_tmpl_id.sab_is_cabinet_product', '=', False), ('company_id', '=', company_id), ('active', '=', True), ('type', '=', 'consu'), ('is_storable', '=', True), ('tracking', '=', 'none')]" options="{'no_create': True}"/>
-                        <field name="quantity" readonly="available_quantity == 0 or review"/>
+                        <field name="eligible_product_ids" column_invisible="True"/>
+                        <field name="product_selection_hint" optional="show"/>
+                        <field name="product_id" readonly="available_quantity == 0 or review or not eligible_product_ids" domain="[('id', 'in', eligible_product_ids)]" options="{'no_create': True, 'no_open': True}"/>
+                        <field name="quantity" readonly="available_quantity == 0 or review or not product_id or product_id not in eligible_product_ids"/>
                     </list>
                 </field>
                 <footer>
