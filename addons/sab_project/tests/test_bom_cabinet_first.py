@@ -734,6 +734,22 @@ class TestCabinetFirstBom(TransactionCase):
         for value in ('Lieferschein', 'ENTWURF', 'Keine Auslieferungsbestätigung', order.name, self.project.name):
             self.assertIn(value, body)
         self.assertNotIn('Original material', body)
+        # A partner can keep the same identity while its company-dependent
+        # customer stock destination changes. Existing drafts must not print
+        # as valid against that stale route; no delivery or reservation is made.
+        with self.assertRaisesRegex(ValidationError, 'Auslieferungsroute'), self.env.cr.savepoint():
+            alternative_destination = self.env['stock.location'].create({
+                'name': 'SYN alternatives Kundenlager', 'usage': 'customer',
+                'company_id': order.company_id.id,
+            })
+            order.partner_shipping_id.with_company(order.company_id).property_stock_customer = alternative_destination
+            self.assertIn('Auslieferungsroute', picking.sab_cabinet_draft_review_reason() or '')
+            blocked_html, _format = report._render_qweb_html(report.report_name, picking.ids)
+            self.assertIn('Entwurf gesperrt', ' '.join(etree.HTML(blocked_html).xpath('//body//text()')))
+            self.assertFalse(picking.move_line_ids)
+            picking.action_sab_print_cabinet_delivery_draft()
+        self.assertEqual(picking.state, 'draft')
+        self.assertFalse(picking.sab_cabinet_draft_review_reason())
         # Re-evaluate the selected finished product before printing an existing draft.
         finished.product_tmpl_id.sab_is_finished_switchboard = False
         with self.assertRaisesRegex(ValidationError, 'Fertigprodukt'), self.env.cr.savepoint():
@@ -850,6 +866,18 @@ class TestCabinetFirstBom(TransactionCase):
         # reservation chose loose stock; subsequent posting checks stay intact.
         Quant._update_available_quantity(finished, warehouse.lot_stock_id, -10, package_id=package)
         self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
+        # Repeating the reservation action on an assigned picking must also
+        # recheck the route, without releasing or duplicating reserved stock.
+        with self.assertRaisesRegex(ValidationError, 'Auslieferungsroute'), self.env.cr.savepoint():
+            alternative_destination = self.env['stock.location'].create({
+                'name': 'SYN Kundenlager nach Reservierung', 'usage': 'customer',
+                'company_id': order.company_id.id,
+            })
+            order.partner_shipping_id.with_company(order.company_id).property_stock_customer = alternative_destination
+            second_picking.action_sab_reserve_cabinets()
+        self.assertEqual(second_picking.state, 'assigned')
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
         self.assertFalse(second_picking.sab_cabinet_draft_review_reason())
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)

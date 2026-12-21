@@ -436,6 +436,12 @@ class StockPickingCabinetDelivery(models.Model):
                 or not order.sab_project_id or self.company_id != order.company_id
                 or self.company_id != self.env.company or self.partner_id != order.partner_shipping_id):
             return _('Kundenauftrag oder Lieferadresse wurde geändert. Entwurf prüfen und gegebenenfalls neu erstellen.')
+        destination = order.partner_shipping_id.with_company(order.company_id).property_stock_customer
+        if (not _cabinet_delivery_type_eligible(self.picking_type_id, self.company_id)
+                or self.location_id != self.picking_type_id.default_location_src_id
+                or not destination or destination.usage != 'customer'
+                or self.location_dest_id != destination):
+            return _('Die native Auslieferungsroute ist nicht mehr gültig. Entwurf prüfen und gegebenenfalls neu erstellen.')
         if _has_unlinked_customer_delivery(self.env, order):
             return _('Native Kundenbewegungen ohne eindeutige Verteilerzuordnung vorhanden. Lieferhistorie prüfen.')
         if not self.move_ids or len(self.move_ids.sab_dispatch_production_id) != len(self.move_ids):
@@ -457,6 +463,14 @@ class StockPickingCabinetDelivery(models.Model):
                     or product.uom_id != self.env.ref('uom.product_uom_unit') or move.product_uom != product.uom_id
                     or not product.product_tmpl_id.sab_is_finished_switchboard or product.product_tmpl_id.sab_is_cabinet_product):
                 return _('Das ausgewählte Fertigprodukt ist nicht mehr für die Auslieferung geeignet.')
+            material = (production.bom_id.line_ids.mapped('odoo_product_id')
+                        | production.bom_id.line_ids.mapped('product_id.odoo_product_id'))
+            if product in material or product == production.bom_id.cabinet_line_id.odoo_product_id:
+                return _('Das ausgewählte Fertigprodukt ist inzwischen ein Materialartikel oder Gehäuse dieses Verteilers.')
+            if (move.move_orig_ids or move.move_dest_ids or move.rule_id or move.origin_returned_move_id
+                    or move.procure_method != 'make_to_stock'
+                    or (move.location_final_id and move.location_final_id != destination)):
+                return _('Nur direkte Fertigproduktbewegungen ohne Material- oder Beschaffungskette sind zulässig.')
             if self.state == 'assigned' and not _cabinet_reservation_is_exact(move, self):
                 return _('Native Lagerreservierung ist nicht mehr vollständig und eindeutig.')
             history = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
