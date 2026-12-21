@@ -63,7 +63,10 @@ class SaleOrderSabBomNavigation(models.Model):
             order.sab_matrix_cabinet_ids = boms.filtered(lambda b: b.bom_scope == "cabinet")
             order.sab_matrix_package_ids = boms.filtered(lambda b: b.bom_scope == "procurement")
 
-    @api.depends("state", "sab_bom_ids", "sab_bom_ids.bom_scope", "sab_bom_ids.state",
+    @api.depends("state", "sab_project_id", "company_id", "sab_bom_cabinet_first",
+                 "sab_calculation_line_ids.line_type", "sab_bom_ids.cabinet_line_id",
+                 "sab_bom_ids.project_id", "sab_bom_ids.order_id",
+                 "sab_bom_ids", "sab_bom_ids.bom_scope", "sab_bom_ids.state",
                  "sab_bom_ids.sab_cabinet_first", "sab_bom_ids.cabinet_line_id.description",
                  "sab_bom_ids.name", "sab_bom_ids.line_ids",
                  "sab_bom_ids.line_ids.quantity",
@@ -132,6 +135,11 @@ class SaleOrderSabBomNavigation(models.Model):
             if not cabinets:
                 order.sab_material_matrix_html = False
                 continue
+            try:
+                order._sab_check_order_matrix_scope()
+            except ValidationError as exc:
+                order.sab_material_matrix_html = Markup('<p class="text-warning">%s</p>') % str(exc)
+                continue
             cabinets.check_access("read")
             cabinets.line_ids.check_access("read")
             columns = [(b.id, b.cabinet_line_id.description or b.name) for b in cabinets]
@@ -179,10 +187,17 @@ class SaleOrderSabBomNavigation(models.Model):
             except ValueError as exc:
                 order.sab_material_matrix_html = Markup('<p class="text-warning">%s</p>') % str(exc)
 
+    def _sab_check_order_matrix_scope(self):
+        self.ensure_one()
+        self.check_access("read")
+        if self.state in ('sale', 'done') and self.sab_bom_cabinet_first:
+            _order_matrix_cabinets(self, self.sab_project_id, self.company_id)
+
     def _sab_check_matrix_export(self):
         _check_matrix_export_access(self)
         if not self.sab_matrix_cabinet_ids:
             raise ValidationError(_("Bitte zuerst die Einzelstücklisten des bestätigten Auftrags erzeugen."))
+        self._sab_check_order_matrix_scope()
 
     def _sab_matrix_export_content(self):
         self._sab_check_matrix_export()
@@ -213,6 +228,7 @@ class SaleOrderSabBomNavigation(models.Model):
         self.check_access("read")
         if not self.sab_matrix_cabinet_ids:
             raise ValidationError(_("Bitte zuerst die Einzelstücklisten des bestätigten Auftrags erzeugen."))
+        self._sab_check_order_matrix_scope()
         return {
             "type": "ir.actions.act_window", "name": _("Materialmatrix – %s") % self.display_name,
             "res_model": "sale.order", "res_id": self.id, "view_mode": "form",
@@ -250,6 +266,21 @@ class SabMaterialMatrixBomNavigation(models.Model):
                 "target": "current", "context": {"create": False}}
 
 
+def _order_matrix_cabinets(order, project, company):
+    order.check_access('read')
+    lines = order.sab_calculation_line_ids
+    lines.check_access('read')
+    expected = set(lines.filtered(lambda line: line.line_type == 'cabinet').ids)
+    cabinets = order.sab_matrix_cabinet_ids.sorted('id')
+    cabinets.check_access('read')
+    actual = [b.cabinet_line_id.id for b in cabinets]
+    if (order.sab_project_id != project or order.company_id != company
+            or not order.sab_bom_cabinet_first or not expected or len(actual) != len(expected)
+            or set(actual) != expected or any(b.order_id != order or b.project_id != project for b in cabinets)):
+        raise ValidationError(_("Nicht alle bestätigten Aufträge besitzen eindeutige aktive Einzelstücklisten: %s") % order.name)
+    return cabinets
+
+
 def _project_matrix_members(orders, project, company):
     """Reject incomplete cabinets and ambiguous confirmed revision chains."""
     roots = set()
@@ -267,15 +298,7 @@ def _project_matrix_members(orders, project, company):
         if root in roots:
             raise ValidationError(_("Mehrere bestätigte Aufträge derselben Revisionskette: Abrechnungsgrundlage klären."))
         roots.add(root)
-        lines = order.sab_calculation_line_ids
-        lines.check_access('read')
-        expected = set(lines.filtered(lambda line: line.line_type == 'cabinet').ids)
-        cabinets = order.sab_matrix_cabinet_ids.sorted('id')
-        cabinets.check_access('read')
-        actual = [b.cabinet_line_id.id for b in cabinets]
-        if (not order.sab_bom_cabinet_first or not expected or len(actual) != len(expected)
-                or set(actual) != expected or any(b.order_id != order or b.project_id != project for b in cabinets)):
-            raise ValidationError(_("Nicht alle bestätigten Aufträge besitzen eindeutige aktive Einzelstücklisten: %s") % order.name)
+        cabinets = _order_matrix_cabinets(order, project, company)
         members.extend((order, b) for b in cabinets)
     return members
 
@@ -350,7 +373,13 @@ class SabMaterialMatrixProjectNavigation(models.Model):
         if not orders:
             raise ValidationError(_("Keine sichtbaren bestätigten Aufträge der aktiven Firma."))
         if len(orders) == 1:
-            return orders.action_open_sab_material_matrix()
+            try:
+                _project_matrix_members(orders, self, self.env.company)
+            except (AccessError, ValidationError):
+                # Preserve the project warning instead of displaying a partial order total.
+                pass
+            else:
+                return orders.action_open_sab_material_matrix()
         return {'type': 'ir.actions.act_window', 'name': _("Projektmaterialmatrix"),
                 'res_model': 'project.project', 'res_id': self.id, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],

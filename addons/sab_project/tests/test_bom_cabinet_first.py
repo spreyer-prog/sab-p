@@ -120,6 +120,39 @@ class TestCabinetFirstBom(TransactionCase):
         with self.assertRaises(ValidationError):
             self.project._sab_matrix_export_content()
 
+    def test_single_project_matrix_never_displays_partial_confirmed_order(self):
+        order = self.order(names=('UV1', 'UV2'))
+        self.assertEqual(self.project.action_open_sab_material_matrix()['res_model'], 'project.project')
+        with self.assertRaises(ValidationError):
+            self.project._sab_matrix_export_content()
+        boms = self.cabinets(order)
+        self.assertEqual(self.project.action_open_sab_material_matrix()['res_model'], 'sale.order')
+        self.assertIn('UV2', order.sab_material_matrix_html)
+        # Synthetic fault fixture: simulate an incomplete active cabinet set,
+        # without calling any repair or changing any real/posted document.
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE sab_project_bom SET state = 'cancel' WHERE id = %s",
+                            [boms[1].id])
+        boms[1].invalidate_recordset(['state'])
+        boms[1].modified(['state'])
+        order.invalidate_recordset(['sab_matrix_cabinet_ids', 'sab_material_matrix_html'])
+        self.project.invalidate_recordset(['sab_project_matrix_order_ids',
+                                           'sab_project_material_matrix_html',
+                                           'sab_project_matrix_problem'])
+        self.assertEqual(order.sab_matrix_cabinet_ids, boms[0])
+        self.assertEqual(self.project.action_open_sab_material_matrix()['res_model'], 'project.project')
+        self.assertTrue(self.project.sab_project_matrix_problem)
+        self.assertFalse(self.project.sab_project_material_matrix_html)
+        self.assertIn('Einzelstücklisten', order.sab_material_matrix_html)
+        self.assertFalse(etree.HTML(str(order.sab_material_matrix_html)).xpath('//table'))
+        for action in (order.action_open_sab_material_matrix,
+                       order.action_sab_export_material_matrix,
+                       order._sab_matrix_export_content,
+                       self.project._sab_matrix_export_content):
+            with self.assertRaises(ValidationError):
+                action()
+        self.assertEqual(boms[0].line_ids.quantity, 6)
+
     def test_initial_generation_creates_only_one_list_per_cabinet(self):
         order = self.order(); boms = self.cabinets(order)
         self.assertTrue(order.sab_bom_cabinet_first)
