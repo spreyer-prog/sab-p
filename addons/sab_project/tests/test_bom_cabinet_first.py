@@ -3,6 +3,48 @@ from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase
 from odoo.fields import Command
 from lxml import etree
+from io import BytesIO
+from zipfile import ZipFile
+
+
+def _assert_project_matrix(self, markup, content, currency, labels):
+    root = etree.HTML(str(markup))
+    tables = root.xpath('//table[not(ancestor::table)]')
+    self.assertEqual(len(tables), 3)
+    self.assertEqual(len(set(labels)), 2)
+    article_headers = tables[0].xpath('./thead/tr/th/text()')
+    self.assertEqual(article_headers[-2:], labels)
+    article_rows = tables[0].xpath('./tbody/tr')
+    self.assertEqual(len(article_rows), 1)
+    article = article_rows[0].xpath('./td')
+    self.assertEqual(article[5].xpath('string(.)'), '14')
+    self.assertEqual([cell.xpath('string(.)') for cell in article[-2:]], ['8', '6'])
+    cost_rows = tables[1].xpath('./tbody/tr[td[2]="Verbindlich"]')
+    self.assertEqual(len(cost_rows), 3)
+    self.assertEqual([row.xpath('string(td[1])') for row in cost_rows], ['Gesamt'] + labels)
+    expected = [(120, 140, 20), (60, 80, 20), (60, 60, 0)]
+    for row, (base, now, delta) in zip(cost_rows, expected):
+        self.assertEqual(row.xpath('string(td[3])'), '%.2f %s' % (base, currency))
+        self.assertEqual(row.xpath('string(td[4])'), '%.2f %s' % (now, currency))
+        self.assertEqual(row.xpath('string(td[5])'), '%+.2f %s' % (delta, currency))
+    self.assertFalse(root.xpath('//a[starts-with(@href, "#sab-matrix/")]'))
+    ns = {'x': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    with ZipFile(BytesIO(content)) as book:
+        workbook = etree.fromstring(book.read('xl/workbook.xml'))
+        self.assertEqual(workbook.xpath('//x:sheet/@name', namespaces=ns),
+                         ['Material', 'Verteiler-EK', 'Artikel-Verteiler-EK'])
+        for sheet_no, values in ((1, {'F2': 14, 'AA2': 8, 'AB2': 6}),
+                                 (2, {'C2': 120, 'D2': 140, 'E2': 20,
+                                      'C3': 60, 'D3': 80, 'E3': 20,
+                                      'C4': 60, 'D4': 60, 'E4': 0}),
+                                 (3, {'F2': 8, 'F3': 6, 'H2': 60, 'I2': 80,
+                                      'J2': 20, 'H3': 60, 'I3': 60, 'J3': 0})):
+            sheet = etree.fromstring(book.read('xl/worksheets/sheet%d.xml' % sheet_no))
+            for address, value in values.items():
+                cell = sheet.xpath('//x:c[@r=$address]', namespaces=ns, address=address)
+                self.assertEqual(len(cell), 1, address)
+                self.assertIn(cell[0].get('t', 'n'), ('n',), address)
+                self.assertEqual(float(cell[0].xpath('string(x:v)', namespaces=ns)), value, address)
 
 
 class TestCabinetFirstBom(TransactionCase):
@@ -61,16 +103,13 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(action['res_model'], 'project.project')
         self.assertEqual(action['res_id'], self.project.id)
         markup = self.project._sab_render_project_material_matrix(orders)
-        root = etree.HTML(str(markup))
-        self.assertEqual(len(root.xpath('//table')), 3)
         currency = self.env.company.currency_id.name
-        totals = root.xpath('//table[2]/tbody/tr[td[1]="Gesamt" and td[2]="Verbindlich"]/td/text()')
-        self.assertIn('120.00 ' + currency, totals)
-        self.assertIn('140.00 ' + currency, totals)
-        self.assertFalse(root.xpath('//a[starts-with(@href, "#sab-matrix/")]'))
+        labels = ['%s / UV1' % (order.sab_offer_reference or order.name)
+                  for order in (first, second)]
+        _assert_project_matrix(self, markup, self.project._sab_matrix_export_content(),
+                               currency, labels)
         self.assertEqual(a.line_ids.quantity, 8)
         self.assertEqual(b.line_ids.quantity, 6)
-        self.assertTrue(self.project._sab_matrix_export_content().startswith(b'PK'))
         self.assertEqual(first.action_open_sab_material_matrix()['res_model'], 'sale.order')
 
     def test_project_matrix_refuses_incomplete_order_scope(self):

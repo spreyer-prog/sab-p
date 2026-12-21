@@ -949,3 +949,7 @@ Ausgang a89742e5c15c223b520b51f1786bc19aad458ffb: Schnelltests 50697535333 und C
 
 ### 21.12.2026 – Projektmaterialmatrix über mehrere Aufträge (19.0.5.178.237)
 Lesende Gesamtübersicht sichtbarer bestätigter Aufträge einer Firma und Excel; bestehende Auftragsbearbeitung bleibt erhalten. Unvollständige Stücklisten und konkurrierende bestätigte Revisionen sperren Summierung. Lokale Umfangsprüfungen bestanden; native Kandidatenabnahme, Odoo.sh und GUI offen. Bestellaggregation nicht umgesetzt. Nachweis: `docs/PROJECT_MULTI_ORDER_MATERIAL_MATRIX_19.0.5.178.237.md`.
+
+
+### 21.12.2026 – Projektmaterialmatrix: native Testauswertung und Excel-Nachweis (19.0.5.178.237)
+Ausgang `b5e7b0c96f307ba96532e2a9070215a07e028770`: Schnelltests 50711156516 success, Community 50711156440 failure (1 failed, 0 errors of 442). Fehlerhafte XPath-Auswahl in getrennten Tabellencontainern lokal reproduziert. Native Regression korrigiert und um exakte HTML-Mengen, Kosten pro Verteiler und Gesamt sowie numerische XLSX-Zellen aller drei Blätter erweitert. 7 lokale Prüfungen des Assertion-Blocks mit synthetischem HTML/XLSX bestanden; keine lokale Odoo-Ausführung. Native Kandidaten-CI und Odoo.sh/GUI noch offen. Keine Änderung der Modulversion oder des Geschäftscodes, keine historische oder produktive Änderung. Aggregation weiterhin nicht abgenommen; Ausgangslauf brach vor der getrennten Diagnose ab. [Nachweis](PROJECT_MULTI_ORDER_MATERIAL_MATRIX_CI_2026-12-21.md).
