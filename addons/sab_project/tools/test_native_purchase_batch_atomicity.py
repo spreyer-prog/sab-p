@@ -8,6 +8,18 @@ from types import SimpleNamespace as NS
 import unittest
 
 MODEL = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_bridge_runtime.py'
+ORIGIN_MODEL = MODEL.with_name('sab_odoo_purchase_bridge.py')
+
+
+def _load_project_refs():
+    tree = ast.parse(ORIGIN_MODEL.read_text(encoding='utf-8'))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef)
+               and n.name == 'SabPurchaseRequirementOdooBridge')
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
+                  and n.name == '_sab_native_project_refs')
+    scope = {}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(ORIGIN_MODEL), 'exec'), scope)
+    return scope[method.name]
 
 
 class ValidationError(Exception):
@@ -15,6 +27,8 @@ class ValidationError(Exception):
 
 
 class Records(list):
+    _sab_native_project_refs = _load_project_refs()
+
     @property
     def ids(self):
         return [r.id for r in self]
@@ -61,7 +75,7 @@ class Scenario:
                          net_purchase_price=10.0, _sab_sync_supplierinfo=sync)
             self.suppliers[i] = supplier
             req = NS(id=i, supplier_product_id=article,
-                     project_id=NS(id=i, sab_project_reference=f'P{i}'),
+                     project_id=NS(id=i, sab_project_reference=f'P{i}', display_name=f'Project {i}'),
                      bom_id=NS(id=i, sab_cabinet_first=True, bom_scope='procurement'),
                      source_cabinet_bom_id=False, sequence=i,
                      odoo_product_id=NS(id=3, uom_po_id=NS(id=1)),
@@ -166,6 +180,21 @@ class TestNativePurchaseBatchAtomicity(unittest.TestCase):
         self.assertEqual([o['order_line'][0]['product_qty'] for o in scenario.orders], [3, 2])
         self.assertEqual(scenario.links, {1: 100, 2: 101})
         self.assertEqual([o['currency_id'] for o in scenario.orders], [10, 10])
+
+    def test_mixed_project_origin_preserves_allocation_and_quantities(self):
+        scenario = Scenario()
+        first, second = scenario.requirements
+        second.supplier_product_id = first.supplier_product_id
+        second.project_id.sab_project_reference = False
+        result = scenario.run()
+        self.assertEqual(result['domain'], [('id', 'in', [100])])
+        self.assertEqual(len(scenario.orders), 1)
+        order = scenario.orders[0]
+        self.assertEqual(order['origin'], 'P1, Project 2')
+        self.assertEqual(order['sab_project_ids'], [[1, 2]])
+        self.assertEqual(scenario.links, {1: 100, 2: 100})
+        self.assertEqual({line['sab_purchase_requirement_id']: line['product_qty']
+                          for line in order['order_line']}, {1: 3, 2: 2})
 
     def test_foreign_supplier_currency_rolls_back_whole_batch(self):
         scenario = Scenario()
