@@ -41,3 +41,5 @@ from .models import sab_purchase_ntg_overview
 from .models import sab_receipt_bill_boundary
 from .models import sab_purchase_material_allocation
 from .models import sab_purchase_lifecycle_atomicity
+
+from .models import sab_purchase_ntg_invoice_draft

@@ -1163,6 +1163,48 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids or revision.invoice_ids)
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
 
+        # Explicit native invoice review: the original sale lines and purchase
+        # records must remain unchanged, and the draft is not yet postable.
+        company = self.env.company
+        Account = self.env['account.account'].sudo().with_company(company)
+        income = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'income')], limit=1)
+        if not income:
+            income = Account.create({'name': 'SYN NTG Erlöse', 'code': 'SBP8401',
+                'account_type': 'income', 'company_ids': [Command.set(company.ids)]})
+        receivable = Account.search([('company_ids', 'in', company.ids),
+                                     ('account_type', '=', 'asset_receivable')], limit=1)
+        if not receivable:
+            receivable = Account.create({'name': 'SYN NTG Forderungen', 'code': 'SBP1411',
+                'account_type': 'asset_receivable', 'reconcile': True,
+                'company_ids': [Command.set(company.ids)]})
+        Journal = self.env['account.journal'].sudo().with_company(company)
+        if not Journal.search([('company_id', '=', company.id), ('type', '=', 'sale')], limit=1):
+            Journal.create({'name': 'SYN NTG Prüfentwürfe', 'code': 'SBND',
+                'type': 'sale', 'company_id': company.id, 'default_account_id': income.id})
+        order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
+        sale_row = revision.order_line.filtered(lambda row: row.sab_calculation_source_line_id == line)
+        sale_row.product_id.product_tmpl_id.sudo().with_company(company).property_account_income_id = income
+        action = revision.sudo().action_sab_prepare_ntg_invoice_draft()
+        move = self.env['account.move'].sudo().browse(action['res_id'])
+        self.assertEqual(move.state, 'draft')
+        self.assertEqual(move.sab_purchase_ntg_draft_review_id, revision)
+        self.assertEqual(move.invoice_line_ids.sale_line_ids, sale_row)
+        self.assertEqual(len(move.invoice_line_ids), 1)
+        self.assertEqual(move.amount_untaxed, entry['net'])
+        self.assertEqual(revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], move.id)
+        self.assertEqual(order.sudo().action_sab_open_ntg_invoice_drafts()['domain'],
+                         [('sab_purchase_ntg_draft_review_id', 'in', revision.ids)])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            move._post(soft=False)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move.write({'sab_purchase_ntg_draft_review_id': False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            move.copy()
+        self.assertEqual(move.state, 'draft')
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+        self.assertFalse(order.invoice_ids or purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
+
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
