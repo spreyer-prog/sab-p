@@ -6,8 +6,9 @@ from .sab_odoo_purchase_project_status import _reconciled_native_requirement_qua
 from .sab_receipt_cost import project_purchase_net_cost
 
 
-def _assert_bound_material_line(line):
-    requirement = line.sab_purchase_requirement_id
+def _assert_bound_material_line(line, requirement=None):
+    if requirement is None:
+        requirement = line.sab_purchase_requirement_id
     if not requirement:
         return
     requirement._sab_check_bom_source()
@@ -20,12 +21,15 @@ def _assert_bound_material_line(line):
     requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
 
 
-def _assert_bound_supplier_line(line):
+def _assert_bound_supplier_line(line, requirement=None):
     """Recheck live sourcing before approval/dispatch, never on historical reads."""
-    requirement = line.sab_purchase_requirement_id
-    if not requirement:
-        return
-    _assert_bound_material_line(line)
+    if requirement is None:
+        requirement = line.sab_purchase_requirement_id
+        if not requirement:
+            return
+        _assert_bound_material_line(line)
+    else:
+        _assert_bound_material_line(line, requirement)
     order = line.order_id
     if order.currency_id != order.company_id.currency_id:
         raise ValidationError(_(
@@ -68,12 +72,18 @@ def _assert_reciprocal_purchase_links(lines, reverse_requirements, active_bound_
         reverse.setdefault(requirement.odoo_purchase_line_id.id, set()).add(requirement.id)
     forward = {}
     for line in active_bound_lines:
-        forward.setdefault(line.sab_purchase_requirement_id.id, set()).add(line.id)
+        if getattr(line, 'sab_material_allocation_grouped', False) is True:
+            for identity in line._sab_material_requirements().ids:
+                forward.setdefault(identity, set()).add(line.id)
+        else:
+            forward.setdefault(line.sab_purchase_requirement_id.id, set()).add(line.id)
     for line in lines:
         requirement = line.sab_purchase_requirement_id
         expected = {requirement.id} if requirement else set()
+        if getattr(line, 'sab_material_allocation_grouped', False) is True:
+            expected = set(line._sab_material_requirements().ids)
         if (reverse.get(line.id, set()) != expected
-                or (requirement and forward.get(requirement.id, set()) != {line.id})):
+                or any(forward.get(identity, set()) != {line.id} for identity in expected)):
             raise ValidationError(_(
                 "Die Bestellposition hat keine eindeutige Materialzuordnung. "
                 "Bitte die Bestellzuordnung prüfen; keine automatische Korrektur."
@@ -90,11 +100,18 @@ def _check_current_purchase_links(lines):
     reverse_requirements = lines.env['sab.purchase.requirement'].sudo().with_context(active_test=False).search([
         ('odoo_purchase_line_id', 'in', lines.ids),
     ])
-    requirement_ids = lines.mapped('sab_purchase_requirement_id').ids
+    requirement_ids = lines._sab_material_requirements().ids
     active_bound_lines = lines.env['purchase.order.line'].sudo().with_context(active_test=False).search([
         ('sab_purchase_requirement_id', 'in', requirement_ids),
         ('order_id.state', '!=', 'cancel'),
     ]) if requirement_ids else lines.env['purchase.order.line']
+    if requirement_ids:
+        allocations = lines.env['sab.purchase.material.allocation'].sudo().search([
+            ('requirement_id', 'in', requirement_ids),
+            ('purchase_line_id.order_id.state', '!=', 'cancel'),
+        ])
+        active_bound_lines |= allocations.purchase_line_id.with_env(active_bound_lines.env)
+        active_bound_lines._sab_check_persisted_material_allocations()
     _assert_reciprocal_purchase_links(lines, reverse_requirements, active_bound_lines)
     lines._sab_check_persisted_material_allocations()
     return True
@@ -105,7 +122,9 @@ def _requirement_display_quantities(requirement):
     if not line or line.order_id.state == 'cancel':
         return 0.0, 0.0, False
     try:
-        if line.sab_purchase_requirement_id != requirement:
+        if (line.sab_purchase_requirement_id != requirement
+                and not (getattr(line, 'sab_material_allocation_grouped', False) is True
+                         and requirement in line._sab_material_requirements())):
             raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
         _assert_bound_material_line(line)
         line._sab_check_current_material_identity()
@@ -128,6 +147,9 @@ class PurchaseOrderLineSabMaterialValidation(models.Model):
     def _sab_check_bound_material_line(self):
         for line in self:
             _assert_bound_material_line(line)
+            if line.sab_material_allocation_grouped:
+                for requirement in line._sab_material_requirements() - line.sab_purchase_requirement_id:
+                    _assert_bound_material_line(line, requirement)
 
 
 class PurchaseOrderSabMaterialValidation(models.Model):
@@ -144,6 +166,20 @@ class PurchaseOrderSabMaterialValidation(models.Model):
         _check_current_purchase_links(lines)
         for line in lines:
             _assert_bound_supplier_line(line)
+            if line.sab_material_allocation_grouped:
+                from .sab_native_stock_extra import _check_stock_source, _free_stock_net_cost
+                article = line.sab_purchase_requirement_id.supplier_product_id
+                requirements = line._sab_material_requirements()
+                for requirement in requirements - line.sab_purchase_requirement_id:
+                    if requirement.supplier_product_id != article:
+                        raise ValidationError(_('Abweichender Lieferantenartikel in der gebündelten Bestellposition.'))
+                    _assert_bound_supplier_line(line, requirement)
+                stock = line._sab_material_stock_article()
+                if stock:
+                    if stock != article or line.product_uom_id != line.product_id.uom_id:
+                        raise ValidationError(_('Abweichender Lagerartikel in der gebündelten Bestellposition.'))
+                    _check_stock_source(line.order_id, stock, line.product_id)
+                    _free_stock_net_cost(line)
         return True
 
     def _sab_check_nonempty_purchase(self):

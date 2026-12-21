@@ -74,19 +74,73 @@ class SabPurchaseRequirementOdooBridge(models.Model):
         readonly=True,
     )
     odoo_quantity_received = fields.Float(
-        related="odoo_purchase_line_id.qty_received",
+        compute="_compute_sab_ordered_shares",
         string="Über Odoo geliefert",
         digits="Product Unit",
         store=True,
         readonly=True,
     )
     odoo_quantity_invoiced = fields.Float(
-        related="odoo_purchase_line_id.qty_invoiced",
+        compute="_compute_sab_ordered_shares",
         string="Über Odoo berechnet",
         digits="Product Unit",
         store=True,
         readonly=True,
     )
+    @api.depends(
+        'odoo_purchase_line_id', 'odoo_purchase_line_id.sab_material_allocation_grouped',
+        'odoo_purchase_line_id.qty_received', 'odoo_purchase_line_id.qty_invoiced',
+        'odoo_purchase_line_id.move_ids.state', 'odoo_purchase_line_id.move_ids.quantity',
+        'odoo_purchase_line_id.move_ids.to_refund', 'odoo_purchase_line_id.move_ids.product_uom',
+        'odoo_purchase_line_id.move_ids.sab_purchase_requirement_id',
+        'odoo_purchase_line_id.move_ids.origin_returned_move_id',
+    )
+    def _compute_sab_ordered_shares(self):
+        """Show net receipts by source, never repeat a grouped PO total on every UV.
+
+        Vendor bills refer to the commercial line. Attribute their quantity for
+        internal display to receipts first, then to the open quantities in the
+        same stable order as receipt preparation. Do not alter invoice lines.
+        """
+        from .sab_odoo_purchase_project_status import _native_line_quantities_in_uom
+        shares = {}
+        for requirement in self:
+            line = requirement.odoo_purchase_line_id
+            if not line or not line.sab_material_allocation_grouped:
+                requirement.odoo_quantity_received = line.qty_received if line else 0.0
+                requirement.odoo_quantity_invoiced = line.qty_invoiced if line else 0.0
+                continue
+            if line.id not in shares:
+                rows = line._sab_allocation_rows().sorted(
+                    key=lambda row: (not bool(row.requirement_id), row.id))
+                incoming = {}
+                invoiced = {}
+                try:
+                    line._sab_check_persisted_material_allocations()
+                    for row in rows:
+                        _ordered, qty = _native_line_quantities_in_uom(
+                            line, line.product_uom_id, requirement._sab_check_stock_uoms,
+                            round_quantity=False, allocation=row)
+                        incoming[row.requirement_id.id] = qty
+                    remaining = abs(line.qty_invoiced)
+                    sign = -1 if line.qty_invoiced < 0 else 1
+                    for delivered in (True, False):
+                        for row in rows:
+                            identity = row.requirement_id.id
+                            received = max(0.0, incoming[identity])
+                            capacity = received if delivered else max(0.0, row.quantity - received)
+                            part = min(remaining, capacity)
+                            invoiced[identity] = invoiced.get(identity, 0.0) + sign * part
+                            remaining -= part
+                except ValidationError:
+                    # The separate sab_native_quantity_issue field reports
+                    # invalid evidence. Never multiply a suspect total.
+                    incoming, invoiced = {}, {}
+                shares[line.id] = incoming, invoiced
+            incoming, invoiced = shares[line.id]
+            requirement.odoo_quantity_received = incoming.get(requirement.id, 0.0)
+            requirement.odoo_quantity_invoiced = invoiced.get(requirement.id, 0.0)
+
     expected_delivery_date = fields.Date(
         string="Voraussichtlicher Liefertermin",
         compute="_compute_expected_delivery_date_bridge",
@@ -413,15 +467,14 @@ class PurchaseOrderSabBridge(models.Model):
 
     @api.depends(
         "order_line.sab_purchase_requirement_id",
+        "order_line.sab_material_allocation_grouped",
         "order_line.sab_source_cabinet_bom_id",
     )
     def _compute_sab_purchase_context(self):
         for order in self:
-            lines = order.order_line.filtered("sab_purchase_requirement_id")
-            order.sab_requirement_count = len(lines)
-            order.sab_source_cabinet_bom_ids = lines.mapped(
-                "sab_source_cabinet_bom_id"
-            )
+            requirements = order.order_line._sab_material_requirements()
+            order.sab_requirement_count = len(requirements)
+            order.sab_source_cabinet_bom_ids = requirements.mapped("source_cabinet_bom_id")
 
     def action_sab_view_material_requirements(self):
         self.ensure_one()
@@ -440,13 +493,10 @@ class PurchaseOrderSabBridge(models.Model):
         lines = self.order_line.filtered("sab_purchase_requirement_id")
         result = super().button_cancel()
         for line in lines:
-            requirement = line.sab_purchase_requirement_id
-            if (
-                requirement.odoo_purchase_line_id == line
-                and line.qty_received <= 1e-9
-                and not line.invoice_lines
-            ):
-                requirement.with_context(
+            linked = line._sab_material_requirements().filtered(
+                lambda requirement: requirement.odoo_purchase_line_id == line)
+            if linked and line.qty_received <= 1e-9 and not line.invoice_lines:
+                linked.with_context(
                     sab_standard_purchase_link=True
                 ).write({"odoo_purchase_line_id": False})
         return result
@@ -713,5 +763,5 @@ class AccountMoveSabPurchaseBridge(models.Model):
                 lambda line: line.order_id.sab_is_suite_order
             )
             move.sab_purchase_order_ids = purchase_lines.mapped("order_id")
-            move.sab_project_ids = purchase_lines.mapped("sab_project_id")
+            move.sab_project_ids = purchase_lines._sab_material_requirements().mapped("project_id")
             move.sab_is_suite_vendor_bill = bool(purchase_lines)

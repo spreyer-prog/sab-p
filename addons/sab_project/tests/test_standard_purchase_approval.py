@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from lxml import etree
+
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase, new_test_user
@@ -456,3 +458,30 @@ class TestSabStandardPurchaseApproval(TransactionCase):
         self.assertEqual(regular.state, "draft")
         self.assertEqual(cancelled.state, "cancel")
         self.assertEqual(empty.state, "draft")
+
+    def test_project_purchase_tab_requires_native_purchase_read_access(self):
+        # The project form also requests fields of inactive tabs. A native
+        # purchase.order M2M blocks web_read for a technical manager even
+        # when the project has no orders yet.
+        form_id = self.env.ref("project.edit_project").id
+        for role, extra, allowed in (
+            ("technical", (), False),
+            ("buyer", ("sab_project.group_sab_purchasing",), True),
+            ("warehouse", ("sab_project.group_sab_warehouse",), True),
+            ("approver", ("sab_project.group_sab_purchase_approver",), True),
+        ):
+            with self.subTest(role=role):
+                groups = ("base.group_user", "project.group_project_manager",
+                          "sales_team.group_sale_manager") + extra
+                user = new_test_user(
+                    self.env, login=f"sab-project-tab-{role}@example.invalid",
+                    groups=",".join(groups),
+                )
+                self.assertEqual(self.env["purchase.order"].with_user(user).has_access("read"), allowed)
+                view = self.env["project.project"].with_user(user).get_view(
+                    view_id=form_id, view_type="form")
+                arch = etree.fromstring(view["arch"].encode())
+                self.assertTrue(arch.xpath("//page[@name='sab_total_material']"))
+                self.assertTrue(arch.xpath("//page[@name='sab_project_switchboards']"))
+                self.assertEqual(bool(arch.xpath("//page[@name='sab_project_purchase_orders']")), allowed)
+                self.assertEqual(bool(arch.xpath("//field[@name='sab_standard_purchase_order_ids']")), allowed)

@@ -48,7 +48,17 @@ def allocate_shared_topup(scope, minimum, needs, prior, selected, free_stock=0):
         if line_id in line_ids:
             raise ValueError('Doppelte native Bestellposition.')
         line_ids.add(line_id)
-        if owner is None:
+        if isinstance(owner, tuple):
+            rows = [(identity, _quantity(amount)) for identity, amount in owner]
+            if (len(rows) < 2 or len({identity for identity, _ in rows}) != len(rows)
+                    or sum(amount for _, amount in rows) != quantity):
+                raise ValueError('Ungültige gebündelte Bestellzuteilung.')
+            for identity, amount in rows:
+                if identity is None:
+                    general.append(Incoming(scope, 'native', line_id, amount))
+                else:
+                    dedicate(_id(identity), amount)
+        elif owner is None:
             general.append(Incoming(scope, 'native', line_id, quantity))
         else:
             dedicate(owner, quantity)
@@ -181,6 +191,81 @@ def _verified_native_commissions(warehouse, product, owners, commissioned):
     return expected
 
 
+def _grouped_commitments(scope, line, owners, needs, drafts, expected_receipts,
+                         expected_free, expected_bound_returns, warehouse):
+    """Split only the proven outstanding share of each direct commercial line."""
+    from .sab_minimum_stock_bound_receipt_adapter import read_bound_native_receipt_history
+    from .sab_minimum_stock_bound_receipt_history import reconcile_bound_receipts
+    from .sab_minimum_stock_native_rfqs import OPEN_RFQ_STATES
+
+    line._sab_check_current_material_identity()
+    allocations = line._sab_allocation_rows()
+    if line.product_uom_id != line.product_id.uom_id:
+        raise ValueError('Gemischte Bestelleinheiten erfordern eine gesonderte Prüfung.')
+    quantities = {}
+    for allocation in allocations:
+        identity = allocation.requirement_id.id or None
+        if identity in quantities or (identity is not None and identity not in owners):
+            raise ValueError('Mehrfache oder unbekannte Materialquelle in der Sammelbestellung.')
+        quantities[identity] = _quantity(allocation.quantity)
+    if sum(quantities.values()) != _quantity(line.product_qty):
+        raise ValueError('Zuordnungssumme und Bestellmenge stimmen nicht überein.')
+    if line.order_id.state in OPEN_RFQ_STATES:
+        row = drafts.pop(line.id, None)
+        if (row is None or row.scope != scope or row.quantity != sum(quantities.values())
+                or any(owners[identity].state not in ('open', 'ordered')
+                       for identity in quantities if identity is not None)):
+            raise ValueError('Uneindeutige Bedarfszuordnung im Bestellentwurf.')
+        return tuple(quantities.items()), row.quantity
+
+    evidence = read_bound_native_receipt_history(warehouse, line)
+    by_owner = {identity: [] for identity in quantities}
+    for movement in evidence.moves:
+        move = line.env['stock.move'].browse(movement.move_id)
+        identity = move.sab_purchase_requirement_id.id or None
+        owner = owners.get(identity)
+        if (identity not in by_owner or (owner and (
+                move.sab_project_id != owner.project_id or move.sab_procurement_bom_id != owner.bom_id
+                or move.sab_source_cabinet_bom_id != owner.source_cabinet_bom_id))
+                or (not owner and (move.sab_project_id or move.sab_procurement_bom_id
+                                   or move.sab_source_cabinet_bom_id))):
+            raise ValueError('Lagerhistorie gehört nicht zur gebündelten Materialquelle.')
+        by_owner[identity].append(movement)
+    outstanding = []
+    for identity, rows in by_owner.items():
+        counted = sum((row.quantity if row.kind == 'receipt' else -row.quantity)
+                      for row in rows if row.kind in ('receipt', 'return')) if rows else Fraction(0)
+        history = reconcile_bound_receipts(scope, line.id, quantities[identity], Fraction(counted), rows)
+        part = evidence._replace(moves=tuple(rows), history=history)
+        if identity is None:
+            incoming = record_free_stock_history(scope, part, line, expected_free)
+        elif history.received:
+            incoming = _verified_bound_incoming(
+                scope, part, owners[identity].state, needs[identity], allow_verified_returns=True)
+            for row in rows:
+                key = (row.move_id, identity)
+                if row.kind == 'receipt':
+                    if key in expected_receipts:
+                        raise ValueError('Doppelter gebündelter Zugang.')
+                    expected_receipts[key] = row.quantity
+                elif row.kind == 'return':
+                    move = line.env['stock.move'].browse(row.move_id)
+                    if (key in expected_bound_returns or not row.origin_id
+                            or move.origin_returned_move_id.id != row.origin_id
+                            or move.location_id != warehouse.lot_stock_id
+                            or move.origin_returned_move_id.location_dest_id != warehouse.lot_stock_id):
+                        raise ValueError('Gebündelte Projektretoure ist nicht eindeutig.')
+                    expected_bound_returns[key] = (row.origin_id, row.quantity)
+        else:
+            if owners[identity].state == 'received':
+                raise ValueError('Gelieferter Bedarf ohne nachgewiesenen Zugang.')
+            incoming = _verified_open_incoming(scope, part, True)
+        outstanding.append((identity, incoming))
+    if sum(qty for _, qty in outstanding) != evidence.history.open_incoming:
+        raise ValueError('Die offenen Einzelmengen stimmen nicht mit der Bestellposition überein.')
+    return tuple(outstanding), evidence.history.open_incoming
+
+
 def _fresh_scope(warehouse, product, selected):
     """Establish a complete direct scope; refuse unsupported history, not guesses."""
     from .sab_minimum_stock_native_quants import read_native_quant_evidence
@@ -240,9 +325,9 @@ def _fresh_scope(warehouse, product, selected):
                 or linked.order_id.state not in ('purchase', 'done')):
             raise ValueError('Gelieferter Bedarf ist nicht vollständig abgeglichen.')
         if linked and linked.order_id.state != 'cancel':
-            if linked.id in links:
+            if linked.id in links and not linked.sab_material_allocation_grouped:
                 raise ValueError('Mehrfach verknüpfte native Bestellposition.')
-            links[linked.id] = requirement.id
+            links.setdefault(linked.id, set()).add(requirement.id)
     expected_commissions = _verified_native_commissions(warehouse, product, owners, commissioned)
     lines = _complete(env['purchase.order.line'], [
         ('product_id', '=', product.id), ('order_id.company_id', '=', company.id),
@@ -258,7 +343,15 @@ def _fresh_scope(warehouse, product, selected):
         owner = line.sab_purchase_requirement_id
         if owner:
             owner.check_access('read')
-        if links.get(line.id) != (owner.id if owner else None):
+        if line.sab_material_allocation_grouped:
+            if links.get(line.id) != set(line._sab_material_requirements().ids):
+                raise ValueError('Gebündelte Bedarfszuordnung ist nicht eindeutig.')
+            commitments, outstanding = _grouped_commitments(
+                scope, line, owners, needs, drafts, expected_receipts,
+                expected_free, expected_bound_returns, warehouse)
+            prior.append((line.id, commitments, outstanding))
+            continue
+        if links.get(line.id, set()) != ({owner.id} if owner else set()):
             raise ValueError('Native Bedarfszuordnung ist nicht eindeutig.')
         if line.order_id.state in OPEN_RFQ_STATES:
             row = drafts.pop(line.id, None)

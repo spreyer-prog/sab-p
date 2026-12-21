@@ -34,6 +34,7 @@ class Base:
         self.id = 1
         self.ids = [self.id]
         self.sab_material_allocation_tracked = tracked
+        self.sab_material_allocation_grouped = False
         self.product_uom_id = self.uom_id = 4
         self.purchase_line_id = self
         self.valid_source = True
@@ -64,7 +65,7 @@ class Base:
         self.recompute(self.skip)
 
     def filtered(self, name):
-        return self if (name(self) if callable(name) else self.tracked) else ()
+        return self if (name(self) if callable(name) else getattr(self, name)) else ()
 
     def check_access(self, mode):
         self.events.append('access')
@@ -122,6 +123,7 @@ cls.body = [write] + [n for n in cls.body if isinstance(n, ast.FunctionDef)
                       and n.name == '_create_or_update_picking']
 namespace = {'Base': Base, 'AccessError': AccessError, '_': lambda s: s,
              '_MARKER': 'sab_material_allocation_tracked',
+             '_GROUP': 'sab_material_allocation_grouped',
              '_IDENTITY_FIELDS': ('sab_purchase_requirement_id', 'sab_free_stock_article_id',
                                   'product_id', 'product_uom_id', 'product_qty', 'display_type'),
              '_assert_allocations': check, 'ValidationError': ValidationError,

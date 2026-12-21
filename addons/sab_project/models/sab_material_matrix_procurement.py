@@ -196,7 +196,9 @@ def collect_procurement_details(lines, allocation_lines, *, cabinet_view=False):
                         if native.order_id.state != 'cancel':
                             try:
                                 if (native.display_type or not native.product_id
-                                        or native.sab_purchase_requirement_id != req
+                                        or (native.sab_purchase_requirement_id != req
+                                            and not (getattr(native, 'sab_material_allocation_grouped', False) is True
+                                                     and req in native._sab_material_requirements()))
                                         or native.product_id != req.odoo_product_id):
                                     raise ValidationError('Bestellzuordnung nicht eindeutig.')
                                 req._sab_check_stock_uoms(native.product_uom_id, native.product_id.uom_id)

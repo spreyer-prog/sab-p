@@ -26,7 +26,8 @@ def load_methods():
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                and node.name == 'MatrixTechnicalReplace')
     helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-               and node.name in {'_matrix_selection_cost', '_matrix_selection_cabinet_preview'}]
+               and node.name in {'_matrix_selection_cost', '_matrix_selection_cabinet_preview',
+                                 '_matrix_project_change_rows'}]
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef)
                and node.name in {'action_apply', '_sab_apply_selected_removal', '_sab_apply_selected_quantity'}]
     namespace = {'_': lambda value: value, 'math': math, 'Decimal': Decimal,
@@ -145,6 +146,31 @@ class SelectionTests(unittest.TestCase):
         value = self.preview(self.lines.rows, 'remove', 0)
         self.assertTrue(value['optional'])
         self.assertEqual(value['delta'], -120)
+
+    def test_project_preview_keeps_unselected_allocations_and_unknown_optional_costs(self):
+        project = self.methods['_matrix_project_change_rows']
+        original = [dict(row) for row in self.lines.rows]
+        rows = self.lines.rows + [dict(original[0], id=7), dict(original[0], id=8, cabinet_id=2,
+                                                           optional=True, unit_purchase_price=0)]
+        quantity = project(rows, original, 'quantity', 8, 0)
+        self.assertEqual([row['quantity'] for row in quantity], [8, 8, 6, 6])
+        replacement = project(rows, original, 'replace', 0, 17, 15)
+        self.assertEqual([row['odoo_product_id'] for row in replacement], [15, 15, 10, 10])
+        self.assertEqual([row['unit_purchase_price'] for row in replacement], [17, 17, 10, 0])
+        self.assertEqual(project(rows, original, 'remove', 0, 0), rows[2:])
+        self.assertEqual(self.lines.rows, original)
+
+    def test_project_preview_rejects_stale_missing_or_duplicate_allocations(self):
+        project = self.methods['_matrix_project_change_rows']
+        rows = self.lines.rows
+        for current in (rows[:1], rows + rows[:1], [dict(rows[0], quantity=7), rows[1]],
+                        [dict(rows[0], cabinet_id=9), rows[1]]):
+            with self.subTest(current=current), self.assertRaises(ValueError):
+                project(current, rows, 'quantity', 8, 0)
+        for args in (('replace', 0, 0, 15), ('replace', 0, 1, False), ('quantity', 0, 0, False),
+                     ('quantity', float('nan'), 0, False), ('replace', 0, float('inf'), 15)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                project(rows, rows, *args)
 
     def test_unknown_old_price(self):
         self.lines.rows[0]['unit_purchase_price'] = 0

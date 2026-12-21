@@ -24,7 +24,9 @@ def exercise_form_history(page, expect, evidence, marker, name):
         if (!sheet) return false;
         const body = sheet.getBoundingClientRect();
         const log = node.getBoundingClientRect();
-        return log.top >= body.bottom - 2 && log.width >= body.width - 2;
+        const native = node.querySelector('.o-mail-Form-chatter').getBoundingClientRect();
+        return log.top >= body.bottom - 2 && log.width >= body.width - 2 &&
+            native.width >= log.width - 2 && native.right <= log.right + 2;
     }'''), 'History must be below the form at full sheet width'
     expect(form.locator('.o-mail-Form-chatter.o-aside:visible')).to_have_count(0)
     page.screenshot(path=str(evidence / f'form-history-{name}-open.png'), full_page=True)

@@ -4,12 +4,9 @@
 // visible project panel without affecting unrelated Odoo sales forms.
 .o_form_view:has(.o_sab_offer_reuse_aside),
 .o_form_view.o_sab_reuse_active {
-    .o-mail-Form-chatter,
-    .o-mail-ChatterContainer {
-        display: none !important;
-        flex: 0 0 0 !important;
-        width: 0 !important;
-    }
+    // sab_form_full_width.scss already suppresses the native right column.
+    // The same element is reused in the expandable history below the sheet.
+    // A zero width here would also collapse that history on project offers.
 
     .o_form_renderer {
         width: 100%;

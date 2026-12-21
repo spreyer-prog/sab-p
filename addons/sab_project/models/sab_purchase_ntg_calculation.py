@@ -247,6 +247,97 @@ class PurchaseNtgCandidateSelection(models.Model):
             candidate.sab_purchase_ntg_candidate_direct = direct
 
 
+    sab_purchase_ntg_project_references = fields.Text(
+        string='Projektpositionen / LV (Referenz)', compute='_compute_purchase_ntg_references',
+        compute_sudo=False, groups='sales_team.group_sale_salesman,base.group_system',
+        help='Freigegebene Angebote und Aufträge mit diesem Kalkulationsartikel und '
+             'demselben Material im gespeicherten Stand. Kein LV-Preis wird übernommen.')
+
+    @api.depends_context('sab_ntg_source_id', 'uid', 'company')
+    @api.depends('calculation_item_id', 'odoo_product_id', 'product_id.odoo_product_id',
+                 'position_type', 'unit')
+    def _compute_purchase_ntg_references(self):
+        for candidate in self:
+            candidate.sab_purchase_ntg_project_references = False
+        source_id = self.env.context.get('sab_ntg_source_id')
+        if (not self or type(source_id) is not int or source_id <= 0
+                or not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                        or self.env.user.has_group('sales_team.group_sale_salesman'))):
+            return
+        try:
+            source = self.env['sab.project.bom.line'].browse(source_id).exists()
+            if not source:
+                return
+            source.check_access('read')
+            revision = source.sab_purchase_ntg_revision_id
+            if not revision:
+                return
+            revision.check_access('read')
+            origin = revision.sab_revision_of_id
+            if not origin or not revision.sab_purchase_ntg_review:
+                return
+            origin.check_access('read')
+            _check_purchase_ntg_review(origin, revision)
+            product = self._sab_ntg_checked_source_product(source, origin, revision)
+            eligible = self.filtered(lambda candidate: candidate.position_type == 'normal'
+                and candidate.unit == source.unit
+                and (candidate.odoo_product_id or candidate.product_id.odoo_product_id) == product)
+            if not eligible:
+                return
+            references = eligible._sab_ntg_reference_labels(origin, product, source.unit)
+        except (AccessError, ValidationError):
+            # The selection still works when prior quotations are inaccessible.
+            return
+        for candidate in eligible:
+            labels = references.get(candidate.calculation_item_id.id, ())
+            candidate.sab_purchase_ntg_project_references = '\n'.join(labels) or False
+
+    def _sab_ntg_reference_labels(self, origin, product, unit):
+        """Read visible released positions in one batch. Never reuse their prices."""
+        origin.sab_project_id.check_access('read')
+        orders = self.env['sale.order'].search([
+            ('sab_project_id', '=', origin.sab_project_id.id),
+            ('company_id', '=', origin.company_id.id),
+            ('partner_id.commercial_partner_id', '=', origin.partner_id.commercial_partner_id.id),
+            ('currency_id', '=', origin.currency_id.id), ('state', '!=', 'cancel'),
+            ('sab_offer_release_state', '=', 'released'), ('sab_purchase_ntg_review', '=', False),
+        ])
+        if not orders:
+            return {}
+        # Separate order search above applies sale-order ACLs and record rules
+        # even where the calculation-line model has a broader read permission.
+        Line = self.env['sab.offer.calculation.line']
+        lines = Line.search([
+            ('order_id', 'in', orders.ids), ('line_type', '=', 'item'),
+            ('calculation_item_id', 'in', self.calculation_item_id.ids),
+        ], order='order_id, sequence, id')
+        if not lines:
+            return {}
+        matches = self.env['sab.offer.calculation.component'].search([
+            ('offer_calculation_line_id', 'in', lines.ids), ('position_type', '=', 'normal'),
+            ('unit', '=', unit), ('quantity_per_unit', '>', 0), ('optional', '=', False),
+            '|', ('odoo_product_id', '=', product.id),
+            '&', ('odoo_product_id', '=', False), ('product_id.odoo_product_id', '=', product.id),
+        ])
+        line_ids = set(matches.offer_calculation_line_id.ids)
+        by_item = {}
+        for line in lines:
+            if line.id not in line_ids:
+                continue
+            order = line.order_id
+            cabinet = line.parent_cabinet_id
+            if cabinet and (cabinet.order_id != order or cabinet.line_type != 'cabinet'):
+                continue
+            position = (line.lv_position or '').strip()
+            parts = [order.sab_offer_reference or order.name,
+                     cabinet.description if cabinet else False,
+                     position or _('Pos. %s', line.sequence)]
+            label = ' · '.join(part for part in parts if part)
+            labels = by_item.setdefault(line.calculation_item_id.id, [])
+            if label and label not in labels:
+                labels.append(label)
+        return by_item
+
     sab_purchase_ntg_preview_status = fields.Char(
         string='Preisvorschau', compute='_compute_purchase_ntg_preview')
     sab_purchase_ntg_preview_ek = fields.Char(

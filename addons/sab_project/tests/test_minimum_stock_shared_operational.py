@@ -177,10 +177,15 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertEqual(self._ordered_by_requirement(order), {first.id: 6.0, second.id: 4.0})
 
     def test_shared_product_grouped_receipt_entry_preserves_native_allocation(self):
-        first, second = self._shared_requirements()
+        # Exercise the historical two-line dialog with two initially distinct
+        # reviewed prices. Align the prices on the draft only after creation.
+        # The independent cross-project lifecycle requires one actual PO line.
+        first, second = self._shared_requirements(prices=(20.0, 21.0))
         order = self._native_order(first | second, first | second)
         lines = order.order_line.filtered(lambda line: not line.display_type).sorted('id')
         self.assertEqual(len(lines), 2)
+        lines[1].write({'price_unit': lines[0].price_unit, 'date_planned': lines[0].date_planned})
+        self.assertEqual(lines[0].price_unit, lines[1].price_unit)
         order.button_confirm()
         if order.state == 'to approve':
             order.button_approve()

@@ -55,6 +55,10 @@ class Lines:
         self.trace = []
         self.defaults, self.exists = defaults or {}, exists
         self.env = {'purchase.order': Orders(), 'sab.purchase.requirement': Requirements(self.trace, **kw)}
+        self.env['sab.purchase.material.allocation'] = NS(sudo=lambda: NS(search_count=self.allocation_count))
+    def allocation_count(self, domain, limit):
+        self.trace.append(('allocation_search', domain, limit))
+        return 0
     def default_get(self, fields): return self.defaults
     def sudo(self): return self
     def search_count(self, domain, limit):
@@ -80,7 +84,7 @@ class RequirementLockTests(TestCase):
     def test_shared_id_lock_before_duplicate_query_across_heads(self):
         m=Guard()
         m.create([value(3,10),value(1,9)])
-        self.assertEqual([x[0] for x in m.trace], ['access','savepoint','lock','invalidate','search','create'])
+        self.assertEqual([x[0] for x in m.trace], ['access','savepoint','lock','invalidate','allocation_search','search','create'])
         self.assertEqual(m.trace[2][2],[(9,10)])
         self.assertIn('ORDER BY id FOR UPDATE NOWAIT', m.trace[2][1])
     def test_conflict_blocks_every_line_before_search_or_write(self):
@@ -105,7 +109,7 @@ class RequirementLockTests(TestCase):
         m=Guard(exists=True)
         with self.assertRaisesRegex(ValidationError,'aktiven'):
             m.create([value(1,9)])
-        self.assertEqual([x[0] for x in m.trace],['access','savepoint','lock','invalidate','search'])
+        self.assertEqual([x[0] for x in m.trace],['access','savepoint','lock','invalidate','allocation_search','search'])
     def test_batch_duplicate_rejected_before_lock(self):
         m=Guard()
         with self.assertRaises(ValidationError): m.create([value(1,9),value(3,9)])

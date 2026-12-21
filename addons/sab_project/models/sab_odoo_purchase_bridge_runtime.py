@@ -364,6 +364,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
                         "order_line": line_commands,
                     }
                 )
+                order._sab_consolidate_material_lines(new_draft=True)
                 created_orders |= order
 
             return {
@@ -382,7 +383,7 @@ class PurchaseOrderSabPurchaseRuntime(models.Model):
 
     def _sab_sync_standard_requirement_states(self):
         for order in self:
-            requirements = order.order_line.mapped("sab_purchase_requirement_id")
+            requirements = order.order_line._sab_material_requirements()
             if order.state == "purchase":
                 requirements.filtered(lambda record: record.state == "open").write(
                     {"state": "ordered"}
@@ -404,6 +405,14 @@ class PurchaseOrderLineSabPurchaseRuntime(models.Model):
     _inherit = "purchase.order.line"
 
     def unlink(self):
+        grouped = self.filtered("sab_material_allocation_grouped")
+        if grouped:
+            domain = [('odoo_purchase_line_id', 'in', grouped.ids)]
+            linked = self.env['sab.purchase.requirement'].with_context(active_test=False).search(domain)
+            if len(linked) != linked.sudo().search_count(domain):
+                raise ValidationError(_("Die Materialzuordnungen sind nicht vollständig einsehbar."))
+            if linked:
+                linked.with_context(sab_standard_purchase_link=True).write({'odoo_purchase_line_id': False})
         for line in self.filtered("sab_purchase_requirement_id"):
             requirement = line.sab_purchase_requirement_id
             if requirement.odoo_purchase_line_id == line:

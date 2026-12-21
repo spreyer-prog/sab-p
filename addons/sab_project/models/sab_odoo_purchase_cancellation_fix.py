@@ -5,7 +5,7 @@ class PurchaseOrderSabCancellationFix(models.Model):
     _inherit = "purchase.order"
 
     def button_cancel(self):
-        requirements = self.order_line.mapped("sab_purchase_requirement_id")
+        requirements = self.order_line._sab_material_requirements()
         result = super().button_cancel()
         reopen = requirements.filtered(
             lambda requirement: not requirement.odoo_purchase_line_id

@@ -119,6 +119,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
                 sources = supplier_orders - target
                 if not sources:
                     consolidate_existing_free_stock_draft_lines(target)
+                    target._sab_consolidate_material_lines()
                     targets |= target
                     continue
 
@@ -161,6 +162,7 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
 
                 target.invalidate_recordset(["order_line"])
                 consolidate_existing_free_stock_draft_lines(target)
+                target._sab_consolidate_material_lines()
                 _sab_assert_merge_group_material(target)
                 # Cancel only emptied, history-free sources after the complete
                 # target identity has been verified inside the same savepoint.

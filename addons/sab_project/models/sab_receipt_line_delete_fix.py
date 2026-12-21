@@ -260,9 +260,14 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
         if not self.reference_ids:
             raise ValidationError('Bestellreferenz fehlt: Restwareneingang separat prüfen.')
         picking = existing_picking or self.env['stock.picking'].create(self._prepare_picking())
-        values = [line._prepare_stock_move_vals(
-            picking, line._get_stock_move_price_unit(), expected[line.id], line.product_id.uom_id,
-        ) for line in self.order_line if line.id in expected]
+        values = []
+        for line in self.order_line:
+            if line.id not in expected:
+                continue
+            template = line._prepare_stock_move_vals(
+                picking, line._get_stock_move_price_unit(), expected[line.id], line.product_id.uom_id,
+            )
+            values.extend(line._sab_split_grouped_receipt_values([template]))
         moves = self.env['stock.move'].create(values)
         moves = moves._action_confirm(merge=False)
         moves._action_assign()
@@ -360,12 +365,17 @@ class PurchaseOrderSabReceiptRecovery(models.Model):
                                for move in new_moves)):
                     raise ValidationError("Restwareneingang nicht eindeutig erzeugt; keine Änderung gespeichert.")
                 for line in order.order_line.filtered(lambda line: line.id in expected):
+                    matching = new_moves.filtered(lambda move: move.purchase_line_id == line)
+                    if line.sab_material_allocation_grouped:
+                        matching._sab_check_direct_purchase_assignment()
+                        if line._sab_grouped_receipt_gaps():
+                            raise ValidationError("Restwareneingang deckt die Materialzuordnungen nicht vollständig ab.")
                     if exact_stock_quantity:
                         target = line.product_id.uom_id
-                        matching = new_moves.filtered(lambda move: move.purchase_line_id == line)
-                        if (len(matching) != 1 or matching.product_uom != target
-                                or target.compare(_entry_rounded_quantity(matching.product_uom_qty, target),
-                                                  expected[line.id]) != 0):
+                        if (not matching or (not line.sab_material_allocation_grouped and len(matching) != 1)
+                                or any(move.product_uom != target for move in matching)
+                                or target.compare(sum(_entry_rounded_quantity(move.product_uom_qty, target)
+                                                      for move in matching), expected[line.id]) != 0):
                             raise ValidationError("Erzeugte exakte Restmenge stimmt nicht mit der Bestellung überein.")
                     else:
                         actual = sum(move.product_uom._compute_quantity(move.product_uom_qty, line.product_uom_id,

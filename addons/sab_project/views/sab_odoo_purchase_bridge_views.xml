@@ -473,6 +473,12 @@
         <field name="inherit_id" ref="sab_project.sab_project_project_form_procurement_detail"/>
         <field name="priority">500</field>
         <field name="arch" type="xml">
+            <!-- Web read resolves tracked x2many fields even on inactive tabs.
+                 Keep the outer SAB-P role restriction and also require a native
+                 purchase.order read role for this subpage. Do not grant ACLs. -->
+            <xpath expr="//page[@name='sab_project_purchase_orders']" position="attributes">
+                <attribute name="groups">purchase.group_purchase_user,purchase.group_purchase_manager,stock.group_stock_user,account.group_account_invoice,account.group_account_readonly,base.group_system</attribute>
+            </xpath>
             <xpath expr="//page[@name='sab_project_purchase_orders']/field[@name='sab_purchase_order_ids']" position="replace">
                 <field name="sab_standard_purchase_order_ids" nolabel="1" readonly="1">
                     <list create="0" delete="0">

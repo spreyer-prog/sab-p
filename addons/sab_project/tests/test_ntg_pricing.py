@@ -63,6 +63,24 @@ class TestSabNtgPricing(TransactionCase):
                     virtual._onchange_sab_ntg_checkbox()
                     virtual._compute_price()
                     self.assertAlmostEqual(virtual.unit_recommended_net_price, expected, places=2)
+                # A newly inserted copy can bring a legacy pricing flag but
+                # has no persisted origin. Its displayed VK must match create().
+                copied = Line.new({
+                    "order_id": order.id, "line_type": "item",
+                    "calculation_item_id": self.item.id, "quantity": 3,
+                    "sab_ntg_factor_v1": False, "sab_position_choice": "pending",
+                    "lv_position": original.lv_position,
+                })
+                copied._onchange_sab_preview_calculation_item()
+                for flag, expected in ((True, 96.67), (False, 80.56), (True, 96.67)):
+                    copied.is_ntg = flag
+                    copied._onchange_sab_ntg_checkbox()
+                    copied._compute_price()
+                    self.assertAlmostEqual(copied.unit_recommended_net_price, expected, places=2)
+                self.assertFalse(copied.sab_ntg_factor_v1)
+                self.assertFalse(copied.lv_position)
+                self.assertFalse(order.sab_calculation_line_ids.filtered("is_ntg"))
+                self.assertAlmostEqual(copied.recommended_net_price, 290.01, places=2)
                 line = self.line(order, lv_position=False, is_ntg=True,
                                  sab_position_choice="pending", sequence=20)
                 self.assertTrue(line.is_ntg)
@@ -270,3 +288,55 @@ class TestSabNtgPricing(TransactionCase):
         self.assertAlmostEqual(old.unit_recommended_net_price, 80.56, places=2)
         self.assertAlmostEqual(order.sab_recommended_net_price,
                                reuse.recommended_net_price + target.recommended_net_price, places=2)
+
+    def test_purchase_ntg_reference_scope_and_wizard_navigation(self):
+        from odoo.fields import Command
+
+        material = self.env["sab.product"].create({
+            "name": "SYN payment panel", "price_mode": "fixed", "fixed_purchase_price": 17,
+        })
+        other = self.env["sab.product"].create({
+            "name": "SYN excluded replacement", "price_mode": "fixed", "fixed_purchase_price": 23,
+        })
+        item = self.env["sab.calculation.item"].create({
+            "name": "SYN panel calculation", "quotation_text": "SYN panel calculation",
+            "product_line_ids": [Command.create({
+                "product_id": material.id, "quantity": 2, "unit": "pcs",
+            })],
+        })
+        origin = self.order()
+        original = self.line(origin, calculation_item_id=item.id, lv_position="1.1.1")
+        origin.action_sab_release_offer()
+        origin.write({"state": "sale"})
+        before_price = original.unit_recommended_net_price
+        foreign_project = self.env["project.project"].create({
+            "name": "SYN other project", "partner_id": self.customer.id,
+        })
+        foreign = self.order(sab_project_id=foreign_project.id)
+        self.line(foreign, calculation_item_id=item.id, lv_position="8.8.8")
+        foreign.action_sab_release_offer()
+        candidate = item.product_line_ids
+        labels = candidate._sab_ntg_reference_labels(origin, material.odoo_product_id, "pcs")
+        self.assertEqual(len(labels[item.id]), 1)
+        self.assertIn("1.1.1", labels[item.id][0])
+        self.assertNotIn("8.8.8", labels[item.id][0])
+        self.assertFalse(candidate._sab_ntg_reference_labels(origin, other.odoo_product_id, "pcs"))
+        self.assertFalse(candidate._sab_ntg_reference_labels(origin, material.odoo_product_id, "m"))
+        self.assertFalse(candidate.with_context(sab_ntg_source_id=-1).sab_purchase_ntg_project_references)
+
+        review = self.env["sale.order"].browse(origin.action_create_sab_revision()["res_id"])
+        review.sudo()._sab_write_purchase_ntg_metadata({"sab_purchase_ntg_review": True})
+        origin.sudo()._sab_write_purchase_ntg_metadata({"sab_purchase_ntg_open_review_id": review.id})
+        Wizard = self.env["sale.advance.payment.inv"]
+        for selected, expected in ((origin, review), (review, origin)):
+            wizard = Wizard.create({"sale_order_ids": [Command.set(selected.ids)],
+                                    "advance_payment_method": "delivered"})
+            action = wizard.action_sab_check_purchase_ntg()
+            self.assertEqual(action["res_model"], "sale.order")
+            self.assertEqual(action["res_id"], expected.id)
+            self.assertEqual(action["domain"], [("id", "in", expected.ids)])
+            self.assertFalse(action["context"]["create"])
+        self.assertFalse(origin.invoice_ids or review.invoice_ids)
+        self.assertEqual(original.unit_recommended_net_price, before_price)
+        self.assertEqual(origin.state, "sale")
+        self.assertEqual(review.state, "draft")

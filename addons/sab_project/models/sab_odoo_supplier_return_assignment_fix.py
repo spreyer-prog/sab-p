@@ -30,6 +30,21 @@ def _project_return_assignment(move, *, check_existing=False):
             candidate._sab_check_persisted_material_allocations()
     actual = tuple(move[name] for name in _ASSIGNMENT_FIELDS)
     original = tuple(source[name] for name in _ASSIGNMENT_FIELDS) if source else ()
+    if (source_line and getattr(source_line, 'sab_material_allocation_grouped', False) is True
+            and not source.sab_purchase_requirement_id):
+        # A mixed PO line carries the primary project on the line. The booked
+        # movement, however, may be the explicitly unassigned stock portion.
+        if (any(actual) or any(original) or source.state != 'done'
+                or source.origin_returned_move_id or source.location_id.usage != 'supplier'
+                or source.location_dest_id != move.location_id
+                or source.company_id != move.company_id or source.product_id != move.product_id
+                or (line and line != source_line)):
+            raise ValidationError('Lagerzusatz: widersprüchliche Retourenherkunft der Sammelposition.')
+        try:
+            check_direct_receipt_assignment(source)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        return None
     if not (any(actual) or any(original)
             or (line and line.sab_purchase_requirement_id)
             or (source_line and source_line.sab_purchase_requirement_id)):
@@ -67,7 +82,9 @@ def _bind_missing_direct_return_line(picking, move, project_values):
     if not line:
         return
     if project_values is None:
-        if not line.sab_free_stock_article_id:
+        if not (line.sab_free_stock_article_id or (
+                getattr(line, 'sab_material_allocation_grouped', False) is True
+                and line._sab_material_stock_article())):
             return  # ordinary Odoo return: preserve its native behavior
         if picking._sab_free_stock_purchase_line(move) != line:
             raise ValidationError('Lagerzusatz: Retouren-Bestellposition nicht eindeutig.')
@@ -103,6 +120,11 @@ class StockReturnPickingSabSupplierReturnAssignment(models.TransientModel):
                     continue
                 # Retain the existing assignment behavior for other native returns.
                 source_move = move.origin_returned_move_id
+                if (source_move and source_move.purchase_line_id.sab_material_allocation_grouped
+                        and not source_move.sab_purchase_requirement_id):
+                    # Do not silently attribute a free-stock return to the
+                    # primary project of a mixed commercial line.
+                    continue
                 requirement = (
                     source_move.sab_purchase_requirement_id
                     or move.purchase_line_id.sab_purchase_requirement_id

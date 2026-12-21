@@ -1,8 +1,4 @@
-"""Persist native commercial material allocations without regrouping legacy orders.
-
-The singleton adapter remains authoritative until the stock and billing paths
-can consume several allocations per native line. No backfill on module upgrade.
-"""
+"""Preserve material sources across compatible draft-only commercial grouping."""
 from contextvars import ContextVar
 from math import isclose, isfinite
 
@@ -11,6 +7,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 
 _MARKER = 'sab_material_allocation_tracked'
+_GROUP = 'sab_material_allocation_grouped'
 _IDENTITY_FIELDS = ('sab_purchase_requirement_id', 'sab_free_stock_article_id',
                     'product_id', 'product_uom_id', 'product_qty', 'display_type')
 _ERROR = 'Die persistierte Materialzuordnung stimmt nicht mit der Bestellposition überein.'
@@ -39,17 +36,42 @@ def _allocation_values(line):
 
 
 def _assert_allocations(lines, allocations, *, check_quantity=True):
-    """The active adapter only accepts the proven singleton mapping."""
+    """Validate singletons and explicit, server-created groups separately."""
     by_line = {}
     for row in allocations:
         by_line.setdefault(row.purchase_line_id.id, []).append(row)
     for line in lines:
         rows = by_line.get(line.id, [])
+        grouped = getattr(line, 'sab_material_allocation_grouped', False) is True
         if not line.sab_material_allocation_tracked:
-            if rows:
+            if rows or grouped:
                 raise ValidationError(_(_ERROR))
             continue
         expected = _allocation_values(line)
+        if grouped:
+            if not expected or not line.sab_purchase_requirement_id or len(rows) < 2:
+                raise ValidationError(_(_ERROR))
+            keys = set()
+            total = 0.0
+            stock = 0
+            for row in rows:
+                requirement = row.requirement_id
+                article = row.stock_article_id
+                if bool(requirement) == bool(article):
+                    raise ValidationError(_(_ERROR))
+                key = ('requirement:%s' % requirement.id if requirement else 'stock:%s' % article.id)
+                if (row.allocation_key != key or key in keys
+                        or row.product_id.id != expected['product_id']
+                        or row.uom_id.id != expected['uom_id']
+                        or not isfinite(row.quantity) or row.quantity <= 0):
+                    raise ValidationError(_(_ERROR))
+                total += row.quantity
+                stock += bool(article)
+                keys.add(key)
+            if (expected['allocation_key'] not in keys or stock > 1
+                    or not isclose(total, expected['quantity'], rel_tol=0.0, abs_tol=1e-9)):
+                raise ValidationError(_(_ERROR))
+            continue
         if not expected or len(rows) != 1:
             raise ValidationError(_(_ERROR))
         row = rows[0]
@@ -114,6 +136,8 @@ class SabPurchaseMaterialAllocation(models.Model):
         by_id = {line.id: line for line in lines}
         for row in self:
             line = by_id[row.purchase_line_id.id]
+            if getattr(line, 'sab_material_allocation_grouped', False) is True:
+                continue
             if row.uom_id != line.product_uom_id or row.quantity != line.product_qty:
                 super(SabPurchaseMaterialAllocation, row).write({
                     'quantity': line.product_qty, 'uom_id': line.product_uom_id.id,
@@ -124,10 +148,12 @@ class SabPurchaseMaterialAllocation(models.Model):
 class PurchaseOrderLineSabAllocation(models.Model):
     _inherit = 'purchase.order.line'
 
+    sab_material_allocation_grouped = fields.Boolean(
+        default=False, readonly=True, copy=False, string='Gebündelte Materialzuordnungen')
     sab_material_allocation_tracked = fields.Boolean(default=False, readonly=True, copy=False,
                                                      string='Persistierte Materialzuordnung')
     sab_material_allocation_status = fields.Selection([
-        ('legacy', 'Altbestand'), ('valid', 'Einzelzuordnung geprüft'), ('invalid', 'Zuordnung prüfen'),
+        ('legacy', 'Altbestand'), ('valid', 'Zuordnung geprüft'), ('invalid', 'Zuordnung prüfen'),
     ], compute='_compute_sab_material_allocation_status', string='Materialzuordnung')
 
     def _sab_allocation_rows(self):
@@ -137,6 +163,26 @@ class PurchaseOrderLineSabAllocation(models.Model):
 
     def _sab_check_persisted_material_allocations(self):
         return _assert_allocations(self, self._sab_allocation_rows()) if self else True
+
+    def _sab_material_requirements(self):
+        """Return all linked demands under the caller's access rights."""
+        groups = self.filtered(_GROUP)
+        requirements = (self - groups).mapped('sab_purchase_requirement_id')
+        if groups:
+            groups.check_access('read')
+            rows = groups._sab_allocation_rows()
+            _assert_allocations(groups, rows)
+            requirements |= rows.requirement_id.with_env(self.env)
+        return requirements
+
+    def _sab_material_stock_article(self):
+        self.ensure_one()
+        if not self.sab_material_allocation_grouped:
+            return self.sab_free_stock_article_id
+        self.check_access('read')
+        rows = self._sab_allocation_rows()
+        _assert_allocations(self, rows)
+        return rows.stock_article_id.with_env(self.env)
 
     def _sab_requirement_for_new_stock_move(self):
         """Use the persisted source for new movements, never infer missing rows."""
@@ -148,10 +194,13 @@ class PurchaseOrderLineSabAllocation(models.Model):
         _assert_allocations(self, rows)
         if not self.sab_material_allocation_tracked:
             return self.sab_purchase_requirement_id
+        # Grouped moves are expanded separately by _prepare_stock_moves.
+        if getattr(self, 'sab_material_allocation_grouped', False) is True:
+            return self.env['sab.purchase.requirement']
         # The private rows are read with sudo; the requirement must not inherit it.
         return rows.requirement_id.with_env(self.env)
 
-    @api.depends(_MARKER, *_IDENTITY_FIELDS)
+    @api.depends(_MARKER, _GROUP, *_IDENTITY_FIELDS)
     def _compute_sab_material_allocation_status(self):
         rows = self._sab_allocation_rows()
         for line in self:
@@ -164,10 +213,12 @@ class PurchaseOrderLineSabAllocation(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        if any(_GROUP in vals for vals in vals_list) or 'default_' + _GROUP in self.env.context:
+            raise AccessError(_('Gruppierte Materialzuordnungen werden ausschließlich systemseitig angelegt.'))
         if any(_MARKER in vals for vals in vals_list) or 'default_' + _MARKER in self.env.context:
             raise AccessError(_('Die Materialzuordnungskennzeichnung wird ausschließlich systemseitig gesetzt.'))
         with self.env.cr.savepoint():
-            lines = super().create([dict(vals, **{_MARKER: False}) for vals in vals_list])
+            lines = super().create([dict(vals, **{_MARKER: False, _GROUP: False}) for vals in vals_list])
             tracked = lines.filtered(lambda line: line.sab_purchase_requirement_id or line.sab_free_stock_article_id)
             if tracked:
                 self.env['sab.purchase.material.allocation']._sab_create_singletons(tracked)
@@ -192,6 +243,8 @@ class PurchaseOrderLineSabAllocation(models.Model):
         return super()._create_or_update_picking()
 
     def write(self, vals):
+        if _GROUP in vals:
+            raise AccessError(_('Die Bündelung von Materialzuordnungen wird ausschließlich systemseitig geändert.'))
         if _MARKER in vals:
             raise AccessError(_('Die Materialzuordnungskennzeichnung wird ausschließlich systemseitig gesetzt.'))
         if not self or not (set(_IDENTITY_FIELDS) | {'order_id'}).intersection(vals):
@@ -204,6 +257,12 @@ class PurchaseOrderLineSabAllocation(models.Model):
             self.invalidate_recordset([_MARKER, *_IDENTITY_FIELDS])
             rows = self._sab_allocation_rows()
             _assert_allocations(self, rows)
+            if set(_IDENTITY_FIELDS).intersection(vals):
+                for line in self.filtered(_GROUP):
+                    for field in set(_IDENTITY_FIELDS).intersection(vals):
+                        current = line[field]
+                        if (getattr(current, 'id', current) or False) != (vals[field] or False):
+                            raise ValidationError(_('Bei gebündelten Positionen bitte Mengen und Materialien am jeweiligen Bedarf prüfen. Entwurfszeile gegebenenfalls löschen und neu erzeugen.'))
             # Do not let a client context or another line borrow this scope.
             # Changes of identity or UoM are deliberately not eligible.
             scope = None
@@ -223,3 +282,161 @@ class PurchaseOrderLineSabAllocation(models.Model):
             rows._sab_sync_singletons(self)
             self.invalidate_recordset(['sab_material_allocation_status'])
         return result
+
+    def _sab_join_draft_sources(self, source_lines, quantity):
+        """Move allocation rows intact, then remove only emptied draft lines.
+
+        Called by the checked private consolidation below. Bypass just the
+        singleton synchronizer, retaining native access and revision checks.
+        """
+        self.ensure_one()
+        order = self.order_id
+        if (not source_lines or self in source_lines or source_lines.order_id != order
+                or order.state != 'draft' or not order.sab_is_suite_order):
+            raise ValidationError(_(_ERROR))
+        source_rows = source_lines._sab_allocation_rows()
+        requirements = source_rows.requirement_id.with_env(self.env)
+        if requirements:
+            requirements.with_context(sab_standard_purchase_link=True).write({
+                'odoo_purchase_line_id': self.id,
+            })
+        super(SabPurchaseMaterialAllocation, source_rows).write({'purchase_line_id': self.id})
+        target = self.with_context(skip_uom_conversion=True)
+        super(PurchaseOrderLineSabAllocation, target).write({
+            _GROUP: True, 'product_qty': quantity, 'price_unit': self.price_unit,
+            'discount': self.discount, 'date_planned': self.date_planned,
+        })
+        target.flush_recordset()
+        self._sab_check_persisted_material_allocations()
+        source_lines.unlink()
+        order.invalidate_recordset(['order_line', 'sab_requirement_count', 'sab_source_cabinet_bom_ids'])
+        self.invalidate_recordset(['sab_material_allocation_status', 'sab_material_usage_state'])
+
+
+def _commercial_key(line):
+    """Only direct, unbooked supplies with exactly the same commercial terms."""
+    from .sab_free_stock_aggregation import _SPECIAL, _TERMS
+    if (not line.sab_material_allocation_tracked or line.display_type
+            or not line.product_id or not line.product_id.is_storable
+            or line.product_uom_id != line.product_id.uom_id
+            or not line.date_planned or line.qty_received_method != 'stock_moves'
+            or any(getattr(line, field) for field in _SPECIAL if field in line._fields)
+            or not all(isfinite(x) for x in (line.product_qty, line.price_unit, line.discount))
+            or line.product_qty <= 0 or line.price_unit < 0 or line.discount > 100):
+        return None
+    article = line.sab_purchase_requirement_id.supplier_product_id or line.sab_free_stock_article_id
+    if (not article or article.odoo_product_id != line.product_id
+            or article.supplier_id != line.order_id.sab_supplier_id
+            or article.supplier_id.partner_id != line.order_id.partner_id
+            or not (article.supplier_article_number or '').strip()
+            or line.sab_ordered_supplier_article_number != article.supplier_article_number.strip()):
+        return None
+    # Retain separately reviewable NTG and internal-extra links on their own
+    # lines until the revision UI can expose several different extra sources.
+    if any(r.bom_line_id.sab_extra_material_usage for r in line._sab_material_requirements()):
+        return None
+    return (line.order_id.id, article.id, line.product_id.id, line.product_uom_id.id,
+            line.name, line.price_unit, line.discount, line.date_planned,
+            tuple((key, getattr(line, key)) for key in _TERMS if key in line._fields))
+
+
+class _CommercialDifference(Exception):
+    pass
+
+
+class PurchaseOrderSabMaterialGrouping(models.Model):
+    _inherit = 'purchase.order'
+
+    def _sab_consolidate_material_lines(self, *, new_draft=False):
+        from .sab_free_stock_aggregation import (
+            order_has_booking_history, order_commercial_totals, same_commercial_totals,
+        )
+        from .sab_purchase_line_assignment_guard import _lock_requirement_identities
+        self.ensure_one()
+        self.check_access('write')
+        self._sab_lock_membership_heads()
+        self.invalidate_recordset(['state', 'order_line', 'sab_is_suite_order'])
+        if (self.state != 'draft' or not self.sab_is_suite_order or self.dest_address_id
+                or len(self.order_line) < 2 or any(line.display_type for line in self.order_line)):
+            return False
+        warehouse = self.picking_type_id.warehouse_id
+        if (not warehouse or warehouse.reception_steps != 'one_step'
+                or self.picking_type_id != warehouse.in_type_id
+                or self.picking_type_id.default_location_dest_id != warehouse.lot_stock_id):
+            return False
+        lines = self.order_line.sorted('id')
+        lines._sab_lock_membership_change()
+        lines.invalidate_recordset()
+        if order_has_booking_history(self):
+            return False
+        groups = {}
+        for line in lines:
+            key = _commercial_key(line)
+            if key is not None:
+                groups.setdefault(key, []).append(line.id)
+        changed = False
+        for key, ids in groups.items():
+            if len(ids) < 2:
+                continue
+            group = self.env['purchase.order.line'].browse(ids)
+            project_lines = group.filtered('sab_purchase_requirement_id')
+            if not project_lines:
+                continue
+            group.check_access('write')
+            requirements = group._sab_material_requirements()
+            _lock_requirement_identities(requirements)
+            group._sab_check_current_material_identity()
+            group._sab_check_bound_material_line()
+            rows = group._sab_allocation_rows()
+            if len(rows.filtered('stock_article_id')) > 1:
+                continue
+            if (any(r.supplier_product_id.id != key[1] for r in requirements)
+                    or any(row.stock_article_id and row.stock_article_id.id != key[1] for row in rows)):
+                raise ValidationError(_(_ERROR))
+            target = project_lines[0]
+            removed = group - target
+            removed.check_access('unlink')
+            total = sum(group.mapped('product_qty'))
+            if not isfinite(total) or not isclose(total, round(total, 3), rel_tol=0.0, abs_tol=1e-9):
+                continue
+            amounts = ('price_subtotal', 'price_tax', 'price_total')
+            previous = tuple(sum(group.mapped(name)) for name in amounts)
+            before = order_commercial_totals(self)
+            try:
+                with self.env.cr.savepoint():
+                    target._sab_join_draft_sources(removed, round(total, 3))
+                    target.flush_recordset()
+                    # Newly generated RFQs have no reviewed document yet.
+                    # Let Odoo round tax per final native line. Preserve the
+                    # exact net price and, for existing RFQs, every total.
+                    current = tuple(target[name] for name in amounts)
+                    if (_commercial_key(target) != key
+                            or not isclose(previous[0], current[0], rel_tol=0.0, abs_tol=1e-8)
+                            or (not new_draft and (
+                                not same_commercial_totals(previous, current)
+                                or not same_commercial_totals(before, order_commercial_totals(self))))):
+                        raise _CommercialDifference()
+                    target._sab_check_current_material_identity()
+                    if set(target._sab_allocation_rows().ids) != set(rows.ids):
+                        raise ValidationError(_(_ERROR))
+            except _CommercialDifference:
+                # A line-tax or price rounding difference is a distinct offer.
+                # Preserve all original commercial lines and all their sources.
+                continue
+            changed = True
+        return changed
+
+
+class PurchaseOrderLineSabGroupedUsage(models.Model):
+    _inherit = 'purchase.order.line'
+
+    sab_material_usage_state = fields.Selection(selection_add=[
+        ('mixed', 'Projekt und freies Lager'),
+        ('projects', 'Mehrere Materialbedarfe'),
+    ])
+
+    @api.depends('sab_material_allocation_grouped', 'product_qty')
+    def _compute_sab_material_usage_state(self):
+        super()._compute_sab_material_usage_state()
+        for line in self.filtered('sab_material_allocation_grouped'):
+            line.sab_material_usage_state = 'mixed' if line._sab_material_stock_article() else 'projects'

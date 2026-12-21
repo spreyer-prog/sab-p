@@ -504,6 +504,40 @@ class SaleAdvancePaymentPurchaseNtg(models.TransientModel):
             wizard.sab_purchase_ntg_review_blocked = blocked
             wizard.sab_purchase_ntg_pending_warning = pending
 
+    def action_sab_check_purchase_ntg(self):
+        """Open the relevant sales records without creating invoice lines."""
+        self.ensure_one()
+        self.check_access('read')
+        if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sales_team.group_sale_salesman')):
+            raise AccessError(_('Die Nachtragsprüfung benötigt Vertriebsrechte.'))
+        orders = self.sale_order_ids
+        orders.check_access('read')
+        # A copied review can only lead back to its own contractual origin.
+        # For a normal order, show the full set of unresolved reviews, never
+        # silently choose only the latest revision of a multi-order selection.
+        blocked = orders.filtered('sab_purchase_ntg_review')
+        origins = blocked.sab_revision_of_id
+        origins.check_access('read')
+        pending = (orders - blocked).filtered('sab_purchase_ntg_pending_billing')
+        targets = origins
+        if pending:
+            reviews = self.env['sale.order'].search([
+                ('sab_revision_of_id', 'in', pending.ids), ('sab_purchase_ntg_review', '=', True),
+                ('company_id', 'in', self.env.companies.ids),
+            ]).filtered(lambda review: review.sab_purchase_ntg_overview_status
+                        in ('open', 'documented', 'stale'))
+            targets |= reviews
+        if not targets:
+            raise ValidationError(_('Keine zugänglichen Nachträge zur Prüfung. Bitte die Auftragsauswahl aktualisieren.'))
+        targets.check_access('read')
+        action = {'type': 'ir.actions.act_window', 'name': _('Nachtragsprüfung'),
+                  'res_model': 'sale.order', 'view_mode': 'list,form', 'target': 'current',
+                  'domain': [('id', 'in', targets.ids)], 'context': {'create': False}}
+        if len(targets) == 1:
+            action.update(view_mode='form', res_id=targets.id)
+        return action
+
     def _create_invoices(self, sale_orders):
         # The native percentage/fixed advance branch bypasses sale.order's
         # _create_invoices. Guard before it can create down-payment lines.

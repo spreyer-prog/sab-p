@@ -345,6 +345,8 @@ class StockPickingCabinetDelivery(models.Model):
     sab_dispatch_project_id = fields.Many2one(related='sab_dispatch_order_id.sab_project_id', string='SAB-P Lieferprojekt')
     sab_dispatch_stock_overview = fields.Text(string='Fertigproduktbestand (Momentaufnahme)',
         compute='_compute_sab_dispatch_stock_overview', compute_sudo=False)
+    sab_dispatch_cabinet_overview = fields.Char(string='Verteiler und Stückzahlen',
+        compute='_compute_sab_dispatch_cabinet_overview', compute_sudo=False)
     sab_can_reserve_cabinets = fields.Boolean(compute='_compute_sab_can_reserve_cabinets')
     sab_dispatch_booked_at = fields.Datetime(string='SAB-P gebucht am', readonly=True, copy=False)
     sab_dispatch_booked_by_id = fields.Many2one('res.users', string='SAB-P gebucht durch', readonly=True, copy=False)
@@ -352,6 +354,21 @@ class StockPickingCabinetDelivery(models.Model):
     sab_dispatch_document_reference = fields.Char(readonly=True, copy=False)
     sab_dispatch_document_project = fields.Char(readonly=True, copy=False)
     sab_dispatch_document_order = fields.Char(readonly=True, copy=False)
+
+    @api.depends('state', 'sab_dispatch_order_id', 'move_ids.state',
+                 'move_ids.sab_dispatch_cabinet_label', 'move_ids.product_uom_qty', 'move_ids.quantity')
+    def _compute_sab_dispatch_cabinet_overview(self):
+        """Show the document's own cabinet labels, including on historical returns."""
+        for picking in self:
+            parts = []
+            if picking.sab_dispatch_order_id:
+                for move in picking.move_ids.sorted('id'):
+                    if move.state == 'cancel' and picking.state != 'cancel':
+                        continue
+                    quantity = move.quantity if move.state == 'done' else move.product_uom_qty
+                    parts.append('%s × %s' % (dispatch_quantity(quantity) or '?',
+                                              move.sab_dispatch_cabinet_label or '?'))
+            picking.sab_dispatch_cabinet_overview = ', '.join(parts) or False
 
     @api.depends_context('uid')
     def _compute_sab_can_reserve_cabinets(self):
@@ -1356,6 +1373,24 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
     product_selection_hint = fields.Char(compute='_compute_eligible_product_ids',
                                          compute_sudo=False, string='Produktauswahl')
 
+    def action_sab_view_cabinet_documents(self):
+        """Find the exact drafts, deliveries and returns behind this row, including canceled ones."""
+        self.ensure_one()
+        self.check_access('read')
+        wizard, production = self.wizard_id, self.production_id
+        wizard.check_access('read')
+        wizard._check_scope()
+        production.check_access('read')
+        if (production.order_id != wizard.order_id or production.project_id != wizard.project_id
+                or production.bom_id.bom_scope != 'cabinet'):
+            raise ValidationError(_('Der Verteiler gehört nicht zum gewählten Kundenauftrag.'))
+        action = wizard.order_id.action_sab_view_order_cabinet_documents()
+        action['domain'].append(('move_ids.sab_dispatch_production_id', '=', production.id))
+        action['name'] = _('Lieferscheine / Rücknahmen – %s') % production.display_name
+        # Keep the project's normal window action. Odoo 19 suppresses opening
+        # list rows in a modal and would leave the underlying picking unreachable.
+        return action
+
     @api.depends_context('uid', 'company')
     @api.depends('wizard_id.order_id', 'wizard_id.project_id', 'production_id',
                  'available_quantity', 'review', 'product_id')
@@ -1465,6 +1500,21 @@ class SabCabinetReturnWizardLine(models.TransientModel):
                 raise ValidationError(_('Ursprüngliche Rücknahmeposition und angezeigte Restmenge dürfen nicht geändert werden.'))
         self._check_return_line_origin()
         return super().write(vals)
+
+
+class SaleOrderCabinetDelivery(models.Model):
+    _inherit = 'sale.order'
+
+    def action_sab_view_order_cabinet_documents(self):
+        """Use the project's protected picking views, scoped to this specific order."""
+        self.ensure_one()
+        self.check_access('read')
+        if not self.sab_project_id or self.company_id != self.env.company:
+            raise AccessError(_('Nur SAB-P-Aufträge der aktiven Firma sind zulässig.'))
+        action = self.sab_project_id.action_sab_view_cabinet_delivery_drafts()
+        action['domain'].append(('sab_dispatch_order_id', '=', self.id))
+        action['name'] = _('Lieferscheine / Rücknahmen – %s') % self.name
+        return action
 
 
 class ProjectCabinetDelivery(models.Model):

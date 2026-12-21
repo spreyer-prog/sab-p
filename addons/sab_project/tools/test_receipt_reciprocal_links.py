@@ -43,6 +43,15 @@ class Records(list):
                 rows.append(value)
         return Records(rows, self.env)
 
+    def _sab_material_requirements(self):
+        return self.mapped('sab_purchase_requirement_id')
+
+    def with_env(self, env):
+        return Records(self, env)
+
+    def __or__(self, other):
+        return Records([*self, *(line for line in other if line not in self)], self.env)
+
     def check_access(self, mode):
         self.env['access'](mode)
 
@@ -67,12 +76,14 @@ class ReceiptReciprocalLinkTests(unittest.TestCase):
         self.reverse = self.requirement_model.sudo.return_value.with_context.return_value.search
         self.forward = self.line_model.sudo.return_value.with_context.return_value.search
         self.reverse.return_value = [self.req]
-        self.forward.return_value = [self.line]
         self.access = Mock()
         self.allocation_check = Mock(return_value=True)
         self.env = {'sab.purchase.requirement': self.requirement_model,
                     'purchase.order.line': self.line_model, 'access': self.access,
                     'allocation_check': self.allocation_check}
+        self.forward.return_value = Records([self.line], self.env)
+        self.allocated = Mock(return_value=N(purchase_line_id=Records([self.line], self.env)))
+        self.env['sab.purchase.material.allocation'] = N(sudo=lambda: N(search=self.allocated))
         # For an unbound line the resolver uses the empty model recordset.
         self.moves = Records([self.move], self.env)
 
@@ -85,7 +96,10 @@ class ReceiptReciprocalLinkTests(unittest.TestCase):
     def test_correct_link_and_source(self):
         check(self.moves)
         self.access.assert_called_once_with('read')
-        self.allocation_check.assert_called_once_with()
+        self.assertEqual(self.allocation_check.call_count, 2)
+        self.allocated.assert_called_once_with([
+            ('requirement_id', 'in', [11]), ('purchase_line_id.order_id.state', '!=', 'cancel'),
+        ])
         self.req._sab_check_bom_source.assert_called_once_with()
         self.reverse.assert_called_once_with([('odoo_purchase_line_id', 'in', [21])])
         self.forward.assert_called_once_with([('sab_purchase_requirement_id', 'in', [11]), ('order_id.state', '!=', 'cancel')])
@@ -101,7 +115,7 @@ class ReceiptReciprocalLinkTests(unittest.TestCase):
             check(self.moves)
 
     def test_duplicate_active_forward(self):
-        self.forward.return_value = [self.line, N(id=22, sab_purchase_requirement_id=self.req)]
+        self.forward.return_value = Records([self.line, N(id=22, sab_purchase_requirement_id=self.req)], self.env)
         with self.assertRaisesRegex(ValidationError, 'Materialzuordnung'):
             check(self.moves)
 

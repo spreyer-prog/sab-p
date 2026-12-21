@@ -57,6 +57,8 @@ class Lines:
             return record
         self.requirements.browse.side_effect = browse
         self.env = {'purchase.order': Orders(), 'sab.purchase.requirement': self.requirements}
+        self.allocation_count = Mock(return_value=0)
+        self.env['sab.purchase.material.allocation'] = NS(sudo=lambda: NS(search_count=self.allocation_count))
         self.count = Mock(return_value=0)
         self.sudo = Mock(return_value=NS(search_count=self.count))
         self.calls = []
@@ -180,6 +182,16 @@ class TestAssignment(unittest.TestCase):
         with self.assertRaises(AccessError):
             model.create([{'order_id': 1, 'sab_purchase_requirement_id': 9}])
         model.sudo.assert_not_called()
+        self.assertFalse(model.calls)
+
+    def test_secondary_allocation_blocks_even_without_an_inverse(self):
+        model = Guard()
+        model.allocation_count.return_value = 1
+        with self.assertRaisesRegex(ValidationError, 'aktiven'):
+            model.create([{'order_id': 3, 'sab_purchase_requirement_id': 9}])
+        model.allocation_count.assert_called_once_with([
+            ('requirement_id', 'in', [9]), ('purchase_line_id.order_id.state', '!=', 'cancel'),
+        ], limit=1)
         self.assertFalse(model.calls)
 
     def test_distinct_requirements_and_unbound_lines_are_allowed(self):

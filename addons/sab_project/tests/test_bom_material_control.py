@@ -1943,10 +1943,22 @@ class TestMaterialControl(TransactionCase):
         requirements = package.purchase_requirement_ids | legacy_requirement
         action = requirements.action_create_purchase_orders()
         self.assertEqual(action['res_model'], 'purchase.order')
-        self.assertEqual(len(requirements.mapped('odoo_purchase_line_id')), 2)
+        from .native_material_allocation_assertions import assert_project_allocation_snapshot
+
+        managed = package.purchase_requirement_ids
+        self.assertEqual(len(requirements), 2)
+        line = requirements.mapped('odoo_purchase_line_id')
+        self.assertEqual(len(line), 1)
+        self.assertEqual(line.order_id.state, 'draft')
+        self.assertEqual(line.order_id.order_line.filtered(lambda row: not row.display_type), line)
+        self.assertTrue(line.sab_material_allocation_grouped)
+        self.assertEqual(line.product_qty, 8)
+        self.assertEqual(line.order_id.sab_requirement_count, 2)
+        expected = {managed.id: 6.0, legacy_requirement.id: 2.0}
+        assert_project_allocation_snapshot(self, line, requirements, expected)
+        self.assertFalse(any(requirements.mapped('sab_native_quantity_issue')))
+        self.assertEqual({req.id: req.sab_native_ordered_requirement_qty for req in requirements}, expected)
         self.assertEqual(set(requirements.mapped('odoo_purchase_order_id.state')), {'draft'})
-        self.assertEqual(package.purchase_requirement_ids.odoo_purchase_line_id.product_qty, 6)
-        self.assertEqual(legacy_requirement.odoo_purchase_line_id.product_qty, 2)
         self.assertFalse(requirements.mapped('purchase_order_line_id'))
 
     def test_dynamic_matrix_navigation_and_current_cabinet_quantities(self):
@@ -2850,6 +2862,18 @@ class TestMaterialControl(TransactionCase):
         wizard.write({'product_id': self.replacement.odoo_product_id.id,
                       'unit_purchase_price': 17, 'reason': 'Ersatz in allen bearbeitbaren Verteilern'})
         self.assertEqual((wizard.selected_cost_after, wizard.selected_cost_delta), (204, 84))
+        currency = order.company_id.currency_id.name
+
+        def cost_cells(record, label='Gesamt'):
+            tree = etree.HTML(str(record.projected_cost_html))
+            cells = tree.xpath("//tr[td[1]=$label and td[2]='Verbindlich']/td", label=label)
+            self.assertEqual(len(cells), 9, str(record.projected_cost_html))
+            return [''.join(cell.itertext()).strip() for cell in cells]
+
+        self.assertEqual(cost_cells(wizard)[2:5], ['180.00 ' + currency, '264.00 ' + currency, '+84.00 ' + currency])
+        self.assertEqual(cost_cells(wizard, 'UV3')[2:7], ['60.00 ' + currency, '60.00 ' + currency,
+            '+0.00 ' + currency, '60.00 ' + currency, '+0.00 ' + currency])
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
         wizard.action_apply()
         self.assertEqual(selected.mapped('odoo_product_id'), self.replacement.odoo_product_id)
         self.assertEqual(cabinets.mapped('sab_material_current_ek'), [102, 102, 60])
@@ -2859,6 +2883,9 @@ class TestMaterialControl(TransactionCase):
         removal = self.env[removal_action['res_model']].browse(removal_action['res_id'])
         self.assertEqual(set(removal.line_ids.ids), set(selected.ids))
         self.assertEqual((removal.selected_cost_before, removal.selected_cost_delta), (204, -204))
+        self.assertEqual(cost_cells(removal)[2:5], ['180.00 ' + currency, '60.00 ' + currency, '-120.00 ' + currency])
+        self.assertEqual(cost_cells(removal, 'UV1')[2:5], ['60.00 ' + currency, '0.00 ' + currency, '-60.00 ' + currency])
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [102, 102, 60])
         removal.reason = 'Entfall in allen bearbeitbaren Verteilern'
         with self.assertRaises(ValidationError):
             removal.action_apply()
@@ -2890,6 +2917,7 @@ class TestMaterialControl(TransactionCase):
         before = [line._sab_material_row() for line in selected]
         third.write({'odoo_product_id': original.id, 'product_id': False,
                      'supplier_product_id': False, 'unit_purchase_price': 10})
+        self.assertIn('Verteilerumfang wurde geändert', str(wizard.projected_cost_html))
         with self.assertRaises(ValidationError):
             wizard.action_apply()
         self.assertEqual([line._sab_material_row() for line in selected], before)
@@ -2945,6 +2973,21 @@ class TestMaterialControl(TransactionCase):
         all_wizard = open_quantity('technical-quantity-all', 0, selected, 9)
         self.assertEqual((all_wizard.selected_cost_before, all_wizard.selected_cost_after,
                           all_wizard.selected_cost_delta), (140, 180, 40))
+        # Onchange has virtual form records. The projection uses durable source
+        # identities and the unsaved quantity, preserving the original offer.
+        pseudo = all_wizard.new({'new_quantity': 10}, origin=all_wizard)
+        currency = order.company_id.currency_id.name
+
+        def projected_total():
+            tree = etree.HTML(str(pseudo.projected_cost_html))
+            cells = tree.xpath("//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
+            self.assertEqual(len(cells), 9, str(pseudo.projected_cost_html))
+            return [''.join(cell.itertext()).strip() for cell in cells]
+
+        self.assertEqual(projected_total()[2:5], ['180.00 ' + currency, '260.00 ' + currency, '+80.00 ' + currency])
+        pseudo.new_quantity = 9
+        self.assertEqual(projected_total()[2:5], ['180.00 ' + currency, '240.00 ' + currency, '+60.00 ' + currency])
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [80, 60, 60])
         all_wizard.confirm_quantity = True
         all_wizard.action_apply()
         self.assertEqual(cabinets.mapped('sab_material_current_ek'), [90, 90, 60])

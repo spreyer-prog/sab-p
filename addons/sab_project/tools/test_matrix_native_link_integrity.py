@@ -93,6 +93,17 @@ class MatrixNativeLinkIntegrityTests(unittest.TestCase):
         self.assertEqual(self.cells()[2:], ['P001: 2026-12-14; P002: 2026-12-14',
                                             '0', 'P001; P002'])
 
+    def test_secondary_grouped_link_requires_its_own_allocation(self):
+        first, second = self.reqs
+        line = first.odoo_purchase_line_id
+        second.odoo_purchase_line_id = line
+        line.sab_material_allocation_grouped = True
+        line._sab_material_requirements = Mock(return_value=[first, second])
+        self.assertEqual(self.cells()[2:], ['P001: 2026-12-14', '0', 'P001'])
+        line._sab_material_requirements.return_value = [first]
+        self.assertEqual(self.cells()[2:], ['P001: 2026-12-14; Nicht erfasst',
+                                            'Nicht erfasst', 'P001; Nicht erfasst'])
+
     def test_other_requirement_cannot_supply_a_reference(self):
         self.reqs[0].odoo_purchase_line_id.sab_purchase_requirement_id = self.reqs[1]
         self.assert_first_link_unknown()

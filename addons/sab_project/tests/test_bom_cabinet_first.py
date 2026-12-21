@@ -708,6 +708,28 @@ class TestCabinetFirstBom(TransactionCase):
         second_picking = self.env['stock.picking'].browse(second.action_create_delivery_draft()['res_id'])
         self.assertNotEqual(second_picking, picking)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
+        # A combined draft belongs to two cabinets. The second draft only ties
+        # up UV1. Navigation must use the exact production, not the product.
+        def documents(action):
+            self.assertEqual(action['res_model'], 'stock.picking')
+            self.assertEqual(action['views'], [
+                (self.env.ref('sab_project.view_sab_cabinet_delivery_picking_list').id, 'list'),
+                (self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')])
+            return self.env['stock.picking'].search(action['domain'])
+
+        overview = new_wizard()
+        all_documents = order.action_sab_view_order_cabinet_documents()
+        self.assertIn(('sab_dispatch_order_id', '=', order.id), all_documents['domain'])
+        self.assertEqual(set(documents(all_documents).ids), {picking.id, second_picking.id})
+        uv1_documents = row(overview, 'UV1').action_sab_view_cabinet_documents()
+        uv3_documents = row(overview, 'UV3').action_sab_view_cabinet_documents()
+        self.assertEqual(uv3_documents['target'], 'current')
+        self.assertEqual(set(documents(uv1_documents).ids), {picking.id, second_picking.id})
+        self.assertEqual(documents(uv3_documents), picking)
+        self.assertFalse(documents(row(overview, 'UV2').action_sab_view_cabinet_documents()))
+        self.assertEqual(set(picking.sab_dispatch_cabinet_overview.split(', ')), {'1 × UV1', '1 × UV3'})
+        self.assertEqual(second_picking.sab_dispatch_cabinet_overview, '2 × UV1')
+        self.assertFalse(overview.picking_id)
         for operation in (picking.action_confirm, picking.action_assign, picking.button_validate, picking.copy):
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 operation()
@@ -1058,6 +1080,14 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(set(rest_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
         self.assertEqual(rest_picking.move_ids.mapped('product_uom_qty'), [1, 1])
         rest_picking.action_sab_book_cabinets()
+        # Linked returns and canceled drafts stay traceable. A return for UV1
+        # alone must never appear in UV3's document list.
+        self.assertIn(partial_picking, documents(uv1_documents))
+        self.assertNotIn(partial_picking, documents(uv3_documents))
+        self.assertIn(rest_picking, documents(uv3_documents))
+        self.assertIn(third_picking, documents(uv3_documents))
+        self.assertIn(last_picking, documents(all_documents))
+        self.assertEqual(partial_picking.sab_dispatch_cabinet_overview, '1 × UV1')
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 1)
         self.assertEqual(row(new_wizard(), 'UV1').open_quantity_display, '2')
         self.assertEqual(row(new_wizard(), 'UV1').delivery_status, 'Freigegeben – auswählbar')

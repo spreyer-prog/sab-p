@@ -130,7 +130,14 @@ class Scenario:
             self.links[line['sab_purchase_requirement_id']] = order.id
         if self.failure == ('create', len(self.orders)):
             raise ValidationError('synthetic late create failure')
-        return Records([order])
+        records = Records([order])
+        def consolidate(*, new_draft):
+            if new_draft is not True:
+                raise AssertionError('Expected consolidation of a new RFQ')
+            if self.failure == ('group', len(self.orders)):
+                raise ValidationError('synthetic allocation transfer failure')
+        records._sab_consolidate_material_lines = consolidate
+        return records
 
     def run(self):
         tree = ast.parse(MODEL.read_text(encoding='utf-8'))
@@ -167,6 +174,9 @@ class TestNativePurchaseBatchAtomicity(unittest.TestCase):
 
     def test_second_order_create_failure_is_atomic(self):
         self.check_rollback(('create', 2))
+
+    def test_second_supplier_consolidation_failure_is_atomic(self):
+        self.check_rollback(('group', 2))
 
     def test_denied_role_remains_read_only(self):
         self.check_rollback(('role', 0))

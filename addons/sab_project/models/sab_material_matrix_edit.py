@@ -1,14 +1,17 @@
 """Direct matrix navigation to existing audited technical and purchasing edits."""
 import math
 from decimal import Decimal
+from markupsafe import Markup
 
 from odoo import api, fields, models, _
 from odoo.fields import Command
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .sab_bom_material_control import _engineer, _purchaser, _window
 from .sab_bom_material_technical_audit import _technical_edit
 from .sab_material_logic import material_key, totals
+from .sab_material_matrix_costs import render_cabinet_costs
+from .sab_sale_order_bom_navigation import _project_matrix_members
 
 
 def _matrix_selection_cost(rows, operation, price, new_quantity=0.0):
@@ -50,6 +53,35 @@ def _matrix_selection_cabinet_preview(rows, operation, price, new_quantity):
         value = _matrix_selection_cost(selected, operation, price, new_quantity)
         result.append((cabinet_id, selected[0].get('cabinet') or str(cabinet_id), value))
     return result
+
+
+def _matrix_project_change_rows(rows, snapshot, operation, quantity, price, product_id=False):
+    """Project only the saved allocation identities, including repeated articles in one UV."""
+    selected = {row['id']: row for row in snapshot}
+    if not selected or len(selected) != len(snapshot) or operation not in ('quantity', 'replace', 'remove'):
+        raise ValueError('Keine eindeutige Materialauswahl. Bitte Matrix neu laden.')
+    if operation == 'quantity' and (not math.isfinite(quantity) or quantity <= 0):
+        raise ValueError('Bitte eine positive Menge je Zuordnung eingeben.')
+    if operation == 'replace' and (not product_id or not math.isfinite(price) or price <= 0):
+        raise ValueError('Bitte einen Ersatzartikel und einen positiven Netto-EK eintragen.')
+    projected, seen = [], set()
+    for row in rows:
+        line_id = row['id']
+        if line_id not in selected:
+            projected.append(row)
+            continue
+        if line_id in seen or row != selected[line_id] or row.get('removed'):
+            raise ValueError('Die Materialauswahl wurde zwischenzeitlich geändert. Bitte Matrix neu laden.')
+        seen.add(line_id)
+        if operation == 'quantity':
+            projected.append(dict(row, quantity=quantity))
+        elif operation == 'replace':
+            projected.append(dict(row, odoo_product_id=product_id, product_id=False,
+                                  supplier_product_id=False, unit_purchase_price=price))
+        # Removal omits this exact row, leaving all frozen references intact.
+    if seen != set(selected):
+        raise ValueError('Die Materialauswahl ist nicht mehr vollständig. Bitte Matrix neu laden.')
+    return projected
 
 
 class MatrixTechnicalEdit(models.Model):
@@ -383,6 +415,87 @@ class MatrixTechnicalReplace(models.TransientModel):
     selected_cabinet_cost_preview = fields.Text(
         string='Netto-EK je Verteiler (nur Auswahl; Auftragswährung)',
         compute='_compute_selected_costs')
+    projected_cost_html = fields.Html(string='Projektkosten nach der Änderung',
+        compute='_compute_projected_costs', compute_sudo=False, sanitize=True)
+
+    @api.depends('operation', 'source_fingerprint', 'matrix_scope', 'line_ids',
+                 'line_ids.bom_id.sab_material_revision', 'line_ids.bom_id.state',
+                 'line_ids.bom_id.project_id.sab_project_material_matrix_html',
+                 'new_quantity', 'unit_purchase_price', 'product_id', 'product_id.active',
+                 'product_id.uom_id', 'product_id.type', 'product_id.company_id',
+                 'product_id.sab_is_montage_time')
+    @api.depends_context('uid', 'company', 'lang')
+    def _compute_projected_costs(self):
+        for wizard in self:
+            wizard.projected_cost_html = False
+            source = wizard._origin
+            if not source:
+                continue
+            try:
+                wizard.projected_cost_html = wizard._sab_project_change_preview(source)
+            except AccessError:
+                wizard.projected_cost_html = Markup('<p class="text-warning">%s</p>') % _(
+                    'Die Projektkosten sind mit diesen Rechten nicht vollständig lesbar.')
+            except (ValueError, ValidationError) as error:
+                wizard.projected_cost_html = Markup('<p class="text-warning">%s</p>') % str(error)
+
+    def _sab_project_change_preview(self, source):
+        """Read the real project scope without taking the locks used at confirmation."""
+        self.ensure_one()
+        _engineer(self.env)
+        source.check_access('read')
+        lines = source.line_ids
+        lines.check_access('read')
+        order = lines.bom_id.order_id
+        snapshot = source.source_fingerprint or []
+        if (len(order) != 1 or not snapshot or lines.bom_id - order._sab_matrix_editable_cabinets()
+                or set(lines.ids) != {row['id'] for row in snapshot}):
+            raise ValidationError(_('Die Materialauswahl ist nicht mehr aktuell. Bitte Matrix neu laden.'))
+        product = self.product_id._origin
+        if source.operation == 'replace':
+            if not product:
+                return False
+            product.check_access('read')
+            old = self.env['product.product'].browse(snapshot[0]['odoo_product_id']).exists()
+            old.check_access('read')
+            if (not old or product == old or not product.active or product.type == 'service'
+                    or product.sab_is_montage_time or product.company_id and product.company_id != order.company_id
+                    or product.uom_id != old.uom_id):
+                raise ValidationError(_('Bitte einen anderen zulässigen Materialartikel mit gleicher Einheit wählen.'))
+        project = order.sab_project_id
+        orders = project._sab_project_matrix_orders()
+        if order not in orders:
+            raise ValidationError(_('Der Auftrag gehört nicht zum sichtbaren Projektumfang der aktiven Firma.'))
+        members = _project_matrix_members(orders, project, self.env.company)
+        orders.mapped('sab_matrix_cabinet_ids').line_ids.check_access('read')
+        rows = [r for _, cabinet in members for r in cabinet._sab_material_rows()]
+        if source.matrix_scope:
+            scope = source.matrix_scope
+            editable = set(order._sab_matrix_editable_cabinets().ids)
+            if scope['cabinet_id']:
+                editable.intersection_update([scope['cabinet_id']])
+            matching = {r['id'] for r in rows if r['cabinet_id'] in editable and not r['removed']
+                        and r['quantity'] > 0 and material_key(r) == scope['key']}
+            if scope['order_id'] != order.id or matching != set(lines.ids):
+                raise ValidationError(_('Der Verteilerumfang wurde geändert. Bitte Matrix neu laden.'))
+        projected = _matrix_project_change_rows(rows, snapshot, source.operation,
+                                                self.new_quantity, self.unit_purchase_price, product.id)
+        columns, references = [], {}
+        for member, cabinet in members:
+            label = cabinet.cabinet_line_id.description or cabinet.name
+            if len(orders) > 1:
+                label = '%s / %s' % (member.sab_offer_reference or member.name, label)
+            columns.append((cabinet.id, label))
+            references[cabinet.id] = (cabinet._sab_material_baseline_rows(),
+                                       cabinet._sab_material_technical_rows())
+        refs = {cid: tuple(rows if known else None for known, rows in pair)
+                for cid, pair in references.items()}
+        def combined(index):
+            if all(pair[index] is not None for pair in refs.values()):
+                return [r for pair in refs.values() for r in pair[index]]
+            return None
+        return render_cabinet_costs(columns, projected, combined(0), combined(1), refs,
+                                    order.company_id.currency_id.name)
 
     @api.depends('source_fingerprint', 'operation', 'unit_purchase_price', 'new_quantity')
     def _compute_selected_costs(self):

@@ -1590,7 +1590,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
 
         first, second, third = add_stock(2, 25), add_stock(3, 26), add_stock(4, 27)
         distinct = add_stock(1, 28)
-        planned = first.date_planned
+        # Align the actual timestamp, independent of how long the two draft
+        # creation steps took. The separate delivery remains one hour later.
+        planned = bound.date_planned
+        first.write({'date_planned': planned})
         (second | third).write({'price_unit': 25, 'date_planned': planned})
         distinct.write({'price_unit': 25, 'date_planned': planned + timedelta(hours=1)})
         self.env.flush_all()
@@ -1621,23 +1624,51 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.env.flush_all()
         self.assertEqual(len(target.order_line), 3)
         before_totals = totals(target | source)
+        self.assertEqual(bound_snapshot, (6, 25, planned, requirement))
+        self.assertEqual(requirement.supplier_product_id, self.supplier_product)
+        for stock in (first, duplicate):
+            self.assertEqual(stock.sab_free_stock_article_id, self.supplier_product)
+            for name in ('product_id', 'product_uom_id', 'name', 'price_unit', 'discount',
+                         'tax_ids', 'currency_id', 'date_planned'):
+                self.assertEqual(stock[name], bound[name], name)
+        stock_allocation = first._sab_allocation_rows()
+        distinct_allocation = distinct._sab_allocation_rows()
         (target | source).action_merge()
         for before, after in zip(before_totals, totals(target)):
             self.assertAlmostEqual(before, after, places=8)
         self.assertEqual(source.state, 'cancel')
-        self.assertEqual(target.order_line, first | distinct | bound)
-        self.assertFalse(duplicate.exists())
-        self.assertEqual(first.product_qty, 11)
-        self.assertEqual(first.price_unit, 25)
-        self.assertEqual(first.date_planned, planned)
-        self.assertAlmostEqual(first.price_subtotal, 275, places=2)
-        self.assertEqual(first._sab_allocation_rows().quantity, 11)
-        self.assertEqual(first._sab_allocation_rows().initial_quantity, 2)
-        self.assertEqual(requirement.odoo_purchase_line_id, bound)
-        self.assertEqual(bound._sab_allocation_rows(), bound_allocations)
-        self.assertEqual((bound.product_qty, bound.price_unit, bound.date_planned,
-                          bound.sab_purchase_requirement_id), bound_snapshot)
-        self.assertTrue(target.order_line._sab_check_persisted_material_allocations())
+        self.assertEqual(set(target.order_line.ids), set((bound | distinct).ids))
+        self.assertFalse((first | duplicate).exists())
+        self.assertEqual(bound.sab_material_usage_state, 'mixed')
+        self.assertEqual((bound.product_qty, bound.price_unit, bound.date_planned), (17, 25, planned))
+        self.assertAlmostEqual(bound.price_subtotal, 425, places=2)
+        self.assertEqual((distinct.product_qty, distinct.price_unit, distinct.date_planned),
+                         (1, 25, planned + timedelta(hours=1)))
+
+        def check_allocations():
+            self.assertTrue(target.order_line._sab_check_persisted_material_allocations())
+            self.assertEqual(requirement.odoo_purchase_line_id, bound)
+            self.assertEqual(bound.sab_purchase_requirement_id, requirement)
+            self.assertEqual(requirement.sab_native_ordered_requirement_qty, 6)
+            self.assertFalse(requirement.sab_native_quantity_issue)
+            rows = bound._sab_allocation_rows()
+            self.assertEqual(rows.filtered('requirement_id'), bound_allocations)
+            self.assertEqual(rows.filtered('stock_article_id'), stock_allocation)
+            self.assertEqual(distinct._sab_allocation_rows(), distinct_allocation)
+            for row, line, quantity, initial in ((bound_allocations, bound, 6, 6),
+                                                (stock_allocation, bound, 11, 2),
+                                                (distinct_allocation, distinct, 1, 1)):
+                row.invalidate_recordset()
+                self.assertEqual(row.purchase_line_id, line)
+                self.assertEqual(row.product_id, line.product_id)
+                self.assertEqual(row.uom_id, line.product_uom_id)
+                self.assertEqual(row.initial_uom_id, line.product_uom_id)
+                self.assertEqual((row.quantity, row.initial_quantity), (quantity, initial))
+            self.assertEqual(bound_allocations.requirement_id, requirement)
+            self.assertEqual(stock_allocation.stock_article_id, self.supplier_product)
+            self.assertEqual(distinct_allocation.stock_article_id, self.supplier_product)
+
+        check_allocations()
         self.assertFalse(target.picking_ids or target.invoice_ids)
         target.button_approve()
         self.assertEqual(target.state, 'purchase')
@@ -1649,9 +1680,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             move.quantity = move.product_uom_qty
         receipt.button_validate()
         self.assertEqual(receipt.state, 'done')
-        self.assertEqual(first.qty_received, 11)
-        self.assertEqual(distinct.qty_received, 1)
-        self.assertEqual(bound.qty_received, bound.product_qty)
+        check_allocations()
+        self.assertEqual((bound.qty_received, distinct.qty_received), (17, 1))
+        self.assertEqual(requirement.odoo_quantity_received, 6)
+        self.assertEqual(requirement.project_reserved_quantity, 6)
+        assignments = receipt.sab_receipt_assignment_list_ids.line_ids
+        project = assignments.filtered(lambda row: row.purchase_requirement_id == requirement)
+        self.assertEqual(project.mapped('project_id'), requirement.project_id)
+        self.assertEqual(sum(project.mapped('quantity_project')), 6)
+        self.assertEqual(sum(assignments.mapped('quantity_free_stock')), 12)
+        for line, expected in ((bound, 11), (distinct, 1)):
+            free = assignments.filtered(lambda row: row.stock_move_id.purchase_line_id == line
+                                        and not row.stock_move_id.sab_purchase_requirement_id)
+            self.assertFalse(free.mapped('project_id'))
+            self.assertEqual(sum(free.mapped('quantity_free_stock')), expected)
         self.assertFalse(target.invoice_ids)
 
     def test_explicit_free_stock_extra_native_receipt_and_return(self):

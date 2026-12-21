@@ -9,27 +9,36 @@ from .sab_procurement_progress import procurement_progress_percent
 
 def _check_tracked_receipt_move(line, move, sign):
     """Count only movements whose material source belongs to this native line."""
-    error = _("Gebuchte Lagerbewegung hat keine eindeutige persistierte Materialzuordnung.")
+    def mismatch():
+        return ValidationError(_("Gebuchte Lagerbewegung hat keine eindeutige persistierte Materialzuordnung."))
+
     requirement = line.sab_purchase_requirement_id
+    if getattr(line, 'sab_material_allocation_grouped', False) is True:
+        requirement = move.sab_purchase_requirement_id
+        if requirement:
+            if requirement not in line._sab_material_requirements():
+                raise mismatch()
+        elif not line._sab_material_stock_article():
+            raise mismatch()
 
     def check_assignment(record):
         if record.company_id != line.order_id.company_id or record.product_id != line.product_id:
-            raise ValidationError(error)
+            raise mismatch()
         actual = (record.sab_purchase_requirement_id, record.sab_project_id,
                   record.sab_procurement_bom_id, record.sab_source_cabinet_bom_id)
         if requirement:
             if actual != (requirement, requirement.project_id, requirement.bom_id,
                           requirement.source_cabinet_bom_id):
-                raise ValidationError(error)
+                raise mismatch()
         elif any(actual):
-            raise ValidationError(error)
+            raise mismatch()
 
     check_assignment(move)
     if ((sign >= 0 and move.purchase_line_id != line)
             or (move.purchase_line_id and move.purchase_line_id != line)):
-        raise ValidationError(error)
+        raise mismatch()
     if sign < 0 and not move.origin_returned_move_id:
-        raise ValidationError(error)
+        raise mismatch()
 
     # A counted receipt can itself be the return of a supplier return.
     # Validate its entire provenance, not only the current movement. A
@@ -41,26 +50,30 @@ def _check_tracked_receipt_move(line, move, sign):
         origin = root.origin_returned_move_id
         if (origin.id in seen or origin.state != "done"
                 or (origin.purchase_line_id and origin.purchase_line_id != line)):
-            raise ValidationError(error)
+            raise mismatch()
         check_assignment(origin)
         seen.add(origin.id)
         root = origin
     if root.purchase_line_id != line or root._is_purchase_return():
-        raise ValidationError(error)
+        raise mismatch()
 
 
-def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True, force_moves=False):
+def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=True, force_moves=False,
+                                   allocation=None):
     """Use native receipt semantics, converting completed moves directly."""
     check_unit(line.product_uom_id)
     check_unit(line.product_id.uom_id)
     ordered = line.product_uom_id._compute_quantity(
-        line.product_qty or 0.0, target, rounding_method="HALF-UP", round=round_quantity,
+        (allocation.quantity if allocation else line.product_qty) or 0.0,
+        target, rounding_method="HALF-UP", round=round_quantity,
     )
     # The operational entry needs an independent stock history check even
     # when the purchase and stock units are identical.
     tracked = getattr(line, "sab_material_allocation_tracked", False) is True
     if tracked:
         line._sab_check_persisted_material_allocations()
+    if allocation and line.qty_received_method != "stock_moves":
+        raise ValidationError("Gebündelte Position benötigt eine eindeutige Lagerhistorie.")
     if (line.qty_received_method != "stock_moves"
             or (not tracked and not force_moves and round_quantity and line.product_uom_id == target)):
         received = line.product_uom_id._compute_quantity(
@@ -88,6 +101,8 @@ def _native_line_quantities_in_uom(line, target, check_unit, *, round_quantity=T
             raise ValidationError("Lagerbewegung gehört zu einem anderen Artikel.")
         if tracked:
             _check_tracked_receipt_move(line, move, sign)
+        if allocation and move.sab_purchase_requirement_id != allocation.requirement_id:
+            continue
         check_unit(move.product_uom)
         if not isfinite(move.quantity) or move.quantity < 0:
             raise ValidationError("Ungültige gebuchte Bewegungsmenge.")
@@ -152,6 +167,14 @@ def _native_requirement_quantities(requirement, line, *, round_quantity=True):
     if line.product_id != requirement.odoo_product_id:
         raise ValidationError(_("Die Bestellposition gehört nicht zum Artikel des Materialbedarfs."))
     target = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+    if getattr(line, 'sab_material_allocation_grouped', False) is True:
+        allocation = line._sab_allocation_rows().filtered(lambda row: row.requirement_id == requirement)
+        if len(allocation) != 1 or requirement.odoo_purchase_line_id != line:
+            raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
+        return _native_line_quantities_in_uom(
+            line, target, requirement._sab_check_stock_uoms,
+            round_quantity=round_quantity, allocation=allocation,
+        )
     return _native_line_quantities_in_uom(
         line, target, requirement._sab_check_stock_uoms, round_quantity=round_quantity,
     )
@@ -159,7 +182,9 @@ def _native_requirement_quantities(requirement, line, *, round_quantity=True):
 
 def _verified_native_requirement_quantities(requirement, line, *, round_quantity=True):
     """Commercial quantities only for a reciprocal, valid material link."""
-    if line.display_type or not line.product_id or line.sab_purchase_requirement_id != requirement:
+    if (line.display_type or not line.product_id
+            or (line.sab_purchase_requirement_id != requirement
+                and getattr(line, 'sab_material_allocation_grouped', False) is not True)):
         raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
     ordered, received = _native_requirement_quantities(requirement, line, round_quantity=round_quantity)
     if not isfinite(ordered) or ordered < 0 or not isfinite(received):
@@ -169,7 +194,9 @@ def _verified_native_requirement_quantities(requirement, line, *, round_quantity
 
 def _reconciled_native_requirement_quantities(requirement, line, *, round_quantity=True):
     """Use the same reconciled stock history as the operational receipt entry."""
-    if line.display_type or not line.product_id or line.sab_purchase_requirement_id != requirement:
+    if (line.display_type or not line.product_id
+            or (line.sab_purchase_requirement_id != requirement
+                and getattr(line, 'sab_material_allocation_grouped', False) is not True)):
         raise ValidationError(_("Die Bestellposition hat keine eindeutige Materialzuordnung."))
     if not all(isfinite(qty) and qty >= 0 for qty in (line.product_qty, line.qty_received)):
         raise ValidationError(_("Die Bestellposition hat ungültige Bestell- oder Empfangsmengen."))
@@ -182,6 +209,10 @@ def _reconciled_native_requirement_quantities(requirement, line, *, round_quanti
         except AccessError as error:
             raise ValidationError(_("Die Lagerhistorie ist für diese Anzeige nicht vollständig einsehbar.")) from error
         _check_entry_unit(stock_unit, target)
+        if getattr(line, 'sab_material_allocation_grouped', False) is True:
+            ordered_stock, received_stock = _native_requirement_quantities(
+                requirement, line, round_quantity=False)
+            stock_unit = target
         ordered, received = (stock_unit._compute_quantity(
             amount, target, rounding_method="HALF-UP", round=False,
         ) for amount in (ordered_stock, received_stock))

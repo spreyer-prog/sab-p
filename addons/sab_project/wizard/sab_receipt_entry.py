@@ -106,6 +106,14 @@ class PurchaseOrderReceiptEntry(models.Model):
             if uom.compare(open_qty, 0) > 0:
                 if not moves:
                     raise ValidationError('Fehlende Restbewegung: bitte zunächst native Eingänge prüfen.')
+                if line.sab_material_allocation_grouped:
+                    if line._sab_grouped_receipt_gaps():
+                        raise ValidationError('Teilmenge fehlt. Bitte zuerst den Restwareneingang wiederherstellen.')
+                    # A split can give a project backorder a new ID after the
+                    # stock move. Use the same source priority on every delivery.
+                    rank = {row.requirement_id.id: row.id for row in line._sab_allocation_rows()}
+                    moves = moves.sorted(lambda move: (not move.sab_purchase_requirement_id,
+                                                       rank[move.sab_purchase_requirement_id.id], move.id))
                 demands = []
                 for move in moves:
                     _check_entry_unit(move.product_uom, uom)
@@ -196,15 +204,19 @@ class PurchaseOrderReceiptEntry(models.Model):
             for line, moves, opened, uom, ordered, received in group.members:
                 if not moves:
                     continue
-                requirement = line.sab_purchase_requirement_id
-                if requirement:
-                    label = (requirement.project_id.sab_project_reference
-                             or requirement.project_id.display_name)
-                    cabinet = requirement.source_cabinet_bom_id.name
-                    label = ' / '.join(filter(None, (label, cabinet)))
-                else:
-                    label = 'Lager' if line.sab_free_stock_article_id else 'Bestellposition'
-                labels.append(f'{label} [{line.id}]: {opened:g}')
+                parts = [(line.sab_purchase_requirement_id, opened)]
+                if line.sab_material_allocation_grouped:
+                    # Grouped receipts use the product stock unit throughout.
+                    parts = [(move.sab_purchase_requirement_id, move.product_uom_qty) for move in moves]
+                for requirement, quantity in parts:
+                    if requirement:
+                        label = (requirement.project_id.sab_project_reference
+                                 or requirement.project_id.display_name)
+                        cabinet = requirement.source_cabinet_bom_id.name
+                        label = ' / '.join(filter(None, (label, cabinet)))
+                    else:
+                        label = 'Lager' if line.sab_material_allocation_grouped or line.sab_free_stock_article_id else 'Bestellposition'
+                    labels.append(f'{label} [{line.id}]: {quantity:g}')
             return '; '.join(labels)
 
         wizard = create_reviewed_entry(self.env['sab.receipt.entry'], {
@@ -445,16 +457,16 @@ class SabReceiptEntry(models.TransientModel):
                     if not moves:
                         continue
                     demands = [
-                        (move.id, _entry_rounded_quantity(
+                        (index, _entry_rounded_quantity(
                             move.product_uom._compute_quantity(move.product_uom_qty, uom, round=False), uom,
-                        )) for move in moves
+                        )) for index, move in enumerate(moves)
                     ]
                     distribution = _entry_move_distribution(
                         demands, quantities[line.id], open_qty, uom.rounding,
                     )
-                    for move in moves:
+                    for index, move in enumerate(moves):
                         move_deliveries.append((move, uom._compute_quantity(
-                            distribution[move.id], move.product_uom, round=False,
+                            distribution[index], move.product_uom, round=False,
                         )))
                 # All rows must validate before touching any native movement.
                 for move, delivery in move_deliveries:

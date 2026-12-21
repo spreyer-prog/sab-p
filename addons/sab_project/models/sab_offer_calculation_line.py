@@ -90,13 +90,23 @@ class SabOfferCalculationLine(models.Model):
 
     def _sab_ntg_factor_enabled(self):
         self.ensure_one()
-        # Preview the explicit new NTG on an older unresolved draft without
-        # mutating the saved algorithm or any previously registered price.
-        return bool(self.sab_ntg_factor_v1 or (
-            self.is_ntg and not isinstance(self.id, int)
-            and self.sab_position_choice == "new_ntg" and self._origin
-            and self._origin._sab_can_enable_pending_ntg_factor()
-        ))
+        # Copied, unsaved draft inputs may still carry the old False flag.
+        # Preview the same explicit new NTG that create() will promote, without
+        # ever changing a stored or reused historical price.
+        if self.sab_ntg_factor_v1:
+            return True
+        if (not self.is_ntg or isinstance(self.id, int)
+                or self.sab_position_choice != "new_ntg"):
+            return False
+        if self._origin:
+            return self._origin._sab_can_enable_pending_ntg_factor()
+        return bool(
+            self.line_type == "item" and not self.parent_section_id
+            and not self.lv_position and not self.sab_project_price_bound
+            and (self.calculation_item_id or self.odoo_product_id)
+            and self.order_id.sab_project_id and self._sab_preview_is_editable()
+            and not self.order_id.sab_purchase_ntg_approved_at
+        )
 
     def _sab_ntg_multiplier(self):
         self.ensure_one()

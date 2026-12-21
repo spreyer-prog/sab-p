@@ -603,6 +603,19 @@ class StockPickingSabFreeStock(models.Model):
 
     def _sab_free_stock_purchase_line(self, move):
         """Resolve a direct native receipt/return, including unlinked return moves."""
+        def free_stock_source(record):
+            line = record.purchase_line_id
+            if line and getattr(line, 'sab_material_allocation_grouped', False) is True:
+                # The commercial line may also contain project stock. Only a
+                # proven move without a project belongs to the free portion.
+                if record.sab_purchase_requirement_id:
+                    return False
+                line._sab_check_persisted_material_allocations()
+                if not line._sab_material_stock_article():
+                    raise ValidationError(_("Keine freie Lagerzuordnung für diese Sammelposition."))
+                return True
+            return bool(line.sab_free_stock_article_id)
+
         own = move.purchase_line_id
         origin = move.origin_returned_move_id
         current = origin
@@ -613,7 +626,7 @@ class StockPickingSabFreeStock(models.Model):
                 raise ValidationError(_("Zyklische Retourenherkunft."))
             seen.add(current.id)
             line = current.purchase_line_id
-            if line.sab_free_stock_article_id:
+            if free_stock_source(current):
                 if current != origin or current.origin_returned_move_id:
                     raise ValidationError(_("Lagerzusatz: Mehrstufige Retouren müssen gesondert geprüft werden."))
                 inherited = line
@@ -621,9 +634,10 @@ class StockPickingSabFreeStock(models.Model):
             current = current.origin_returned_move_id
         if inherited and own and own != inherited:
             raise ValidationError(_("Lagerzusatz: widersprüchliche Retouren-Bestellposition."))
-        if origin and own.sab_free_stock_article_id and not inherited:
+        own_free = free_stock_source(move)
+        if origin and own_free and not inherited:
             raise ValidationError(_("Lagerzusatz: Retoure ohne nachgewiesenen ursprünglichen Zugang."))
-        return inherited or (own if own.sab_free_stock_article_id else self.env["purchase.order.line"])
+        return inherited or (own if own_free else self.env["purchase.order.line"])
 
     def _sab_validate_free_stock_move(self, move, line):
         from odoo.exceptions import AccessError

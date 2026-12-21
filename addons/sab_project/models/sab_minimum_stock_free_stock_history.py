@@ -17,7 +17,9 @@ def record_free_stock_history(scope, evidence, line, expected):
             or evidence.order_id != line.order_id.id
             or not line.order_id.sab_is_suite_order
             or not line.sab_material_allocation_tracked
-            or not line.sab_free_stock_article_id or line.sab_purchase_requirement_id
+            or (not (getattr(line, 'sab_material_allocation_grouped', False) is True
+                     and line._sab_material_stock_article())
+                and (not line.sab_free_stock_article_id or line.sab_purchase_requirement_id))
             or line.product_uom_id != line.product_id.uom_id
             or history.uncovered_order or history.excess_order):
         raise ValueError(_ERROR)

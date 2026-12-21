@@ -3,7 +3,7 @@ import math
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
-from .sab_direct_receipt_assignment import check_direct_receipt_assignment
+from .sab_direct_receipt_assignment import check_direct_receipt_assignment, grouped_receipt_gaps
 from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
 from .sab_receipt_cost import project_receipt_net_cost
 
@@ -128,6 +128,22 @@ class StockMoveSabAssignmentBridge(models.Model):
             if move.sab_purchase_requirement_id:
                 move.sab_purchase_requirement_id._sab_check_bom_source()
 
+    def write(self, vals):
+        # Two equal-sized allocations could otherwise trade places without
+        # affecting either their totals or the membership check at booking.
+        # Backorders are created with their source. Returns are assigned by
+        # the return wizard and checked separately against the booked origin.
+        keys = vals.keys() & {
+            'purchase_line_id', 'origin_returned_move_id', 'sab_purchase_requirement_id',
+            'sab_project_id', 'sab_procurement_bom_id', 'sab_source_cabinet_bom_id',
+        }
+        if keys:
+            for move in self:
+                if (not move.origin_returned_move_id and move.purchase_line_id.sab_material_allocation_grouped
+                        and any(move[key].id != (vals[key] or False) for key in keys)):
+                    raise ValidationError("Die Herkunft einer gebündelten Wareneingangsbewegung darf nicht geändert werden.")
+        return super().write(vals)
+
     @api.model
     def _prepare_merge_moves_distinct_fields(self):
         """Native move merging must never discard a SAB-P material allocation."""
@@ -158,6 +174,54 @@ class StockMoveSabAssignmentBridge(models.Model):
 
 class PurchaseOrderLineSabStockAssignment(models.Model):
     _inherit = "purchase.order.line"
+
+    def _sab_grouped_receipt_gaps(self):
+        self.ensure_one()
+        self._sab_check_current_material_identity()
+        moves = self.move_ids
+        moves.check_access('read')
+        # Hidden moves must never turn into newly requested stock. Only the
+        # identity comparison is elevated, never the material or warehouse data.
+        complete_count = self.env['stock.move'].with_context(active_test=False).sudo().search_count([
+            ('purchase_line_id', '=', self.id),
+        ])
+        if len(moves) != complete_count:
+            raise ValidationError("Lagerhistorie der Sammelposition ist nicht vollständig sichtbar.")
+        try:
+            return grouped_receipt_gaps(self)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+    def _sab_split_grouped_receipt_values(self, values):
+        """One native movement per open source, keeping purchase_stock's route and price."""
+        self.ensure_one()
+        if not self.sab_material_allocation_grouped:
+            return values
+        gaps = self._sab_grouped_receipt_gaps()
+        if not values and not gaps:
+            return []
+        order = self.order_id
+        unit = self.product_id.uom_id
+        if (len(values) != 1 or not gaps or values[0].get('move_dest_ids')
+                or values[0]['product_uom'] != unit.id
+                or values[0]['purchase_line_id'] != self.id
+                or values[0]['product_id'] != self.product_id.id
+                or values[0]['company_id'] != order.company_id.id
+                or values[0]['location_id'] != order.partner_id.property_stock_supplier.id
+                or values[0]['location_dest_id'] != order.picking_type_id.warehouse_id.lot_stock_id.id
+                or not math.isfinite(values[0]['product_uom_qty'])
+                or unit.compare(math.fsum(qty for _req, qty in gaps), values[0]['product_uom_qty'])):
+            raise ValidationError("Restmenge oder Lagerweg der Sammelposition ist nicht eindeutig.")
+        return [dict(values[0], product_uom_qty=quantity,
+                     sab_purchase_requirement_id=requirement.id or False,
+                     sab_project_id=requirement.project_id.id or False,
+                     sab_procurement_bom_id=requirement.bom_id.id or False,
+                     sab_source_cabinet_bom_id=requirement.source_cabinet_bom_id.id or False)
+                for requirement, quantity in gaps]
+
+    def _prepare_stock_moves(self, picking):
+        values = super()._prepare_stock_moves(picking)
+        return self._sab_split_grouped_receipt_values(values)
 
     def _prepare_stock_move_vals(
         self,
@@ -458,6 +522,18 @@ class StockPickingSabCommissioningBridge(models.Model):
                                         product.id, product.uom_id.id))
         if scopes:
             acquire_transaction_gates(self.env.cr, scopes)
+        for picking in self:
+            if (not picking.sab_is_suite_receipt or picking.picking_type_id.code != 'incoming'
+                    or picking.return_id):
+                continue
+            pending = picking.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+            for line in pending.purchase_line_id.filtered('sab_material_allocation_grouped'):
+                if line._sab_grouped_receipt_gaps():
+                    raise ValidationError("Offene Teilmengen der Sammelposition fehlen. Bitte Restwareneingang wiederherstellen.")
+                active = line.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+                if len(active) > 1 and any(m.product_uom.compare(m.quantity, m.product_uom_qty) > 0
+                                           for m in active):
+                    raise ValidationError("Mehrmenge nicht zwischen verschiedenen Materialzuordnungen verschieben.")
         result = super()._action_done()
         for picking in self:
             # Check newly booked direct receipts again before ledger mirroring.

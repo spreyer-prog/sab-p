@@ -1,5 +1,6 @@
 """Isolated checks of the actual recovery scope; no Odoo runtime."""
 import ast
+import math
 from math import isfinite
 import unittest
 from pathlib import Path
@@ -49,6 +50,11 @@ class StockMoveCount:
 
 
 class ReceiptLine(N):
+    sab_material_allocation_grouped = False
+
+    def ensure_one(self):
+        pass
+
     @property
     def sab_receipt_open_stock_qty(self):
         return max(self.product_qty - self.qty_received, 0.0)
@@ -82,8 +88,13 @@ TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
 CLS = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
            and n.name == "PurchaseOrderSabReceiptRecovery")
 METHODS = {n.name: n for n in CLS.body if isinstance(n, ast.FunctionDef)}
-namespace = {"ValidationError": ValidationError, "isfinite": isfinite,
+namespace = {"ValidationError": ValidationError, "isfinite": isfinite, "math": math,
              "_entry_rounded_quantity": lambda qty, uom: round(qty, 2)}
+bridge = SOURCE.parent / "sab_odoo_stock_bridge.py"
+splitter = next(node for node in ast.walk(ast.parse(bridge.read_text()))
+                if isinstance(node, ast.FunctionDef) and node.name == "_sab_split_grouped_receipt_values")
+exec(compile(ast.Module(body=[splitter], type_ignores=[]), str(bridge), "exec"), namespace)
+ReceiptLine._sab_split_grouped_receipt_values = namespace[splitter.name]
 unit_tree = ast.parse((SOURCE.parent / "sab_odoo_purchase_project_status.py").read_text())
 unit_check = next(node for node in unit_tree.body if isinstance(node, ast.FunctionDef)
                   and node.name == "_check_entry_unit")
@@ -126,6 +137,43 @@ def order(qty=4, received=1):
 
 
 class TestReceiptRecoveryScope(unittest.TestCase):
+    def test_exact_native_recovery_keeps_project_and_free_gaps_separate(self):
+        rec = order(qty=7, received=3)
+        line = rec.order_line[0]
+        line.sab_material_allocation_grouped = True
+        line.order_id = rec
+        line.product_id.id = 10
+        line.product_uom_id.id = 11
+        rec.company_id = N(id=12)
+        rec.partner_id.property_stock_supplier.id = 13
+        rec.picking_type_id.warehouse_id.lot_stock_id.id = 14
+        requirement = N(id=15, project_id=N(id=16), bom_id=N(id=17), source_cabinet_bom_id=N(id=18))
+        empty = N(id=False, project_id=N(id=False), bom_id=N(id=False), source_cabinet_bom_id=N(id=False))
+        line._sab_grouped_receipt_gaps = lambda: [(requirement, 1), (empty, 3)]
+        line._get_stock_move_price_unit = lambda: 25
+        template = dict(product_uom_qty=4, price_unit=25, product_id=10, product_uom=11,
+                        purchase_line_id=1, company_id=12, location_id=13, location_dest_id=14)
+        line._prepare_stock_move_vals = Mock(return_value=template)
+        rec.reference_ids = [100]
+        picking, moves = Mock(), Mock()
+        moves._action_confirm.return_value = moves
+        rec.env["stock.move"] = Mock()
+        rec.env["stock.move"].create.return_value = moves
+        rec._sab_create_exact_recovery_moves({1: 4}, existing_picking=picking)
+        rec.env["stock.move"].create.assert_called_once_with([
+            dict(template, product_uom_qty=1, sab_purchase_requirement_id=15, sab_project_id=16,
+                 sab_procurement_bom_id=17, sab_source_cabinet_bom_id=18),
+            dict(template, product_uom_qty=3, sab_purchase_requirement_id=False, sab_project_id=False,
+                 sab_procurement_bom_id=False, sab_source_cabinet_bom_id=False),
+        ])
+        moves._action_confirm.assert_called_once_with(merge=False)
+        self.assertFalse(moves._action_done.called)
+        self.assertFalse(picking.button_validate.called)
+        template["product_uom_qty"] = 5
+        with self.assertRaises(ValidationError):
+            rec._sab_create_exact_recovery_moves({1: 5}, existing_picking=picking)
+        self.assertEqual(rec.env["stock.move"].create.call_count, 1)
+
     def test_exact_stock_plan_uses_verified_quantity_not_purchase_remainder(self):
         rec = order(qty=1, received=1)
         line = rec.order_line[0]

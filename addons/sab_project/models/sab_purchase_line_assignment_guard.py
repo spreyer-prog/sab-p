@@ -69,10 +69,13 @@ class PurchaseOrderLineSabAssignmentGuard(models.Model):
             _lock_requirement_identities(requirements)
             # Count only the requested identities, not arbitrary business data.
             # No records from other companies are returned to the caller.
-            if self.sudo().search_count([
+            if (self.env['sab.purchase.material.allocation'].sudo().search_count([
+                ('requirement_id', 'in', requirement_ids),
+                ('purchase_line_id.order_id.state', '!=', 'cancel'),
+            ], limit=1) or self.sudo().search_count([
                 (_REQUIREMENT, 'in', requirement_ids),
                 ('order_id.state', '!=', 'cancel'),
-            ], limit=1):
+            ], limit=1)):
                 raise ValidationError('Mindestens eine Materialposition ist bereits in einer aktiven Odoo-Bestellposition enthalten.')
         # Forward effective defaults explicitly, including the requirement, so
         # the existing bridge sees the same link as this check.
