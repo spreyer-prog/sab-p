@@ -469,13 +469,16 @@
                 </group>
                 <field name="sab_purchase_ntg_draft_review_id" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_draft_review_id or state != 'draft'">
-                    Nachtragsrechnung – Prüfentwurf. Nur der vollständige dokumentierte Zusatzumfang dieses Nachtrags wird gebucht, ohne Abschlagsverrechnung oder kopierte Altpositionen.
+                    Nachtragsrechnung – Prüfentwurf. Für eine separate Teilrechnung vor der ersten Schlussrechnung die jetzt abzurechnenden Mengen reduzieren oder nicht benötigte Rechnungszeilen entfernen. Restmengen werden in der gemeinsamen Schlussrechnung berücksichtigt. Keine Änderung der genehmigten Kalkulation oder des Materialbedarfs.
                     <button name="action_sab_book_ntg_separate" type="object" string="Nachtragsrechnung verbindlich buchen" class="btn-primary ms-2"
                             groups="account.group_account_invoice,base.group_system"
                             confirm="Den vollständigen genehmigten Nachtrag separat buchen? Der Kundenversand erfolgt getrennt."/>
+                    <button name="action_sab_book_ntg_partial" type="object" string="Teilnachtragsrechnung verbindlich buchen" class="btn-secondary ms-2"
+                            groups="account.group_account_invoice,base.group_system"
+                            confirm="Nur die ausgewählten genehmigten Teilmengen buchen? Die Restmengen bleiben für die erste gemeinsame Schlussrechnung offen."/>
                 </div>
                 <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_draft_review_id or state != 'posted'">
-                    Separater Nachtrag gebucht. Der Umfang wird nicht erneut berechnet. Eine vollständige Berichtigung über die native Aktion Gutschrift erstellen. Danach bleibt eine erneute Abrechnung bis zur gesonderten Klärung gesperrt.
+                    Separate Nachtragsrechnung gebucht. Die gebuchten Mengen werden nicht erneut berechnet; bei einer Teilnachtragsrechnung berücksichtigt die erste gemeinsame Schlussrechnung ausschließlich die offenen Restmengen. Eine Berichtigung erfolgt über die native Aktion Gutschrift erstellen.
                 </div>
             </xpath>
         </field>

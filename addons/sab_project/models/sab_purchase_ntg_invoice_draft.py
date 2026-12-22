@@ -64,7 +64,52 @@ def _check_draft_amounts(move, pairs):
         raise ValidationError(_('Der Prüfentwurf enthält nicht den vollständigen genehmigten Netto-Umfang.'))
 
 
-def _check_separate_ntg_document(move, origin, review, pairs):
+def _partial_ntg_remaining(move, pairs):
+    """Validate exact approved prices and split quantities; return open balances."""
+    expected = {line.id: (line, entry) for line, entry in pairs}
+    selected = {}
+    for row in move.invoice_line_ids:
+        ids = row.sale_line_ids.ids
+        if len(ids) != 1 or ids[0] not in expected or ids[0] in selected:
+            raise ValidationError(_('Teilnachtragsrechnung: Fremde oder doppelte Position.'))
+        selected[ids[0]] = row.quantity
+    if not selected:
+        raise ValidationError(_('Teilnachtragsrechnung: Mindestens eine Position auswählen.'))
+    adjusted = []
+    remaining = {}
+    currency = move.currency_id
+    for key, (line, entry) in expected.items():
+        approved = entry['quantity']
+        net = entry['net']
+        qty = selected.get(key, 0.0)
+        if not all(isfinite(v) for v in (approved, net, qty, entry['unit_vk'])) or approved <= 0 or net < 0:
+            raise ValidationError(_('Teilnachtragsrechnung: Ungültiger genehmigter Umfang.'))
+        if key not in selected:
+            remaining[key] = (approved, net)
+            continue
+        if qty <= 0 or qty > approved:
+            raise ValidationError(_('Teilnachtragsrechnung: Menge muss positiv und höchstens genehmigt sein.'))
+        if _same_number(qty, approved):
+            adjusted.append((line, entry))
+            remaining[key] = (0.0, 0.0)
+            continue
+        rest = approved - qty
+        step = line.product_uom_id.rounding
+        if (not isfinite(step) or step <= 0
+                or any(not _same_number(value, round(value / step) * step) for value in (qty, rest))):
+            raise ValidationError(_('Teilnachtragsrechnung: Teil- und Restmenge müssen der Einheit entsprechen.'))
+        part_net = currency.round(qty * entry['unit_vk'])
+        rest_net = currency.round(net - part_net)
+        if (part_net < 0 or rest_net < 0
+                or currency.compare_amounts(rest_net, currency.round(rest * entry['unit_vk']))):
+            raise ValidationError(_('Teilnachtragsrechnung: Teil- und Restwert nicht ohne Rundungsdifferenz abrechenbar.'))
+        adjusted.append((line, dict(entry, quantity=qty, net=part_net)))
+        remaining[key] = (rest, rest_net)
+    _check_draft_amounts(move, adjusted)
+    return remaining
+
+
+def _check_separate_ntg_document(move, origin, review, pairs, *, allow_partial=False):
     """Only the exact approved additional scope, never original/advance rows."""
     if (move.move_type != 'out_invoice' or move.state not in ('draft', 'posted')
             or move.sab_purchase_ntg_draft_review_id != review
@@ -78,6 +123,8 @@ def _check_separate_ntg_document(move, origin, review, pairs):
             or not isfinite(move.amount_total) or move.currency_id.compare_amounts(move.amount_total, 0) < 0
             or any(row.is_downpayment for row in move.invoice_line_ids)):
         raise ValidationError(_('Separate Nachtragsrechnung: Herkunft, Konditionen oder Rechnungsumfang stimmen nicht überein.'))
+    if allow_partial:
+        return _partial_ntg_remaining(move, pairs)
     _check_draft_amounts(move, pairs)
 
 
@@ -235,7 +282,11 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             raise ValidationError(_('Nachtragsrechnungen dürfen nicht dupliziert werden. Nur die geprüfte vollständige Berichtigung ist zulässig.'))
         return super().copy_data(default)
 
-    def action_sab_book_ntg_separate(self):
+    def action_sab_book_ntg_partial(self):
+        """One separate partial invoice; the existing final invoice bills the exact rest."""
+        return self.action_sab_book_ntg_separate(partial=True)
+
+    def action_sab_book_ntg_separate(self, *, partial=False):
         self.ensure_one()
         self.check_access('write')
         review = self.sab_purchase_ntg_draft_review_id
@@ -273,12 +324,24 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             pairs = _approved_sale_rows(source)
             _check_separate_ntg_final_history(self.env['account.move'], original, source, pairs)
             self.env['sale.order.line'].browse([line.id for line, _entry in pairs]).check_access('read')
-            _check_separate_ntg_document(self.sudo(), original, source, pairs)
+            if partial and self.env['account.move'].sudo().search_count([
+                    ('sab_purchase_ntg_final_origin_id', '=', original.id)]):
+                raise ValidationError(_('Teilnachtragsrechnung: Nur vor der ersten Schlussrechnung zulässig.'))
+            balances = _check_separate_ntg_document(self.sudo(), original, source, pairs, allow_partial=True) if partial else None
+            if partial:
+                if not any(qty > 0 for qty, _net in balances.values()):
+                    raise ValidationError(_('Teilnachtragsrechnung: Bitte Menge reduzieren oder nicht abzurechnende Positionen entfernen.'))
+            else:
+                _check_separate_ntg_document(self.sudo(), original, source, pairs)
             net, gross = self.amount_untaxed, self.amount_total
             token = _FINAL_BOOKING.set((self.env.cr, self.env.uid, self.id, origin.id))
             try:
                 self.action_post()
-                _check_separate_ntg_document(self.sudo(), original, source, pairs)
+                if partial:
+                    if _check_separate_ntg_document(self.sudo(), original, source, pairs, allow_partial=True) != balances:
+                        raise ValidationError(_('Teilnachtragsrechnung: Mengen oder Restwerte haben sich bei der Buchung geändert.'))
+                else:
+                    _check_separate_ntg_document(self.sudo(), original, source, pairs)
                 if (self.state != 'posted' or self.currency_id.compare_amounts(self.amount_untaxed, net)
                         or self.currency_id.compare_amounts(self.amount_total, gross)):
                     raise ValidationError(_('Native Nachtragsbuchung nicht mit unveränderten Beträgen abgeschlossen.'))

@@ -1364,6 +1364,59 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(review.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], source.id)
             return credit
 
+        # One explicit partial NTG before the first final invoice. The native
+        # final draft must charge only the remaining approved quantity and net.
+        with self.assertRaisesRegex(ValidationError, 'SYN partial NTG rollback'), self.env.cr.savepoint():
+            ntg_part = self.env['account.move'].sudo().browse(
+                revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
+            self.assertEqual(entry['quantity'], 2)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                ntg_part.action_sab_book_ntg_partial()
+            ntg_part.invoice_line_ids.ensure_one().quantity = 1
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                ntg_part.action_sab_book_ntg_separate()
+            self.assertEqual(ntg_part.action_sab_book_ntg_partial()['res_id'], ntg_part.id)
+            self.assertEqual(ntg_part.state, 'posted')
+            self.assertEqual(ntg_part.action_sab_book_ntg_partial()['res_id'], ntg_part.id)
+            self.assertEqual(revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], ntg_part.id)
+            self.assertAlmostEqual(ntg_part.amount_untaxed, entry['unit_vk'], places=2)
+            with self.assertRaisesRegex(ValidationError, 'SYN partial correction rollback'), self.env.cr.savepoint():
+                part_credit = correct_separate(ntg_part, revision)
+                reopened = self.env['account.move'].sudo().browse(
+                    order.sudo().action_sab_prepare_ntg_final_draft()['res_id'])
+                self.assertEqual(reopened.invoice_line_ids.filtered(
+                    lambda row: sale_row in row.sale_line_ids).quantity, 2)
+                self.assertEqual(part_credit.state, 'posted')
+                raise ValidationError('SYN partial correction rollback')
+            self.env.invalidate_all()
+            residual = self.env['account.move'].sudo().browse(
+                order.sudo().action_sab_prepare_ntg_final_draft()['res_id'])
+            residual_row = residual.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids)
+            self.assertEqual(residual_row.quantity, 1)
+            self.assertAlmostEqual(residual_row.price_subtotal, entry['net'] - ntg_part.amount_untaxed, places=2)
+            self.assertAlmostEqual(residual.amount_untaxed,
+                base_net + entry['net'] - partial.amount_untaxed - advance.amount_untaxed - ntg_part.amount_untaxed, places=2)
+            self.assertEqual(residual.action_sab_book_ntg_final()['res_id'], residual.id)
+            self.assertEqual(residual.state, 'posted')
+            self.assertEqual(ntg_part.state, 'posted')
+            self.assertEqual(ntg_part.invoice_line_ids.quantity, 1)
+            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+            residual_wizard = self.env['account.move.reversal'].sudo().with_context(
+                active_model='account.move', active_ids=residual.ids).create({
+                    'move_ids': [Command.set(residual.ids)], 'company_id': residual.company_id.id,
+                    'journal_id': residual.journal_id.id, 'reason': 'SYN Restschlussrechnung berichtigen',
+                    'date': residual.invoice_date or residual.date})
+            residual_credit = self.env['account.move'].sudo().browse(residual_wizard.refund_moves()['res_id'])
+            residual_credit.action_post()
+            self.assertEqual(residual_credit.state, 'posted')
+            self.assertAlmostEqual(residual_credit.amount_untaxed, residual.amount_untaxed, places=2)
+            self.assertEqual(ntg_part.state, 'posted')
+            self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
+            self.assertEqual(partial.state, 'posted')
+            self.assertEqual(advance.state, 'posted')
+            raise ValidationError('SYN partial NTG rollback')
+        self.env.invalidate_all()
+
         # Alternate synthetic workflow: bill a whole approved NTG separately,
         # then post only the remaining original contractual quantities.
         with self.assertRaisesRegex(ValidationError, 'SYN separate rollback'), self.env.cr.savepoint():
