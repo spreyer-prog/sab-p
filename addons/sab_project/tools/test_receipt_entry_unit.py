@@ -153,12 +153,14 @@ def _skip_classes():
     result = {}
     for class_name, names in (
         ('SabReceiptEntryLine', {'action_skip_delivery', 'action_restore_delivery'}),
-        ('SabReceiptEntry', {'_sab_delivery_entries'}),
+        ('SabReceiptEntry', {'_sab_delivery_entries', '_sab_skipped_native_members',
+                             '_sab_normalized_skip_history'}),
     ):
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
         node.body = [n for n in node.body if isinstance(n, ast.FunctionDef) and n.name in names]
         node.bases = [ast.Name(id='_SkipParent', ctx=ast.Load())]
-        ns = {'_SkipParent': _SkipParent, 'ValidationError': ValueError}
+        ns = {'_SkipParent': _SkipParent, 'ValidationError': ValueError,
+              'normalize_skip_history': run_path(str(SOURCE.with_name('sab_receipt_skip_history.py')))['normalize_skip_history']}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(SOURCE), 'exec'), ns)
         result[class_name] = ns[class_name]
     return result
@@ -168,29 +170,31 @@ class TestReceiptSkip(unittest.TestCase):
     def setUp(self):
         from types import SimpleNamespace
         classes = _skip_classes()
+        self.wizard = classes['SabReceiptEntry']()
+        self.wizard.skip_history = []
+        self.wizard._sab_lock_current_entry = lambda: None
+        self.wizard._sab_reopen = lambda: {'res_id': 9}
+        self.wizard._sab_set_skip_history = lambda history: setattr(self.wizard, 'skip_history', history)
         self.line = classes['SabReceiptEntryLine']()
         self.line.__dict__.update(id=7, allowed=True, is_open=True, is_skipped=False,
                                   delivery_qty=2.5, previous_delivery_qty=0,
                                   confirm_overdelivery=True,
                                   purchase_line_id=SimpleNamespace(id=1),
-                                  wizard_id=SimpleNamespace(check_access=lambda mode: None,
-                                                            _sab_lock_current_entry=lambda: None,
-                                                            _sab_reopen=lambda: {'res_id': 9},
-                                                            skip_history=[]))
-        self.line.wizard_id._sab_set_skip_history = lambda history: setattr(self.line.wizard_id, 'skip_history', history)
-        self.wizard = classes['SabReceiptEntry']()
+                                  allocation_parts=[[1, [['UV1 [1]', 4]]]],
+                                  wizard_id=self.wizard)
         self.wizard.line_ids = [self.line]
 
     def test_skip(self):
         self.assertEqual(self.line.action_skip_delivery(), {'res_id': 9})
         self.assertTrue(self.line.is_skipped)
-        self.assertEqual(self.line.wizard_id.skip_history, [7])
+        self.assertEqual(self.line.wizard_id.skip_history, [[1]])
         self.assertEqual(self.wizard._sab_delivery_entries(), [(1, 0)])
         self.assertFalse(self.line.confirm_overdelivery)
 
     def test_idempotent_restore(self):
         self.line.action_skip_delivery()
         self.line.action_skip_delivery()
+        self.assertEqual(self.wizard.skip_history, [[1]])
         self.line.action_restore_delivery()
         self.line.action_restore_delivery()
         self.assertEqual(self.line.delivery_qty, 2.5)
@@ -213,3 +217,25 @@ class TestReceiptSkip(unittest.TestCase):
         self.line.is_skipped = True
         with self.assertRaises(ValueError):
             self.wizard._sab_delivery_entries()
+
+    def test_independent_native_batches_and_direct_restore(self):
+        from types import SimpleNamespace
+        second = type(self.line)()
+        second.__dict__.update(id=8, allowed=True, is_open=True, is_skipped=False,
+                               delivery_qty=1, previous_delivery_qty=0,
+                               confirm_overdelivery=False,
+                               purchase_line_id=SimpleNamespace(id=2),
+                               allocation_parts=[[2, [['Lager [2]', 3]]]],
+                               wizard_id=self.wizard)
+        self.wizard.line_ids.append(second)
+        self.line.action_skip_delivery()
+        second.action_skip_delivery()
+        self.assertEqual(self.wizard.skip_history, [[1], [2]])
+        self.line.action_restore_delivery()
+        self.assertEqual(self.wizard.skip_history, [[2]])
+        self.assertEqual(self.line.delivery_qty, 2.5)
+        self.assertTrue(second.is_skipped)
+        self.assertEqual(second.delivery_qty, 0)
+        second.action_restore_delivery()
+        self.assertEqual(second.delivery_qty, 1)
+        self.assertEqual(self.wizard.skip_history, [])
