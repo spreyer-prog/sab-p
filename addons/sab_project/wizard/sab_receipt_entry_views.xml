@@ -53,6 +53,9 @@
                     </list>
                 </field>
                 <field name="can_undo_skip" invisible="1"/>
+                <div class="text-muted mb-2" invisible="not skipped_count">
+                    <field name="skipped_count" readonly="1" class="oe_inline"/> zurückgestellte Position(en). „Alle Rückstellungen rückgängig“ stellt die vorherigen Eingabemengen wieder her; andere Eingaben bleiben unverändert.
+                </div>
                 <field name="booking_kind" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="booking_kind != 'invalid'">
                     Bitte mindestens eine positive, gültige Liefermenge erfassen und gegebenenfalls Überlieferungen bestätigen.
@@ -66,9 +69,11 @@
                             confirm="Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen. Es wird keine Eingangsrechnung erstellt."/>
                     <button name="action_undo_last_skip" type="object" string="Letzte Rückstellung rückgängig" class="btn-secondary"
                             invisible="superseded or not can_undo_skip"/>
+                    <button name="action_restore_skipped" type="object" string="Alle Rückstellungen rückgängig" class="btn-secondary"
+                            invisible="superseded or not skipped_count"/>
                     <button name="action_clear_delivery_quantities" type="object" string="Alle Liefermengen auf 0 setzen" class="btn-secondary"
                             invisible="superseded" confirm="Alle eingegebenen Liefermengen auf 0 setzen? Die offenen Bestellmengen und Lieferscheindaten bleiben erhalten. Noch wird keine Ware gebucht."/>
-                    <button name="action_restore_all" type="object" string="Alle offenen Mengen wiederherstellen" class="btn-secondary"
+                    <button name="action_restore_all" type="object" string="Alle offenen Mengen vorbelegen" class="btn-secondary"
                             invisible="superseded" confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
                     <button name="action_show_individual" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"
                             invisible="superseded or not group_compatible"/>

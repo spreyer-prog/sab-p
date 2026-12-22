@@ -147,6 +147,26 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first.write({'skip_history': [skipped.id]})
         self.assertEqual([(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids], before_moves)
+        # Bulk undo restores exact prior entries, not the full ordered quantities.
+        first.action_restore_all()
+        untouched = first.line_ids.filtered(lambda row: row.product_id == self.product)
+        untouched.delivery_qty = 2
+        skipped.delivery_qty = 0
+        last_row.delivery_qty = 1
+        skipped.action_skip_delivery()
+        last_row.action_skip_delivery()
+        self.assertEqual(first.skipped_count, 2)
+        self.assertEqual(last_row.status, 'skipped')
+        first.action_restore_skipped()
+        self.assertEqual((untouched.delivery_qty, skipped.delivery_qty, last_row.delivery_qty), (2, 0, 1))
+        self.assertFalse(first.skipped_count)
+        self.assertFalse(first.can_undo_skip)
+        self.assertFalse(last_row.is_skipped)
+        self.assertEqual(last_row.status, 'open')
+        self.assertEqual(first.delivery_note, 'SYN-WE-1')
+        first.action_restore_skipped()
+        self.assertEqual((untouched.delivery_qty, skipped.delivery_qty, last_row.delivery_qty), (2, 0, 1))
+        self.assertEqual([(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids], before_moves)
         first.action_restore_all()
         self.assertEqual(skipped.action_skip_delivery()['res_id'], first.id)
         self.assertTrue(skipped.is_skipped)

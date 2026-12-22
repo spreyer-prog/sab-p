@@ -257,6 +257,7 @@ class SabReceiptEntry(models.TransientModel):
     superseded = fields.Boolean(default=False, readonly=True, copy=False)
     skip_history = fields.Json(readonly=True, copy=False, default=list)
     can_undo_skip = fields.Boolean(compute='_compute_can_undo_skip')
+    skipped_count = fields.Integer(string='Zurückgestellte Positionen', compute='_compute_can_undo_skip')
     delivery_note = fields.Char(string='Lieferanten-Lieferscheinnummer')
     delivery_date = fields.Date(string='Lieferscheindatum', required=True, default=fields.Date.context_today)
     line_ids = fields.One2many('sab.receipt.entry.line', 'wizard_id', string='Liefermengen')
@@ -400,6 +401,29 @@ class SabReceiptEntry(models.TransientModel):
     def action_clear_delivery_quantities(self):
         return self._sab_reset_entry_quantities(False)
 
+    def action_restore_skipped(self):
+        """Restore only deferred entries, retaining other entered quantities."""
+        self.ensure_one()
+        with self.env.cr.savepoint():
+            self._sab_lock_current_entry()
+            picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
+            if picking.id != self.picking_id.id or snapshot != self.snapshot:
+                raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
+            try:
+                self._sab_checked_groups(rows)
+                skipped = self.line_ids.filtered(lambda row: row.is_open and row.is_skipped)
+                restore = [(row, float(_entry_grid_quantity(row.previous_delivery_qty, row.uom_id.rounding)))
+                           for row in skipped]
+                if any(row.delivery_qty != 0 for row in skipped):
+                    raise ValueError('Zurückgestellte Position muss Liefermenge 0 haben.')
+            except (ValueError, InvalidOperation, TypeError) as exc:
+                raise ValidationError(str(exc)) from exc
+            for row, quantity in restore:
+                row.write({'is_skipped': False, 'delivery_qty': quantity,
+                           'previous_delivery_qty': 0.0, 'confirm_overdelivery': False})
+            self._sab_set_skip_history([])
+            return self._sab_reopen()
+
     def _sab_set_skip_history(self, history):
         # Server-owned UI history: called only under the dialog/line locks.
         return super(SabReceiptEntry, self).write({'skip_history': history})
@@ -416,6 +440,7 @@ class SabReceiptEntry(models.TransientModel):
     def _compute_can_undo_skip(self):
         for wizard in self:
             wizard.can_undo_skip = not wizard.superseded and bool(wizard._sab_last_skipped_line())
+            wizard.skipped_count = len(wizard.line_ids.filtered(lambda row: row.is_open and row.is_skipped))
 
     def action_undo_last_skip(self):
         self.ensure_one()
@@ -559,7 +584,7 @@ class SabReceiptEntryLine(models.TransientModel):
     ordered_qty = fields.Float(string='Bestellt', digits='Product Unit', readonly=True)
     received_qty = fields.Float(string='Bereits erhalten (netto)', digits='Product Unit', readonly=True)
     open_qty = fields.Float(string='Offene Menge', digits='Product Unit', readonly=True)
-    status = fields.Selection([('open', 'Offen'), ('partial', 'Teilgeliefert')],
+    status = fields.Selection([('open', 'Offen'), ('partial', 'Teilgeliefert'), ('skipped', 'Zurückgestellt')],
                               string='Lieferstatus', compute='_compute_entry_status')
     is_open = fields.Boolean(readonly=True)
     delivery_qty = fields.Float(string='Jetzt geliefert', digits='Product Unit')
@@ -615,10 +640,10 @@ class SabReceiptEntryLine(models.TransientModel):
             vals = dict(vals, confirm_overdelivery=False)
         return super().write(vals)
 
-    @api.depends('received_qty')
+    @api.depends('received_qty', 'is_skipped')
     def _compute_entry_status(self):
         for row in self:
-            row.status = 'partial' if row.received_qty > 0 else 'open'
+            row.status = 'skipped' if row.is_skipped else ('partial' if row.received_qty > 0 else 'open')
 
     @api.depends('delivery_qty', 'open_qty', 'uom_id.rounding')
     def _compute_overdelivery_qty(self):
