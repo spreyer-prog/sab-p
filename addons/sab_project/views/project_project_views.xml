@@ -127,6 +127,11 @@
                     </page>
 
                     <page string="Bestellung / Abrechnung" name="sab_order_billing">
+                        <div groups="account.group_account_invoice,base.group_system" class="mb-3">
+                            <button name="action_sab_open_project_ntg_billing" type="object" string="Nachtragsabrechnung öffnen" class="btn-primary me-2"/>
+                            <button name="action_sab_open_project_ntg_billing_history" type="object" string="Abrechnungshistorie öffnen" class="btn-secondary"/>
+                            <div class="text-muted mt-2">Auftragsbezogene Nachträge, verbindliche Belege und offene Entscheidungen. Die Historie umfasst die eindeutig verknüpften Nachtragsaufträge dieses Projekts; sie ist kein Zahlungssaldo.</div>
+                        </div>
                         <group>
                             <group string="Bestelldaten">
                                 <field name="sab_customer_order_reference"/>

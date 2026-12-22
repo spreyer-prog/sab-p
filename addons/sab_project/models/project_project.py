@@ -21,6 +21,54 @@ class ProjectProject(models.Model):
                            ("order_id.company_id", "=", self.env.company.id)],
                 "context": {"create": False}, "target": "current"}
 
+    def _sab_project_ntg_billing_orders(self):
+        """Resolve every NTG contract in this project before applying user access."""
+        self.ensure_one()
+        if not (self.env.is_superuser() or self.env.user.has_group('account.group_account_invoice')
+                or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Die Nachtragsabrechnung benötigt Rechnungsrechte.'))
+        self.check_access('read')
+        if self.company_id and self.company_id != self.env.company:
+            raise AccessError(_('Bitte ein Projekt der aktiven Firma öffnen.'))
+        full = self.sudo().sab_sale_order_ids
+        origins = full.filtered(lambda order: not order.sab_purchase_ntg_review and order.sab_purchase_ntg_review_ids)
+        revisions = full.filtered('sab_purchase_ntg_review')
+        if set(revisions.ids) != set(origins.mapped('sab_purchase_ntg_review_ids').ids):
+            raise UserError(_('Nachtragsabrechnung: Die Projekt- und Revisionszuordnung ist nicht eindeutig.'))
+        orders = (origins | revisions).with_env(self.env)
+        orders.check_access('read')
+        if any(order.company_id != self.env.company or order.sab_project_id != self for order in orders):
+            raise AccessError(_('Nachtragsabrechnung: Aufträge oder Revisionen gehören nicht zum Projekt der aktiven Firma.'))
+        return origins.with_env(self.env)
+
+    def action_sab_open_project_ntg_billing(self):
+        orders = self._sab_project_ntg_billing_orders()
+        return {'type': 'ir.actions.act_window', 'name': _('Nachtragsabrechnung – Projektaufträge'),
+                'res_model': 'sale.order', 'view_mode': 'list,form', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_sale_order_sab_project_ntg_billing_list').id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', orders.ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
+    def action_sab_open_project_ntg_billing_history(self):
+        origins = self._sab_project_ntg_billing_orders()
+        moves = self.env['account.move'].browse()
+        for order in origins:
+            _origin, _orders, scope_moves = order._sab_ntg_billing_history_scope()
+            moves |= scope_moves
+        # A mixed document may be linked from one of these orders but contain
+        # positions of a different project. Never silently include those.
+        rows = moves.sudo().invoice_line_ids.with_env(self.env)
+        rows.check_access('read')
+        links = rows.sudo().sale_line_ids.with_env(self.env)
+        links.check_access('read')
+        if any(order.sab_project_id != self or order.company_id != self.env.company for order in links.order_id):
+            raise UserError(_('Abrechnungshistorie: Projektübergreifende Belege zuerst einzeln prüfen.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Abrechnungshistorie – Nachtragsaufträge des Projekts'),
+                'res_model': 'account.move', 'view_mode': 'list,form', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_account_move_sab_ntg_billing_history_list').id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', moves.ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
     sab_status = fields.Selection(
         selection=[
             ("offer_open", "Angebot offen"),

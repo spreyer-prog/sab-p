@@ -1304,6 +1304,18 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(advance.state, 'posted')
         self.assertGreater(advance.amount_untaxed, 0)
         history_order = order.sudo()
+        history_project = order.sab_project_id.sudo()
+        project_orders = history_project.action_sab_open_project_ntg_billing()
+        self.assertEqual(project_orders['domain'], [('id', 'in', order.ids)])
+        self.assertEqual(project_orders['views'][0][0],
+                         self.env.ref('sab_project.view_sale_order_sab_project_ntg_billing_list').id)
+        self.assertFalse(project_orders['context']['create'])
+        self.assertEqual(set(history_project.action_sab_open_project_ntg_billing_history()['domain'][0][2]),
+                         {partial.id, advance.id})
+        with self.assertRaises(AccessError):
+            history_project.with_user(self.env.ref('base.public_user')).action_sab_open_project_ntg_billing()
+        with self.assertRaises(AccessError):
+            history_project.with_user(self.env.ref('base.public_user')).action_sab_open_project_ntg_billing_history()
         self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
                          {partial.id, advance.id})
         self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
@@ -1592,6 +1604,10 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
                                partial.amount_untaxed + advance.amount_untaxed, places=2)
         self.assertAlmostEqual(history_order.sab_purchase_ntg_history_delta, final.amount_untaxed, places=2)
+        self.assertEqual(set(history_project.action_sab_open_project_ntg_billing_history()['domain'][0][2]),
+                         {partial.id, advance.id, final.id, correction.id})
+        self.assertEqual(history_project.action_sab_open_project_ntg_billing()['domain'],
+                         [('id', 'in', order.ids)])
 
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
