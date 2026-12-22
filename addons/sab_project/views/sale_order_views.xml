@@ -353,8 +353,14 @@
         <field name="arch" type="xml">
             <xpath expr="//sheet" position="inside">
                 <field name="sab_purchase_ntg_final_origin_id" invisible="1"/>
-                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_final_origin_id">
-                    Schlussrechnung – Prüfentwurf mit dokumentierten Nachträgen und gebuchten Teil-/Abschlagsrechnungen. Buchung gesperrt. Bei Änderungen am Vertrags- oder Rechnungsstand erneut aus dem Ursprungsauftrag prüfen; veralteten Entwurf gegebenenfalls löschen und neu erzeugen.
+                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_final_origin_id or state != 'draft'">
+                    Schlussrechnung – Prüfentwurf mit dokumentierten Nachträgen und gebuchten Teil-/Abschlagsrechnungen. Vor verbindlicher Buchung wird der vollständige Vertrags- und Rechnungsstand erneut geprüft.
+                    <button name="action_sab_book_ntg_final" type="object" string="Schlussrechnung verbindlich buchen" class="btn-primary ms-2"
+                            groups="account.group_account_invoice,base.group_system"
+                            confirm="Verbindliche Schlussrechnung einschließlich genehmigter Nachträge und Abschlagsverrechnung buchen? Der Kundenversand erfolgt getrennt."/>
+                </div>
+                <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_final_origin_id or state != 'posted'">
+                    Schlussrechnung mit dokumentierten Nachträgen gebucht. Ursprungsvertrag und frühere Rechnungen bleiben unverändert.
                 </div>
                 <field name="sab_purchase_ntg_draft_review_id" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_draft_review_id">

@@ -15,6 +15,14 @@ from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_m
 
 
 _NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
+_FINAL_BOOKING = ContextVar('sab_purchase_ntg_final_booking', default=None)
+
+
+def _is_authorized_final_booking(move):
+    scope = _FINAL_BOOKING.get()
+    return bool(scope and len(move) == 1 and scope[0] is move.env.cr
+                and scope[1:] == (move.env.uid, move.id, move.sab_purchase_ntg_final_origin_id.id))
+
 _NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
 _NO_BILL_FIELDS = {'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
                    'sab_purchase_ntg_no_bill_proposal',
@@ -571,7 +579,19 @@ class AccountMovePurchaseNtgBilling(models.Model):
             # A review may be created concurrently. Do not decide whether
             # a linked credit needs the billing fence before acquiring it.
             refund_orders = refunds.invoice_line_ids.sale_line_ids.order_id.filtered('sab_project_id')
-            orders = invoice_orders | refund_orders
+            authorized = pending.filtered(_is_authorized_final_booking)
+            final_origin = self.env['sale.order'].sudo().browse()
+            final_reviews = final_origin
+            if authorized:
+                if len(pending) != 1 or refunds or len(due) != 1:
+                    raise ValidationError(_('Schlussrechnung: Nur den einzeln geprüften Beleg buchen.'))
+                final_origin = authorized.sab_purchase_ntg_final_origin_id
+                final_reviews = invoice_orders.filtered(lambda order:
+                    order.sab_purchase_ntg_review and order.sab_revision_of_id == final_origin)
+                if (not final_origin or not final_reviews
+                        or invoice_orders - (final_origin | final_reviews)):
+                    raise ValidationError(_('Schlussrechnung: Unzulässiger Vertragsumfang bei der Buchung.'))
+            orders = invoice_orders | refund_orders | final_origin
             if orders:
                 # Keep the fence, all checks and native posting atomic even
                 # if a server-side caller catches a posting exception.
@@ -589,8 +609,16 @@ class AccountMovePurchaseNtgBilling(models.Model):
                             _check_purchase_ntg_document_identity(order, move)
                     for order in refund_orders:
                         _check_original_purchase_ntg_refunds(order, refunds)
-                    invoice_orders._sab_require_purchase_ntg_review_complete()
-                    for order in invoice_orders:
-                        _check_original_purchase_ntg_billing(order, pending)
+                    # The normal review and closure guards remain active for
+                    # every other invoice, including unmarked technical drafts.
+                    (invoice_orders - final_reviews)._sab_require_purchase_ntg_review_complete()
+                    for order in invoice_orders - final_reviews:
+                        if order == final_origin:
+                            # Full contractual quantity/net ceilings still apply;
+                            # the exact final draft has already been revalidated
+                            # under the same billing gates by its private action.
+                            _closes_original_quantities(order.order_line, pending)
+                        else:
+                            _check_original_purchase_ntg_billing(order, pending)
                     return super()._post(soft=soft)
         return super()._post(soft=soft)

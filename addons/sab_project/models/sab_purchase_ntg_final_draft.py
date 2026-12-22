@@ -1,4 +1,4 @@
-"""One native, non-postable final invoice draft for the original contract and approved purchasing NTG."""
+"""Prepare and explicitly post one validated final invoice for the original contract and approved purchasing NTG."""
 from collections import defaultdict
 from contextvars import ContextVar
 from math import isfinite
@@ -10,6 +10,7 @@ from odoo.fields import Command
 from .sab_purchase_ntg_billing import (
     _acquire_billing_gates, _lock_ntg_source_rows, _linked_invoice_quantities,
     _check_purchase_ntg_document_identity, _quantity_exceeds,
+    _FINAL_BOOKING, _is_authorized_final_booking,
 )
 from .sab_purchase_ntg_invoice_draft import _approved_sale_rows, _same_number
 from .sab_purchase_ntg_overview import _review_overview_status
@@ -97,6 +98,11 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 raise ValidationError(_('Nachtragsstand wurde geändert. Bitte erneut öffnen.'))
             if not reviews:
                 raise ValidationError(_('Keine technischen Nachträge vorhanden. Bitte die normale Rechnungsfunktion nutzen.'))
+            existing = Move.sudo().search([(_FINAL_FIELD, '=', self.id)])
+            if existing and existing.state == 'posted':
+                posted = Move.browse(existing.id)
+                posted.check_access('read')
+                return self._sab_ntg_final_draft_action(posted)
             self.browse(reviews.ids).check_access('read')
             rows = reviews.sab_purchase_ntg_source_ids
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
@@ -118,7 +124,6 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                     pairs.append((line, entry))
             if not pairs:
                 raise ValidationError(_('Keine aktuell genehmigten abrechenbaren Nachträge vorhanden.'))
-            existing = Move.sudo().search([(_FINAL_FIELD, '=', self.id)])
             if existing:
                 existing = Move.browse(existing.id)
                 existing.check_access('read')
@@ -179,7 +184,11 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 raise ValidationError(_('Schlussrechnung: Kein positiver oder ausgeglichener Restumfang.'))
             if existing:
                 if (existing.move_type != 'out_invoice' or existing.company_id != self.company_id
-                        or existing.currency_id != self.currency_id or existing.partner_id != self.partner_invoice_id):
+                        or existing.currency_id != self.currency_id or existing.partner_id != self.partner_invoice_id
+                        or existing.partner_shipping_id != self.partner_shipping_id
+                        or existing.fiscal_position_id != self.fiscal_position_id
+                        or existing.invoice_payment_term_id != self.payment_term_id
+                        or existing.auto_post != 'no' or existing.transaction_ids):
                     raise ValidationError(_('Schlussrechnungs-Prüfentwurf ist veraltet. Bitte vorhandenen Entwurf prüfen und gegebenenfalls löschen.'))
                 _validate_final_draft(existing.sudo(), expected)
                 return self._sab_ntg_final_draft_action(existing)
@@ -203,7 +212,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
 
     def _sab_ntg_final_draft_action(self, move):
         action = self._sab_ntg_invoice_draft_action(move)
-        action['name'] = _('Schlussrechnung – Prüfentwurf')
+        action['name'] = (_('Schlussrechnung – gebucht') if move.state == 'posted'
+                          else _('Schlussrechnung – Prüfentwurf'))
         return action
 
 
@@ -240,8 +250,14 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
     def write(self, vals):
         if _FINAL_FIELD in vals:
             raise AccessError(_('Die Herkunft des Schlussrechnungs-Prüfentwurfs ist festgeschrieben.'))
-        if (vals.get('state') == 'posted' or vals.get('auto_post', 'no') != 'no') and self.sudo().filtered(_FINAL_FIELD):
-            raise ValidationError(_('Schlussrechnungs-Prüfentwürfe dürfen nicht direkt oder automatisch gebucht werden.'))
+        marked = self.sudo().filtered(_FINAL_FIELD)
+        if marked:
+            if vals.get('auto_post', 'no') != 'no':
+                raise ValidationError(_('Schlussrechnungen mit Nachträgen dürfen nicht automatisch gebucht werden.'))
+            if vals.get('state') == 'posted' and not _is_authorized_final_booking(self):
+                raise ValidationError(_('Bitte die geprüfte Schlussrechnung über die ausdrückliche Buchungsaktion buchen.'))
+            if 'state' in vals and vals['state'] != 'posted' and marked.filtered(lambda move: move.state == 'posted'):
+                raise ValidationError(_('Gebuchte Schlussrechnungen mit Nachträgen nicht direkt zurücksetzen. Eine nachvollziehbare Korrektur ist erforderlich.'))
         return super().write(vals)
 
     def copy_data(self, default=None):
@@ -249,7 +265,46 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
             raise ValidationError(_('Schlussrechnungs-Prüfentwürfe dürfen nicht dupliziert werden.'))
         return super().copy_data(default)
 
+    def action_sab_book_ntg_final(self):
+        self.ensure_one()
+        self.check_access('write')
+        origin = self.sab_purchase_ntg_final_origin_id
+        if not origin or self.company_id != self.env.company:
+            raise ValidationError(_('Bitte eine Schlussrechnung mit Nachträgen der aktiven Firma öffnen.'))
+        origin._sab_check_ntg_invoice_draft_user()
+        if self.state == 'posted':
+            return origin._sab_ntg_final_draft_action(self)
+        if (self.state != 'draft' or self.move_type != 'out_invoice'
+                or self.auto_post != 'no' or (self.date and self.date > fields.Date.context_today(self))):
+            raise ValidationError(_('Nur ein offener, nicht automatisch oder zukünftig zu buchender Schlussrechnungsentwurf ist zulässig.'))
+        with self.env.cr.savepoint():
+            self.env.flush_all()
+            # Reuse the complete origin/review/material/history validation and
+            # its versioned billing fence before authorizing any native post.
+            action = origin.action_sab_prepare_ntg_final_draft()
+            if action.get('res_id') != self.id or self.state != 'draft':
+                raise ValidationError(_('Der geprüfte Schlussrechnungsentwurf hat sich geändert.'))
+            self.env.cr.execute('SELECT id FROM account_move WHERE id = %s FOR UPDATE', [self.id])
+            self.env.cr.execute('SELECT id FROM account_move_line WHERE move_id = %s ORDER BY id FOR UPDATE', [self.id])
+            self.env.invalidate_all(flush=False)
+            action = origin.action_sab_prepare_ntg_final_draft()
+            if action.get('res_id') != self.id or self.state != 'draft' or self.auto_post != 'no':
+                raise ValidationError(_('Der geprüfte Schlussrechnungsentwurf hat sich geändert.'))
+            net, gross = self.amount_untaxed, self.amount_total
+            # A context flag supplied by RPC is not authorization. Limit the
+            # native posting exception to this exact record and transaction.
+            token = _FINAL_BOOKING.set((self.env.cr, self.env.uid, self.id, origin.id))
+            try:
+                self.action_post()
+                if (self.state != 'posted'
+                        or self.currency_id.compare_amounts(self.amount_untaxed, net) != 0
+                        or self.currency_id.compare_amounts(self.amount_total, gross) != 0):
+                    raise ValidationError(_('Die native Buchung konnte nicht mit unveränderten geprüften Beträgen abgeschlossen werden. Bitte Buchungshinweise klären.'))
+            finally:
+                _FINAL_BOOKING.reset(token)
+            return origin._sab_ntg_final_draft_action(self)
+
     def _post(self, soft=True):
-        if self.sudo().filtered(_FINAL_FIELD):
-            raise ValidationError(_('Schlussrechnungs-Prüfentwurf: Verbindliche Buchungsfreigabe noch nicht verfügbar.'))
+        if self.sudo().filtered(_FINAL_FIELD) and (soft or not _is_authorized_final_booking(self)):
+            raise ValidationError(_('Schlussrechnung mit Nachträgen: Bitte die ausdrückliche Buchungsaktion mit erneuter Vertragsprüfung verwenden.'))
         return super()._post(soft=soft)

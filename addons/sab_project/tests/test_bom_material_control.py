@@ -1253,6 +1253,27 @@ class TestMaterialControl(TransactionCase):
                           if r.id in {entry[0] for entry in original_order_lines}], original_order_lines)
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
 
+        # The dedicated action is the only permitted posting path. An edited
+        # amount must fail before booking or altering the original history.
+        ntg_invoice_line = final.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids)
+        approved_price = ntg_invoice_line.price_unit
+        ntg_invoice_line.price_unit = approved_price + 1
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            final.action_sab_book_ntg_final()
+        self.assertEqual(final.state, 'draft')
+        ntg_invoice_line.price_unit = approved_price
+        expected_net = final.amount_untaxed
+        self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
+        self.assertEqual(final.state, 'posted')
+        self.assertAlmostEqual(final.amount_untaxed, expected_net, places=2)
+        self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
+        self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], final.id)
+        self.assertEqual(partial.state, 'posted')
+        self.assertEqual(advance.state, 'posted')
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line
+                          if r.id in {entry[0] for entry in original_order_lines}], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
+
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
