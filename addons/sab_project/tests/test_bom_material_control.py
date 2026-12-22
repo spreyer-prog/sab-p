@@ -1397,8 +1397,13 @@ class TestMaterialControl(TransactionCase):
                 self.assertEqual(part_credit.state, 'posted')
                 raise ValidationError('SYN partial correction rollback')
             self.env.invalidate_all()
+            self.assertIn(entry['lv_position'], revision.sudo().sab_purchase_ntg_residual_note)
+            self.assertIn('Rest 1', revision.sudo().sab_purchase_ntg_residual_note)
+            with self.assertRaises(AccessError):
+                revision.with_user(self.env.ref('base.public_user')).action_sab_prepare_ntg_residual_final()
             residual = self.env['account.move'].sudo().browse(
-                order.sudo().action_sab_prepare_ntg_final_draft()['res_id'])
+                revision.sudo().action_sab_prepare_ntg_residual_final()['res_id'])
+            self.assertEqual(revision.sudo().action_sab_prepare_ntg_residual_final()['res_id'], residual.id)
             residual_row = residual.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids)
             self.assertEqual(residual_row.quantity, 1)
             self.assertAlmostEqual(residual_row.price_subtotal, entry['net'] - ntg_part.amount_untaxed, places=2)
@@ -1406,6 +1411,10 @@ class TestMaterialControl(TransactionCase):
                 base_net + entry['net'] - partial.amount_untaxed - advance.amount_untaxed - ntg_part.amount_untaxed, places=2)
             self.assertEqual(residual.action_sab_book_ntg_final()['res_id'], residual.id)
             self.assertEqual(residual.state, 'posted')
+            self.env.invalidate_all()
+            self.assertFalse(revision.sudo().sab_purchase_ntg_residual_note)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                revision.sudo().action_sab_prepare_ntg_residual_final()
             self.assertEqual(ntg_part.state, 'posted')
             self.assertEqual(ntg_part.invoice_line_ids.quantity, 1)
             self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)

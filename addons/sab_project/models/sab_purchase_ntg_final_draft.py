@@ -349,6 +349,69 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             order.sab_purchase_ntg_separate_correction_document_id = (
                 move.sab_purchase_ntg_correction_ids if state in ('correction_draft', 'corrected') else False)
 
+    sab_purchase_ntg_residual_note = fields.Text(string='Offene NTG-Restmengen vor Schlussrechnung',
+        compute='_compute_sab_purchase_ntg_residual_note', compute_sudo=False, groups=_HISTORY_GROUPS)
+
+    def _sab_ntg_residual_scope(self):
+        self.ensure_one()
+        origin, orders, moves = self._sab_ntg_billing_history_scope()
+        if not self.sab_purchase_ntg_review or self.sab_revision_of_id != origin:
+            raise ValidationError(_('Bitte einen technischen Nachtrag öffnen.'))
+        separate, status = self._sab_visible_ntg_separate_document()
+        finals = origin.sudo().sab_purchase_ntg_final_move_ids.with_env(self.env)
+        finals.check_access('read')
+        if (status != 'posted' or not separate or separate not in moves
+                or separate.sab_purchase_ntg_correction_ids
+                or moves.filtered(lambda move: move.reversed_entry_id == separate and move.state != 'cancel')
+                or len(finals) > 1 or any(move.state != 'draft' for move in finals)
+                or _review_overview_status(self.sudo(), origin.sudo()) != 'documented'):
+            raise ValidationError(_('Keine eindeutig offene Teilnachtragsrechnung vor der ersten Schlussrechnung.'))
+        history = self.sudo().invoice_ids.with_env(self.env)
+        history.check_access('read')
+        if (history - separate - finals).filtered(lambda move: move.state != 'cancel'):
+            raise ValidationError(_('Weitere Nachtragsbelege zuerst klären.'))
+        sale_lines = self.sudo().order_line.with_env(self.env)
+        sale_lines.check_access('read')
+        separate.invoice_line_ids.check_access('read')
+        separate.invoice_line_ids.sale_line_ids.check_access('read')
+        pairs = _approved_sale_rows(self.sudo())
+        balances = _check_separate_ntg_document(separate.sudo(), origin.sudo(), self.sudo(), pairs, allow_partial=True)
+        rows = []
+        for line, entry in pairs:
+            qty, net = balances[line.id]
+            if qty > 0:
+                rows.append(_('%(position)s: genehmigt %(approved)s, separat gebucht %(billed)s, Rest %(rest)s %(unit)s – %(net)s %(currency)s netto',
+                    position=entry['lv_position'], approved=entry['quantity'], billed=entry['quantity'] - qty,
+                    rest=qty, unit=line.product_uom_id.name, net=net, currency=origin.currency_id.name))
+        if not rows:
+            raise ValidationError(_('Dieser Nachtrag wurde bereits vollständig separat abgerechnet.'))
+        return origin, '\n'.join(rows)
+
+    @api.depends('sab_purchase_ntg_review', 'sab_purchase_ntg_overview_status',
+        'sab_purchase_ntg_approved_snapshot', 'sab_purchase_ntg_separate_document_state',
+        'sab_purchase_ntg_separate_move_ids.invoice_line_ids.quantity',
+        'sab_purchase_ntg_separate_move_ids.invoice_line_ids.price_subtotal',
+        'sab_purchase_ntg_separate_move_ids.reversal_move_ids.state',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.state',
+        'invoice_ids.state', 'order_line.product_uom_qty', 'order_line.price_unit')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_purchase_ntg_residual_note(self):
+        for review in self:
+            review.sab_purchase_ntg_residual_note = False
+            if not review.sab_purchase_ntg_review:
+                continue
+            try:
+                _origin, note = review._sab_ntg_residual_scope()
+                review.sab_purchase_ntg_residual_note = note
+            except (AccessError, ValidationError):
+                continue
+
+    def action_sab_prepare_ntg_residual_final(self):
+        # The preview is never billing authority: recompute and delegate to the
+        # existing locked, exact contract and full-history validation.
+        origin, _note = self._sab_ntg_residual_scope()
+        return origin.action_sab_prepare_ntg_final_draft()
+
     def action_sab_prepare_ntg_reissued_final(self):
         self.ensure_one()
         self._sab_check_ntg_invoice_draft_user()
