@@ -732,6 +732,83 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(package.sab_material_calculated_ek, 60)
         self.assertFalse(package.sab_material_recheck_required)
 
+    def test_package_extra_material_before_native_purchase(self):
+        from odoo.addons.sab_project.models.sab_material_logic import material_key
+
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        article = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': article.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.action_open_extra_line_wizard()
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        current = package.sab_material_current_ek
+        old_audit = len(package.sab_material_change_ids)
+        action = package.action_open_extra_line_wizard()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(wizard.source_package_id, package)
+        self.assertFalse(wizard.order_id or wizard.package_usage)
+        with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
+            wizard.action_add()
+        wizard.write({'package_usage': 'project_internal', 'cabinet_id': cabinets[0].id,
+                      'article_id': article.id, 'quantity': 2, 'price_unit': 10,
+                      'reason': 'SYN interner Mehrbedarf ohne Bestellung'})
+        wizard.action_add()
+        wizard.action_add()
+        internal = wizard.result_requirement_id
+        self.assertEqual(internal.bom_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual(internal.source_cabinet_bom_id, cabinets[0])
+        self.assertFalse(internal.odoo_purchase_line_id)
+        self.assertFalse(order.sab_purchase_ntg_open_review_id)
+        second = self.env[action['res_model']].browse(package.action_open_extra_line_wizard()['res_id'])
+        second.write({'package_usage': 'project_ntg', 'cabinet_id': cabinets[1].id,
+                      'article_id': article.id, 'quantity': 2, 'price_unit': 10,
+                      'reason': 'SYN Nachtrag ohne Bestellung'})
+        second.action_add()
+        second.action_add()
+        ntg = second.result_requirement_id
+        self.assertEqual(ntg.bom_line_id.sab_extra_material_usage, 'ntg')
+        self.assertEqual(ntg.bom_line_id.sab_purchase_ntg_revision_id, order.sab_purchase_ntg_open_review_id)
+        self.assertTrue(order.sab_purchase_ntg_open_review_id.sab_purchase_ntg_review)
+        self.assertEqual(package.purchase_requirement_ids - original, internal | ntg)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual(package.sab_material_current_ek, current + 40)
+        self.assertEqual(len(package.sab_material_change_ids), old_audit + 2)
+        self.assertFalse((internal | ntg).mapped('odoo_purchase_line_id'))
+        self.assertFalse(order.invoice_ids)
+        key = material_key(internal.bom_line_id._sab_material_row())
+        self.assertIn('#sab-matrix/purchase-details/0/' + key, str(package.sab_material_summary))
+        group = package.sab_material_group_ids.filtered(lambda g: g.material_key == key)
+        for record in (package, order):
+            detail = record.action_sab_matrix_cell('purchase-details', 0, key)
+            self.assertEqual(detail['res_model'], 'sab.purchase.requirement')
+            self.assertEqual(set(self.env[detail['res_model']].search(detail['domain']).ids),
+                             set(package.purchase_requirement_ids.filtered(lambda req: req.bom_line_id in group.line_ids).ids))
+            with self.assertRaises(ValidationError):
+                record.action_sab_matrix_cell('purchase-details', cabinets[0].id, key)
+        # A stock-covered addition remains demand, not a compulsory supplier order.
+        stock_article = self.supplier_product(self.replacement)
+        self.receive(self.replacement, 3)
+        stock = self.env[action['res_model']].browse(package.action_open_extra_line_wizard()['res_id'])
+        stock.write({'package_usage': 'project_internal', 'cabinet_id': cabinets[0].id,
+                     'article_id': stock_article.id, 'quantity': 2, 'price_unit': 17,
+                     'reason': 'SYN lagergedeckter Zusatzbedarf'})
+        stock.action_add()
+        covered = stock.result_requirement_id
+        self.assertEqual((covered.quantity, covered.project_reserved_quantity, covered.shortage_quantity,
+                          covered.quantity_to_order), (2, 2, 0, 0))
+        self.assertFalse(covered.odoo_purchase_line_id)
+        self.assertEqual(package.sab_material_current_ek, current + 74)
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        (internal | ntg).action_create_standard_purchase_orders()
+        self.assertFalse(covered.odoo_purchase_line_id)
+        self.assertTrue(internal.odoo_purchase_line_id and ntg.odoo_purchase_line_id)
+        self.assertEqual(internal.odoo_purchase_order_id, ntg.odoo_purchase_order_id)
+        self.assertEqual(internal.odoo_purchase_order_id.state, 'draft')
+
     def test_native_purchase_extra_internal_material_workflow(self):
         order = self.order(names=('UV1', 'UV2'))
         cabinets = self.cabinets(order)

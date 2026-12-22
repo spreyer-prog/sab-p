@@ -194,6 +194,8 @@ class MatrixTechnicalEdit(models.Model):
             return groups.bom_id._sab_matrix_scoped_purchase_action(groups, cabinet_id)
         if kind == "supplier":
             return groups.action_assign_suppliers()
+        if kind == "purchase-details":
+            return groups.action_open_requirement_details()
         if len(groups) == 1:
             return groups.action_edit_allocations()
         # Multiple packages must never be silently reduced to the first one.
@@ -255,7 +257,7 @@ class MatrixTechnicalEdit(models.Model):
         return action
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
-        if kind in ("purchase", "supplier", "purchase-cabinet"):
+        if kind in ("purchase", "supplier", "purchase-cabinet", "purchase-details"):
             return self._sab_matrix_purchase_action(kind, cabinet_id, key)
         if kind in ("technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all",
                     "technical-quantity", "technical-quantity-all"):
@@ -670,7 +672,7 @@ class MatrixPurchasingEdit(models.Model):
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
         scoped = kind == "purchase-cabinet"
-        if (kind not in ("purchase", "supplier", "purchase-cabinet")
+        if (kind not in ("purchase", "supplier", "purchase-cabinet", "purchase-details")
                 or type(cabinet_id) is not int
                 or (cabinet_id <= 0 if scoped else cabinet_id != 0)):
             raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
@@ -681,4 +683,6 @@ class MatrixPurchasingEdit(models.Model):
         # supplier assignment is the existing immediate selection dialog.
         if kind == "supplier":
             return group.action_assign_suppliers()
+        if kind == "purchase-details":
+            return group.action_open_requirement_details()
         return group.action_edit_allocations()

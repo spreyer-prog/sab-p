@@ -138,6 +138,8 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             if procurement is not None:
                 supplier_text = supplier_cell_action(cells[13], row["current_ids"], procurement)
                 cells[13] = link("supplier", 0, row["key"], supplier_text)
+                cells[16] = Markup('%s<br/>%s') % (
+                    cells[16], link("purchase-details", 0, row["key"], "Bedarf / Bestellstatus"))
         editable_scopes = [cid for cid, _ in columns
                            if cid in edit_cabinets and row["quantities"][cid] > 0]
         if len(editable_scopes) > 1:

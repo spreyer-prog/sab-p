@@ -58,6 +58,8 @@ test("strict typed selectors", () => {
         ["#sab-matrix/supplier/0/odoo:1:kg:0", true],
         ["#sab-matrix/technical/0/odoo:1:kg:0", false],
         ["#sab-matrix/purchase/3/odoo:1:kg:0", false],
+        ["#sab-matrix/purchase-details/0/odoo:1:kg:0", true],
+        ["#sab-matrix/purchase-details/3/odoo:1:kg:0", false],
         ["#sab-matrix/purchase-cabinet/3/odoo:1:kg:0", true],
         ["#sab-matrix/purchase-cabinet/0/odoo:1:kg:0", false],
         ["javascript:alert(1)", false],

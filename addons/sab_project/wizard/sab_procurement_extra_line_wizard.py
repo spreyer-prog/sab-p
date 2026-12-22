@@ -101,6 +101,8 @@ class SabProcurementExtraLineWizard(models.TransientModel):
                 "Zusatzpositionen dürfen nur durch Einkauf oder Projektleitung ergänzt werden."
             )
         package = self.procurement_bom_id
+        if package.sab_cabinet_first:
+            raise ValidationError(_("Bitte Zusatzpositionen der neuen Materialmatrix über den Dialog mit verbindlicher Materialverwendung erfassen."))
         if package.bom_scope != "procurement" or package.state != "released":
             raise ValidationError(
                 "Zusatzpositionen benötigen ein freigegebenes Beschaffungspaket."

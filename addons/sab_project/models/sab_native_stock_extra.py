@@ -7,7 +7,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
-from .sab_bom_material_control import _service
+from .sab_bom_material_control import _purchaser, _service
 from .sab_free_stock_aggregation import (
     consolidate_new_free_stock_line, free_stock_draft_move_allowed,
 )
@@ -31,7 +31,6 @@ def _exact_quantity(quantity):
 
 
 def _check_stock_source(order, article, product):
-    today = fields.Date.today()
     warehouse = order.picking_type_id.warehouse_id
     if (not order.sab_is_suite_order or not warehouse
             or order.picking_type_id.code != "incoming" or order.dest_address_id
@@ -39,23 +38,30 @@ def _check_stock_source(order, article, product):
             or warehouse.company_id != order.company_id
             or order.currency_id != order.company_id.currency_id):
         raise ValidationError(_("Lagerzusatz erfordert einen direkten Lieferanteneingang ins eigene Lager in Firmenwährung."))
+    number = _check_extra_article(order.env, order.company_id, article, product)
+    if article.supplier_id != order.sab_supplier_id or article.supplier_id.partner_id != order.partner_id:
+        raise ValidationError(_("Lagerzusatz: Artikel, Lieferant und gültige Lieferantenartikelnummer müssen übereinstimmen."))
+    return number
+
+
+def _check_extra_article(env, company, article, product):
+    """Same supplier/product validity rules for pre-order project demand."""
+    today = fields.Date.today()
     supplier = article.supplier_id if article else False
     partner = supplier.partner_id if supplier else False
     if not supplier or not supplier.active or not partner or not partner.active:
         raise ValidationError(_("Lagerzusatz: Lieferant oder Lieferantenkontakt ist inaktiv oder fehlt."))
-    if partner.company_id and partner.company_id != order.company_id:
+    if partner.company_id and partner.company_id != company:
         raise ValidationError(_("Lagerzusatz: Lieferantenkontakt gehört zu einem anderen Unternehmen."))
     number = article.supplier_article_number or ""
     if (not product or not product.active or not product.purchase_ok or not product.is_storable
-            or (product.company_id and product.company_id != order.company_id)
+            or (product.company_id and product.company_id != company)
             or not article.active or article.odoo_product_id != product
-            or supplier != order.sab_supplier_id
-            or partner != order.partner_id
             or (article.valid_from and article.valid_from > today)
             or (article.valid_until and article.valid_until < today)
             or not number.strip() or number.splitlines() != [number]):
         raise ValidationError(_("Lagerzusatz: Artikel, Lieferant und gültige Lieferantenartikelnummer müssen übereinstimmen."))
-    _ledger_unit(order.env, product.uom_id)
+    _ledger_unit(env, product.uom_id)
     if article._sab_odoo_uom() != product.uom_id:
         raise ValidationError(_("Lagerzusatz: Lieferanten- und Lagereinheit stimmen nicht überein."))
     return number.strip()
@@ -409,11 +415,33 @@ class PurchaseOrderLineSabFreeStock(models.Model):
         return super().write(vals)
 
 
+class SabProjectBomNativeExtra(models.Model):
+    _inherit = "sab.project.bom"
+
+    def action_open_extra_line_wizard(self):
+        self.ensure_one()
+        if not self.sab_cabinet_first:
+            return super().action_open_extra_line_wizard()
+        _purchaser(self.env)
+        self.check_access("write")
+        if (self.bom_scope != "procurement" or self.state != "released"
+                or self.purchase_release_state != "released"
+                or self._sab_purchase_workflow_order().company_id != self.env.company):
+            raise ValidationError(_("Zusatzmaterial benötigt ein freigegebenes Beschaffungspaket der aktiven Firma."))
+        wizard = self.env["sab.native.stock.extra"].create({
+            "source_package_id": self.id, "package_id": self.id, "price_unit": 0.0,
+        })
+        return {"type": "ir.actions.act_window", "name": _("Zusätzlichen Projektbedarf erfassen"),
+                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new"}
+
+
 class SabNativeStockExtra(models.TransientModel):
     _name = "sab.native.stock.extra"
     _description = "SAB-P Lagerartikel zu Bestellentwurf ergänzen"
 
-    order_id = fields.Many2one("purchase.order", required=True, readonly=True, ondelete="cascade")
+    order_id = fields.Many2one("purchase.order", readonly=True, ondelete="cascade")
+    source_package_id = fields.Many2one("sab.project.bom", string="Ausgangs-Beschaffungspaket",
+                                       readonly=True, ondelete="cascade", copy=False)
     supplier_id = fields.Many2one(related="order_id.sab_supplier_id")
     article_id = fields.Many2one("sab.supplier.product", string="Lieferantenartikel")
     product_id = fields.Many2one(related="article_id.odoo_product_id", readonly=True)
@@ -422,7 +450,10 @@ class SabNativeStockExtra(models.TransientModel):
         ('project_internal', 'Projektposition – interne Mehrkosten'),
         ('project_ntg', 'Projektposition – kundenabrechenbarer Nachtrag')],
         string="Materialverwendung")
-    available_package_ids = fields.Many2many(related="order_id.sab_procurement_bom_ids", readonly=True)
+    package_usage = fields.Selection([("project_internal", "Projektposition – interne Mehrkosten"),
+        ("project_ntg", "Projektposition – kundenabrechenbarer Nachtrag")],
+        string="Verwendung des Zusatzbedarfs")
+    available_package_ids = fields.Many2many("sab.project.bom", compute="_compute_available_packages")
     package_id = fields.Many2one("sab.project.bom", string="Beschaffungspaket", ondelete="cascade")
     project_id = fields.Many2one(related="package_id.project_id", readonly=True)
     available_cabinet_ids = fields.Many2many(related="package_id.source_cabinet_bom_ids", readonly=True)
@@ -431,7 +462,14 @@ class SabNativeStockExtra(models.TransientModel):
     quantity = fields.Float(string="Zusätzliche Bestellmenge", required=True, default=1, digits=(16, 3))
     price_unit = fields.Float(string="Netto-EK je Einheit", required=True, default=0.0, digits="Product Price")
     result_line_id = fields.Many2one("purchase.order.line", readonly=True, copy=False, ondelete="set null")
+    result_requirement_id = fields.Many2one("sab.purchase.requirement", readonly=True, copy=False,
+                                            ondelete="set null")
     completed = fields.Boolean(readonly=True, copy=False)
+
+    @api.depends("order_id.sab_procurement_bom_ids", "source_package_id")
+    def _compute_available_packages(self):
+        for wizard in self:
+            wizard.available_package_ids = wizard.source_package_id or wizard.order_id.sab_procurement_bom_ids
 
     @api.onchange("usage")
     def _onchange_usage(self):
@@ -450,27 +488,36 @@ class SabNativeStockExtra(models.TransientModel):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if any({"result_line_id", "completed"}.intersection(vals) for vals in vals_list) or any("default_" + name in self.env.context for name in ("result_line_id", "completed")):
+        protected = {"result_line_id", "result_requirement_id", "completed"}
+        if any(protected.intersection(vals) for vals in vals_list) or any("default_" + name in self.env.context for name in protected):
             raise ValidationError(_("Das Ergebnis wird ausschließlich bei der Übernahme gesetzt."))
-        return super().create([_stock_extra_price_values(self.env, vals) for vals in vals_list])
+        records = super().create([_stock_extra_price_values(self.env, vals) for vals in vals_list])
+        for record in records:
+            if bool(record.order_id) == bool(record.source_package_id):
+                raise ValidationError(_("Bitte genau einen Bestellentwurf oder ein Beschaffungspaket wählen."))
+        return records
 
     def write(self, vals):
-        if {"result_line_id", "completed", "order_id"}.intersection(vals):
+        if {"result_line_id", "result_requirement_id", "completed", "order_id", "source_package_id"}.intersection(vals):
             raise ValidationError(_("Bestellbezug und Ergebnis dürfen nicht verändert werden."))
         return super().write(_stock_extra_price_values(self.env, vals))
 
     def action_add(self):
         self.ensure_one()
         self.check_access("write")
-        order = self.order_id
-        order.check_access("write")
-        order._sab_check_purchase_action_user()
         # Lock this dialog before reading the selected scope. For project
         # additions follow the existing BOM lock order before the native PO.
         self.env.cr.execute("SELECT id FROM sab_native_stock_extra WHERE id = %s FOR UPDATE", (self.id,))
         self.invalidate_recordset()
+        if self.source_package_id:
+            return self._sab_add_package_extra()
+        order = self.order_id
+        order.check_access("write")
+        order._sab_check_purchase_action_user()
         if self.completed:
             return {"type": "ir.actions.act_window_close"}
+        if self.package_usage:
+            raise ValidationError(_("Bitte die Materialverwendung des Bestellentwurfs auswählen."))
         _check_extra_usage(self.usage, self.package_id, self.cabinet_id)
         if self.usage in ("project_internal", "project_ntg"):
             _check_project_extra_target(order, self.package_id, self.cabinet_id)
@@ -508,6 +555,51 @@ class SabNativeStockExtra(models.TransientModel):
         return {"type": "ir.actions.act_window_close"}
 
 
+    def _sab_check_package_extra_target(self):
+        _purchaser(self.env)
+        package = self.source_package_id
+        package.check_access("write")
+        cabinet = self.cabinet_id
+        if (self.order_id or self.usage or self.package_id != package
+                or self.package_usage not in ("project_internal", "project_ntg")
+                or not package.sab_cabinet_first or package.bom_scope != "procurement"
+                or package.state != "released" or package.purchase_release_state != "released"
+                or not cabinet or cabinet not in package.source_cabinet_bom_ids
+                or cabinet.sab_handover_package_id != package or cabinet.state != "released"):
+            raise ValidationError(_("Bitte Materialverwendung und einen freigegebenen Verteiler dieses Beschaffungspakets auswählen."))
+        cabinet.check_access("write")
+        source = package._sab_purchase_workflow_order()
+        if source.company_id != self.env.company:
+            raise ValidationError(_("Das Beschaffungspaket gehört zu einer anderen Firma."))
+        return package, cabinet, source
+
+    def _sab_add_package_extra(self):
+        # The transient row is already locked by action_add. Unlike a direct
+        # PO addition this is demand; reserve available stock and leave only
+        # the calculated shortage for the standard order proposal.
+        _purchaser(self.env)
+        self.source_package_id.check_access("write")
+        if self.completed:
+            return {"type": "ir.actions.act_window_close"}
+        package, cabinet, source = self._sab_check_package_extra_target()
+        package._sab_lock_material_edit()
+        package, cabinet, source = self._sab_check_package_extra_target()
+        article, product = self.article_id, self.product_id
+        article.check_access("read")
+        product.check_access("read")
+        _check_extra_article(self.env, source.company_id, article, product)
+        quantity = _exact_quantity(self.quantity)
+        if not isfinite(self.price_unit) or self.price_unit < 0:
+            raise ValidationError(_("Ungültiger Einkaufspreis für Zusatzmaterial."))
+        acquire_company_product_gates(self.env.cr, [(source.company_id.id, product.id)])
+        with self.env.cr.savepoint():
+            requirement = self._sab_add_project_material_requirement(
+                package, cabinet, article, product, quantity, self.package_usage)
+            super(SabNativeStockExtra, self).write({
+                "result_requirement_id": requirement.id, "completed": True,
+            })
+        return {"type": "ir.actions.act_window_close"}
+
     def _sab_purchase_ntg_review_for_extra(self, package, cabinet, order):
         # Caller already checked purchasing role, exact package/cabinet and
         # acquired the existing source-order/BOM locks. Never accept a sale
@@ -541,12 +633,29 @@ class SabNativeStockExtra(models.TransientModel):
 
     def _sab_add_project_purchase_extra(self, package, cabinet, order, article, product, quantity):
         _check_project_extra_target(order, package, cabinet)
+        requirement = self._sab_add_project_material_requirement(
+            package, cabinet, article, product, quantity, self.usage, order=order)
+        return self.env['purchase.order.line'].create({
+            'order_id': order.id, 'product_id': product.id, 'product_uom_id': product.uom_id.id,
+            'product_qty': quantity, 'price_unit': self.price_unit, 'discount': 0.0,
+            'name': requirement._sab_native_supplier_line_description(order.partner_id),
+            'date_planned': fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
+            'sab_purchase_requirement_id': requirement.id,
+        })
+
+    def _sab_add_project_material_requirement(self, package, cabinet, article, product, quantity,
+                                              usage, *, order=None):
         package._sab_check_material_production(cabinet)
         reason = (self.reason or '').strip()
         if not reason:
             raise ValidationError(_('Für Zusatzmaterial ist eine Begründung erforderlich.'))
-        is_ntg = self.usage == 'project_ntg'
-        revision = self._sab_purchase_ntg_review_for_extra(package, cabinet, order) if is_ntg else False
+        if usage not in ("project_internal", "project_ntg"):
+            raise ValidationError(_("Bitte die Materialverwendung ausdrücklich auswählen."))
+        is_ntg = usage == 'project_ntg'
+        # For a pre-order demand, the verified originating sale order supplies
+        # company identity; the revision helper never uses purchase details.
+        scope_order = order or package._sab_purchase_workflow_order()
+        revision = self._sab_purchase_ntg_review_for_extra(package, cabinet, scope_order) if is_ntg else False
         unit = _ledger_unit(self.env, product.uom_id)
         values = {'product_id': False, 'odoo_product_id': product.id,
                   'quantity': quantity, 'unit': unit, 'optional': False,
@@ -569,10 +678,11 @@ class SabNativeStockExtra(models.TransientModel):
             package._sab_sync_material_groups()
             requirement = package._sab_sync_changed_material_requirements(new_line, reset_quantity_lines=new_line)
             requirement.ensure_one()
-            _check_project_extra_shortage(requirement, quantity)
-            # This is an explicitly entered purchase quantity, not another minimum-stock proposal.
-            requirement.write({'quantity_to_order': quantity, 'quantity_to_order_manual': True})
-            requirement._sab_standard_purchase_requirements()
+            if order:
+                _check_project_extra_shortage(requirement, quantity)
+                # This is an explicitly entered purchase quantity, not another minimum-stock proposal.
+                requirement.write({'quantity_to_order': quantity, 'quantity_to_order_manual': True})
+                requirement._sab_standard_purchase_requirements()
             self.env['sab.bom.material.change'].sudo().create({
                 'bom_id': package.id, 'reason': values['note'],
                 'before_values': before_rows, 'after_values': package._sab_material_rows(),
@@ -580,13 +690,7 @@ class SabNativeStockExtra(models.TransientModel):
                 'before_ek': before_ek, 'after_ek': package.sab_material_current_ek})
             for bom in package | cabinet:
                 bom.message_post(body=(_('Zusätzliches Projektmaterial als kundenabrechenbarer Nachtrag zur Kalkulation vorgemerkt. Angebots- und Technikbasis bleiben unverändert.') if is_ntg else _('Zusätzliches Projektmaterial als interne Mehrkosten erfasst. Angebots- und Technikbasis bleiben unverändert.')))
-        return self.env['purchase.order.line'].create({
-            'order_id': order.id, 'product_id': product.id, 'product_uom_id': product.uom_id.id,
-            'product_qty': quantity, 'price_unit': self.price_unit, 'discount': 0.0,
-            'name': requirement._sab_native_supplier_line_description(order.partner_id),
-            'date_planned': fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
-            'sab_purchase_requirement_id': requirement.id,
-        })
+        return requirement
 
 
 class CalculationItemLinePurchaseNtgCandidate(models.Model):
