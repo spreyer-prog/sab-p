@@ -1230,6 +1230,10 @@ class TestMaterialControl(TransactionCase):
         final = self.env['account.move'].sudo().browse(final_action['res_id'])
         self.assertEqual(final.state, 'draft')
         self.assertEqual(final.sab_purchase_ntg_final_origin_id, order)
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'draft')
+        self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'draft')
+        self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_id, final)
+        self.assertEqual(revision.sudo().action_sab_open_ntg_final_document()['res_id'], final.id)
         self.assertEqual(final.invoice_line_ids.filtered('is_downpayment').mapped('quantity'),
                          [-1.0] * len(final.invoice_line_ids.filtered('is_downpayment')))
         self.assertAlmostEqual(sum(final.invoice_line_ids.filtered('is_downpayment').mapped('price_subtotal')),
@@ -1265,6 +1269,10 @@ class TestMaterialControl(TransactionCase):
         expected_net = final.amount_untaxed
         self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
         self.assertEqual(final.state, 'posted')
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'posted')
+        self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'posted')
+        self.assertEqual(order.sudo().action_sab_open_ntg_final_document()['res_id'], final.id)
+        self.assertEqual(revision.sudo().action_sab_open_ntg_final_document()['res_id'], final.id)
         self.assertAlmostEqual(final.amount_untaxed, expected_net, places=2)
         self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
         self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], final.id)

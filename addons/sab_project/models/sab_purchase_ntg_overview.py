@@ -141,7 +141,7 @@ class SaleOrderPurchaseNtgOverview(models.Model):
     _inherit = 'sale.order'
 
     sab_purchase_ntg_overview_status = fields.Selection([
-        ('open', 'Kaufmännisch offen'), ('documented', 'Beauftragung dokumentiert – noch nicht abrechenbar'),
+        ('open', 'Kaufmännisch offen'), ('documented', 'Kundenbeauftragung dokumentiert'),
         ('stale', 'Dokumentierter Stand weicht ab'), ('no_bill', 'Nichtabrechnung entschieden'),
         ('cancelled', 'Storniert ohne aktiven Zusatzbedarf')],
         string='Nachtragsstand', compute='_compute_purchase_ntg_overview_status', compute_sudo=True)

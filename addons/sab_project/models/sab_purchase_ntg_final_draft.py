@@ -77,6 +77,72 @@ def _validate_final_draft(move, expected):
 class SaleOrderPurchaseNtgFinalDraft(models.Model):
     _inherit = 'sale.order'
 
+    sab_purchase_ntg_final_move_ids = fields.One2many('account.move', _FINAL_FIELD,
+        string='Schlussrechnungsbelege', readonly=True, copy=False,
+        groups='account.group_account_invoice,base.group_system')
+    sab_purchase_ntg_final_document_id = fields.Many2one('account.move',
+        string='Schlussrechnungsbeleg', compute='_compute_sab_ntg_final_document', compute_sudo=False,
+        groups='account.group_account_invoice,base.group_system')
+    sab_purchase_ntg_final_document_state = fields.Selection([
+        ('none', 'Kein sichtbarer Schlussrechnungsbeleg'),
+        ('draft', 'Schlussrechnung – Prüfentwurf'), ('posted', 'Schlussrechnung – gebucht'),
+        ('cancel', 'Schlussrechnung – storniert'),
+        ('not_included', 'Nicht im vorhandenen Schlussrechnungsbeleg enthalten'),
+        ('review', 'Belegzuordnung prüfen / nicht lesbar')],
+        string='Schlussrechnungsstand', compute='_compute_sab_ntg_final_document', compute_sudo=False,
+        groups='account.group_account_invoice,base.group_system')
+
+    def _sab_visible_ntg_final_document(self):
+        self.ensure_one()
+        Move = self.env['account.move']
+        empty = Move.browse()
+        try:
+            self.check_access('read')
+            origin = self.sab_revision_of_id if self.sab_purchase_ntg_review else self
+            if not origin or origin.company_id != self.env.company:
+                return empty, 'review'
+            origin.check_access('read')
+            moves = origin.sab_purchase_ntg_final_move_ids
+            moves.check_access('read')
+            if not moves:
+                return empty, 'none'
+            if (len(moves) != 1 or moves.company_id != origin.company_id
+                    or moves.move_type != 'out_invoice' or moves.state not in ('draft', 'posted', 'cancel')):
+                return empty, 'review'
+            if self.sab_purchase_ntg_review:
+                lines = moves.invoice_line_ids
+                lines.check_access('read')
+                sales = lines.sale_line_ids
+                sales.check_access('read')
+                if self not in sales.order_id:
+                    return empty, 'not_included'
+            return moves, moves.state
+        except AccessError:
+            return empty, 'review'
+
+    @api.depends('company_id', 'sab_purchase_ntg_review', 'sab_revision_of_id',
+        'sab_revision_of_id.company_id', 'sab_purchase_ntg_final_move_ids',
+        'sab_purchase_ntg_final_move_ids.state', 'sab_purchase_ntg_final_move_ids.move_type',
+        'sab_purchase_ntg_final_move_ids.company_id', 'sab_revision_of_id.sab_purchase_ntg_final_move_ids',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.state',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.move_type',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.company_id',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.invoice_line_ids.sale_line_ids.order_id')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_ntg_final_document(self):
+        for order in self:
+            move, state = order._sab_visible_ntg_final_document()
+            order.sab_purchase_ntg_final_document_id = move
+            order.sab_purchase_ntg_final_document_state = state
+
+    def action_sab_open_ntg_final_document(self):
+        self.ensure_one()
+        self._sab_check_ntg_invoice_draft_user()
+        move, state = self._sab_visible_ntg_final_document()
+        if not move:
+            raise ValidationError(_('Kein eindeutig zugeordneter, lesbarer Schlussrechnungsbeleg vorhanden.'))
+        return self._sab_ntg_final_draft_action(move)
+
     def action_sab_prepare_ntg_final_draft(self):
         self.ensure_one()
         self._sab_check_ntg_invoice_draft_user()
@@ -212,8 +278,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
 
     def _sab_ntg_final_draft_action(self, move):
         action = self._sab_ntg_invoice_draft_action(move)
-        action['name'] = (_('Schlussrechnung – gebucht') if move.state == 'posted'
-                          else _('Schlussrechnung – Prüfentwurf'))
+        action['name'] = {'posted': _('Schlussrechnung – gebucht'),
+                          'cancel': _('Schlussrechnung – storniert')}.get(move.state, _('Schlussrechnung – Prüfentwurf'))
         return action
 
 

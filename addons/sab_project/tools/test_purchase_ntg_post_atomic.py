@@ -1,6 +1,7 @@
 """Exercise the actual _post boundary with isolated transaction doubles."""
 import ast
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -43,6 +44,12 @@ class Records:
     def __and__(self, other):
         return Records([row for row in self if row in other.rows], self.env)
 
+    def __sub__(self, other):
+        return Records([row for row in self if row not in other.rows], self.env)
+
+    def browse(self):
+        return Records(env=self.env)
+
     def sudo(self):
         return self
 
@@ -70,6 +77,11 @@ class Environment:
         self.cr = self
         self.events, self.gates, self.moves = [], [], []
         self.fail_native = self.fail_guard = False
+
+    def __getitem__(self, name):
+        if name != 'sale.order':
+            raise KeyError(name)
+        return Records(env=self)
 
     def flush_all(self):
         self.events.append(('flush',))
@@ -105,15 +117,18 @@ def guard(order, moves):
 path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_billing.py'
 if not path.exists():
     path = Path(__file__).with_name('candidate.py')
-node = next(n for n in ast.parse(path.read_text(encoding='utf-8')).body
+tree = ast.parse(path.read_text(encoding='utf-8'))
+node = next(n for n in tree.body
             if isinstance(n, ast.ClassDef) and n.name == 'AccountMovePurchaseNtgBilling')
-context = dict(models=NS(Model=Records),
+authorization = next(n for n in tree.body
+                     if isinstance(n, ast.FunctionDef) and n.name == '_is_authorized_final_booking')
+context = dict(models=NS(Model=Records), _FINAL_BOOKING=ContextVar('test_final_booking', default=None),
                fields=NS(Date=NS(context_today=lambda self: date(2026, 12, 20))),
                _acquire_billing_gates=acquire, _lock_ntg_source_rows=lambda rows: None,
                _check_purchase_ntg_document_identity=lambda order, move: None,
                _check_original_purchase_ntg_refunds=guard,
                _check_original_purchase_ntg_billing=lambda order, pending: None)
-exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), context)
+exec(compile(ast.Module(body=[authorization, node], type_ignores=[]), str(path), 'exec'), context)
 Posting = context['AccountMovePurchaseNtgBilling']
 
 
