@@ -1,8 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
     <t t-name="sab_project.SabMaterialMatrixField">
-        <div class="o_field_html" t-on-click="onClick">
-            <t t-out="content"/>
+        <t t-set="matrix" t-value="matrixDisplay"/>
+        <div t-if="matrix.hasMatrix" class="sab_matrix_filters d-flex flex-wrap align-items-center gap-2 mb-2">
+            <input type="search" class="form-control" placeholder="Artikel, Artikelnummer, BMK, LV, Lieferant, Bestellung …"
+                   aria-label="Materialmatrix durchsuchen" t-model="filter.query" t-on-keydown="onFilterKeydown"/>
+            <select class="form-select" aria-label="Materialmatrix filtern" t-model="filter.mode">
+                <option value="all">Alle Positionen</option>
+                <option value="active">Nur aktueller Materialbedarf</option>
+                <option value="cost">Aktueller EK unbekannt</option>
+                <t t-if="matrix.procurement">
+                    <option value="shortage">Fehlmenge vorhanden</option>
+                    <option value="unclear">Fehlmenge nicht eindeutig</option>
+                    <option value="supplier">Lieferant fehlt / prüfen</option>
+                    <option value="signal">Artikel-Ampel Rot / Gelb / unklar</option>
+                </t>
+            </select>
+            <button type="button" class="btn btn-secondary" t-on-click="clearFilters">Filter zurücksetzen</button>
+            <span class="text-muted" role="status" aria-live="polite">
+                <t t-esc="matrix.visible"/> von <t t-esc="matrix.total"/> Materialzeilen
+            </span>
+            <div t-if="matrix.visible !== matrix.total" class="w-100 text-muted small">
+                Nur Anzeige gefiltert – Gesamtwerte, Stücklisten und Export bleiben vollständig.
+            </div>
         </div>
+        <div class="o_field_html" t-on-click="onClick">
+            <t t-out="matrix.content"/>
+        </div>
+        <p t-if="matrix.hasMatrix &amp;&amp; matrix.total &amp;&amp; !matrix.visible" class="text-muted">Keine Materialzeile entspricht der Auswahl.</p>
     </t>
 </templates>

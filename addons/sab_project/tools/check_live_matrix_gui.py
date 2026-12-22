@@ -562,6 +562,26 @@ def run_browser(base, fixture_path, evidence):
                 material_ids = [rows[2]['line']] + package['line_ids']
                 material_fields = ['quantity', 'supplier_product_id', 'unit_purchase_price']
                 before_supplier = read(context.request, 'sab.project.bom.line', material_ids, material_fields)
+                # The actual filter must hide/show rows without dirtying the
+                # form or changing any durable material identity.
+                filters = buyer_page.locator('.sab_matrix_filters:visible')
+                expect(filters).to_have_count(1)
+                search = filters.locator('input[type="search"]')
+                modes = filters.locator('select')
+                search.fill('SAB-GUI-NONEXISTENT-ARTICLE')
+                expect(buyer_page.locator('.sab_material_matrix_table tbody tr:visible')).to_have_count(0)
+                expect(filters.locator('[role="status"]')).to_contain_text('0 von 1')
+                expect(supplier_link).not_to_be_visible()
+                filters.locator('button').click()
+                expect(supplier_link).to_be_visible()
+                search.fill('SAB GUI material A')
+                expect(supplier_link).to_be_visible()
+                modes.select_option('supplier')
+                expect(supplier_link).to_be_visible()
+                expect(filters.locator('[role="status"]')).to_contain_text('1 von 1')
+                assert read(context.request, 'sab.project.bom.line', material_ids, material_fields) == before_supplier
+                filters.locator('button').click()
+                print('LIVE_MATRIX_GUI_FILTER_PASS: visible row count, missing supplier, reset, material unchanged')
                 supplier_link.click()
                 exercise_supplier_picker(buyer_page, expect, evidence)
                 assert read(context.request, 'sab.project.bom.line', material_ids, material_fields) == before_supplier

@@ -10,7 +10,7 @@ const scope = {
     Component: class {}, markup: x => x, standardFieldProps: {}, _t: x => x,
     registry: { category: () => ({ add: () => {} }) },
 };
-vm.runInNewContext(source + "\nthis.parse = parseMatrixLink; this.Widget = SabMaterialMatrixField;", scope);
+vm.runInNewContext(source + "\nthis.parse = parseMatrixLink; this.Widget = SabMaterialMatrixField; this.matches = matrixRowMatches; this.filter = filterMatrixTables;", scope);
 
 function event(href) {
     return { prevented: false, stopped: false,
@@ -193,3 +193,9 @@ test("handover ignores invalid ids, other models and dirty forms", async () => {
     await dirty.widget.onClick(event("#sab-matrix/handover/3"));
     assert.deepEqual(dirty.calls, ["warning"]);
 });
+
+const base={Artikel:'Schütz',Artikelnummer:'1SL1920A00',Gesamtmenge:'4',Lieferant:'ABB',Fehlmenge:'2','Aktueller EK':'100.00 EUR','Artikel-Ampel':'Gelb – Bestellgrenze 5 pcs',BMK:'-K1',Bestellung:'P00130','LV / NTG':'1.1'};
+test('multi-token search and clearing preserves reference rows',()=>{assert.equal(scope.matches(base,'1sl1920a00 abb -k1','all'),true);assert.equal(scope.matches(base,'1sl1921','all'),false);assert.equal(scope.matches({...base,Gesamtmenge:'0'},'','active'),false);assert.equal(scope.matches({...base,Gesamtmenge:'0'},'','all'),true);});
+test('quantity and unknown shortages are distinct',()=>{for(const [v,a,b] of [['1.5',true,false],['1,5',true,false],['0',false,false],['Nicht erfasst',false,true],['Mengenprüfung erforderlich',false,true],['Nicht disponiert',false,false]]){assert.equal(scope.matches({...base,Fehlmenge:v},'','shortage'),a);assert.equal(scope.matches({...base,Fehlmenge:v},'','unclear'),b);}});
+test('unresolved supplier and signal are visible without inferring approval',()=>{assert.equal(scope.matches(base,'','supplier'),false);for(const v of ['Nicht zugeordnet','ABB\nLieferant nicht auswählbar – prüfen','Gültigkeit nicht erfasst','–'])assert.equal(scope.matches({...base,Lieferant:v},'','supplier'),true);for(const v of ['Rot','Gelb – Bestellgrenze 5 pcs','Nicht erfasst'])assert.equal(scope.matches({...base,'Artikel-Ampel':v},'','signal'),true);assert.equal(scope.matches({...base,'Artikel-Ampel':'Grün'},'','signal'),false);assert.equal(scope.matches({...base,'Aktueller EK':'Nicht erfasst'},'','cost'),true);});
+test('only actual matrix rows are hidden, fixed header identity and filter reset',()=>{const headings=['Pos.','Artikel','LV / NTG','Optional','Einheit','Gesamtmenge','Angebots-EK','Aktueller EK','Δ Angebot','Technik-EK','Δ Technik','Bemerkung','Artikelnummer','Lieferant','Voraussichtlicher Liefertermin','Fehlmenge','Bestellung','Artikel-Ampel','Angebotsmenge','Ø Angebots-EK/Einheit','Ø aktueller EK/Einheit','Technikmenge','Ø Technik-EK/Einheit','Δ Angebot (%)','Δ Technik (%)','BMK','Artikel'];const row=(values)=>({cells:headings.map((h,i)=>({textContent:i===26?'Fake Cabinet':values[h]??''})),hidden:false});const rows=[row(base),row({...base,Artikel:'Sicherung',Artikelnummer:'ABC',Fehlmenge:'0'})];const table={querySelectorAll:s=>s.includes('thead')?headings.map(textContent=>({textContent})):rows};const root={querySelectorAll:s=>{assert.equal(s,'.sab_material_matrix_table');return [table];}};assert.equal(scope.filter(root,'','shortage').visible,1);assert.deepEqual(rows.map(r=>r.hidden),[false,true]);assert.equal(scope.filter(root,'fake cabinet','all').visible,0);assert.equal(scope.filter(root,'','all').visible,2);assert.deepEqual(rows.map(r=>r.hidden),[false,false]);});

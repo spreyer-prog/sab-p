@@ -116,3 +116,19 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
+
+/* The matrix search is purely a view filter. Existing sticky columns,
+ * cabinet quantities, costs and server-side exports are not modified. */
+.sab_matrix_filters > input {
+    flex: 1 1 300px;
+    width: auto;
+    min-width: 180px;
+}
+.sab_matrix_filters > select {
+    flex: 0 1 260px;
+    width: auto;
+    max-width: 100%;
+}
+.sab_material_matrix_table > tbody > tr[hidden] {
+    display: none !important;
+}
