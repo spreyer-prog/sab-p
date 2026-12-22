@@ -90,9 +90,14 @@ class MatrixTests(unittest.TestCase):
         purchase = html.fromstring(str(render_matrix(self.columns, rows, procurement={}, purchase_edit=True)))
         self.assertEqual(purchase.xpath('//a/@href'), [
             '#sab-matrix/purchase/0/odoo:11:pcs:0', '#sab-matrix/supplier/0/odoo:11:pcs:0',
+            '#sab-matrix/purchase-details/0/odoo:11:pcs:0',
             '#sab-matrix/purchase-cabinet/1/odoo:11:pcs:0', '#sab-matrix/purchase-cabinet/2/odoo:11:pcs:0',
             '#sab-matrix/purchase/0/odoo:12:pcs:0', '#sab-matrix/supplier/0/odoo:12:pcs:0',
+            '#sab-matrix/purchase-details/0/odoo:12:pcs:0',
             '#sab-matrix/purchase-cabinet/3/odoo:12:pcs:0'])
+        details = purchase.xpath('//a[contains(@href, "/purchase-details/")]')
+        self.assertEqual([a.get('title') for a in details], ['Bedarf / Bestellstatus'] * 2)
+        self.assertTrue(all(a.xpath('./span[@aria-hidden="true"]') for a in details))
         self.assertEqual(purchase.xpath('//tbody/tr[1]/td[2]')[0].text_content(), 'Material 11')
         self.assertEqual(purchase.xpath('//tbody/tr[1]/td[14]')[0].text_content(), 'Nicht erfasst')
         plain = html.fromstring(str(render_matrix(self.columns, rows, procurement={})))
@@ -106,7 +111,8 @@ class MatrixTests(unittest.TestCase):
             purchase_keys={'odoo:11:pcs:0', 'odoo:99:pcs:0'})))
         self.assertEqual(tree.xpath('//a/@href'), [
             '#sab-matrix/purchase/0/odoo:11:pcs:0',
-            '#sab-matrix/supplier/0/odoo:11:pcs:0'])
+            '#sab-matrix/supplier/0/odoo:11:pcs:0',
+            '#sab-matrix/purchase-details/0/odoo:11:pcs:0'])
         plain = html.fromstring(str(render_matrix(
             self.columns, rows, [row(product=99)], procurement={})))
         self.assertEqual([x.text_content() for x in tree.xpath('//td')],

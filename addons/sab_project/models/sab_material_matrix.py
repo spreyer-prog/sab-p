@@ -138,8 +138,11 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             if procurement is not None:
                 supplier_text = supplier_cell_action(cells[13], row["current_ids"], procurement)
                 cells[13] = link("supplier", 0, row["key"], supplier_text)
-                cells[16] = Markup('%s<br/>%s') % (
-                    cells[16], link("purchase-details", 0, row["key"], "Bedarf / Bestellstatus"))
+                # Keep the actual order references as the cell value. The
+                # icon and tooltip expose the action without mixing a UI label
+                # into the purchase-order numbers or the missing-data marker.
+                cells[16] = Markup('<a href="#sab-matrix/purchase-details/0/%s" title="Bedarf / Bestellstatus" aria-label="Bedarf / Bestellstatus: %s">%s<span class="fa fa-list ms-1" aria-hidden="true"></span></a>') % (
+                    row['key'], cells[16], cells[16])
         editable_scopes = [cid for cid, _ in columns
                            if cid in edit_cabinets and row["quantities"][cid] > 0]
         if len(editable_scopes) > 1:

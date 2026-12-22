@@ -98,6 +98,8 @@ class Wizard(Parent):
         self.id = 1
         self.order_id = Order()
         self.usage = usage
+        self.source_package_id = False
+        self.package_usage = False
         self.package_id = NS(_sab_lock_material_edit=lambda: None)
         self.cabinet_id = NS(id=4)
         self.article_id = NS(id=5, delivery_time_days=0)
@@ -200,6 +202,14 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
                 self.assertTrue(wizard.completed)
                 self.assertEqual(wizard.order_id.creations, 1)
                 self.assertEqual(wizard.result_line_id, wizard.order_id.order_line[-1].id)
+
+    def test_package_usage_is_rejected_on_native_order(self):
+        wizard = self.setup_wizard('stock')
+        wizard.package_usage = 'project_ntg'
+        with self.assertRaisesRegex(ValidationError, 'Materialverwendung'):
+            wizard.action_add()
+        self.assertEqual(wizard.order_id.creations, 0)
+        self.assertFalse(wizard.completed or wizard.result_line_id)
 
     def test_legacy_and_persisted_stock_are_separate_commercial_groups(self):
         tree = ast.parse((ROOT / 'sab_free_stock_aggregation.py').read_text(encoding='utf-8'))
