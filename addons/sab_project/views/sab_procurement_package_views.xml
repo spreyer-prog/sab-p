@@ -18,9 +18,9 @@
                     <field name="note" placeholder="Hinweis an Einkauf oder Lager ..."/>
                 </group>
                 <div class="alert alert-info" role="alert">
-                    Jede Stücklistenposition bleibt ihrem Verteiler zugeordnet. Gleiche Artikel
-                    aus verschiedenen Schaltschränken werden nicht zusammengezogen, damit
-                    Bestellung, Wareneingang und Kommissionierung eindeutig bleiben.
+                    Jede Stücklistenposition bleibt ihrem Verteiler zugeordnet. In der Lieferantenbestellung
+                    werden kompatible gleiche Artikel zusammengefasst. Die internen Mengen je Verteiler
+                    bleiben für Wareneingang und Kommissionierung erhalten.
                 </div>
                 <footer>
                     <button name="action_create_procurement_package"
@@ -274,6 +274,15 @@
                 <filter name="picking_open"
                         string="Kommissionierung offen"
                         domain="[('picking_state','in',('not_assigned','assigned','partial'))]"/>
+            </filter>
+            <xpath expr="//search/group" position="inside">
+                <filter name="group_picking_user" string="Kommissionierung zugewiesen an" context="{'group_by': 'picking_user_id'}"/>
+                <filter name="group_picking_state" string="Kommissionierstatus" context="{'group_by': 'picking_state'}"/>
+            </xpath>
+            <filter name="picking_open" position="after">
+                <separator/>
+                <filter name="picking_mine_open" string="Meine offenen Kommissionierungen" domain="[('picking_user_id', '=', uid), ('picking_state', 'in', ('assigned','partial','not_assigned'))]"/>
+                <filter name="picking_unassigned" string="Noch nicht zugewiesen" domain="[('picking_user_id', '=', False), ('picking_state', '!=', 'done')]"/>
             </filter>
         </field>
     </record>

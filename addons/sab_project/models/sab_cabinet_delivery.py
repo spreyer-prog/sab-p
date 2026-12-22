@@ -1553,8 +1553,10 @@ class ProjectCabinetDelivery(models.Model):
         self.check_access('read')
         if not self.env.user.has_group('stock.group_stock_user'):
             raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
+        search_view = self.env.ref('sab_project.view_sab_cabinet_delivery_picking_search')
         return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferscheine / Rücknahmen'), 'res_model': 'stock.picking',
             'view_mode': 'list,form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_list').id, 'list'),
                 (self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
+            'search_view_id': (search_view.id, search_view.name),
             'domain': [('sab_dispatch_order_id.sab_project_id', '=', self.id),
                 ('company_id', '=', self.env.company.id)], 'context': {'create': False}, 'target': 'current'}

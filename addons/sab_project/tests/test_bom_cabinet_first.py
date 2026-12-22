@@ -1,4 +1,5 @@
 """Cabinet-first engineering workflow. Requires the complete Odoo registry."""
+from ast import literal_eval
 from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase
 from odoo.fields import Command
@@ -438,6 +439,13 @@ class TestCabinetFirstBom(TransactionCase):
             self.assertTrue(projects.xpath('./field[@name="%s"]' % field))
             self.assertFalse(projects.xpath('./field[@name="%s"]/@optional' % field))
         self.assertEqual(projects.xpath('./field[@name="sab_status"]/@optional'), ['show'])
+        self.assertTrue(projects.xpath('./button[@name="action_sab_view_cabinet_delivery_drafts"]'))
+        search = etree.fromstring(self.env['sab.project.bom'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_procurement_dashboard_search').id,
+            view_type='search')['arch'].encode())
+        for filter_name in ('picking_mine_open', 'picking_unassigned',
+                            'group_picking_user', 'group_picking_state'):
+            self.assertEqual(len(search.xpath('//filter[@name=$name]', name=filter_name)), 1)
 
     def test_purchasing_workspace_waits_for_explicit_handover(self):
         order = self.order(); boms = self.cabinets(order); boms.action_release()
@@ -721,6 +729,23 @@ class TestCabinetFirstBom(TransactionCase):
         all_documents = order.action_sab_view_order_cabinet_documents()
         self.assertIn(('sab_dispatch_order_id', '=', order.id), all_documents['domain'])
         self.assertEqual(set(documents(all_documents).ids), {picking.id, second_picking.id})
+        project_documents = self.project.action_sab_view_cabinet_delivery_drafts()
+        self.assertEqual(set(documents(project_documents).ids), {picking.id, second_picking.id})
+        self.assertIn(('company_id', '=', self.env.company.id), project_documents['domain'])
+        search_view = self.env.ref('sab_project.view_sab_cabinet_delivery_picking_search')
+        self.assertEqual(project_documents['search_view_id'][0], search_view.id)
+        self.assertEqual(all_documents['search_view_id'][0], search_view.id)
+        search = etree.fromstring(self.env['stock.picking'].get_view(
+            view_id=search_view.id, view_type='search')['arch'].encode())
+        def filtered_documents(filter_name):
+            domain = literal_eval(search.xpath('//filter[@name=$name]/@domain', name=filter_name)[0])
+            return self.env['stock.picking'].search(project_documents['domain'] + domain)
+        self.assertEqual(set(filtered_documents('sab_dispatch_draft').ids), {picking.id, second_picking.id})
+        self.assertFalse(filtered_documents('sab_dispatch_done'))
+        self.assertFalse(filtered_documents('sab_dispatch_returns'))
+        self.assertEqual(set(filtered_documents('sab_dispatch_outgoing').ids), {picking.id, second_picking.id})
+        self.assertEqual(self.env['stock.picking'].search(project_documents['domain'] +
+            [('move_ids.sab_dispatch_cabinet_label', 'ilike', 'UV3')]), picking)
         uv1_documents = row(overview, 'UV1').action_sab_view_cabinet_documents()
         uv3_documents = row(overview, 'UV3').action_sab_view_cabinet_documents()
         self.assertEqual(uv3_documents['target'], 'current')
@@ -784,6 +809,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(picking.sab_cabinet_draft_review_reason())
         picking.action_cancel()
         self.assertEqual(picking.state, 'cancel')
+        self.assertEqual(filtered_documents('sab_dispatch_cancelled'), picking)
+        self.assertEqual(filtered_documents('sab_dispatch_draft'), second_picking)
         after = new_wizard()
         self.assertEqual(row(after, 'UV1').available_quantity, 1)
         self.assertEqual(row(after, 'UV3').available_quantity, 1)
@@ -878,6 +905,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(sum(own_quant.mapped('quantity')), 3)
         self.assertEqual(second_picking.action_sab_reserve_cabinets()['tag'], 'reload')
         self.assertEqual(second_picking.state, 'assigned')
+        self.assertEqual(filtered_documents('sab_dispatch_assigned'), second_picking)
+        self.assertFalse(filtered_documents('sab_dispatch_done'))
         self.assertEqual(sum(own_quant.mapped('quantity')), 3)
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
         self.assertEqual(sum(owner_quant.mapped('reserved_quantity')), 0)
@@ -962,6 +991,7 @@ class TestCabinetFirstBom(TransactionCase):
         warehouse.out_type_id.return_picking_type_id = original_return_type
         outgoing.action_sab_book_cabinets()
         self.assertEqual(outgoing.state, 'done')
+        self.assertEqual(filtered_documents('sab_dispatch_done'), outgoing)
         self.assertFalse(outgoing.move_ids.move_dest_ids)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             outgoing.move_ids.write({'move_dest_ids': []})
