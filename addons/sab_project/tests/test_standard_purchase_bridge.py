@@ -2069,6 +2069,15 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertIn(requirement.source_cabinet_bom_id.name, entry.line_ids.allocation_label)
         entry.delivery_note = 'SYN-MIXED-1'
         entry.line_ids.delivery_qty = 3
+        preview = entry.line_ids.allocation_preview
+        self.assertIn(f'[{bound.id}]: 2 jetzt / 0 danach offen', preview)
+        self.assertIn(f'Lager [{free.id}]: 1 jetzt / 4 danach offen', preview)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            entry.line_ids.write({'allocation_parts': []})
+        entry.line_ids.delivery_qty = 8
+        self.assertEqual(entry.booking_kind, 'invalid')
+        self.assertIn('Zuordnung prüfen', entry.line_ids.allocation_preview)
+        entry.line_ids.delivery_qty = 3
         if not merged:
             individual = self.env['sab.receipt.entry'].browse(entry.action_show_individual()['res_id'])
             self.assertEqual({row.purchase_line_id.id: row.delivery_qty for row in individual.line_ids},
@@ -2086,6 +2095,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(entry.line_ids.open_member_count, 1)
         self.assertEqual((entry.line_ids.ordered_qty, entry.line_ids.received_qty,
                           entry.line_ids.open_qty, entry.line_ids.delivery_qty), (7, 3, 4, 4))
+        self.assertIn(f'Lager [{free.id}]: 4 jetzt / 0 danach offen', entry.line_ids.allocation_preview)
         entry.delivery_note = 'SYN-MIXED-2'
         entry.action_book()
         check_received(2, 5)

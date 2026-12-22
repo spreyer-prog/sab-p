@@ -25,7 +25,7 @@
                 </div>
                 <field name="group_compatible" invisible="1"/>
                 <div class="alert alert-info" role="alert" invisible="not group_compatible">
-                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst, auch bei Projekt- und freien Lagermengen. Die Spalte „Interne Zuordnung / offen“ zeigt jede offene Verwendung mit ihrer Restmenge. Teilmengen werden in genau dieser Reihenfolge verteilt. Für eine andere Projekt- oder Lagerzuordnung „Einzelpositionen anzeigen“ wählen. Bereits erhaltene Mengen bleiben in den kumulierten Artikelsummen enthalten, sind aber nicht erneut buchbar. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Die internen Zuordnungen bleiben getrennt.
+                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst, auch bei Projekt- und freien Lagermengen. Die Spalte „Interne Zuordnung / offen“ zeigt jede offene Verwendung mit ihrer Restmenge. Teilmengen werden in genau dieser Reihenfolge verteilt. Für eine andere Projekt- oder Lagerzuordnung „Einzelpositionen anzeigen“ wählen. Bereits erhaltene Mengen bleiben in den kumulierten Artikelsummen enthalten, sind aber nicht erneut buchbar. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Die internen Zuordnungen bleiben getrennt. „Jetzt zugeordnet / Rest danach“ zeigt vor der Buchung die erwarteten Projekt- und freien Lagermengen aus genau dieser Eingabe. Die Vorschau ist keine Lagerbuchung und wird beim Buchen gegen den aktuellen Stand geprüft.
                 </div>
                 <div class="text-muted mb-2">
                     Beim Ansichtswechsel bleiben Lieferscheindaten, Liefermengen und eindeutige Rückstellungen erhalten. Die Reihenfolge für die letzte Rückstellung beginnt in der neuen Ansicht neu; einzelne Rückstellungen bleiben wiederherstellbar. Eine individuelle Mengenverteilung wird nicht automatisch geändert. Überlieferungen nach dem Wechsel erneut bestätigen.
@@ -43,6 +43,7 @@
                         <field name="received_qty" readonly="1"/>
                         <field name="open_qty" readonly="1"/>
                         <field name="delivery_qty" readonly="parent.superseded or not is_open or is_skipped"/>
+                        <field name="allocation_preview" readonly="1" optional="show"/>
                         <field name="overdelivery_qty" readonly="1"/>
                         <field name="confirm_overdelivery" readonly="parent.superseded or not is_open or is_skipped or overdelivery_qty &lt;= 0 or open_member_count &gt; 1"/>
                         <field name="status" widget="badge" readonly="1"/>

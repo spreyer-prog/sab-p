@@ -10,7 +10,8 @@ from ..models.sab_purchase_signal_locking import lock_rows
 from ..models.sab_odoo_purchase_project_status import (
     _entry_stock_quantities, _check_entry_unit, _entry_rounded_quantity,
 )
-from .sab_receipt_move_distribution import _entry_grid_quantity, _entry_move_distribution
+from .sab_receipt_move_distribution import (_entry_grid_quantity, _entry_move_distribution,
+                                            receipt_allocation_preview, format_receipt_preview)
 from .sab_receipt_entry_grouping import receipt_groups, distribute_group_deliveries
 from .sab_receipt_entry_transfer import transfer_group_entries
 from .sab_receipt_commercial_signature import receipt_commercial_signature
@@ -199,16 +200,15 @@ class PurchaseOrderReceiptEntry(models.Model):
             return {'delivery_qty': delivery, 'is_skipped': skipped,
                     'previous_delivery_qty': previous, 'confirm_overdelivery': False}
 
-        def assignment_label(group):
-            labels = []
+        def allocation_parts(group):
+            parts = []
             for line, moves, opened, uom, ordered, received in group.members:
                 if not moves:
                     continue
-                parts = [(line.sab_purchase_requirement_id, opened)]
-                if line.sab_material_allocation_grouped:
-                    # Grouped receipts use the product stock unit throughout.
-                    parts = [(move.sab_purchase_requirement_id, move.product_uom_qty) for move in moves]
-                for requirement, quantity in parts:
+                entries = []
+                for move in moves:
+                    requirement = (move.sab_purchase_requirement_id if line.sab_material_allocation_grouped
+                                   else line.sab_purchase_requirement_id)
                     if requirement:
                         label = (requirement.project_id.sab_project_reference
                                  or requirement.project_id.display_name)
@@ -216,8 +216,19 @@ class PurchaseOrderReceiptEntry(models.Model):
                         label = ' / '.join(filter(None, (label, cabinet)))
                     else:
                         label = 'Lager' if line.sab_material_allocation_grouped or line.sab_free_stock_article_id else 'Bestellposition'
-                    labels.append(f'{label} [{line.id}]: {quantity:g}')
-            return '; '.join(labels)
+                    quantity = _entry_rounded_quantity(
+                        move.product_uom._compute_quantity(move.product_uom_qty, uom, round=False), uom,
+                    )
+                    entries.append([f'{label} [{line.id}]', quantity])
+                parts.append([line.id, entries])
+            return parts
+
+        allocations = {group.leader.id: allocation_parts(group) for group in groups}
+
+        def assignment_label(group):
+            return '; '.join(f'{label}: {remaining:g}' for label, _, remaining in
+                             receipt_allocation_preview(allocations[group.leader.id], 0,
+                                                        group.opened, group.uom.rounding))
 
         wizard = create_reviewed_entry(self.env['sab.receipt.entry'], {
             'order_id': self.id, 'picking_id': picking.id, 'snapshot': snapshot,
@@ -227,6 +238,7 @@ class PurchaseOrderReceiptEntry(models.Model):
                 'purchase_line_id': group.leader.id, 'product_id': group.leader.product_id.id,
                 'member_line_ids': group.member_ids, 'open_member_count': group.open_count,
                 'allocation_label': assignment_label(group),
+                'allocation_parts': allocations[group.leader.id],
                 'uom_id': group.uom.id, 'ordered_qty': group.ordered,
                 'received_qty': group.received, 'open_qty': group.opened,
                 'is_open': True, **entry_state(group),
@@ -278,7 +290,7 @@ class SabReceiptEntry(models.TransientModel):
     @api.depends('superseded', 'line_ids', 'line_ids.purchase_line_id', 'line_ids.open_qty',
                  'line_ids.is_skipped',
                  'line_ids.delivery_qty', 'line_ids.uom_id.rounding',
-                 'line_ids.confirm_overdelivery', 'line_ids.open_member_count')
+                 'line_ids.confirm_overdelivery', 'line_ids.open_member_count', 'line_ids.allocation_parts')
     def _compute_booking_kind(self):
         for wizard in self:
             if wizard.superseded:
@@ -290,6 +302,9 @@ class SabReceiptEntry(models.TransientModel):
                        _entry_grid_quantity(row.open_qty, row.uom_id.rounding)
                        for row in wizard.line_ids):
                     raise ValueError('Überlieferung bitte den Einzelpositionen zuordnen.')
+                for row in wizard.line_ids:
+                    receipt_allocation_preview(row.allocation_parts or [], row.delivery_qty,
+                                               row.open_qty, row.uom_id.rounding)
                 _, kind = _entry_quantities_and_kind(
                     [(row.purchase_line_id.id, row.open_qty, row.uom_id.rounding or 0.0)
                      for row in wizard.line_ids],
@@ -579,6 +594,9 @@ class SabReceiptEntryLine(models.TransientModel):
     member_line_ids = fields.Json(readonly=True)
     open_member_count = fields.Integer(string='Offene Bestellpos.', readonly=True)
     allocation_label = fields.Char(string='Interne Zuordnung / offen', readonly=True)
+    allocation_parts = fields.Json(readonly=True)
+    allocation_preview = fields.Char(string='Jetzt zugeordnet / Rest danach',
+                                     compute='_compute_allocation_preview')
     product_id = fields.Many2one('product.product', readonly=True)
     uom_id = fields.Many2one('uom.uom', readonly=True)
     ordered_qty = fields.Float(string='Bestellt', digits='Product Unit', readonly=True)
@@ -639,6 +657,22 @@ class SabReceiptEntryLine(models.TransientModel):
         if 'delivery_qty' in vals and 'confirm_overdelivery' not in vals:
             vals = dict(vals, confirm_overdelivery=False)
         return super().write(vals)
+
+    @api.depends('allocation_parts', 'delivery_qty', 'open_qty', 'uom_id.rounding',
+                 'is_open', 'is_skipped', 'wizard_id.superseded')
+    def _compute_allocation_preview(self):
+        for row in self:
+            if row.wizard_id.superseded or not row.is_open:
+                row.allocation_preview = 'Dialog nicht mehr aktiv'
+                continue
+            try:
+                if row.is_skipped and row.delivery_qty:
+                    raise ValueError('Zurückgestellte Position muss Liefermenge 0 haben.')
+                row.allocation_preview = format_receipt_preview(
+                    row.allocation_parts or [], row.delivery_qty, row.open_qty, row.uom_id.rounding,
+                )
+            except (ValueError, InvalidOperation, TypeError) as exc:
+                row.allocation_preview = 'Zuordnung prüfen: ' + str(exc)
 
     @api.depends('received_qty', 'is_skipped')
     def _compute_entry_status(self):

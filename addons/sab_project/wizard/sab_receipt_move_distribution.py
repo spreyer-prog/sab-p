@@ -58,3 +58,35 @@ def _entry_move_distribution(demands, delivery_qty, open_qty, rounding):
         return result
     except (InvalidOperation, TypeError, OverflowError) as exc:
         raise ValueError('Ungültige Bewegungs- oder Liefermenge.') from exc
+
+
+def receipt_allocation_preview(parts, delivery_qty, open_qty, rounding):
+    """Preview the same two-level distribution as the actual receipt booking.
+
+    Each part is (purchase line ID, [(label, open movement quantity), ...]).
+    Movement order is the validated native allocation order in the dialog.
+    All quantities are in the same stock unit. No inventory is changed.
+    """
+    capacities = [(key, sum(_entry_grid_quantity(qty, rounding) for _, qty in moves))
+                  for key, moves in parts]
+    assigned = _entry_move_distribution(capacities, delivery_qty, open_qty, rounding)
+    totals = {}
+    for key, moves in sorted(parts, key=lambda part: part[0]):
+        demands = [(index, qty) for index, (_, qty) in enumerate(moves)]
+        current = _entry_move_distribution(demands, assigned[key], dict(capacities)[key], rounding)
+        for index, (label, qty) in enumerate(moves):
+            delivered = _entry_grid_quantity(current[index], rounding)
+            remaining = max(_entry_grid_quantity(qty, rounding) - delivered, Decimal(0))
+            prior_delivered, prior_remaining = totals.get(label, (Decimal(0), Decimal(0)))
+            totals[label] = (prior_delivered + delivered, prior_remaining + remaining)
+    return [(label, delivered, remaining) for label, (delivered, remaining) in totals.items()]
+
+
+def format_receipt_preview(parts, delivery_qty, open_qty, rounding):
+    def quantity(value):
+        rendered = format(value, 'f')
+        return rendered.rstrip('0').rstrip('.') if '.' in rendered else rendered
+
+    return '; '.join(f'{label}: {quantity(delivered)} jetzt / {quantity(remaining)} danach offen'
+                     for label, delivered, remaining in
+                     receipt_allocation_preview(parts, delivery_qty, open_qty, rounding))
