@@ -80,6 +80,38 @@ def _check_separate_ntg_document(move, origin, review, pairs):
     _check_draft_amounts(move, pairs)
 
 
+def _check_separate_ntg_final_history(Move, origin, review, pairs):
+    """Allow a new, distinct NTG after an intact posted final invoice only."""
+    finals = Move.sudo().search([('sab_purchase_ntg_final_origin_id', '=', origin.id)])
+    if not finals:
+        return
+    Move.browse(finals.ids).check_access('read')
+    if (len(finals) != 1 or finals.state != 'posted' or finals.move_type != 'out_invoice'
+            or finals.company_id != origin.company_id or finals.currency_id != origin.currency_id
+            or finals.partner_id != origin.partner_invoice_id
+            or finals.partner_shipping_id != origin.partner_shipping_id
+            or finals.fiscal_position_id != origin.fiscal_position_id
+            or finals.invoice_payment_term_id != origin.payment_term_id
+            or finals.sab_purchase_ntg_draft_review_id or finals.sab_purchase_ntg_correction_of_id
+            or finals.reversed_entry_id or finals.sab_purchase_ntg_correction_ids
+            or Move.sudo().search_count([('reversed_entry_id', '=', finals.id), ('state', '!=', 'cancel')])):
+        raise ValidationError(_('Vorhandene Schlussrechnung ist nicht eindeutig gebucht oder wird berichtigt. Bitte zuerst klären.'))
+    rows = finals.invoice_line_ids.filtered(lambda row: row.display_type in (False, 'product'))
+    if (not rows or any(len(row.sale_line_ids) != 1 for row in rows)
+            or review in rows.sale_line_ids.order_id
+            or any(other != origin and (not other.sab_purchase_ntg_review or other.sab_revision_of_id != origin)
+                   for other in rows.sale_line_ids.order_id)):
+        raise ValidationError(_('Der Nachtrag ist bereits in der Schlussrechnung enthalten oder deren Positionsherkunft ist unklar.'))
+    materials = {entry['material_id'] for line, entry in pairs}
+    for other in (origin.sab_purchase_ntg_review_ids - review).filtered('sab_purchase_ntg_approved_at'):
+        snapshot = other.sab_purchase_ntg_approved_snapshot
+        entries = snapshot.get('lines') if isinstance(snapshot, dict) else None
+        if (not isinstance(entries, list) or not entries
+                or any(not isinstance(entry, dict) or not entry.get('material_id') for entry in entries)
+                or materials.intersection(entry['material_id'] for entry in entries)):
+            raise ValidationError(_('Zusatzmaterial ist bereits in einem anderen genehmigten Nachtrag enthalten oder dessen Herkunft ist unklar.'))
+
+
 class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
     _inherit = 'sale.order'
 
@@ -114,8 +146,6 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
                 move = Move.browse(existing.id)
                 move.check_access('read')
                 return self._sab_ntg_invoice_draft_action(move)
-            if Move.sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
-                raise ValidationError(_('Es existiert bereits eine gemeinsame Schlussrechnung. Nachtrag bitte dort kaufmännisch klären.'))
             if review.invoice_ids:
                 raise ValidationError(_('Es existieren bereits Rechnungsverknüpfungen zu diesem Nachtrag. Bitte kaufmännisch prüfen.'))
             if any(getattr(review, field) != getattr(origin.sudo(), field) for field in (
@@ -124,6 +154,7 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             # The user must be entitled to read each source line and create
             # an invoice. No sudo creation or new accounting authorization.
             pairs = _approved_sale_rows(review)
+            _check_separate_ntg_final_history(Move, origin.sudo(), review, pairs)
             sale_lines = self.env['sale.order.line'].browse([line.id for line, entry in pairs])
             sale_lines.check_access('read')
             values = origin._prepare_invoice()
@@ -235,11 +266,10 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             if any(getattr(source, field) != getattr(original, field) for field in (
                     'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
                 raise ValidationError(_('Nachtragskonditionen weichen vom Ursprungsauftrag ab.'))
-            if self.env['account.move'].sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
-                raise ValidationError(_('Vorhandene gemeinsame Schlussrechnung zuerst kaufmännisch klären.'))
             if (source.invoice_ids - self.sudo()).filtered(lambda move: move.state != 'cancel'):
                 raise ValidationError(_('Weitere aktive Rechnungen oder Gutschriften zu diesem Nachtrag zuerst klären.'))
             pairs = _approved_sale_rows(source)
+            _check_separate_ntg_final_history(self.env['account.move'], original, source, pairs)
             self.env['sale.order.line'].browse([line.id for line, _entry in pairs]).check_access('read')
             _check_separate_ntg_document(self.sudo(), original, source, pairs)
             net, gross = self.amount_untaxed, self.amount_total

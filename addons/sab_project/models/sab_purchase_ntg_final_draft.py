@@ -114,6 +114,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         ('correction_draft', 'Schlussrechnung – Berichtigungsentwurf'),
         ('corrected', 'Schlussrechnung – vollständig berichtigt'),
         ('not_included', 'Nicht im vorhandenen Schlussrechnungsbeleg enthalten'),
+        ('not_included_posted', 'Nicht in gebuchter Schlussrechnung enthalten – separate Abrechnung prüfen'),
         ('review', 'Belegzuordnung prüfen / nicht lesbar')],
         string='Schlussrechnungsstand', compute='_compute_sab_ntg_final_document', compute_sudo=False,
         groups='account.group_account_invoice,base.group_system')
@@ -215,6 +216,10 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 sales = lines.sale_line_ids
                 sales.check_access('read')
                 if self not in sales.order_id:
+                    corrections = moves.sab_purchase_ntg_correction_ids
+                    corrections.check_access('read')
+                    if moves.state == 'posted' and not corrections:
+                        return empty, 'not_included_posted'
                     return empty, 'not_included'
             corrections = moves.sab_purchase_ntg_correction_ids
             corrections.check_access('read')
