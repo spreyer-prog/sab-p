@@ -7,7 +7,8 @@ import unittest
 
 
 path = Path(__file__).resolve().parents[1] / 'models' / 'sab_purchase_ntg_billing.py'
-names = {'_is_sab_ntg_invoice', '_is_authorized_ntg_correction_copy', '_is_authorized_separate_ntg_correction'}
+names = {'_is_sab_ntg_invoice', '_is_authorized_ntg_correction_copy', '_is_authorized_separate_ntg_correction',
+         '_is_authorized_final_ntg_correction'}
 context = {'_CORRECTION_CREATE': ContextVar('create', default=None),
            '_CORRECTION_POST': ContextVar('post', default=None)}
 exec(compile(ast.Module(body=[node for node in ast.parse(path.read_text(encoding='utf-8')).body
@@ -15,6 +16,7 @@ exec(compile(ast.Module(body=[node for node in ast.parse(path.read_text(encoding
                         type_ignores=[]), str(path), 'exec'), context)
 can_copy = context['_is_authorized_ntg_correction_copy']
 can_post = context['_is_authorized_separate_ntg_correction']
+can_post_final = context['_is_authorized_final_ntg_correction']
 
 
 class Record(NS):
@@ -66,6 +68,30 @@ class SeparateCorrectionScopeTest(unittest.TestCase):
         finally:
             context['_CORRECTION_POST'].reset(token)
         self.assertFalse(can_post(self.credit))
+
+    def test_final_credit_only_for_the_exact_review_and_transaction(self):
+        origin = 4
+        review = NS(sab_purchase_ntg_review=True, sab_revision_of_id=origin, company_id=1)
+        self.source.sab_purchase_ntg_final_origin_id = origin
+        self.source.sab_purchase_ntg_draft_review_id = False
+        self.source.invoice_line_ids = NS(sale_line_ids=NS(order_id=[review]))
+        self.assertFalse(can_post_final(self.credit, review))
+        token = context['_CORRECTION_POST'].set((self.env.cr, 11, 21))
+        try:
+            self.assertTrue(can_post_final(self.credit, review))
+            for field, value in [('company_id', 2), ('sab_revision_of_id', 99),
+                                 ('sab_purchase_ntg_review', False)]:
+                old = getattr(review, field)
+                setattr(review, field, value)
+                self.assertFalse(can_post_final(self.credit, review))
+                setattr(review, field, old)
+            self.source.invoice_line_ids.sale_line_ids.order_id = []
+            self.assertFalse(can_post_final(self.credit, review))
+            self.source.invoice_line_ids.sale_line_ids.order_id = [review]
+            self.credit.env = NS(cr=object(), uid=11)
+            self.assertFalse(can_post_final(self.credit, review))
+        finally:
+            context['_CORRECTION_POST'].reset(token)
 
 
 if __name__ == '__main__':

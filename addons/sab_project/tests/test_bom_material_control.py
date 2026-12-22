@@ -1245,6 +1245,8 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(correction_wizard.refund_moves()['res_id'], credit.id)
             self.assertEqual(review.sudo().sab_purchase_ntg_separate_document_state, 'correction_draft')
             self.assertEqual(review.sudo().action_sab_open_ntg_separate_correction_document()['res_id'], credit.id)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                review.sudo().action_sab_prepare_ntg_reissued_final()
             with self.assertRaises(AccessError):
                 review.with_user(self.env.ref('base.public_user')).action_sab_open_ntg_separate_correction_document()
             row = credit.invoice_line_ids.ensure_one()
@@ -1286,13 +1288,45 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(separate.action_sab_book_ntg_separate()['res_id'], separate.id)
             self.assertEqual(separate.state, 'posted')
             self.assertEqual(separate.action_sab_book_ntg_separate()['res_id'], separate.id)
-            # A corrected separate invoice is not silently treated as paid or
-            # included in a new final invoice; reissue is a separate workflow.
+            # Before the first final invoice an exact posted separate credit
+            # restores the approved NTG scope without changing either document.
             with self.assertRaisesRegex(ValidationError, 'SYN separate credit rollback'), self.env.cr.savepoint():
                 credit = correct_separate(separate, revision)
                 self.assertEqual(set(sale_row.invoice_lines.move_id.ids), {separate.id, credit.id})
+                original_rows = separate.invoice_line_ids.ids
+                credit_rows = credit.invoice_line_ids.ids
+                replacement = self.env['account.move'].sudo().browse(
+                    revision.sudo().action_sab_prepare_ntg_reissued_final()['res_id'])
+                self.assertEqual(replacement.state, 'draft')
+                self.assertEqual(replacement.sab_purchase_ntg_final_origin_id, order)
+                self.assertEqual(replacement.invoice_line_ids.filtered(
+                    lambda row: sale_row in row.sale_line_ids).sale_line_ids, sale_row)
+                self.assertAlmostEqual(replacement.amount_untaxed,
+                    base_net - partial.amount_untaxed - advance.amount_untaxed + separate.amount_untaxed, places=2)
+                self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], replacement.id)
+                self.assertEqual(revision.sudo().action_sab_prepare_ntg_reissued_final()['res_id'], replacement.id)
+                self.assertEqual(replacement.action_sab_book_ntg_final()['res_id'], replacement.id)
+                self.assertEqual(replacement.state, 'posted')
+                self.assertEqual(separate.state, 'posted')
+                self.assertEqual(credit.state, 'posted')
+                self.assertEqual(separate.invoice_line_ids.ids, original_rows)
+                self.assertEqual(credit.invoice_line_ids.ids, credit_rows)
                 with self.assertRaises(ValidationError), self.env.cr.savepoint():
-                    order.sudo().action_sab_prepare_ntg_final_draft()
+                    revision.sudo().action_sab_prepare_ntg_reissued_final()
+                replacement_wizard = self.env['account.move.reversal'].sudo().with_context(
+                    active_model='account.move', active_ids=replacement.ids).create({
+                        'move_ids': [Command.set(replacement.ids)], 'company_id': replacement.company_id.id,
+                        'journal_id': replacement.journal_id.id, 'reason': 'SYN neue Schlussrechnung berichtigen',
+                        'date': replacement.invoice_date or replacement.date})
+                replacement_credit = self.env['account.move'].sudo().browse(
+                    replacement_wizard.refund_moves()['res_id'])
+                replacement_credit.action_post()
+                self.assertEqual(replacement_credit.state, 'posted')
+                self.assertAlmostEqual(replacement_credit.amount_untaxed, replacement.amount_untaxed, places=2)
+                self.assertEqual(separate.invoice_line_ids.ids, original_rows)
+                self.assertEqual(credit.invoice_line_ids.ids, credit_rows)
+                self.assertEqual(partial.state, 'posted')
+                self.assertEqual(advance.state, 'posted')
                 raise ValidationError('SYN separate credit rollback')
             self.env.invalidate_all()
             self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'posted')

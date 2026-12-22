@@ -46,6 +46,21 @@ def _is_authorized_separate_ntg_correction(move):
                 and source.company_id == move.company_id)
 
 
+def _is_authorized_final_ntg_correction(move, review):
+    scope = _CORRECTION_POST.get()
+    if not (scope and len(move) == 1 and scope[0] is move.env.cr
+            and scope[1:] == (move.env.uid, move.id)):
+        return False
+    source = move.sab_purchase_ntg_correction_of_id
+    return bool(move.move_type == 'out_refund' and source and move.reversed_entry_id == source
+                and source.state == 'posted' and source.move_type == 'out_invoice'
+                and source.sab_purchase_ntg_final_origin_id and not source.sab_purchase_ntg_draft_review_id
+                and review.sab_purchase_ntg_review
+                and review.sab_revision_of_id == source.sab_purchase_ntg_final_origin_id
+                and source.company_id == move.company_id == review.company_id
+                and review in source.invoice_line_ids.sale_line_ids.order_id)
+
+
 def _is_authorized_final_booking(move):
     scope = _FINAL_BOOKING.get()
     if not (scope and len(move) == 1 and scope[0] is move.env.cr
@@ -645,8 +660,10 @@ class AccountMovePurchaseNtgBilling(models.Model):
                     for order in refund_orders:
                         if order.sab_purchase_ntg_review and order.invoice_ids.filtered(lambda move:
                                 move.state == 'posted' and move.sab_purchase_ntg_draft_review_id == order):
-                            if (len(due) != 1 or not _is_authorized_separate_ntg_correction(refunds)
-                                    or refunds.sab_purchase_ntg_correction_of_id.sab_purchase_ntg_draft_review_id != order):
+                            if (len(due) != 1 or not (
+                                    (_is_authorized_separate_ntg_correction(refunds)
+                                     and refunds.sab_purchase_ntg_correction_of_id.sab_purchase_ntg_draft_review_id == order)
+                                    or _is_authorized_final_ntg_correction(refunds, order))):
                                 raise ValidationError(_('Separate Nachtragsrechnung: Nur die geprüfte vollständige Berichtigung ist zulässig.'))
                         _check_original_purchase_ntg_refunds(order, refunds)
                     # The normal review and closure guards remain active for

@@ -196,6 +196,19 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             order.sab_purchase_ntg_separate_correction_document_id = (
                 move.sab_purchase_ntg_correction_ids if state in ('correction_draft', 'corrected') else False)
 
+    def action_sab_prepare_ntg_reissued_final(self):
+        self.ensure_one()
+        self._sab_check_ntg_invoice_draft_user()
+        _move, status = self._sab_visible_ntg_separate_document()
+        origin = self.sab_revision_of_id
+        if status != 'corrected' or not origin:
+            raise ValidationError(_('Nur vollständig gebuchte separate Berichtigungen können erneut in der Schlussrechnung geprüft werden.'))
+        origin.check_access('read')
+        _final, final_status = origin._sab_visible_ntg_final_document()
+        if final_status not in ('none', 'draft'):
+            raise ValidationError(_('Eine bereits gebuchte oder berichtigte Schlussrechnung wird nicht neu ausgestellt.'))
+        return origin.action_sab_prepare_ntg_final_draft()
+
     def action_sab_open_ntg_separate_document(self):
         self.ensure_one()
         self._sab_check_ntg_invoice_draft_user()
@@ -329,6 +342,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             pairs = []
             separately_billed = set()
+            corrected_history = {}
             material_ids = set()
             for review in reviews.sorted('id'):
                 status = _review_overview_status(review, origin)
@@ -343,11 +357,22 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 separate = Move.sudo().search([('sab_purchase_ntg_draft_review_id', '=', review.id)])
                 if separate and separate.state != 'cancel':
                     Move.browse(separate.ids).check_access('read')
-                    if (separate.state != 'posted'
-                            or (review.invoice_ids - existing).filtered(lambda move: move.state != 'cancel') != separate):
-                        raise ValidationError(_('Schlussrechnung: Separaten Nachtragsbeleg oder weitere Rechnungshistorie zuerst klären.'))
+                    if separate.state != 'posted':
+                        raise ValidationError(_('Schlussrechnung: Separaten Nachtragsbeleg zuerst klären.'))
                     _check_separate_ntg_document(separate, origin, review, review_pairs)
-                    separately_billed.update(line.id for line, entry in review_pairs)
+                    credits = separate.sab_purchase_ntg_correction_ids
+                    Move.browse(credits.ids).check_access('read')
+                    if credits:
+                        if len(credits) != 1 or credits.state != 'posted':
+                            raise ValidationError(_('Schlussrechnung: Separate Berichtigung zuerst vollständig buchen oder klären.'))
+                        # Only an exact, posted full reversal reopens the approved
+                        # scope. Both documents remain in history.
+                        separate._sab_validate_ntg_correction(credits, allowed_final=existing)
+                        corrected_history.update({line.id: separate | credits for line, entry in review_pairs})
+                    else:
+                        if (review.invoice_ids - existing).filtered(lambda move: move.state != 'cancel') != separate:
+                            raise ValidationError(_('Schlussrechnung: Weitere Rechnungshistorie zuerst klären.'))
+                        separately_billed.update(line.id for line, entry in review_pairs)
                 for line, entry in review_pairs:
                     if entry['material_id'] in material_ids:
                         raise ValidationError(_('Schlussrechnung: Zusatzmaterial ist mehrfach genehmigt.'))
@@ -392,7 +417,9 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             for line, entry in pairs:
                 if line.id in separately_billed:
                     continue
-                if line.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id not in existing):
+                settled = corrected_history.get(line.id, Move.sudo().browse())
+                if line.invoice_lines.filtered(lambda row:
+                        row.move_id.state != 'cancel' and row.move_id not in existing and row.move_id not in settled):
                     raise ValidationError(_('Schlussrechnung: Nachtragsposition bereits in einer Rechnung verwendet.'))
                 expected[line.id] = (line, entry['quantity'], entry['net'])
                 commands.append(Command.create(self.env['sale.order.line'].browse(line.id)._prepare_invoice_line(quantity=entry['quantity'],
@@ -499,10 +526,13 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         if self.state != 'posted' or self.move_type != 'out_invoice':
             raise ValidationError(_('Nur gebuchte Schlussrechnungen können berichtigt werden.'))
 
-    def _sab_validate_ntg_correction(self, correction):
+    def _sab_validate_ntg_correction(self, correction, *, allowed_final=None, allowed_final_credit=None):
         self.ensure_one()
         correction.ensure_one()
         source, credit = self.sudo(), correction.sudo()
+        empty = self.env['account.move'].sudo().browse()
+        allowed_final = allowed_final.sudo() if allowed_final else empty
+        allowed_final_credit = allowed_final_credit.sudo() if allowed_final_credit else empty
         if (source.state != 'posted' or source.move_type != 'out_invoice'
                 or credit.move_type != 'out_refund' or credit.reversed_entry_id != source
                 or credit.sab_purchase_ntg_correction_of_id != source
@@ -515,22 +545,59 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
                 or credit.auto_post != 'no' or credit.transaction_ids or not (credit.ref or '').strip()):
             raise ValidationError(_('Schlussrechnungskorrektur: Herkunft oder Konditionen stimmen nicht überein.'))
         review = source.sab_purchase_ntg_draft_review_id
+        historical_credits = empty
         if review:
             original = review.sab_revision_of_id
             rows = source.invoice_line_ids.filtered(lambda row: row.display_type in (False, 'product'))
+            if allowed_final and (len(allowed_final) != 1
+                    or allowed_final.sab_purchase_ntg_final_origin_id != original
+                    or allowed_final.company_id != source.company_id
+                    or allowed_final.move_type != 'out_invoice'
+                    or allowed_final.state not in ('draft', 'posted')
+                    or review not in allowed_final.invoice_line_ids.sale_line_ids.order_id
+                    or allowed_final.sab_purchase_ntg_draft_review_id):
+                raise ValidationError(_('Nachtragsberichtigung: Nachfolgende Schlussrechnung nicht eindeutig.'))
+            if allowed_final_credit and (not allowed_final or len(allowed_final_credit) != 1
+                    or allowed_final_credit.sab_purchase_ntg_correction_of_id != allowed_final
+                    or allowed_final_credit.reversed_entry_id != allowed_final
+                    or allowed_final_credit.company_id != source.company_id
+                    or allowed_final_credit.move_type != 'out_refund'
+                    or allowed_final_credit.state not in ('draft', 'posted')
+                    or review not in allowed_final_credit.invoice_line_ids.sale_line_ids.order_id):
+                raise ValidationError(_('Nachtragsberichtigung: Berichtigung des Nachfolgebelegs nicht eindeutig.'))
             if (source.sab_purchase_ntg_final_origin_id or source.reversed_entry_id
                     or not review.sab_purchase_ntg_review or not original
                     or original.company_id != source.company_id or review.company_id != source.company_id
                     or not rows or rows.sale_line_ids.order_id != review
                     or any(len(row.sale_line_ids) != 1 or row.is_downpayment for row in rows)
-                    or (review.invoice_ids - source - credit).filtered(lambda move: move.state != 'cancel')):
+                    or (review.invoice_ids - source - credit - allowed_final - allowed_final_credit).filtered(
+                        lambda move: move.state != 'cancel')):
                 raise ValidationError(_('Nachtragsberichtigung: Weitere Belege oder unklare historische Positionsherkunft zuerst klären.'))
+        elif allowed_final or allowed_final_credit:
+            raise ValidationError(_('Nur eine separat vollständig berichtigte Nachtragsrechnung darf einen Nachfolgebeleg haben.'))
+        elif source.sab_purchase_ntg_final_origin_id:
+            # When this final invoice included a previously reversed separate
+            # NTG, the earlier credit must not be mistaken for a second credit
+            # of the final invoice. Verify the entire historical pair again.
+            origin = source.sab_purchase_ntg_final_origin_id
+            reviews = source.invoice_line_ids.sale_line_ids.order_id.filtered(
+                lambda order: order.sab_purchase_ntg_review and order.sab_revision_of_id == origin)
+            for prior_review in reviews:
+                prior = prior_review.sab_purchase_ntg_separate_move_ids.filtered(lambda move: move.state != 'cancel')
+                if not prior:
+                    continue
+                prior_credit = prior.sab_purchase_ntg_correction_ids
+                if len(prior) != 1 or prior.state != 'posted' or len(prior_credit) != 1 or prior_credit.state != 'posted':
+                    raise ValidationError(_('Schlussrechnungskorrektur: Frühere separate Nachtragsrechnung nicht vollständig berichtigt.'))
+                prior._sab_validate_ntg_correction(prior_credit, allowed_final=source, allowed_final_credit=credit)
+                historical_credits |= prior_credit
         # Complete reversal, not a partial refund. Other active linked credits
         # require individual reconciliation.
         other = self.env['account.move'].sudo().search([
             ('reversed_entry_id', '=', source.id), ('id', '!=', credit.id), ('state', '!=', 'cancel')])
         linked = source.invoice_line_ids.sale_line_ids.invoice_lines.move_id
-        if other or (linked - credit).filtered(lambda move: move.move_type == 'out_refund' and move.state != 'cancel'):
+        if other or (linked - credit - allowed_final_credit - historical_credits).filtered(
+                lambda move: move.move_type == 'out_refund' and move.state != 'cancel'):
             raise ValidationError(_('Schlussrechnungskorrektur: Weitere Gutschriften zuerst kaufmännisch klären.'))
         if (_ntg_correction_lines(source) != _ntg_correction_lines(credit)
                 or source.currency_id.compare_amounts(source.amount_untaxed, credit.amount_untaxed)
