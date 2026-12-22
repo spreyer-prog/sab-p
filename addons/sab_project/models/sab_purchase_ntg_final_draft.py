@@ -1,5 +1,5 @@
 """Prepare and explicitly post one validated final invoice for the original contract and approved purchasing NTG."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextvars import ContextVar
 from math import isfinite
 
@@ -18,6 +18,28 @@ from .sab_purchase_ntg_overview import _review_overview_status
 
 _FINAL_FIELD = 'sab_purchase_ntg_final_origin_id'
 _FINAL_CREATE = ContextVar('sab_purchase_ntg_final_create', default=None)
+_CORRECTION_FIELD = 'sab_purchase_ntg_correction_of_id'
+_CORRECTION_CREATE = ContextVar('sab_purchase_ntg_correction_create', default=None)
+_CORRECTION_POST = ContextVar('sab_purchase_ntg_correction_post', default=None)
+
+
+def _ntg_correction_lines(move):
+    """Compare native business rows, preserving the original allocation."""
+    result = Counter()
+    for row in move.invoice_line_ids:
+        if row.display_type not in (False, 'product'):
+            if row.sale_line_ids or not move.currency_id.is_zero(row.price_subtotal):
+                raise ValidationError(_('Schlussrechnungskorrektur: Unerwartete Belegposition.'))
+            continue
+        numbers = (row.quantity, row.price_unit, row.discount, row.price_subtotal, row.price_total)
+        if len(row.sale_line_ids) != 1 or not all(isfinite(v) for v in numbers):
+            raise ValidationError(_('Schlussrechnungskorrektur: Nicht eindeutige oder ungültige Rechnungsposition.'))
+        result[(row.sale_line_ids.id, row.product_id.id, row.product_uom_id.id,
+                row.account_id.id, tuple(sorted(row.tax_ids.ids)), bool(row.is_downpayment),
+                tuple(sorted((row.analytic_distribution or {}).items())), *numbers)] += 1
+    if not result:
+        raise ValidationError(_('Schlussrechnungskorrektur: Keine eindeutigen Rechnungspositionen.'))
+    return result
 
 
 def _remaining_contract_line(line, empty_moves, existing):
@@ -87,6 +109,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         ('none', 'Kein sichtbarer Schlussrechnungsbeleg'),
         ('draft', 'Schlussrechnung – Prüfentwurf'), ('posted', 'Schlussrechnung – gebucht'),
         ('cancel', 'Schlussrechnung – storniert'),
+        ('correction_draft', 'Schlussrechnung – Berichtigungsentwurf'),
+        ('corrected', 'Schlussrechnung – vollständig berichtigt'),
         ('not_included', 'Nicht im vorhandenen Schlussrechnungsbeleg enthalten'),
         ('review', 'Belegzuordnung prüfen / nicht lesbar')],
         string='Schlussrechnungsstand', compute='_compute_sab_ntg_final_document', compute_sudo=False,
@@ -116,6 +140,15 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 sales.check_access('read')
                 if self not in sales.order_id:
                     return empty, 'not_included'
+            corrections = moves.sab_purchase_ntg_correction_ids
+            corrections.check_access('read')
+            if corrections and moves.state == 'posted':
+                if len(corrections) != 1 or corrections.reversed_entry_id != moves:
+                    return empty, 'review'
+                if corrections.state == 'posted':
+                    return moves, 'corrected'
+                if corrections.state == 'draft':
+                    return moves, 'correction_draft'
             return moves, moves.state
         except AccessError:
             return empty, 'review'
@@ -127,7 +160,11 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         'sab_revision_of_id.sab_purchase_ntg_final_move_ids.state',
         'sab_revision_of_id.sab_purchase_ntg_final_move_ids.move_type',
         'sab_revision_of_id.sab_purchase_ntg_final_move_ids.company_id',
-        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.invoice_line_ids.sale_line_ids.order_id')
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.invoice_line_ids.sale_line_ids.order_id',
+        'sab_purchase_ntg_final_move_ids.sab_purchase_ntg_correction_ids.state',
+        'sab_purchase_ntg_final_move_ids.sab_purchase_ntg_correction_ids.reversed_entry_id',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.sab_purchase_ntg_correction_ids.state',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.sab_purchase_ntg_correction_ids.reversed_entry_id')
     @api.depends_context('uid', 'company')
     def _compute_sab_ntg_final_document(self):
         for order in self:
@@ -302,8 +339,106 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
     _unique_ntg_final_draft = models.Constraint('UNIQUE(sab_purchase_ntg_final_origin_id)',
         'Für diesen Auftrag existiert bereits ein Schlussrechnungs-Prüfentwurf.')
 
+    sab_purchase_ntg_correction_of_id = fields.Many2one('account.move', string='Berichtigung der SAB-P-Schlussrechnung',
+        readonly=True, copy=False, index=True, ondelete='restrict', check_company=True)
+    sab_purchase_ntg_correction_ids = fields.One2many('account.move', _CORRECTION_FIELD,
+        string='Schlussrechnungsberichtigung', readonly=True, copy=False)
+    _unique_ntg_correction = models.Constraint('UNIQUE(sab_purchase_ntg_correction_of_id)',
+        'Für diese Schlussrechnung existiert bereits eine Berichtigung.')
+
+    def _sab_lock_ntg_correction_scope(self, correction=None):
+        self.ensure_one()
+        self.check_access('read')
+        origin = self.sab_purchase_ntg_final_origin_id
+        if not origin or self.company_id != self.env.company:
+            raise ValidationError(_('Bitte die SAB-P-Schlussrechnung der aktiven Firma öffnen.'))
+        origin._sab_check_ntg_invoice_draft_user()
+        self.env.flush_all()
+        orders = origin.sudo() | self.sudo().invoice_line_ids.sale_line_ids.order_id
+        orders._sab_lock_bom_order()
+        _acquire_billing_gates(self.env.cr, orders.ids)
+        ids = sorted(set(self.ids + (correction.ids if correction else [])))
+        self.env.cr.execute('SELECT id FROM account_move WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(ids)])
+        self.env.cr.execute('SELECT id FROM account_move_line WHERE move_id IN %s ORDER BY id FOR UPDATE', [tuple(ids)])
+        self.env.invalidate_all(flush=False)
+        if self.state != 'posted' or self.move_type != 'out_invoice':
+            raise ValidationError(_('Nur gebuchte Schlussrechnungen können berichtigt werden.'))
+
+    def _sab_validate_ntg_correction(self, correction):
+        self.ensure_one()
+        correction.ensure_one()
+        source, credit = self.sudo(), correction.sudo()
+        if (source.state != 'posted' or source.move_type != 'out_invoice'
+                or credit.move_type != 'out_refund' or credit.reversed_entry_id != source
+                or credit.sab_purchase_ntg_correction_of_id != source
+                or credit.sab_purchase_ntg_final_origin_id or credit.sab_purchase_ntg_draft_review_id
+                or credit.company_id != source.company_id or credit.currency_id != source.currency_id
+                or credit.partner_id != source.partner_id
+                or credit.partner_shipping_id != source.partner_shipping_id
+                or credit.fiscal_position_id != source.fiscal_position_id
+                or credit.invoice_currency_rate != source.invoice_currency_rate
+                or credit.auto_post != 'no' or credit.transaction_ids or not (credit.ref or '').strip()):
+            raise ValidationError(_('Schlussrechnungskorrektur: Herkunft oder Konditionen stimmen nicht überein.'))
+        # This first supported correction is a complete reversal, not a partial
+        # refund. Other active linked credits require individual reconciliation.
+        other = self.env['account.move'].sudo().search([
+            ('reversed_entry_id', '=', source.id), ('id', '!=', credit.id), ('state', '!=', 'cancel')])
+        linked = source.invoice_line_ids.sale_line_ids.invoice_lines.move_id
+        if other or (linked - credit).filtered(lambda move: move.move_type == 'out_refund' and move.state != 'cancel'):
+            raise ValidationError(_('Schlussrechnungskorrektur: Weitere Gutschriften zuerst kaufmännisch klären.'))
+        if (_ntg_correction_lines(source) != _ntg_correction_lines(credit)
+                or source.currency_id.compare_amounts(source.amount_untaxed, credit.amount_untaxed)
+                or source.currency_id.compare_amounts(source.amount_total, credit.amount_total)):
+            raise ValidationError(_('Schlussrechnungskorrektur: Nur die vollständige betrags- und positionsgleiche Berichtigung ist freigegeben.'))
+
+    def _reverse_moves(self, default_values_list=None, cancel=False):
+        if not self.sudo().filtered(_FINAL_FIELD):
+            return super()._reverse_moves(default_values_list=default_values_list, cancel=cancel)
+        self.ensure_one()
+        self.check_access('write')
+        if cancel or not default_values_list or len(default_values_list) != 1:
+            raise ValidationError(_('SAB-P-Schlussrechnung: Nur eine einzelne Gutschrift als Entwurf erstellen.'))
+        values = dict(default_values_list[0])
+        if values.get('auto_post', 'no') != 'no' or not (values.get('ref') or '').strip():
+            raise ValidationError(_('Bitte eine begründete Gutschrift ohne automatische Buchung erstellen.'))
+        with self.env.cr.savepoint():
+            self._sab_lock_ntg_correction_scope()
+            existing = self.sudo().sab_purchase_ntg_correction_ids
+            if existing:
+                correction = self.browse(existing.id)
+                correction.check_access('read')
+                if correction.state not in ('draft', 'posted'):
+                    raise ValidationError(_('Vorhandene Berichtigung zuerst klären.'))
+                self._sab_validate_ntg_correction(correction)
+                return correction
+            values.update({_CORRECTION_FIELD: self.id, 'auto_post': 'no', 'state': 'draft',
+                           'transaction_ids': [Command.clear()]})
+            token = _CORRECTION_CREATE.set((self.env.cr, self.env.uid, self.id))
+            try:
+                correction = super()._reverse_moves(default_values_list=[values], cancel=False)
+            finally:
+                _CORRECTION_CREATE.reset(token)
+            self._sab_validate_ntg_correction(correction)
+            if correction.state != 'draft':
+                raise ValidationError(_('Berichtigung muss als ungebuchter Entwurf entstehen.'))
+            return correction
+
     @api.model_create_multi
     def create(self, vals_list):
+        default_correction = self.env.context.get('default_' + _CORRECTION_FIELD)
+        default_reversed = self.env.context.get('default_reversed_entry_id')
+        normalized = []
+        for vals in vals_list:
+            correction_id = vals.get(_CORRECTION_FIELD, default_correction)
+            reversed_id = vals.get('reversed_entry_id', default_reversed)
+            if correction_id or (reversed_id and self.sudo().browse(reversed_id).sab_purchase_ntg_final_origin_id):
+                if (not correction_id or correction_id != reversed_id
+                        or _CORRECTION_CREATE.get() != (self.env.cr, self.env.uid, correction_id)
+                        or vals.get('move_type') != 'out_refund' or vals.get('auto_post') != 'no'
+                        or vals.get('state', 'draft') != 'draft'):
+                    raise AccessError(_('Schlussrechnungsberichtigungen nur aus dem ursprünglichen Beleg erstellen.'))
+            normalized.append(dict(vals, **{_CORRECTION_FIELD: correction_id or False}))
+        vals_list = normalized
         default_origin = self.env.context.get('default_' + _FINAL_FIELD)
         for vals in vals_list:
             origin_id = vals.get(_FINAL_FIELD, default_origin)
@@ -314,6 +449,19 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
                                for vals in vals_list])
 
     def write(self, vals):
+        if _CORRECTION_FIELD in vals:
+            raise AccessError(_('Die Herkunft der Schlussrechnungsberichtigung ist festgeschrieben.'))
+        corrections = self.sudo().filtered(_CORRECTION_FIELD)
+        if corrections:
+            if 'reversed_entry_id' in vals or vals.get('auto_post', 'no') != 'no':
+                raise ValidationError(_('Berichtigungsherkunft und manuelle Buchung sind festgeschrieben.'))
+            if vals.get('state') == 'posted' and (len(self) != 1 or
+                    _CORRECTION_POST.get() != (self.env.cr, self.env.uid, self.id)):
+                raise ValidationError(_('Bitte die vollständige Berichtigung über die native Rechnungsbuchung bestätigen.'))
+            if 'state' in vals and vals['state'] != 'posted' and corrections.filtered(lambda move: move.state == 'posted'):
+                raise ValidationError(_('Gebuchte Berichtigungen nicht direkt zurücksetzen.'))
+        if vals.get('reversed_entry_id') and self.sudo().browse(vals['reversed_entry_id']).sab_purchase_ntg_final_origin_id:
+            raise ValidationError(_('Eine Berichtigung muss aus der SAB-P-Schlussrechnung erzeugt werden.'))
         if _FINAL_FIELD in vals:
             raise AccessError(_('Die Herkunft des Schlussrechnungs-Prüfentwurfs ist festgeschrieben.'))
         marked = self.sudo().filtered(_FINAL_FIELD)
@@ -327,8 +475,14 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         return super().write(vals)
 
     def copy_data(self, default=None):
+        if self.sudo().filtered(_CORRECTION_FIELD):
+            raise ValidationError(_('Schlussrechnungsberichtigungen dürfen nicht dupliziert werden.'))
         if self.sudo().filtered(_FINAL_FIELD):
-            raise ValidationError(_('Schlussrechnungs-Prüfentwürfe dürfen nicht dupliziert werden.'))
+            values = default or {}
+            if (len(self) != 1 or _CORRECTION_CREATE.get() != (self.env.cr, self.env.uid, self.id)
+                    or values.get('move_type') != 'out_refund' or values.get('reversed_entry_id') != self.id
+                    or values.get(_CORRECTION_FIELD) != self.id):
+                raise ValidationError(_('Schlussrechnungen dürfen nicht dupliziert werden. Nur eine kontrollierte Berichtigung ist zulässig.'))
         return super().copy_data(default)
 
     def action_sab_book_ntg_final(self):
@@ -373,4 +527,51 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
     def _post(self, soft=True):
         if self.sudo().filtered(_FINAL_FIELD) and (soft or not _is_authorized_final_booking(self)):
             raise ValidationError(_('Schlussrechnung mit Nachträgen: Bitte die ausdrückliche Buchungsaktion mit erneuter Vertragsprüfung verwenden.'))
-        return super()._post(soft=soft)
+        corrections = self.sudo().filtered(lambda move: move.sab_purchase_ntg_correction_of_id
+                                          or move.reversed_entry_id.sab_purchase_ntg_final_origin_id)
+        if not corrections:
+            return super()._post(soft=soft)
+        self.ensure_one()
+        self.check_access('write')
+        source = self.sab_purchase_ntg_correction_of_id
+        if (not source or soft or self.state != 'draft' or self.auto_post != 'no'
+                or (self.date and self.date > fields.Date.context_today(self))):
+            raise ValidationError(_('Nur einen geprüften, nicht automatisch oder zukünftig zu buchenden Berichtigungsentwurf bestätigen.'))
+        with self.env.cr.savepoint():
+            source._sab_lock_ntg_correction_scope(self)
+            if (self.state != 'draft' or self.auto_post != 'no'
+                    or (self.date and self.date > fields.Date.context_today(self))):
+                raise ValidationError(_('Der Berichtigungsentwurf wurde zwischenzeitlich verändert.'))
+            source._sab_validate_ntg_correction(self)
+            token = _CORRECTION_POST.set((self.env.cr, self.env.uid, self.id))
+            try:
+                result = super()._post(soft=False)
+                if self.state != 'posted':
+                    raise ValidationError(_('Native Berichtigungsbuchung nicht abgeschlossen.'))
+                source._sab_validate_ntg_correction(self)
+            finally:
+                _CORRECTION_POST.reset(token)
+            return result
+
+
+class AccountMoveReversalPurchaseNtgFinal(models.TransientModel):
+    _inherit = 'account.move.reversal'
+
+    def reverse_moves(self, is_modify=False):
+        self.ensure_one()
+        if not self.move_ids.sudo().filtered(_FINAL_FIELD):
+            return super().reverse_moves(is_modify=is_modify)
+        if len(self.move_ids) != 1 or is_modify or not (self.reason or '').strip():
+            raise ValidationError(_('SAB-P-Schlussrechnung: Eine begründete vollständige Gutschrift ohne automatische Neuausstellung wählen.'))
+        self.check_access('write')
+        move = self.move_ids
+        values = {'partner_bank_id': False, **self._prepare_default_reversal(move)}
+        correction = move._reverse_moves(default_values_list=[values], cancel=False)
+        # Reopening an already posted correction must not recompute its bank
+        # details or log another reversal on the historical source document.
+        if correction.state == 'draft':
+            correction._compute_partner_bank_id()
+        self.new_move_ids = correction
+        return {'name': _('Schlussrechnungsberichtigung'), 'type': 'ir.actions.act_window',
+                'res_model': 'account.move', 'view_mode': 'form', 'res_id': correction.id,
+                'context': {'default_move_type': 'out_refund', 'create': False}}

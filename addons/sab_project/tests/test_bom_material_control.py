@@ -1282,6 +1282,38 @@ class TestMaterialControl(TransactionCase):
                           if r.id in {entry[0] for entry in original_order_lines}], original_order_lines)
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
 
+        # Native credit-note wizard: full exact reversal, no replacement or
+        # automatic posting, original and previous advances stay posted.
+        wizard = self.env['account.move.reversal'].sudo().with_context(
+            active_model='account.move', active_ids=final.ids).create({
+                'move_ids': [Command.set(final.ids)], 'company_id': final.company_id.id,
+                'journal_id': final.journal_id.id, 'reason': 'SYN Schlussrechnung berichtigen',
+                'date': final.invoice_date or final.date})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.modify_moves()
+        correction = self.env['account.move'].sudo().browse(wizard.refund_moves()['res_id'])
+        self.assertEqual(correction.state, 'draft')
+        self.assertEqual(correction.reversed_entry_id, final)
+        self.assertEqual(correction.sab_purchase_ntg_correction_of_id, final)
+        self.assertEqual(wizard.refund_moves()['res_id'], correction.id)
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'correction_draft')
+        self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'correction_draft')
+        row = correction.invoice_line_ids.filtered(lambda line: sale_row in line.sale_line_ids)
+        price = row.price_unit
+        row.price_unit = price + 1
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            correction.action_post()
+        self.assertEqual(correction.state, 'draft')
+        row.price_unit = price
+        correction.action_post()
+        self.assertEqual(correction.state, 'posted')
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'corrected')
+        self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'corrected')
+        self.assertEqual(final.state, 'posted')
+        self.assertAlmostEqual(correction.amount_untaxed, final.amount_untaxed, places=2)
+        self.assertEqual(partial.state, 'posted')
+        self.assertEqual(advance.state, 'posted')
+
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
