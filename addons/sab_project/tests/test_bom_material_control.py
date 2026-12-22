@@ -1205,6 +1205,54 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
         self.assertFalse(order.invoice_ids or purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
 
+        # Do not silently duplicate a separate NTG review invoice.
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.sudo().action_sab_prepare_ntg_final_draft()
+        move.unlink()  # only this synthetic, never-posted test draft
+        contract = order.order_line.filtered(lambda row: not row.display_type and not row.is_downpayment)
+        contract.product_id.product_tmpl_id.sudo().with_company(company).property_account_income_id = income
+        contract.product_id.product_tmpl_id.sudo().write({'invoice_policy': 'order'})
+        base_net = sum(contract.mapped('price_subtotal'))
+        partial_line = contract.filtered(lambda row: row.product_uom_qty >= 2 and row.price_subtotal > 0)[:1]
+        self.assertTrue(partial_line)
+        partial_vals = order._prepare_invoice()
+        partial_vals['invoice_line_ids'] = [Command.create(partial_line._prepare_invoice_line(quantity=1))]
+        partial = self.env['account.move'].sudo().create(partial_vals)
+        partial._post(soft=False)
+        self.assertEqual(partial.state, 'posted')
+        advance_wizard = self.env['sale.advance.payment.inv'].sudo().create({
+            'sale_order_ids': [Command.set(order.ids)], 'advance_payment_method': 'percentage', 'amount': 10})
+        advance = advance_wizard._create_invoices(order)
+        advance._post(soft=False)
+        self.assertEqual(advance.state, 'posted')
+        self.assertGreater(advance.amount_untaxed, 0)
+        final_action = order.sudo().action_sab_prepare_ntg_final_draft()
+        final = self.env['account.move'].sudo().browse(final_action['res_id'])
+        self.assertEqual(final.state, 'draft')
+        self.assertEqual(final.sab_purchase_ntg_final_origin_id, order)
+        self.assertEqual(final.invoice_line_ids.filtered('is_downpayment').mapped('quantity'),
+                         [-1.0] * len(final.invoice_line_ids.filtered('is_downpayment')))
+        self.assertAlmostEqual(sum(final.invoice_line_ids.filtered('is_downpayment').mapped('price_subtotal')),
+                               -advance.amount_untaxed, places=2)
+        self.assertAlmostEqual(final.amount_untaxed, base_net + entry['net'] - partial.amount_untaxed - advance.amount_untaxed, places=2)
+        self.assertEqual(final.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids).sale_line_ids, sale_row)
+        self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], final.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            final._post(soft=False)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            final.write({'state': 'posted'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            final.write({'auto_post': 'at_date'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            final.write({'sab_purchase_ntg_final_origin_id': False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            final.copy()
+        self.assertEqual(partial.state, 'posted')
+        self.assertEqual(advance.state, 'posted')
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line
+                          if r.id in {entry[0] for entry in original_order_lines}], original_order_lines)
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
+
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
