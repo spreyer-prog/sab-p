@@ -16,6 +16,34 @@ from .sab_purchase_ntg_scope import (PHYSICAL_SCOPE_DEPENDS, review_has_active_m
 
 _NO_BILL_WRITE = ContextVar('sab_purchase_ntg_no_bill_write', default=False)
 _FINAL_BOOKING = ContextVar('sab_purchase_ntg_final_booking', default=None)
+_CORRECTION_CREATE = ContextVar('sab_purchase_ntg_correction_create', default=None)
+_CORRECTION_POST = ContextVar('sab_purchase_ntg_correction_post', default=None)
+
+
+def _is_sab_ntg_invoice(move):
+    return bool(move and (move.sab_purchase_ntg_final_origin_id or move.sab_purchase_ntg_draft_review_id))
+
+
+def _is_authorized_ntg_correction_copy(move, values):
+    scope = _CORRECTION_CREATE.get()
+    return bool(scope and len(move) == 1 and scope[0] is move.env.cr
+                and scope[1:] == (move.env.uid, move.id)
+                and _is_sab_ntg_invoice(move) and move.state == 'posted'
+                and move.move_type == 'out_invoice' and values.get('move_type') == 'out_refund'
+                and values.get('reversed_entry_id') == move.id
+                and values.get('sab_purchase_ntg_correction_of_id') == move.id)
+
+
+def _is_authorized_separate_ntg_correction(move):
+    scope = _CORRECTION_POST.get()
+    if not (scope and len(move) == 1 and scope[0] is move.env.cr
+            and scope[1:] == (move.env.uid, move.id)):
+        return False
+    source = move.sab_purchase_ntg_correction_of_id
+    return bool(move.move_type == 'out_refund' and source and move.reversed_entry_id == source
+                and source.state == 'posted' and source.move_type == 'out_invoice'
+                and source.sab_purchase_ntg_draft_review_id and not source.sab_purchase_ntg_final_origin_id
+                and source.company_id == move.company_id)
 
 
 def _is_authorized_final_booking(move):
@@ -617,7 +645,9 @@ class AccountMovePurchaseNtgBilling(models.Model):
                     for order in refund_orders:
                         if order.sab_purchase_ntg_review and order.invoice_ids.filtered(lambda move:
                                 move.state == 'posted' and move.sab_purchase_ntg_draft_review_id == order):
-                            raise ValidationError(_('Separate Nachtragsrechnung: Gesonderter geprüfter Korrekturablauf erforderlich.'))
+                            if (len(due) != 1 or not _is_authorized_separate_ntg_correction(refunds)
+                                    or refunds.sab_purchase_ntg_correction_of_id.sab_purchase_ntg_draft_review_id != order):
+                                raise ValidationError(_('Separate Nachtragsrechnung: Nur die geprüfte vollständige Berichtigung ist zulässig.'))
                         _check_original_purchase_ntg_refunds(order, refunds)
                     # The normal review and closure guards remain active for
                     # every other invoice, including unmarked technical drafts.

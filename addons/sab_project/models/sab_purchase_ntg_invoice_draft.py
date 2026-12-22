@@ -9,6 +9,7 @@ from odoo.fields import Command
 from .sab_purchase_ntg_billing import (
     _acquire_billing_gates, _lock_ntg_source_rows,
     _FINAL_BOOKING, _is_authorized_final_booking,
+    _is_authorized_ntg_correction_copy, _is_authorized_separate_ntg_correction,
 )
 from .sab_purchase_ntg_overview import _documented_approval_matches
 
@@ -229,8 +230,9 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
         return super().write(vals)
 
     def copy_data(self, default=None):
-        if self.sudo().filtered(_DRAFT_FIELD):
-            raise ValidationError(_('Nachtrags-Prüfentwürfe dürfen nicht dupliziert werden.'))
+        if (self.sudo().filtered(_DRAFT_FIELD)
+                and not _is_authorized_ntg_correction_copy(self, default or {})):
+            raise ValidationError(_('Nachtragsrechnungen dürfen nicht dupliziert werden. Nur die geprüfte vollständige Berichtigung ist zulässig.'))
         return super().copy_data(default)
 
     def action_sab_book_ntg_separate(self):
@@ -288,6 +290,7 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
         if self.sudo().filtered(_DRAFT_FIELD) and (soft or not _is_authorized_final_booking(self)):
             raise ValidationError(_('Bitte die geprüfte Nachtragsrechnung über die ausdrückliche Buchungsaktion buchen.'))
         if self.sudo().filtered(lambda move: move.move_type == 'out_refund'
-                                and move.reversed_entry_id.sab_purchase_ntg_draft_review_id):
-            raise ValidationError(_('Berichtigung einer separaten Nachtragsrechnung erfordert einen gesondert geprüften Korrekturablauf.'))
+                                and move.reversed_entry_id.sab_purchase_ntg_draft_review_id
+                                and not _is_authorized_separate_ntg_correction(move)):
+            raise ValidationError(_('Separate Nachtragsrechnung: Nur die geprüfte vollständige Berichtigung ist zulässig.'))
         return super()._post(soft=soft)
