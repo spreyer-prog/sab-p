@@ -14,6 +14,7 @@ from .sab_receipt_move_distribution import (_entry_grid_quantity, _entry_move_di
                                             receipt_allocation_preview, format_receipt_preview)
 from .sab_receipt_entry_grouping import receipt_groups, distribute_group_deliveries
 from .sab_receipt_entry_transfer import transfer_group_entries
+from .sab_receipt_skip_history import normalize_skip_history, undo_skip_selection
 from .sab_receipt_commercial_signature import receipt_commercial_signature
 from .sab_receipt_entry_guard import (create_reviewed_entry, assert_review_creation,
                                       assert_header_edit, assert_line_edit)
@@ -244,6 +245,8 @@ class PurchaseOrderReceiptEntry(models.Model):
                 'is_open': True, **entry_state(group),
             }) for group in groups],
         })
+        if source_entry is not None:
+            wizard._sab_set_skip_history(source_entry._sab_normalized_skip_history())
         return {'type': 'ir.actions.act_window', 'name': 'Wareneingang buchen',
                 'res_model': wizard._name, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.view_sab_receipt_entry_form').id, 'form')],
@@ -443,27 +446,52 @@ class SabReceiptEntry(models.TransientModel):
         # Server-owned UI history: called only under the dialog/line locks.
         return super(SabReceiptEntry, self).write({'skip_history': history})
 
-    def _sab_last_skipped_line(self):
+    def _sab_skipped_native_members(self):
         self.ensure_one()
-        skipped = self.line_ids.filtered(lambda row: row.is_open and row.is_skipped)
-        for row_id in reversed(self.skip_history or []):
-            if row_id in skipped.ids:
-                return skipped.browse(row_id)
-        return skipped.browse()
+        return {row.id: [part[0] for part in row.allocation_parts or []]
+                for row in self.line_ids if row.is_open and row.is_skipped}
 
-    @api.depends('superseded', 'skip_history', 'line_ids.is_skipped', 'line_ids.is_open')
+    def _sab_normalized_skip_history(self):
+        return normalize_skip_history(self.skip_history, self._sab_skipped_native_members())
+
+    @api.depends('superseded', 'skip_history', 'line_ids.is_skipped', 'line_ids.is_open',
+                 'line_ids.allocation_parts')
     def _compute_can_undo_skip(self):
         for wizard in self:
-            wizard.can_undo_skip = not wizard.superseded and bool(wizard._sab_last_skipped_line())
+            wizard.can_undo_skip = not wizard.superseded and bool(wizard._sab_normalized_skip_history())
             wizard.skipped_count = len(wizard.line_ids.filtered(lambda row: row.is_open and row.is_skipped))
 
     def action_undo_last_skip(self):
         self.ensure_one()
-        self._sab_lock_current_entry()
-        row = self._sab_last_skipped_line()
-        if not row:
-            raise ValidationError('Keine Rückstellung in dieser Ansicht vorhanden. Einzelne Positionen können direkt wiederhergestellt werden.')
-        return row.action_restore_delivery()
+        with self.env.cr.savepoint():
+            self._sab_lock_current_entry()
+            picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
+            if picking.id != self.picking_id.id or snapshot != self.snapshot:
+                raise ValidationError('Wareneingang wurde zwischenzeitlich geändert. Bitte neu öffnen.')
+            try:
+                self._sab_checked_groups(rows)
+                selected, split = undo_skip_selection(self.skip_history, self._sab_skipped_native_members())
+                if not selected:
+                    raise ValidationError('Keine Rückstellung vorhanden. Einzelne Positionen können direkt wiederhergestellt werden.')
+                if split:
+                    if not self.group_compatible:
+                        raise ValidationError('Rückstellung nicht eindeutig. Bitte Einzelpositionen prüfen.')
+                    # A grouped row may contain two separately deferred lines.
+                    # Split without redistributing any of the entered quantities.
+                    action = self._sab_switch_view(False)
+                    replacement = self.browse(action['res_id'])
+                    return replacement.action_undo_last_skip()
+                restore = [(row, float(_entry_grid_quantity(row.previous_delivery_qty, row.uom_id.rounding)))
+                           for row in self.line_ids.browse(selected)]
+                if any(row.delivery_qty != 0 for row, quantity in restore):
+                    raise ValueError('Zurückgestellte Position muss Liefermenge 0 haben.')
+            except (ValueError, InvalidOperation, TypeError) as exc:
+                raise ValidationError(str(exc)) from exc
+            for row, quantity in restore:
+                row.write({'is_skipped': False, 'delivery_qty': quantity,
+                           'previous_delivery_qty': 0.0, 'confirm_overdelivery': False})
+            self._sab_set_skip_history(self._sab_normalized_skip_history())
+            return self._sab_reopen()
 
     def _sab_reopen(self):
         self.ensure_one()
@@ -621,8 +649,10 @@ class SabReceiptEntryLine(models.TransientModel):
         if not self.is_skipped:
             self.write({'is_skipped': True, 'previous_delivery_qty': self.delivery_qty,
                         'delivery_qty': 0.0, 'confirm_overdelivery': False})
-            history = [row_id for row_id in (self.wizard_id.skip_history or []) if row_id != self.id]
-            self.wizard_id._sab_set_skip_history(history + [self.id])
+            history = self.wizard_id._sab_normalized_skip_history()
+            members = self.wizard_id._sab_skipped_native_members()
+            self.wizard_id._sab_set_skip_history(
+                normalize_skip_history(history + [members[self.id]], members))
         return self.wizard_id._sab_reopen()
 
     def action_restore_delivery(self):
@@ -634,8 +664,7 @@ class SabReceiptEntryLine(models.TransientModel):
         if self.is_skipped:
             self.write({'is_skipped': False, 'delivery_qty': self.previous_delivery_qty,
                         'previous_delivery_qty': 0.0, 'confirm_overdelivery': False})
-            self.wizard_id._sab_set_skip_history(
-                [row_id for row_id in (self.wizard_id.skip_history or []) if row_id != self.id])
+            self.wizard_id._sab_set_skip_history(self.wizard_id._sab_normalized_skip_history())
         return self.wizard_id._sab_reopen()
 
     @api.model_create_multi

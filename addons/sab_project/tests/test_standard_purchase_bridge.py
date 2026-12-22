@@ -2085,6 +2085,40 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             entry = self.env['sab.receipt.entry'].browse(individual.action_show_grouped()['res_id'])
         self.assertEqual(entry.line_ids.delivery_qty, 3)
         self.assertEqual(entry.delivery_note, 'SYN-MIXED-1')
+        # A deferred group remains one undo operation after switching views.
+        entry.line_ids.action_skip_delivery()
+        self.assertTrue(entry.can_undo_skip)
+        previous_entry = entry
+        entry = self.env['sab.receipt.entry'].browse(entry.action_show_individual()['res_id'])
+        self.assertTrue(previous_entry.superseded)
+        self.assertTrue(entry.can_undo_skip)
+        self.assertEqual(sum(entry.line_ids.mapped('delivery_qty')), 0)
+        entry.action_undo_last_skip()
+        self.assertEqual(sum(entry.line_ids.mapped('delivery_qty')), 3)
+        self.assertFalse(any(entry.line_ids.mapped('is_skipped')))
+        self.assertFalse(entry.can_undo_skip)
+        if not merged:
+            # Two independent deferrals combined into one visible row must
+            # undo only the last native position, reopening the split view.
+            project_row = entry.line_ids.filtered(lambda row: row.purchase_line_id == bound)
+            free_row = entry.line_ids.filtered(lambda row: row.purchase_line_id == free)
+            project_row.action_skip_delivery()
+            free_row.action_skip_delivery()
+            entry = self.env['sab.receipt.entry'].browse(entry.action_show_grouped()['res_id'])
+            self.assertTrue(entry.can_undo_skip)
+            entry = self.env['sab.receipt.entry'].browse(entry.action_undo_last_skip()['res_id'])
+            self.assertFalse(entry.group_compatible)
+            self.assertEqual({row.purchase_line_id.id: row.delivery_qty for row in entry.line_ids},
+                             {bound.id: 0, free.id: 1})
+            self.assertTrue(entry.can_undo_skip)
+            entry.action_undo_last_skip()
+            self.assertEqual({row.purchase_line_id.id: row.delivery_qty for row in entry.line_ids},
+                             {bound.id: 2, free.id: 1})
+            self.assertFalse(entry.can_undo_skip)
+        entry = self.env['sab.receipt.entry'].browse(entry.action_show_grouped()['res_id'])
+        self.assertEqual(entry.delivery_note, 'SYN-MIXED-1')
+        self.assertEqual(entry.line_ids.delivery_qty, 3)
+        self.assertEqual(sum(lines.mapped('qty_received')), 0)
         entry.action_book()
         check_received(2, 1)
         self.assertEqual(requirement.project_reserved_quantity, 2)
