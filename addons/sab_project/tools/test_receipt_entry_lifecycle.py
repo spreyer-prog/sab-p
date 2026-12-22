@@ -113,12 +113,14 @@ class TestReceiptEntryLifecycle(unittest.TestCase):
             self.entry.create([{'delivery_note': 'SYN'}])
         with self.assertRaises(ValidationError):
             GUARD['create_reviewed_entry'](self.entry, [{'superseded': False}])
+        with self.assertRaises(ValidationError):
+            GUARD['create_reviewed_entry'](self.entry, [{'skip_history': [8]}])
         self.assertEqual(GUARD['create_reviewed_entry'](self.entry, [{'delivery_note': 'SYN'}]),
-                         [{'delivery_note': 'SYN', 'superseded': False}])
+                         [{'delivery_note': 'SYN', 'superseded': False, 'skip_history': []}])
 
     def test_snapshot_and_membership_immutable(self):
         for vals in ({'snapshot': []}, {'order_id': 9}, {'picking_id': 9},
-                     {'group_compatible': False}, {'line_ids': [(5, 0, 0)]},
+                     {'group_compatible': False}, {'skip_history': [8]}, {'line_ids': [(5, 0, 0)]},
                      {'line_ids': [(1, 10, {'delivery_qty': 2})]}):
             with self.subTest(vals=vals), self.assertRaises(ValidationError):
                 self.entry.write(vals)

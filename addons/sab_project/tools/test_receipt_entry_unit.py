@@ -169,19 +169,22 @@ class TestReceiptSkip(unittest.TestCase):
         from types import SimpleNamespace
         classes = _skip_classes()
         self.line = classes['SabReceiptEntryLine']()
-        self.line.__dict__.update(allowed=True, is_open=True, is_skipped=False,
+        self.line.__dict__.update(id=7, allowed=True, is_open=True, is_skipped=False,
                                   delivery_qty=2.5, previous_delivery_qty=0,
                                   confirm_overdelivery=True,
                                   purchase_line_id=SimpleNamespace(id=1),
                                   wizard_id=SimpleNamespace(check_access=lambda mode: None,
                                                             _sab_lock_current_entry=lambda: None,
-                                                            _sab_reopen=lambda: {'res_id': 9}))
+                                                            _sab_reopen=lambda: {'res_id': 9},
+                                                            skip_history=[]))
+        self.line.wizard_id._sab_set_skip_history = lambda history: setattr(self.line.wizard_id, 'skip_history', history)
         self.wizard = classes['SabReceiptEntry']()
         self.wizard.line_ids = [self.line]
 
     def test_skip(self):
         self.assertEqual(self.line.action_skip_delivery(), {'res_id': 9})
         self.assertTrue(self.line.is_skipped)
+        self.assertEqual(self.line.wizard_id.skip_history, [7])
         self.assertEqual(self.wizard._sab_delivery_entries(), [(1, 0)])
         self.assertFalse(self.line.confirm_overdelivery)
 
@@ -193,6 +196,7 @@ class TestReceiptSkip(unittest.TestCase):
         self.assertEqual(self.line.delivery_qty, 2.5)
         self.assertFalse(self.line.is_skipped)
         self.assertFalse(self.line.confirm_overdelivery)
+        self.assertEqual(self.line.wizard_id.skip_history, [])
 
     def test_closed(self):
         self.line.is_open = False

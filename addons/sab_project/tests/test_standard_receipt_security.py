@@ -114,8 +114,15 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(len(first.line_ids), 3)
         self.assertEqual(first.line_ids.mapped('delivery_qty'), first.line_ids.mapped('open_qty'))
         self.assertEqual(first.booking_kind, 'full')
-        first.line_ids.write({'delivery_qty': 0.0})
+        before_reset = [(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids]
+        first.delivery_note = 'SYN-WE-1'
+        self.assertEqual(first.action_clear_delivery_quantities()['res_id'], first.id)
+        self.assertEqual(first.line_ids.mapped('delivery_qty'), [0.0, 0.0, 0.0])
+        self.assertEqual(first.delivery_note, 'SYN-WE-1')
+        self.assertEqual([(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids], before_reset)
         self.assertEqual(first.booking_kind, 'invalid')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_book()
         self.assertEqual(first.action_restore_all()['res_id'], first.id)
         self.assertEqual(first.booking_kind, 'full')
         self.assertEqual(first.line_ids.mapped('delivery_qty'), first.line_ids.mapped('open_qty'))
@@ -123,6 +130,24 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         stale.delivery_note = 'SYN-WE-STALE'
         skipped = first.line_ids.filtered(lambda row: row.product_id == other)
         before_moves = [(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids]
+        last_row = first.line_ids.filtered(lambda row: row.product_id == last)
+        last_row.delivery_qty = 1
+        self.assertEqual(skipped.action_skip_delivery()['res_id'], first.id)
+        last_row.action_skip_delivery()
+        self.assertTrue(first.can_undo_skip)
+        self.assertEqual(first.action_undo_last_skip()['res_id'], first.id)
+        self.assertEqual(last_row.delivery_qty, 1)
+        self.assertFalse(last_row.is_skipped)
+        self.assertTrue(skipped.is_skipped)
+        first.action_undo_last_skip()
+        self.assertEqual(skipped.delivery_qty, 1)
+        self.assertFalse(first.can_undo_skip)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_undo_last_skip()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'skip_history': [skipped.id]})
+        self.assertEqual([(move.id, move.quantity, move.product_uom_qty) for move in receipt.move_ids], before_moves)
+        first.action_restore_all()
         self.assertEqual(skipped.action_skip_delivery()['res_id'], first.id)
         self.assertTrue(skipped.is_skipped)
         self.assertEqual(skipped.delivery_qty, 0)

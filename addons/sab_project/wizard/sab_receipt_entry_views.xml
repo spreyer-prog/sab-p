@@ -16,7 +16,7 @@
                     </group>
                 </group>
                 <div class="alert alert-info" role="alert">
-                    Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
+                    Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Bei wenigen gelieferten Artikeln können alle Eingabemengen auf 0 gesetzt und nur die tatsächlich gelieferten Mengen eingetragen werden. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
                     Alle Mengen sind in der Lager-/Produkteinheit angegeben (z. B. Stück statt Lieferantenpackung). Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Nicht eindeutig umrechenbare Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
                 </div>
                 <field name="superseded" invisible="1"/>
@@ -28,7 +28,7 @@
                     Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst, auch bei Projekt- und freien Lagermengen. Die Spalte „Interne Zuordnung / offen“ zeigt jede offene Verwendung mit ihrer Restmenge. Teilmengen werden in genau dieser Reihenfolge verteilt. Für eine andere Projekt- oder Lagerzuordnung „Einzelpositionen anzeigen“ wählen. Bereits erhaltene Mengen bleiben in den kumulierten Artikelsummen enthalten, sind aber nicht erneut buchbar. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Die internen Zuordnungen bleiben getrennt.
                 </div>
                 <div class="text-muted mb-2">
-                    Beim Ansichtswechsel bleiben Lieferscheindaten, Liefermengen und eindeutige Rückstellungen erhalten. Eine individuelle Mengenverteilung wird nicht automatisch geändert. Überlieferungen nach dem Wechsel erneut bestätigen.
+                    Beim Ansichtswechsel bleiben Lieferscheindaten, Liefermengen und eindeutige Rückstellungen erhalten. Die Reihenfolge für die letzte Rückstellung beginnt in der neuen Ansicht neu; einzelne Rückstellungen bleiben wiederherstellbar. Eine individuelle Mengenverteilung wird nicht automatisch geändert. Überlieferungen nach dem Wechsel erneut bestätigen.
                 </div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="not is_open or is_skipped" decoration-danger="overdelivery_qty &gt; 0">
@@ -52,6 +52,7 @@
                                 invisible="parent.superseded or not is_open or not is_skipped"/>
                     </list>
                 </field>
+                <field name="can_undo_skip" invisible="1"/>
                 <field name="booking_kind" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="booking_kind != 'invalid'">
                     Bitte mindestens eine positive, gültige Liefermenge erfassen und gegebenenfalls Überlieferungen bestätigen.
@@ -63,6 +64,10 @@
                     <button name="action_book_partial" type="object" string="Teilwareneingang buchen" class="btn-primary"
                             invisible="booking_kind != 'partial'"
                             confirm="Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen. Es wird keine Eingangsrechnung erstellt."/>
+                    <button name="action_undo_last_skip" type="object" string="Letzte Rückstellung rückgängig" class="btn-secondary"
+                            invisible="superseded or not can_undo_skip"/>
+                    <button name="action_clear_delivery_quantities" type="object" string="Alle Liefermengen auf 0 setzen" class="btn-secondary"
+                            invisible="superseded" confirm="Alle eingegebenen Liefermengen auf 0 setzen? Die offenen Bestellmengen und Lieferscheindaten bleiben erhalten. Noch wird keine Ware gebucht."/>
                     <button name="action_restore_all" type="object" string="Alle offenen Mengen wiederherstellen" class="btn-secondary"
                             invisible="superseded" confirm="Alle Liefermengen auf die offenen Bestellmengen zurücksetzen? Noch wird keine Ware gebucht."/>
                     <button name="action_show_individual" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"

@@ -255,6 +255,8 @@ class SabReceiptEntry(models.TransientModel):
     snapshot = fields.Json(required=True, readonly=True)
     group_compatible = fields.Boolean(default=True, readonly=True)
     superseded = fields.Boolean(default=False, readonly=True, copy=False)
+    skip_history = fields.Json(readonly=True, copy=False, default=list)
+    can_undo_skip = fields.Boolean(compute='_compute_can_undo_skip')
     delivery_note = fields.Char(string='Lieferanten-Lieferscheinnummer')
     delivery_date = fields.Date(string='Lieferscheindatum', required=True, default=fields.Date.context_today)
     line_ids = fields.One2many('sab.receipt.entry.line', 'wizard_id', string='Liefermengen')
@@ -323,9 +325,9 @@ class SabReceiptEntry(models.TransientModel):
             assert_review_creation(self)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        if any('superseded' in vals for vals in vals_list):
+        if any({'superseded', 'skip_history'}.intersection(vals) for vals in vals_list):
             raise ValidationError('Dialogstatus wird ausschließlich serverseitig gesetzt.')
-        return super().create([dict(vals, superseded=False) for vals in vals_list])
+        return super().create([dict(vals, superseded=False, skip_history=[]) for vals in vals_list])
 
     def write(self, vals):
         try:
@@ -373,8 +375,8 @@ class SabReceiptEntry(models.TransientModel):
     def action_show_grouped(self):
         return self._sab_switch_view(True)
 
-    def action_restore_all(self):
-        """Reset only the transient entry quantities, never native stock moves."""
+    def _sab_reset_entry_quantities(self, use_open_quantities):
+        """Change only this transient review, never a native stock move."""
         self.ensure_one()
         self._sab_lock_current_entry()
         picking, rows, snapshot = self.order_id._sab_receipt_entry_data()
@@ -386,10 +388,42 @@ class SabReceiptEntry(models.TransientModel):
             raise ValidationError(str(exc)) from exc
         opened = {group.leader.id: group.opened for group in groups}
         for row in self.line_ids:
-            row.write({'delivery_qty': opened[row.purchase_line_id.id],
+            row.write({'delivery_qty': opened[row.purchase_line_id.id] if use_open_quantities else 0.0,
                        'confirm_overdelivery': False,
                        'is_skipped': False, 'previous_delivery_qty': 0.0})
+        self._sab_set_skip_history([])
         return self._sab_reopen()
+
+    def action_restore_all(self):
+        return self._sab_reset_entry_quantities(True)
+
+    def action_clear_delivery_quantities(self):
+        return self._sab_reset_entry_quantities(False)
+
+    def _sab_set_skip_history(self, history):
+        # Server-owned UI history: called only under the dialog/line locks.
+        return super(SabReceiptEntry, self).write({'skip_history': history})
+
+    def _sab_last_skipped_line(self):
+        self.ensure_one()
+        skipped = self.line_ids.filtered(lambda row: row.is_open and row.is_skipped)
+        for row_id in reversed(self.skip_history or []):
+            if row_id in skipped.ids:
+                return skipped.browse(row_id)
+        return skipped.browse()
+
+    @api.depends('superseded', 'skip_history', 'line_ids.is_skipped', 'line_ids.is_open')
+    def _compute_can_undo_skip(self):
+        for wizard in self:
+            wizard.can_undo_skip = not wizard.superseded and bool(wizard._sab_last_skipped_line())
+
+    def action_undo_last_skip(self):
+        self.ensure_one()
+        self._sab_lock_current_entry()
+        row = self._sab_last_skipped_line()
+        if not row:
+            raise ValidationError('Keine Rückstellung in dieser Ansicht vorhanden. Einzelne Positionen können direkt wiederhergestellt werden.')
+        return row.action_restore_delivery()
 
     def _sab_reopen(self):
         self.ensure_one()
@@ -544,6 +578,8 @@ class SabReceiptEntryLine(models.TransientModel):
         if not self.is_skipped:
             self.write({'is_skipped': True, 'previous_delivery_qty': self.delivery_qty,
                         'delivery_qty': 0.0, 'confirm_overdelivery': False})
+            history = [row_id for row_id in (self.wizard_id.skip_history or []) if row_id != self.id]
+            self.wizard_id._sab_set_skip_history(history + [self.id])
         return self.wizard_id._sab_reopen()
 
     def action_restore_delivery(self):
@@ -555,6 +591,8 @@ class SabReceiptEntryLine(models.TransientModel):
         if self.is_skipped:
             self.write({'is_skipped': False, 'delivery_qty': self.previous_delivery_qty,
                         'previous_delivery_qty': 0.0, 'confirm_overdelivery': False})
+            self.wizard_id._sab_set_skip_history(
+                [row_id for row_id in (self.wizard_id.skip_history or []) if row_id != self.id])
         return self.wizard_id._sab_reopen()
 
     @api.model_create_multi
