@@ -1231,6 +1231,11 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaisesRegex(ValidationError, 'SYN separate rollback'), self.env.cr.savepoint():
             separate = self.env['account.move'].sudo().browse(
                 revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
+            self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'draft')
+            self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_id, separate)
+            self.assertEqual(revision.sudo().action_sab_open_ntg_separate_document()['res_id'], separate.id)
+            with self.assertRaises(AccessError):
+                revision.with_user(self.env.ref('base.public_user')).action_sab_open_ntg_separate_document()
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 separate.write({'state': 'posted'})
             separate_row = separate.invoice_line_ids
@@ -1251,9 +1256,13 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(rest.state, 'posted')
             self.assertEqual(separate.state, 'posted')
             self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'not_included')
+            self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'posted')
+            self.assertEqual(revision.sudo().action_sab_open_ntg_separate_document()['res_id'], separate.id)
             self.assertEqual(sale_row.invoice_lines.move_id, separate)
             raise ValidationError('SYN separate rollback')
         self.env.invalidate_all()
+        self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'none')
+        self.assertFalse(revision.sudo().sab_purchase_ntg_separate_document_id)
         final_action = order.sudo().action_sab_prepare_ntg_final_draft()
         final = self.env['account.move'].sudo().browse(final_action['res_id'])
         self.assertEqual(final.state, 'draft')
@@ -1326,6 +1335,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(wizard.refund_moves()['res_id'], correction.id)
         self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'correction_draft')
         self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'correction_draft')
+        self.assertEqual(order.sudo().sab_purchase_ntg_correction_document_id, correction)
+        self.assertEqual(revision.sudo().action_sab_open_ntg_correction_document()['res_id'], correction.id)
         row = correction.invoice_line_ids.filtered(lambda line: sale_row in line.sale_line_ids)
         price = row.price_unit
         row.price_unit = price + 1
@@ -1337,6 +1348,10 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(correction.state, 'posted')
         self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'corrected')
         self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'corrected')
+        self.assertEqual(order.sudo().action_sab_open_ntg_correction_document()['res_id'], correction.id)
+        self.assertEqual(revision.sudo().sab_purchase_ntg_correction_document_id, correction)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_open_ntg_correction_document()
         self.assertEqual(final.state, 'posted')
         self.assertAlmostEqual(correction.amount_untaxed, final.amount_untaxed, places=2)
         self.assertEqual(partial.state, 'posted')

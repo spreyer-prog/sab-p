@@ -151,7 +151,7 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             return self._sab_ntg_invoice_draft_action(move)
 
     def _sab_ntg_invoice_draft_action(self, move):
-        return {'type': 'ir.actions.act_window', 'name': _('Nachtragsrechnung – gebucht') if move.state == 'posted' else _('Nachtragsrechnung – Prüfentwurf'),
+        return {'type': 'ir.actions.act_window', 'name': {'posted': _('Nachtragsrechnung – gebucht'), 'cancel': _('Nachtragsrechnung – storniert')}.get(move.state, _('Nachtragsrechnung – Prüfentwurf')),
                 'res_model': 'account.move', 'res_id': move.id, 'view_mode': 'form',
                 'views': [(False, 'form')], 'target': 'current', 'context': {'create': False}}
 

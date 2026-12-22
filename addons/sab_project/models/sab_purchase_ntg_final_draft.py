@@ -118,6 +118,80 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         string='Schlussrechnungsstand', compute='_compute_sab_ntg_final_document', compute_sudo=False,
         groups='account.group_account_invoice,base.group_system')
 
+    sab_purchase_ntg_separate_move_ids = fields.One2many(
+        'account.move', 'sab_purchase_ntg_draft_review_id',
+        string='Separate Nachtragsrechnungen', readonly=True, copy=False,
+        groups='account.group_account_invoice,base.group_system')
+    sab_purchase_ntg_separate_document_id = fields.Many2one('account.move',
+        string='Separate Nachtragsrechnung', compute='_compute_sab_ntg_separate_document', compute_sudo=False,
+        groups='account.group_account_invoice,base.group_system')
+    sab_purchase_ntg_separate_document_state = fields.Selection([
+        ('none', 'Keine sichtbare separate Nachtragsrechnung'),
+        ('draft', 'Separater Prüfentwurf'), ('posted', 'Separat gebucht'),
+        ('cancel', 'Separate Rechnung storniert'), ('review', 'Belegzuordnung prüfen / nicht lesbar')],
+        string='Separate Nachtragsabrechnung', compute='_compute_sab_ntg_separate_document', compute_sudo=False,
+        groups='account.group_account_invoice,base.group_system')
+    sab_purchase_ntg_correction_document_id = fields.Many2one('account.move',
+        string='Schlussrechnungsberichtigung', compute='_compute_sab_ntg_final_document', compute_sudo=False,
+        groups='account.group_account_invoice,base.group_system')
+
+    def _sab_visible_ntg_separate_document(self):
+        self.ensure_one()
+        empty = self.env['account.move'].browse()
+        try:
+            self.check_access('read')
+            if not self.sab_purchase_ntg_review:
+                return empty, 'none'
+            origin = self.sab_revision_of_id
+            if not origin or self.company_id != self.env.company or origin.company_id != self.company_id:
+                return empty, 'review'
+            origin.check_access('read')
+            moves = self.sab_purchase_ntg_separate_move_ids
+            moves.check_access('read')
+            if not moves:
+                return empty, 'none'
+            if (len(moves) != 1 or moves.sab_purchase_ntg_draft_review_id != self
+                    or moves.company_id != self.company_id or moves.move_type != 'out_invoice'
+                    or moves.state not in ('draft', 'posted', 'cancel')
+                    or moves.sab_purchase_ntg_final_origin_id or moves.sab_purchase_ntg_correction_of_id):
+                return empty, 'review'
+            return moves, moves.state
+        except AccessError:
+            return empty, 'review'
+
+    @api.depends('company_id', 'sab_purchase_ntg_review', 'sab_revision_of_id',
+        'sab_revision_of_id.company_id', 'sab_purchase_ntg_separate_move_ids',
+        'sab_purchase_ntg_separate_move_ids.state', 'sab_purchase_ntg_separate_move_ids.move_type',
+        'sab_purchase_ntg_separate_move_ids.company_id',
+        'sab_purchase_ntg_separate_move_ids.sab_purchase_ntg_final_origin_id',
+        'sab_purchase_ntg_separate_move_ids.sab_purchase_ntg_correction_of_id')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_ntg_separate_document(self):
+        for order in self:
+            move, state = order._sab_visible_ntg_separate_document()
+            order.sab_purchase_ntg_separate_document_id = move
+            order.sab_purchase_ntg_separate_document_state = state
+
+    def action_sab_open_ntg_separate_document(self):
+        self.ensure_one()
+        self._sab_check_ntg_invoice_draft_user()
+        move, state = self._sab_visible_ntg_separate_document()
+        if not move:
+            raise ValidationError(_('Keine eindeutig zugeordnete, lesbare separate Nachtragsrechnung vorhanden.'))
+        return self._sab_ntg_invoice_draft_action(move)
+
+    def action_sab_open_ntg_correction_document(self):
+        self.ensure_one()
+        self._sab_check_ntg_invoice_draft_user()
+        move, state = self._sab_visible_ntg_final_document()
+        if not move or state not in ('correction_draft', 'corrected'):
+            raise ValidationError(_('Keine eindeutig zugeordnete, lesbare Schlussrechnungsberichtigung vorhanden.'))
+        correction = move.sab_purchase_ntg_correction_ids
+        correction.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Schlussrechnungsberichtigung'),
+                'res_model': 'account.move', 'res_id': correction.id, 'view_mode': 'form',
+                'views': [(False, 'form')], 'target': 'current', 'context': {'create': False}}
+
     def _sab_visible_ntg_final_document(self):
         self.ensure_one()
         Move = self.env['account.move']
@@ -173,6 +247,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             move, state = order._sab_visible_ntg_final_document()
             order.sab_purchase_ntg_final_document_id = move
             order.sab_purchase_ntg_final_document_state = state
+            order.sab_purchase_ntg_correction_document_id = (
+                move.sab_purchase_ntg_correction_ids if state in ('correction_draft', 'corrected') else False)
 
     def action_sab_open_ntg_final_document(self):
         self.ensure_one()
