@@ -1364,6 +1364,14 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(review.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], source.id)
             return credit
 
+        # The native advance wizard intentionally adds sale-order lines before
+        # this scenario. Protect the original contract AND the complete order
+        # including those advance lines from any subsequent mutation.
+        original_ids = {row_id for row_id, _qty, _price in original_order_lines}
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line
+                          if r.id in original_ids], original_order_lines)
+        order_lines_with_advance = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
+
         # One explicit partial NTG before the first final invoice. The native
         # final draft must charge only the remaining approved quantity and net.
         with self.assertRaisesRegex(ValidationError, 'SYN partial NTG rollback'), self.env.cr.savepoint():
@@ -1400,7 +1408,7 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(residual.state, 'posted')
             self.assertEqual(ntg_part.state, 'posted')
             self.assertEqual(ntg_part.invoice_line_ids.quantity, 1)
-            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
+            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
             residual_wizard = self.env['account.move.reversal'].sudo().with_context(
                 active_model='account.move', active_ids=residual.ids).create({
                     'move_ids': [Command.set(residual.ids)], 'company_id': residual.company_id.id,
@@ -1414,6 +1422,7 @@ class TestMaterialControl(TransactionCase):
             self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
             self.assertEqual(partial.state, 'posted')
             self.assertEqual(advance.state, 'posted')
+            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
             raise ValidationError('SYN partial NTG rollback')
         self.env.invalidate_all()
 
