@@ -1,4 +1,4 @@
-"""Prepare native review invoices for documented purchasing NTG, without posting."""
+"""Prepare and explicitly post a native invoice for one fully documented purchasing NTG review."""
 from contextvars import ContextVar
 from math import isclose, isfinite
 
@@ -6,7 +6,10 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 
-from .sab_purchase_ntg_billing import _acquire_billing_gates, _lock_ntg_source_rows
+from .sab_purchase_ntg_billing import (
+    _acquire_billing_gates, _lock_ntg_source_rows,
+    _FINAL_BOOKING, _is_authorized_final_booking,
+)
 from .sab_purchase_ntg_overview import _documented_approval_matches
 
 
@@ -60,6 +63,23 @@ def _check_draft_amounts(move, pairs):
         raise ValidationError(_('Der Prüfentwurf enthält nicht den vollständigen genehmigten Netto-Umfang.'))
 
 
+def _check_separate_ntg_document(move, origin, review, pairs):
+    """Only the exact approved additional scope, never original/advance rows."""
+    if (move.move_type != 'out_invoice' or move.state not in ('draft', 'posted')
+            or move.sab_purchase_ntg_draft_review_id != review
+            or move.sab_purchase_ntg_final_origin_id or move.sab_purchase_ntg_correction_of_id
+            or move.reversed_entry_id or move.company_id != origin.company_id
+            or move.currency_id != origin.currency_id or move.partner_id != origin.partner_invoice_id
+            or move.partner_shipping_id != origin.partner_shipping_id
+            or move.fiscal_position_id != origin.fiscal_position_id
+            or move.invoice_payment_term_id != origin.payment_term_id
+            or move.auto_post != 'no' or move.transaction_ids
+            or not isfinite(move.amount_total) or move.currency_id.compare_amounts(move.amount_total, 0) < 0
+            or any(row.is_downpayment for row in move.invoice_line_ids)):
+        raise ValidationError(_('Separate Nachtragsrechnung: Herkunft, Konditionen oder Rechnungsumfang stimmen nicht überein.'))
+    _check_draft_amounts(move, pairs)
+
+
 class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
     _inherit = 'sale.order'
 
@@ -94,6 +114,8 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
                 move = Move.browse(existing.id)
                 move.check_access('read')
                 return self._sab_ntg_invoice_draft_action(move)
+            if Move.sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
+                raise ValidationError(_('Es existiert bereits eine gemeinsame Schlussrechnung. Nachtrag bitte dort kaufmännisch klären.'))
             if review.invoice_ids:
                 raise ValidationError(_('Es existieren bereits Rechnungsverknüpfungen zu diesem Nachtrag. Bitte kaufmännisch prüfen.'))
             if any(getattr(review, field) != getattr(origin.sudo(), field) for field in (
@@ -125,11 +147,11 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
                     or move.partner_id != origin.partner_invoice_id
                     or move.sab_purchase_ntg_draft_review_id != self):
                 raise ValidationError(_('Der native Nachtrags-Prüfentwurf ist nicht eindeutig.'))
-            _check_draft_amounts(move.sudo(), pairs)
+            _check_separate_ntg_document(move.sudo(), origin.sudo(), review, pairs)
             return self._sab_ntg_invoice_draft_action(move)
 
     def _sab_ntg_invoice_draft_action(self, move):
-        return {'type': 'ir.actions.act_window', 'name': _('Nachtragsrechnung – Prüfentwurf'),
+        return {'type': 'ir.actions.act_window', 'name': _('Nachtragsrechnung – gebucht') if move.state == 'posted' else _('Nachtragsrechnung – Prüfentwurf'),
                 'res_model': 'account.move', 'res_id': move.id, 'view_mode': 'form',
                 'views': [(False, 'form')], 'target': 'current', 'context': {'create': False}}
 
@@ -138,7 +160,7 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
         self._sab_check_ntg_invoice_draft_user()
         reviews = self.sab_purchase_ntg_review_ids if not self.sab_purchase_ntg_review else self
         reviews.check_access('read')
-        return {'type': 'ir.actions.act_window', 'name': _('Nachtragsrechnungen – Prüfentwürfe'),
+        return {'type': 'ir.actions.act_window', 'name': _('Nachtragsrechnungen'),
                 'res_model': 'account.move', 'view_mode': 'list,form', 'target': 'current',
                 'domain': [(_DRAFT_FIELD, 'in', reviews.ids)], 'context': {'create': False}}
 
@@ -156,7 +178,8 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
         default_review = self.env.context.get('default_' + _DRAFT_FIELD)
         for vals in vals_list:
             review_id = vals.get(_DRAFT_FIELD, default_review)
-            if review_id and _DRAFT_CREATE.get() != (self.env.cr, self.env.uid, review_id):
+            if review_id and (_DRAFT_CREATE.get() != (self.env.cr, self.env.uid, review_id)
+                    or vals.get('state') != 'draft' or vals.get('auto_post') != 'no'):
                 raise AccessError(_('Nachtragsrechnungsentwürfe werden nur über den dokumentierten Nachtrag erstellt.'))
         return super().create([dict(vals, **{_DRAFT_FIELD: vals.get(_DRAFT_FIELD, default_review) or False})
                                for vals in vals_list])
@@ -164,6 +187,14 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
     def write(self, vals):
         if _DRAFT_FIELD in vals:
             raise AccessError(_('Die Herkunft des Nachtrags-Prüfentwurfs ist festgeschrieben.'))
+        marked = self.sudo().filtered(_DRAFT_FIELD)
+        if marked:
+            if vals.get('auto_post', 'no') != 'no':
+                raise ValidationError(_('Separate Nachtragsrechnungen dürfen nicht automatisch gebucht werden.'))
+            if vals.get('state') == 'posted' and not _is_authorized_final_booking(self):
+                raise ValidationError(_('Bitte die geprüfte Nachtragsrechnung über die ausdrückliche Buchungsaktion buchen.'))
+            if 'state' in vals and vals['state'] != 'posted' and marked.filtered(lambda move: move.state == 'posted'):
+                raise ValidationError(_('Gebuchte Nachtragsrechnungen nicht direkt zurücksetzen.'))
         return super().write(vals)
 
     def copy_data(self, default=None):
@@ -171,9 +202,62 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             raise ValidationError(_('Nachtrags-Prüfentwürfe dürfen nicht dupliziert werden.'))
         return super().copy_data(default)
 
+    def action_sab_book_ntg_separate(self):
+        self.ensure_one()
+        self.check_access('write')
+        review = self.sab_purchase_ntg_draft_review_id
+        origin = review.sab_revision_of_id
+        if not review or not origin or self.company_id != self.env.company:
+            raise ValidationError(_('Bitte eine separate Nachtragsrechnung der aktiven Firma öffnen.'))
+        review._sab_check_ntg_invoice_draft_user()
+        origin.check_access('read')
+        if self.state == 'posted':
+            return review._sab_ntg_invoice_draft_action(self)
+        if self.state != 'draft' or self.move_type != 'out_invoice':
+            raise ValidationError(_('Nur ein offener Nachtrags-Prüfentwurf kann gebucht werden.'))
+        with self.env.cr.savepoint():
+            self.env.flush_all()
+            (origin | review)._sab_lock_bom_order()
+            _acquire_billing_gates(self.env.cr, (origin | review).ids)
+            self.env.cr.execute('SELECT id FROM account_move WHERE id = %s FOR UPDATE', [self.id])
+            self.env.cr.execute('SELECT id FROM account_move_line WHERE move_id = %s ORDER BY id FOR UPDATE', [self.id])
+            self.env.invalidate_all(flush=False)
+            source, original = review.sudo(), origin.sudo()
+            rows = source.sab_purchase_ntg_source_ids
+            _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+            if (self.state != 'draft' or self.sab_purchase_ntg_draft_review_id != review
+                    or source.sab_revision_of_id != original or source.company_id != self.env.company
+                    or original.company_id != source.company_id or original.state != 'sale'
+                    or original.sab_offer_release_state != 'released'
+                    or not _documented_approval_matches(source, original)
+                    or self.date and self.date > fields.Date.context_today(self)):
+                raise ValidationError(_('Der dokumentierte Nachtrag oder Beleg ist nicht mehr aktuell.'))
+            if any(getattr(source, field) != getattr(original, field) for field in (
+                    'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
+                raise ValidationError(_('Nachtragskonditionen weichen vom Ursprungsauftrag ab.'))
+            if self.env['account.move'].sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
+                raise ValidationError(_('Vorhandene gemeinsame Schlussrechnung zuerst kaufmännisch klären.'))
+            if (source.invoice_ids - self.sudo()).filtered(lambda move: move.state != 'cancel'):
+                raise ValidationError(_('Weitere aktive Rechnungen oder Gutschriften zu diesem Nachtrag zuerst klären.'))
+            pairs = _approved_sale_rows(source)
+            self.env['sale.order.line'].browse([line.id for line, _entry in pairs]).check_access('read')
+            _check_separate_ntg_document(self.sudo(), original, source, pairs)
+            net, gross = self.amount_untaxed, self.amount_total
+            token = _FINAL_BOOKING.set((self.env.cr, self.env.uid, self.id, origin.id))
+            try:
+                self.action_post()
+                _check_separate_ntg_document(self.sudo(), original, source, pairs)
+                if (self.state != 'posted' or self.currency_id.compare_amounts(self.amount_untaxed, net)
+                        or self.currency_id.compare_amounts(self.amount_total, gross)):
+                    raise ValidationError(_('Native Nachtragsbuchung nicht mit unveränderten Beträgen abgeschlossen.'))
+            finally:
+                _FINAL_BOOKING.reset(token)
+            return review._sab_ntg_invoice_draft_action(self)
+
     def _post(self, soft=True):
-        # Do not relax the existing final invoice/NTG posting gates. This
-        # marker also prevents posting if someone removes the sale-line links.
-        if self.sudo().filtered(_DRAFT_FIELD):
-            raise ValidationError(_('Nachtrags-Prüfentwurf: Die verbindliche revisionsübergreifende Rechnungsfreigabe ist noch nicht verfügbar.'))
+        if self.sudo().filtered(_DRAFT_FIELD) and (soft or not _is_authorized_final_booking(self)):
+            raise ValidationError(_('Bitte die geprüfte Nachtragsrechnung über die ausdrückliche Buchungsaktion buchen.'))
+        if self.sudo().filtered(lambda move: move.move_type == 'out_refund'
+                                and move.reversed_entry_id.sab_purchase_ntg_draft_review_id):
+            raise ValidationError(_('Berichtigung einer separaten Nachtragsrechnung erfordert einen gesondert geprüften Korrekturablauf.'))
         return super()._post(soft=soft)

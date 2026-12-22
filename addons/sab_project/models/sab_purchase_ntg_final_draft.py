@@ -12,7 +12,9 @@ from .sab_purchase_ntg_billing import (
     _check_purchase_ntg_document_identity, _quantity_exceeds,
     _FINAL_BOOKING, _is_authorized_final_booking,
 )
-from .sab_purchase_ntg_invoice_draft import _approved_sale_rows, _same_number
+from .sab_purchase_ntg_invoice_draft import (
+    _approved_sale_rows, _same_number, _check_separate_ntg_document,
+)
 from .sab_purchase_ntg_overview import _review_overview_status
 
 
@@ -210,6 +212,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             rows = reviews.sab_purchase_ntg_source_ids
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             pairs = []
+            separately_billed = set()
             material_ids = set()
             for review in reviews.sorted('id'):
                 status = _review_overview_status(review, origin)
@@ -220,7 +223,16 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 if any(getattr(review, name) != getattr(origin, name) for name in (
                         'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
                     raise ValidationError(_('Schlussrechnung: Abweichende Nachtragskonditionen bitte separat klären.'))
-                for line, entry in _approved_sale_rows(review):
+                review_pairs = _approved_sale_rows(review)
+                separate = Move.sudo().search([('sab_purchase_ntg_draft_review_id', '=', review.id)])
+                if separate and separate.state != 'cancel':
+                    Move.browse(separate.ids).check_access('read')
+                    if (separate.state != 'posted'
+                            or (review.invoice_ids - existing).filtered(lambda move: move.state != 'cancel') != separate):
+                        raise ValidationError(_('Schlussrechnung: Separaten Nachtragsbeleg oder weitere Rechnungshistorie zuerst klären.'))
+                    _check_separate_ntg_document(separate, origin, review, review_pairs)
+                    separately_billed.update(line.id for line, entry in review_pairs)
+                for line, entry in review_pairs:
                     if entry['material_id'] in material_ids:
                         raise ValidationError(_('Schlussrechnung: Zusatzmaterial ist mehrfach genehmigt.'))
                     material_ids.add(entry['material_id'])
@@ -262,6 +274,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                     expected[line.id] = (line, qty, net)
                     commands.append(Command.create(self.env['sale.order.line'].browse(line.id)._prepare_invoice_line(quantity=qty, sequence=len(commands)+1)))
             for line, entry in pairs:
+                if line.id in separately_billed:
+                    continue
                 if line.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id not in existing):
                     raise ValidationError(_('Schlussrechnung: Nachtragsposition bereits in einer Rechnung verwendet.'))
                 expected[line.id] = (line, entry['quantity'], entry['net'])

@@ -20,8 +20,13 @@ _FINAL_BOOKING = ContextVar('sab_purchase_ntg_final_booking', default=None)
 
 def _is_authorized_final_booking(move):
     scope = _FINAL_BOOKING.get()
-    return bool(scope and len(move) == 1 and scope[0] is move.env.cr
-                and scope[1:] == (move.env.uid, move.id, move.sab_purchase_ntg_final_origin_id.id))
+    if not (scope and len(move) == 1 and scope[0] is move.env.cr
+            and scope[1:3] == (move.env.uid, move.id)):
+        return False
+    origin = move.sab_purchase_ntg_final_origin_id
+    if not origin:
+        origin = move.sab_purchase_ntg_draft_review_id.sab_revision_of_id
+    return bool(origin and scope[3] == origin.id)
 
 _NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
 _NO_BILL_FIELDS = {'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
@@ -585,12 +590,14 @@ class AccountMovePurchaseNtgBilling(models.Model):
             if authorized:
                 if len(pending) != 1 or refunds or len(due) != 1:
                     raise ValidationError(_('Schlussrechnung: Nur den einzeln geprüften Beleg buchen.'))
-                final_origin = authorized.sab_purchase_ntg_final_origin_id
+                separate = authorized.sab_purchase_ntg_draft_review_id
+                final_origin = authorized.sab_purchase_ntg_final_origin_id or separate.sab_revision_of_id
                 final_reviews = invoice_orders.filtered(lambda order:
                     order.sab_purchase_ntg_review and order.sab_revision_of_id == final_origin)
-                if (not final_origin or not final_reviews
-                        or invoice_orders - (final_origin | final_reviews)):
-                    raise ValidationError(_('Schlussrechnung: Unzulässiger Vertragsumfang bei der Buchung.'))
+                if (not final_origin or not invoice_orders
+                        or invoice_orders - (final_origin | final_reviews)
+                        or (separate and invoice_orders != separate)):
+                    raise ValidationError(_('Nachtragsabrechnung: Unzulässiger Vertragsumfang bei der Buchung.'))
             orders = invoice_orders | refund_orders | final_origin
             if orders:
                 # Keep the fence, all checks and native posting atomic even
@@ -608,6 +615,9 @@ class AccountMovePurchaseNtgBilling(models.Model):
                         for order in move.invoice_line_ids.sale_line_ids.order_id & orders:
                             _check_purchase_ntg_document_identity(order, move)
                     for order in refund_orders:
+                        if order.sab_purchase_ntg_review and order.invoice_ids.filtered(lambda move:
+                                move.state == 'posted' and move.sab_purchase_ntg_draft_review_id == order):
+                            raise ValidationError(_('Separate Nachtragsrechnung: Gesonderter geprüfter Korrekturablauf erforderlich.'))
                         _check_original_purchase_ntg_refunds(order, refunds)
                     # The normal review and closure guards remain active for
                     # every other invoice, including unmarked technical drafts.

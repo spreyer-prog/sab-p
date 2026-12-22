@@ -128,7 +128,7 @@
                         <div class="text-muted" colspan="2">Der Belegstatus zeigt die tatsächliche native Rechnung, nicht die Kundenbeauftragung oder den Zahlungseingang. Noch nicht enthaltene Nachträge müssen gesondert geklärt werden.</div>
                     </group>
                     <button name="action_sab_prepare_ntg_invoice_draft" type="object"
-                            string="Nachtragsrechnung vorbereiten (Prüfentwurf)" class="btn-primary"
+                            string="Nachtragsrechnung öffnen / vorbereiten" class="btn-primary"
                             groups="account.group_account_invoice,base.group_system"
                             invisible="not sab_purchase_ntg_review or not sab_purchase_ntg_approved_at or sab_purchase_ntg_final_document_id"
                             confirm="Nur die dokumentierten zusätzlichen NTG-Positionen als nativen Rechnungs-Prüfentwurf übernehmen? Keine Buchung, kein Versand und keine Abrechnung kopierter Altpositionen."/>
@@ -385,8 +385,14 @@
                     </field>
                 </group>
                 <field name="sab_purchase_ntg_draft_review_id" invisible="1"/>
-                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_draft_review_id">
-                    Nachtragsrechnung – Prüfentwurf. Nur dokumentierte Zusatzpositionen; die verbindliche revisionsübergreifende Rechnungsfreigabe ist noch nicht verfügbar. Buchung gesperrt.
+                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_draft_review_id or state != 'draft'">
+                    Nachtragsrechnung – Prüfentwurf. Nur der vollständige dokumentierte Zusatzumfang dieses Nachtrags wird gebucht, ohne Abschlagsverrechnung oder kopierte Altpositionen.
+                    <button name="action_sab_book_ntg_separate" type="object" string="Nachtragsrechnung verbindlich buchen" class="btn-primary ms-2"
+                            groups="account.group_account_invoice,base.group_system"
+                            confirm="Den vollständigen genehmigten Nachtrag separat buchen? Der Kundenversand erfolgt getrennt."/>
+                </div>
+                <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_draft_review_id or state != 'posted'">
+                    Separater Nachtrag gebucht. Der bereits abgerechnete Umfang wird bei der gemeinsamen Schlussrechnung nicht erneut berechnet. Berichtigungen separat kaufmännisch klären.
                 </div>
             </xpath>
         </field>

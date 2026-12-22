@@ -1226,6 +1226,34 @@ class TestMaterialControl(TransactionCase):
         advance._post(soft=False)
         self.assertEqual(advance.state, 'posted')
         self.assertGreater(advance.amount_untaxed, 0)
+        # Alternate synthetic workflow: bill a whole approved NTG separately,
+        # then post only the remaining original contractual quantities.
+        with self.assertRaisesRegex(ValidationError, 'SYN separate rollback'), self.env.cr.savepoint():
+            separate = self.env['account.move'].sudo().browse(
+                revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                separate.write({'state': 'posted'})
+            separate_row = separate.invoice_line_ids
+            unit_price = separate_row.price_unit
+            separate_row.price_unit = unit_price + 1
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                separate.action_sab_book_ntg_separate()
+            separate_row.price_unit = unit_price
+            self.assertEqual(separate.action_sab_book_ntg_separate()['res_id'], separate.id)
+            self.assertEqual(separate.state, 'posted')
+            self.assertEqual(separate.action_sab_book_ntg_separate()['res_id'], separate.id)
+            rest = self.env['account.move'].sudo().browse(
+                order.sudo().action_sab_prepare_ntg_final_draft()['res_id'])
+            self.assertNotIn(sale_row, rest.invoice_line_ids.sale_line_ids)
+            self.assertAlmostEqual(rest.amount_untaxed,
+                base_net - partial.amount_untaxed - advance.amount_untaxed, places=2)
+            self.assertEqual(rest.action_sab_book_ntg_final()['res_id'], rest.id)
+            self.assertEqual(rest.state, 'posted')
+            self.assertEqual(separate.state, 'posted')
+            self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'not_included')
+            self.assertEqual(sale_row.invoice_lines.move_id, separate)
+            raise ValidationError('SYN separate rollback')
+        self.env.invalidate_all()
         final_action = order.sudo().action_sab_prepare_ntg_final_draft()
         final = self.env['account.move'].sudo().browse(final_action['res_id'])
         self.assertEqual(final.state, 'draft')

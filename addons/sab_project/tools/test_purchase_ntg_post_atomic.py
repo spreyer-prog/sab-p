@@ -138,7 +138,8 @@ class AtomicPostingTest(unittest.TestCase):
 
     def move(self, id, *, project=True, review=True, kind='out_refund', future=False):
         reviews = Records([NS(sab_purchase_ntg_review=True, sab_purchase_ntg_source_ids=Records())] if review else [])
-        order = NS(id=id, sab_project_id=project, sab_purchase_ntg_review_ids=reviews)
+        order = NS(id=id, sab_project_id=project, sab_purchase_ntg_review_ids=reviews,
+                   sab_purchase_ntg_review=False)
         line = NS(order_id=Records([order], self.env))
         row = NS(id=id, state='draft', move_type=kind,
                  date=date(2026, 12, 21 if future else 20),
