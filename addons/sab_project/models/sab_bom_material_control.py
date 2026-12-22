@@ -347,9 +347,27 @@ class MaterialBom(models.Model):
                 'domain': [('bom_id', '=', self.id)], 'target': 'current'}
 
     def action_open_procurement_workspace(self):
+        # Dashboard navigation changes only the destination, never the existing
+        # release, acknowledgement or requirement preparation workflow.
+        matrix_requested = self.env.context.get('sab_open_procurement_matrix') is True
+        if matrix_requested:
+            self.ensure_one()
+            self.check_access('read')
         action = super().action_open_procurement_workspace()
         if self.sab_cabinet_first and self.bom_scope == 'procurement':
-            return self.action_open_material_groups()
+            grouped = self.action_open_material_groups()
+            if matrix_requested:
+                return {
+                    'type': 'ir.actions.act_window',
+                    'name': _('Einkaufsbearbeitung – Materialmatrix'),
+                    'res_model': self._name,
+                    'res_id': self.id,
+                    'view_mode': 'form',
+                    'views': [(self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')],
+                    'target': 'current',
+                    'context': {'sab_open_procurement_matrix': False},
+                }
+            return grouped
         return action
 
     def _sab_lock_material_edit(self):

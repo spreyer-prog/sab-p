@@ -2770,6 +2770,16 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(package.production_order_count, 0)
         self.assertIn('production_order_count', package.fields_get(['production_order_count']))
         self.assertFalse(package.purchase_requirement_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            buyer_package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        package.action_release_for_purchase()
+        requirement_ids = set(package.purchase_requirement_ids.ids)
+        self.assertTrue(requirement_ids)
+        direct = buyer_package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        self.assertEqual(direct['res_model'], 'sab.project.bom')
+        self.assertEqual(direct['res_id'], package.id)
+        self.assertEqual(direct['views'], [(self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')])
+        self.assertEqual(set(package.purchase_requirement_ids.ids), requirement_ids)
 
     def test_matrix_cells_open_exact_technical_originals_and_purchasing_dialogs(self):
         from odoo.addons.sab_project.models.sab_material_logic import material_key

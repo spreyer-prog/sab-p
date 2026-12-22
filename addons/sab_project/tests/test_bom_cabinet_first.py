@@ -427,7 +427,9 @@ class TestCabinetFirstBom(TransactionCase):
                       'sab_material_available_percent', 'sab_material_missing_percent'):
             self.assertEqual(columns.count(field), 1, field)
         self.assertEqual(dashboard.xpath('./field[@name="name"]/@optional'), ['hide'])
-        self.assertTrue(dashboard.xpath('./button[@name="action_open_procurement_workspace"]'))
+        buttons = dashboard.xpath('./button[@name="action_open_procurement_workspace"]')
+        self.assertEqual(len(buttons), 1)
+        self.assertEqual(buttons[0].get('context'), "{'sab_open_procurement_matrix': True}")
         for name in ('action_sab_procurement_dashboard', 'action_sab_procurement_new_boms'):
             action = self.env.ref('sab_project.' + name)
             self.assertEqual(action.view_mode, 'list,form')
@@ -455,6 +457,9 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(package.purchase_requirement_ids)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             package.action_open_procurement_workspace()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        self.assertFalse(package.purchase_requirement_ids)
 
     def test_explicit_handover_creates_requirements_once_without_supplier_order(self):
         order = self.order(); boms = self.cabinets(order); boms.action_release()
@@ -464,7 +469,13 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(package.purchase_release_state, 'released')
         self.assertEqual(len(package.purchase_requirement_ids), 2)
         ids = set(package.purchase_requirement_ids.ids)
-        package.action_open_procurement_workspace()
+        grouped = package.action_open_procurement_workspace()
+        self.assertEqual(grouped['res_model'], 'sab.bom.material.group')
+        direct = package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        self.assertEqual(direct['res_model'], 'sab.project.bom')
+        self.assertEqual(direct['res_id'], package.id)
+        self.assertEqual(direct['views'], [(self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')])
+        self.assertFalse(direct['context']['sab_open_procurement_matrix'])
         self.assertEqual(set(package.purchase_requirement_ids.ids), ids)
         self.assertEqual(self.env['purchase.order'].search_count([]), before)
 
