@@ -1303,6 +1303,14 @@ class TestMaterialControl(TransactionCase):
         advance._post(soft=False)
         self.assertEqual(advance.state, 'posted')
         self.assertGreater(advance.amount_untaxed, 0)
+        history_order = order.sudo()
+        self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
+                         {partial.id, advance.id})
+        self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
+                               partial.amount_untaxed + advance.amount_untaxed, places=2)
+        self.assertTrue(history_order.sab_purchase_ntg_history_delta_available)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_basis, base_net + entry['net'], places=2)
         def correct_separate(source, review):
             original_net = source.amount_untaxed
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -1473,6 +1481,14 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(final.amount_untaxed, expected_net, places=2)
         self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
         self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], final.id)
+        self.assertEqual(set(revision.sudo().action_sab_open_ntg_billing_history()['domain'][0][2]),
+                         {partial.id, advance.id, final.id})
+        self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
+        self.assertTrue(history_order.sab_purchase_ntg_history_delta_available)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net, base_net + entry['net'], places=2)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_delta, 0, places=2)
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_open_ntg_billing_history()
         self.assertEqual(partial.state, 'posted')
         self.assertEqual(advance.state, 'posted')
         self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line
@@ -1516,6 +1532,11 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(late.action_sab_book_ntg_separate()['res_id'], late.id)
             self.assertEqual(late.state, 'posted')
             self.assertAlmostEqual(late.amount_untaxed, late_entry['net'], places=2)
+            self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
+                             {partial.id, advance.id, final.id, late.id})
+            self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
+            self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
+                                   base_net + entry['net'] + late_entry['net'], places=2)
             self.assertEqual(later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], late.id)
             credit = correct_separate(late, later)
             self.assertEqual(set(late_sale_row.invoice_lines.move_id.ids), {late.id, credit.id})
@@ -1565,6 +1586,12 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(correction.amount_untaxed, final.amount_untaxed, places=2)
         self.assertEqual(partial.state, 'posted')
         self.assertEqual(advance.state, 'posted')
+        self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
+                         {partial.id, advance.id, final.id, correction.id})
+        self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
+                               partial.amount_untaxed + advance.amount_untaxed, places=2)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_delta, final.amount_untaxed, places=2)
 
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)

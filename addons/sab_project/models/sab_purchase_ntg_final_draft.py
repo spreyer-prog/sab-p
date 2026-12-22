@@ -18,11 +18,25 @@ from .sab_purchase_ntg_invoice_draft import (
     _approved_sale_rows, _same_number, _check_separate_ntg_document,
 )
 from .sab_purchase_ntg_overview import _review_overview_status
+from .sab_purchase_ntg_scope import invoice_customer_matches
 
 
 _FINAL_FIELD = 'sab_purchase_ntg_final_origin_id'
 _FINAL_CREATE = ContextVar('sab_purchase_ntg_final_create', default=None)
 _CORRECTION_FIELD = 'sab_purchase_ntg_correction_of_id'
+_HISTORY_GROUPS = 'account.group_account_invoice,base.group_system'
+_HISTORY_MOVE_PATHS = ('sab_purchase_ntg_final_move_ids',
+    'sab_purchase_ntg_review_ids.sab_purchase_ntg_separate_move_ids',
+    'order_line.invoice_lines.move_id', 'sab_purchase_ntg_review_ids.order_line.invoice_lines.move_id')
+_HISTORY_MOVE_FIELDS = ('state', 'move_type', 'payment_state', 'company_id', 'currency_id',
+    'partner_id.commercial_partner_id', 'amount_untaxed', 'invoice_line_ids',
+    'invoice_line_ids.display_type', 'invoice_line_ids.price_subtotal', 'invoice_line_ids.sale_line_ids',
+    'invoice_line_ids.sale_line_ids.order_id', 'invoice_line_ids.sale_line_ids.sab_calculation_source_line_id')
+_HISTORY_DEPENDS = tuple(
+    path + suffix + field
+    for path in _HISTORY_MOVE_PATHS
+    for suffix in ('.', '.reversal_move_ids.')
+    for field in _HISTORY_MOVE_FIELDS)
 
 
 def _ntg_correction_lines(move):
@@ -98,8 +112,147 @@ def _validate_final_draft(move, expected):
         raise ValidationError(_('Schlussrechnung: Gesamtsumme oder negativer Restbetrag bitte prüfen.'))
 
 
+def _ntg_history_net(origin, orders, moves):
+    """Signed posted net of exact native documents, never a receivable balance."""
+    currency = origin.currency_id
+    if any(order.currency_id != currency for order in orders):
+        raise ValidationError(_('Abrechnungshistorie: Abweichende Auftragswährung.'))
+    total = 0.0
+    for move in moves:
+        if move.payment_state == 'invoicing_legacy':
+            raise ValidationError(_('Abrechnungshistorie: Legacy-Beleg zuerst zuordnen.'))
+        if move.state != 'posted':
+            continue
+        if (move.company_id != origin.company_id or move.currency_id != currency
+                or move.move_type not in ('out_invoice', 'out_refund')
+                or not invoice_customer_matches(origin, move)):
+            raise ValidationError(_('Abrechnungshistorie: Abweichende Belegkonditionen.'))
+        subtotal = 0.0
+        business_rows = 0
+        for row in move.invoice_line_ids:
+            if row.display_type not in (False, 'product'):
+                if not isfinite(row.price_subtotal) or not currency.is_zero(row.price_subtotal):
+                    raise ValidationError(_('Abrechnungshistorie: Nicht zuordenbare Belegzeile.'))
+                continue
+            line = row.sale_line_ids
+            if len(line) != 1 or line.order_id not in orders or not isfinite(row.price_subtotal):
+                raise ValidationError(_('Abrechnungshistorie: Nicht eindeutig zugeordnete Rechnungsposition.'))
+            review = line.order_id
+            if review.sab_purchase_ntg_review:
+                snapshot = review.sab_purchase_ntg_approved_snapshot
+                entries = snapshot.get('lines') if isinstance(snapshot, dict) else None
+                approved_ids = {entry['calculation_line_id'] for entry in entries
+                                if isinstance(entry, dict) and type(entry.get('calculation_line_id')) is int} if isinstance(entries, list) else set()
+                if line.sab_calculation_source_line_id.id not in approved_ids:
+                    raise ValidationError(_('Abrechnungshistorie: Nicht genehmigte oder kopierte Nachtragsposition.'))
+            business_rows += 1
+            subtotal += row.price_subtotal
+        if (not business_rows or not isfinite(move.amount_untaxed)
+                or currency.compare_amounts(subtotal, move.amount_untaxed)):
+            raise ValidationError(_('Abrechnungshistorie: Nettosumme nicht eindeutig zuordenbar.'))
+        total += subtotal if move.move_type == 'out_invoice' else -subtotal
+    if not isfinite(total):
+        raise ValidationError(_('Abrechnungshistorie: Ungültige Nettosumme.'))
+    return currency.round(total)
+
+
 class SaleOrderPurchaseNtgFinalDraft(models.Model):
     _inherit = 'sale.order'
+
+    sab_purchase_ntg_history_net_available = fields.Boolean(string='Abrechnungshistorie eindeutig lesbar',
+        compute='_compute_sab_ntg_history_totals', compute_sudo=False, groups=_HISTORY_GROUPS)
+    sab_purchase_ntg_history_posted_net = fields.Monetary(string='Auftrag und Nachträge – gebucht netto',
+        currency_field='currency_id', compute='_compute_sab_ntg_history_totals', compute_sudo=False, groups=_HISTORY_GROUPS)
+    sab_purchase_ntg_history_delta_available = fields.Boolean(string='Netto-Differenz berechenbar',
+        compute='_compute_sab_ntg_history_totals', compute_sudo=False, groups=_HISTORY_GROUPS)
+    sab_purchase_ntg_history_basis = fields.Monetary(string='Ursprungsvertrag + dokumentierte NTG netto',
+        currency_field='currency_id', compute='_compute_sab_ntg_history_totals', compute_sudo=False, groups=_HISTORY_GROUPS)
+    sab_purchase_ntg_history_delta = fields.Monetary(string='Rechnerische Netto-Differenz',
+        currency_field='currency_id', compute='_compute_sab_ntg_history_totals', compute_sudo=False, groups=_HISTORY_GROUPS)
+
+    def _sab_ntg_billing_history_scope(self):
+        self.ensure_one()
+        self._sab_check_ntg_invoice_draft_user()
+        origin = self.sab_revision_of_id if self.sab_purchase_ntg_review else self
+        if not origin or origin.company_id != self.env.company or origin.sab_purchase_ntg_review:
+            raise AccessError(_('Bitte einen Ursprungsauftrag der aktiven Firma öffnen.'))
+        origin.check_access('read')
+        reviews = origin.sudo().sab_purchase_ntg_review_ids.with_env(self.env)
+        orders = origin | reviews
+        orders.check_access('read')
+        if (self not in orders or not origin.sab_project_id or not reviews
+                or any(not review.sab_purchase_ntg_review or review.sab_revision_of_id != origin
+                       or review.company_id != origin.company_id or review.sab_project_id != origin.sab_project_id
+                       for review in reviews)):
+            raise ValidationError(_('Abrechnungshistorie: Uneindeutige Nachtragszuordnung.'))
+        # Resolve the full scope under sudo only to avoid silently omitting
+        # hidden records. Nothing is returned before the normal access checks.
+        full = orders.sudo()
+        moves = (full.invoice_ids | full.order_line.invoice_lines.move_id
+                 | origin.sudo().sab_purchase_ntg_final_move_ids | reviews.sudo().sab_purchase_ntg_separate_move_ids)
+        Move = self.env['account.move'].sudo()
+        frontier = moves
+        while frontier:
+            related = (frontier.sab_purchase_ntg_correction_ids
+                       | Move.search([('reversed_entry_id', 'in', frontier.ids)])) - moves
+            moves |= related
+            frontier = related
+        moves = moves.with_env(self.env)
+        moves.check_access('read')
+        if any(move.company_id != origin.company_id or move.move_type not in ('out_invoice', 'out_refund') for move in moves):
+            raise ValidationError(_('Abrechnungshistorie: Fremde Firma oder Belegart.'))
+        return origin, orders, moves
+
+    def action_sab_open_ntg_billing_history(self):
+        _origin, _orders, moves = self._sab_ntg_billing_history_scope()
+        return {'type': 'ir.actions.act_window', 'name': _('Abrechnungshistorie – Auftrag und Nachträge'),
+                'res_model': 'account.move', 'view_mode': 'list,form', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_account_move_sab_ntg_billing_history_list').id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', moves.ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
+    @api.depends('company_id', 'currency_id', 'partner_invoice_id.commercial_partner_id', 'sab_project_id',
+        'sab_purchase_ntg_review', 'sab_revision_of_id', 'sab_purchase_ntg_review_ids',
+        'sab_purchase_ntg_review_ids.company_id', 'sab_purchase_ntg_review_ids.currency_id',
+        'sab_purchase_ntg_review_ids.sab_project_id', 'sab_purchase_ntg_review_ids.sab_revision_of_id',
+        'sab_purchase_ntg_review_ids.sab_purchase_ntg_review', 'sab_purchase_ntg_review_ids.sab_purchase_ntg_approved_snapshot',
+        'sab_purchase_ntg_open_count', 'sab_purchase_ntg_stale_count', 'sab_purchase_ntg_documented_current_net',
+        'order_line.price_subtotal', 'order_line.display_type', 'order_line.is_downpayment',
+        *_HISTORY_MOVE_PATHS, *_HISTORY_DEPENDS)
+    @api.depends_context('uid', 'company')
+    def _compute_sab_ntg_history_totals(self):
+        for order in self:
+            order.sab_purchase_ntg_history_net_available = False
+            order.sab_purchase_ntg_history_posted_net = 0.0
+            order.sab_purchase_ntg_history_delta_available = False
+            order.sab_purchase_ntg_history_basis = 0.0
+            order.sab_purchase_ntg_history_delta = 0.0
+            if order.sab_purchase_ntg_review or not order.sab_purchase_ntg_review_ids:
+                continue
+            try:
+                origin, orders, moves = order._sab_ntg_billing_history_scope()
+                rows = moves.sudo().invoice_line_ids.with_env(order.env)
+                rows.check_access('read')
+                rows.sudo().sale_line_ids.with_env(order.env).check_access('read')
+                net = _ntg_history_net(origin, orders, moves)
+                order.sab_purchase_ntg_history_posted_net = net
+                order.sab_purchase_ntg_history_net_available = True
+                if origin.sab_purchase_ntg_open_count or origin.sab_purchase_ntg_stale_count:
+                    continue
+                lines = origin.sudo().order_line.with_env(order.env)
+                lines.check_access('read')
+                base = sum(line.price_subtotal for line in lines if not line.display_type and not line.is_downpayment)
+                approved = origin.sab_purchase_ntg_documented_current_net
+                if not all(isfinite(value) and value >= 0 for value in (base, approved)):
+                    continue
+                if not isfinite(base + approved) or not isfinite(base + approved - net):
+                    continue
+                basis = origin.currency_id.round(base + approved)
+                order.sab_purchase_ntg_history_basis = basis
+                order.sab_purchase_ntg_history_delta = origin.currency_id.round(basis - net)
+                order.sab_purchase_ntg_history_delta_available = True
+            except (AccessError, ValidationError):
+                continue
 
     sab_purchase_ntg_final_move_ids = fields.One2many('account.move', _FINAL_FIELD,
         string='Schlussrechnungsbelege', readonly=True, copy=False,
