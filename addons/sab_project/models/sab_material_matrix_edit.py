@@ -84,6 +84,35 @@ def _matrix_project_change_rows(rows, snapshot, operation, quantity, price, prod
     return projected
 
 
+def _matrix_project_editable_scope(project, expected_order_ids=None):
+    """Resolve complete current project membership before selecting material."""
+    _engineer(project.env)
+    project.ensure_one()
+    orders = project._sab_project_matrix_orders()
+    if not orders or (expected_order_ids is not None and sorted(orders.ids) != expected_order_ids):
+        raise ValidationError(_("Projektaufträge wurden geändert. Bitte Matrix neu laden."))
+    members = _project_matrix_members(orders, project, project.env.company)
+    cabinets = project.env['sab.project.bom'].browse([b.id for _, b in members])
+    editable = cabinets.browse()
+    for order in orders:
+        editable |= order._sab_matrix_editable_cabinets()
+    return orders, (editable & cabinets).filtered('sab_material_baseline_known')
+
+
+def _matrix_multi_selection_scope(cabinets, scope=None):
+    """Never allow a mixed project/company or a stale project order set."""
+    projects = cabinets.project_id
+    if len(projects) != 1 or any(b.project_id != projects for b in cabinets):
+        raise ValidationError(_("Bitte Verteiler genau eines Projekts auswählen."))
+    if scope and scope['project_id'] != projects.id:
+        raise ValidationError(_("Das ursprüngliche Projekt wurde geändert."))
+    orders, editable = _matrix_project_editable_scope(
+        projects, scope['order_ids'] if scope else None)
+    if cabinets - editable or cabinets.order_id - orders:
+        raise ValidationError(_("Nur aktuelle bearbeitbare Projektverteiler auswählen."))
+    return orders, {'project_id': projects.id, 'order_ids': sorted(orders.ids)}
+
+
 class MatrixTechnicalEdit(models.Model):
     _inherit = "sale.order"
 
@@ -336,8 +365,34 @@ class MatrixTechnicalEdit(models.Model):
         return lines.action_sab_matrix_remove_selected()
 
 
+class MatrixProjectTechnicalEdit(models.Model):
+    _inherit = "project.project"
+
+    def action_sab_matrix_project_bulk_edit(self):
+        self.ensure_one()
+        _orders, cabinets = _matrix_project_editable_scope(self)
+        lines = cabinets.line_ids
+        lines.check_access('read')
+        lines = lines.filtered(lambda row: not row.sab_material_removed
+                               and row.quantity > 0 and row.odoo_product_id)
+        if not lines:
+            raise ValidationError(_("Keine bearbeitbaren Materialzuordnungen vorhanden."))
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _("Technik: Projektmaterial für Sammeländerung auswählen"),
+            'res_model': 'sab.project.bom.line', 'view_mode': 'list',
+            'views': [(self.env.ref('sab_project.sab_matrix_project_bulk_list').id, 'list')],
+            'domain': [('id', 'in', sorted(lines.ids))],
+            'context': {'create': False, 'sab_matrix_project_scope_id': self.id},
+            'target': 'current',
+        }
+
+
 class MatrixTechnicalLine(models.Model):
     _inherit = "sab.project.bom.line"
+
+    sab_matrix_order_id = fields.Many2one('sale.order', related='bom_id.order_id',
+        string='Auftrag', readonly=True, compute_sudo=False)
 
     def action_sab_matrix_remove_technical_line(self):
         self.ensure_one()
@@ -351,19 +406,30 @@ class MatrixTechnicalLine(models.Model):
         return {"type": "ir.actions.act_window_close"}
 
 
-    def _sab_matrix_replacement_snapshot(self):
+    def _sab_matrix_replacement_snapshot(self, project_scope=None):
         """Lock and re-read the exact selected engineering allocations."""
         _engineer(self.env)
         if not self or self.exists() != self:
             raise ValidationError(_("Keine gültige Materialauswahl. Bitte Matrix neu laden."))
         self.check_access("write")
         cabinets = self.bom_id
+        if project_scope or len(cabinets.order_id) > 1:
+            orders, project_scope = _matrix_multi_selection_scope(cabinets, project_scope)
+            orders._sab_lock_bom_order()
+            orders.invalidate_recordset(['state', 'company_id', 'sab_project_id',
+                                         'sab_revision_of_id', 'sab_purchase_ntg_review',
+                                         'sab_calculation_line_ids', 'sab_bom_cabinet_first',
+                                         'sab_matrix_cabinet_ids'])
         cabinets._sab_lock_technical_boms()
+        cabinets.invalidate_recordset(['order_id', 'project_id', 'state',
+                                       'sab_handover_package_id', 'sab_material_baseline_known'])
         self.invalidate_recordset()
         if self.exists() != self or self.bom_id != cabinets:
             raise ValidationError(_("Materialzuordnung wurde geändert. Bitte Matrix neu laden."))
         order = cabinets.order_id
-        if len(order) != 1 or cabinets - order._sab_matrix_editable_cabinets():
+        if project_scope:
+            _matrix_multi_selection_scope(cabinets, project_scope)
+        elif len(order) != 1 or cabinets - order._sab_matrix_editable_cabinets():
             raise ValidationError(_("Nur bearbeitbare Verteiler desselben Auftrags auswählen."))
         rows = [line._sab_material_row() for line in self.sorted('id')]
         if (any(row['removed'] or row['quantity'] <= 0 or not row['odoo_product_id'] for row in rows)
@@ -455,8 +521,12 @@ class MatrixTechnicalReplace(models.TransientModel):
         lines.check_access('read')
         order = lines.bom_id.order_id
         snapshot = source.source_fingerprint or []
-        if (len(order) != 1 or not snapshot or lines.bom_id - order._sab_matrix_editable_cabinets()
-                or set(lines.ids) != {row['id'] for row in snapshot}):
+        project_scope = source.matrix_scope if source.matrix_scope and 'project_id' in source.matrix_scope else None
+        if project_scope:
+            _matrix_multi_selection_scope(lines.bom_id, project_scope)
+        elif len(order) != 1 or lines.bom_id - order._sab_matrix_editable_cabinets():
+            raise ValidationError(_('Die Materialauswahl ist nicht mehr aktuell. Bitte Matrix neu laden.'))
+        if not snapshot or set(lines.ids) != {row['id'] for row in snapshot}:
             raise ValidationError(_('Die Materialauswahl ist nicht mehr aktuell. Bitte Matrix neu laden.'))
         product = self.product_id._origin
         if source.operation == 'replace':
@@ -471,12 +541,12 @@ class MatrixTechnicalReplace(models.TransientModel):
                 raise ValidationError(_('Bitte einen anderen zulässigen Materialartikel mit gleicher Einheit wählen.'))
         project = order.sab_project_id
         orders = project._sab_project_matrix_orders()
-        if order not in orders:
+        if order - orders:
             raise ValidationError(_('Der Auftrag gehört nicht zum sichtbaren Projektumfang der aktiven Firma.'))
         members = _project_matrix_members(orders, project, self.env.company)
         orders.mapped('sab_matrix_cabinet_ids').line_ids.check_access('read')
         rows = [r for _, cabinet in members for r in cabinet._sab_material_rows()]
-        if source.matrix_scope:
+        if source.matrix_scope and not project_scope:
             scope = source.matrix_scope
             editable = set(order._sab_matrix_editable_cabinets().ids)
             if scope['cabinet_id']:
@@ -538,8 +608,18 @@ class MatrixTechnicalReplace(models.TransientModel):
             raise ValidationError(_("Die Ausgangsauswahl wird serverseitig festgeschrieben."))
         records = super().create(vals_list)
         for wizard in records:
-            snapshot = wizard.line_ids._sab_matrix_replacement_snapshot()
-            super(MatrixTechnicalReplace, wizard).write({'source_fingerprint': snapshot})
+            cabinets = wizard.line_ids.bom_id
+            project_id = self.env.context.get('sab_matrix_project_scope_id')
+            if project_id is not None and (type(project_id) is not int or project_id <= 0
+                                           or cabinets.project_id.ids != [project_id]):
+                raise ValidationError(_("Die Auswahl gehört nicht zum ursprünglichen Projekt."))
+            scope = (_matrix_multi_selection_scope(cabinets)[1]
+                     if project_id or len(cabinets.order_id) > 1 else None)
+            snapshot = wizard.line_ids._sab_matrix_replacement_snapshot(scope)
+            values = {'source_fingerprint': snapshot}
+            if scope:
+                values['matrix_scope'] = scope
+            super(MatrixTechnicalReplace, wizard).write(values)
         return records
 
     def write(self, vals):
@@ -560,6 +640,9 @@ class MatrixTechnicalReplace(models.TransientModel):
         if not self.matrix_scope:
             return
         scope = self.matrix_scope
+        if 'project_id' in scope:
+            _matrix_multi_selection_scope(self.line_ids.bom_id, scope)
+            return
         order = self.env['sale.order'].browse(scope['order_id']).exists()
         if not order:
             raise ValidationError(_("Der ursprüngliche Auftrag ist nicht mehr verfügbar."))
@@ -607,7 +690,10 @@ class MatrixTechnicalReplace(models.TransientModel):
         if self.matrix_scope:
             self._sab_check_matrix_scope()
         lines = self.line_ids
-        snapshot = lines._sab_matrix_replacement_snapshot()
+        if self.matrix_scope and 'project_id' in self.matrix_scope:
+            snapshot = lines._sab_matrix_replacement_snapshot(self.matrix_scope)
+        else:
+            snapshot = lines._sab_matrix_replacement_snapshot()
         if snapshot != self.source_fingerprint:
             raise ValidationError(_("Die Materialauswahl wurde zwischenzeitlich geändert. Bitte Matrix neu laden."))
         if self.operation == 'remove':

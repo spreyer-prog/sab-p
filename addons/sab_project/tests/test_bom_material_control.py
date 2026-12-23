@@ -4170,3 +4170,67 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             cabinets[0].action_release()
 
+    def test_project_matrix_bulk_existing_material_quantity_replace_remove(self):
+        first = self.cabinets(self.order(names=('UV1', 'UV2')))
+        second = self.cabinets(self.order(names=('UV1',)))
+        cabinets = first | second
+        first[1].action_release()
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        selected = (first[0] | second).line_ids
+        action = self.project.action_sab_matrix_project_bulk_edit()
+        self.assertEqual(action['domain'], [('id', 'in', sorted(selected.ids))])
+        view = self.env['ir.ui.view'].browse(action['views'][0][0])
+        self.assertIn('action_sab_matrix_remove_selected', view.arch_db)
+        self.assertIn('sab_matrix_order_id', view.arch_db)
+        self.assertEqual(action['context']['sab_matrix_project_scope_id'], self.project.id)
+        self.assertEqual(set(selected.sab_matrix_order_id.ids), set((first | second).order_id.ids))
+
+        def wizard_for(method):
+            result = getattr(selected.with_context(**action['context']), method)()
+            wizard = self.env[result['res_model']].browse(result['res_id'])
+            self.assertEqual(wizard.matrix_scope['project_id'], self.project.id)
+            return wizard
+
+        quantity = wizard_for('action_sab_matrix_quantity_selected')
+        quantity.write({'new_quantity': 8, 'reason': 'Projektweiter Mehrbedarf',
+                        'confirm_quantity': True})
+        currency = self.env.company.currency_id.name
+        cells = etree.HTML(str(quantity.projected_cost_html)).xpath(
+            "//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
+        self.assertEqual([''.join(cell.itertext()).strip() for cell in cells][2:5],
+                         ['180.00 ' + currency, '220.00 ' + currency, '+40.00 ' + currency])
+        quantity.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [80, 60, 80])
+        with self.assertRaises(ValidationError):
+            quantity.action_apply()
+        replace = wizard_for('action_sab_matrix_replace_selected')
+        replace.write({'product_id': self.replacement.odoo_product_id.id,
+                       'unit_purchase_price': 13, 'reason': 'Projektweiter Austausch'})
+        replace.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [104, 60, 104])
+        remove = wizard_for('action_sab_matrix_remove_selected')
+        remove.write({'reason': 'Projektweit entfallen', 'confirm_removal': True})
+        remove.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [0, 60, 0])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(first[1].sab_material_release_ek, 60)
+        self.assertFalse(selected.exists())
+
+    def test_project_matrix_bulk_rejects_foreign_and_stale_scope(self):
+        a = self.cabinets(self.order(names=('UV1',)))
+        b = self.cabinets(self.order(names=('UV1',)))
+        other = self.env['project.project'].create({'name': 'Synthetic unrelated project'})
+        foreign = self.cabinets(self.order(names=('UV1',), sab_project_id=other.id))
+        with self.assertRaises(ValidationError):
+            (a | foreign).line_ids.action_sab_matrix_remove_selected()
+        with self.assertRaises(ValidationError):
+            foreign.line_ids.with_context(
+                sab_matrix_project_scope_id=self.project.id).action_sab_matrix_remove_selected()
+        action = (a | b).line_ids.action_sab_matrix_remove_selected()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'reason': 'Veraltete Projektauswahl', 'confirm_removal': True})
+        b.action_release()
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual((a.sab_material_current_ek, b.sab_material_current_ek,
+                          foreign.sab_material_current_ek), (60, 60, 60))

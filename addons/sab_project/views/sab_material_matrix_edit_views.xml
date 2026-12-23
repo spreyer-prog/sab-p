@@ -96,6 +96,37 @@
             </list>
         </field>
     </record>
+    <record id="sab_matrix_project_bulk_list" model="ir.ui.view">
+        <field name="name">sab.project.bom.line.matrix.project.bulk.list</field>
+        <field name="model">sab.project.bom.line</field>
+        <field name="arch" type="xml">
+            <list string="Projektmaterial: Zuordnungen desselben Artikels auswählen"
+                  create="0" edit="0" delete="0">
+                <header>
+                    <button name="action_sab_matrix_quantity_selected" type="object"
+                            string="Mengen mit Kostenvorschau ändern"
+                            groups="project.group_project_manager,base.group_system"/>
+                    <button name="action_sab_matrix_replace_selected" type="object"
+                            string="Ausgewählte Artikel austauschen"
+                            groups="project.group_project_manager,base.group_system"/>
+                    <button name="action_sab_matrix_remove_selected" type="object"
+                            string="Ausgewählte Zuordnungen entfernen"
+                            groups="project.group_project_manager,base.group_system"/>
+                </header>
+                <field name="sab_matrix_order_id"/>
+                <field name="bom_id"/>
+                <field name="sab_cabinet_label"/>
+                <field name="odoo_product_id"/>
+                <field name="sab_lv_position"/>
+                <field name="sab_bmk"/>
+                <field name="quantity"/>
+                <field name="unit"/>
+                <field name="optional"/>
+                <field name="unit_purchase_price"/>
+                <field name="purchase_total"/>
+            </list>
+        </field>
+    </record>
     <record id="sab_matrix_technical_replace_form" model="ir.ui.view">
         <field name="name">sab.matrix.technical.replace.form</field>
         <field name="model">sab.matrix.technical.replace</field>
@@ -105,6 +136,7 @@
                     <field name="operation" readonly="1"/>
                     <field name="line_ids" readonly="1" nolabel="1" colspan="2">
                         <list create="0" edit="0" delete="0">
+                            <field name="sab_matrix_order_id"/>
                             <field name="sab_cabinet_label"/>
                             <field name="sab_lv_position"/>
                             <field name="sab_bmk"/>
