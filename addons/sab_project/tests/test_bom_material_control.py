@@ -1653,6 +1653,33 @@ class TestMaterialControl(TransactionCase):
                           if r.id in {entry[0] for entry in original_order_lines}], original_order_lines)
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or revision.sab_bom_ids)
 
+        # An abandoned final draft can be reopened only after revalidating its
+        # current exact contractual scope. A stale draft stays cancelled.
+        with self.assertRaisesRegex(ValidationError, 'SYN cancelled final rollback'), self.env.cr.savepoint():
+            final.button_cancel()
+            self.assertEqual(final.state, 'cancel')
+            self.assertFalse(final.posted_before)
+            self.env.invalidate_all()
+            self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'cancel')
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                final.button_draft()
+            with self.assertRaises(AccessError):
+                order.with_user(self.env.ref('base.public_user')).action_sab_resume_cancelled_ntg_final()
+            self.assertEqual(order.sudo().action_sab_resume_cancelled_ntg_final()['res_id'], final.id)
+            self.assertEqual(final.state, 'draft')
+            self.assertEqual(order.sudo().action_sab_resume_cancelled_ntg_final()['res_id'], final.id)
+            final.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids).price_unit += 1
+            final.button_cancel()
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                order.sudo().action_sab_resume_cancelled_ntg_final()
+            self.env.invalidate_all()
+            self.assertEqual(final.state, 'cancel')
+            self.assertEqual(partial.state, 'posted')
+            self.assertEqual(advance.state, 'posted')
+            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
+            raise ValidationError('SYN cancelled final rollback')
+        self.env.invalidate_all()
+
         # The dedicated action is the only permitted posting path. An edited
         # amount must fail before booking or altering the original history.
         ntg_invoice_line = final.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids)

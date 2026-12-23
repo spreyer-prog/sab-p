@@ -23,6 +23,7 @@ from .sab_purchase_ntg_scope import invoice_customer_matches
 
 _FINAL_FIELD = 'sab_purchase_ntg_final_origin_id'
 _FINAL_CREATE = ContextVar('sab_purchase_ntg_final_create', default=None)
+_FINAL_REOPEN = ContextVar('sab_purchase_ntg_final_reopen', default=None)
 _CORRECTION_FIELD = 'sab_purchase_ntg_correction_of_id'
 _HISTORY_GROUPS = 'account.group_account_invoice,base.group_system'
 _HISTORY_MOVE_PATHS = ('sab_purchase_ntg_final_move_ids',
@@ -565,6 +566,52 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             raise ValidationError(_('Kein eindeutig zugeordneter, lesbarer Schlussrechnungsbeleg vorhanden.'))
         return self._sab_ntg_final_draft_action(move)
 
+    def action_sab_resume_cancelled_ntg_final(self):
+        """Explicitly reopen only a never-posted final draft; verify it atomically."""
+        self.ensure_one()
+        self._sab_check_ntg_invoice_draft_user()
+        if (self.sab_purchase_ntg_review or self.state != 'sale'
+                or self.sab_offer_release_state != 'released' or not self.sab_project_id
+                or self.company_id != self.env.company):
+            raise ValidationError(_('Bitte einen beauftragten SAB-P-Ursprungsauftrag der aktiven Firma öffnen.'))
+        with self.env.cr.savepoint():
+            self.env.flush_all()
+            reviews = self.sudo().sab_purchase_ntg_review_ids
+            locked_ids = reviews.ids
+            (self | self.browse(locked_ids))._sab_lock_bom_order()
+            _acquire_billing_gates(self.env.cr, self.ids)
+            self.env.invalidate_all(flush=False)
+            if set(self.sudo().sab_purchase_ntg_review_ids.ids) != set(locked_ids):
+                raise ValidationError(_('Nachtragsstand wurde geändert. Bitte erneut öffnen.'))
+            moves = self.sudo().sab_purchase_ntg_final_move_ids.with_env(self.env)
+            moves.check_access('read')
+            if len(moves) != 1:
+                raise ValidationError(_('Kein eindeutig zugeordneter Schlussrechnungsentwurf vorhanden.'))
+            move = moves
+            move.check_access('write')
+            self.env.cr.execute('SELECT id FROM account_move WHERE id = %s FOR UPDATE', [move.id])
+            self.env.cr.execute('SELECT id FROM account_move_line WHERE move_id = %s ORDER BY id FOR UPDATE', [move.id])
+            self.env.invalidate_all(flush=False)
+            if (move.sab_purchase_ntg_final_origin_id != self or move.company_id != self.company_id
+                    or move.move_type != 'out_invoice' or move.posted_before
+                    or move.sab_purchase_ntg_draft_review_id or move.sab_purchase_ntg_correction_of_id
+                    or move.reversed_entry_id or move.sudo().sab_purchase_ntg_correction_ids
+                    or self.env['account.move'].sudo().search_count([('reversed_entry_id', '=', move.id)])
+                    or move.auto_post != 'no' or move.transaction_ids or move.state not in ('cancel', 'draft')):
+                raise ValidationError(_('Nur ein nie gebuchter, eindeutig zugeordneter Schlussrechnungsentwurf ohne Gegenbelege kann wieder geöffnet werden.'))
+            if move.state == 'cancel':
+                token = _FINAL_REOPEN.set((self.env.cr, self.env.uid, move.id))
+                try:
+                    move.button_draft()
+                finally:
+                    _FINAL_REOPEN.reset(token)
+            if move.state != 'draft':
+                raise ValidationError(_('Der Schlussrechnungsentwurf konnte nicht geöffnet werden.'))
+            action = self.action_sab_prepare_ntg_final_draft()
+            if action.get('res_id') != move.id or move.state != 'draft':
+                raise ValidationError(_('Der Schlussrechnungsentwurf hat sich geändert.'))
+            return action
+
     def action_sab_prepare_ntg_final_draft(self):
         self.ensure_one()
         self._sab_check_ntg_invoice_draft_user()
@@ -942,6 +989,10 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
             raise AccessError(_('Die Herkunft des Schlussrechnungs-Prüfentwurfs ist festgeschrieben.'))
         marked = self.sudo().filtered(_FINAL_FIELD)
         if marked:
+            if ('state' in vals and vals['state'] != 'cancel'
+                    and marked.filtered(lambda move: move.state == 'cancel')
+                    and (len(self) != 1 or _FINAL_REOPEN.get() != (self.env.cr, self.env.uid, self.id))):
+                raise ValidationError(_('Stornierte Schlussrechnungsentwürfe nur über die geprüfte Wiederöffnung des Ursprungsauftrags zurücksetzen.'))
             if vals.get('auto_post', 'no') != 'no':
                 raise ValidationError(_('Schlussrechnungen mit Nachträgen dürfen nicht automatisch gebucht werden.'))
             if vals.get('state') == 'posted' and not _is_authorized_final_booking(self):
