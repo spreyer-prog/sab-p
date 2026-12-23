@@ -1106,6 +1106,9 @@ class TestCabinetFirstBom(TransactionCase):
         correction = self.env['stock.picking'].browse(return_id)
         self.assertEqual(outgoing.action_sab_prepare_cabinet_return()['res_id'], return_id)
         self.assertEqual(correction.state, 'assigned')
+        self.assertEqual(documents(outgoing.action_sab_view_cabinet_returns()), correction)
+        self.assertEqual(documents(outgoing.action_sab_open_partial_cabinet_return()), correction)
+        self.assertEqual(correction.action_sab_open_original_cabinet_delivery()['res_id'], outgoing.id)
         self.assertEqual(correction.return_id, outgoing)
         self.assertEqual(correction.move_ids.origin_returned_move_id, outgoing.move_ids)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
@@ -1121,6 +1124,7 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 4)
         self.assertEqual(correction.action_sab_book_cabinets()['tag'], 'reload')
         self.assertEqual(outgoing.action_sab_prepare_cabinet_return()['res_id'], return_id)
+        self.assertEqual(documents(outgoing.action_sab_open_partial_cabinet_return()), correction)
 
         # Two actual independent deliveries plus a selected partial return.
         # All quantities are whole synthetic finished products in the same warehouse.
@@ -1175,6 +1179,7 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(len(partial_picking.move_ids), 1)
         self.assertEqual(partial_picking.move_ids.sab_dispatch_cabinet_label, 'UV1')
         self.assertEqual(partial_picking.move_ids.product_uom_qty, 1)
+        self.assertEqual(documents(batch_picking.action_sab_open_partial_cabinet_return()), partial_picking)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 0)
         partial_picking.action_sab_book_cabinets()
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
@@ -1187,6 +1192,14 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(set(rest_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
         self.assertEqual(rest_picking.move_ids.mapped('product_uom_qty'), [1, 1])
         rest_picking.action_sab_book_cabinets()
+        self.assertEqual(set(documents(batch_picking.action_sab_view_cabinet_returns()).ids),
+                         {partial_picking.id, rest_picking.id})
+        self.assertEqual(set(documents(batch_picking.action_sab_open_partial_cabinet_return()).ids),
+                         {partial_picking.id, rest_picking.id})
+        self.assertFalse(documents(last_picking.action_sab_view_cabinet_returns()))
+        self.assertEqual(rest_picking.action_sab_open_original_cabinet_delivery()['res_id'], batch_picking.id)
+        self.assertEqual(partial_picking.state, 'done')
+        self.assertEqual(rest_picking.state, 'done')
         # Linked returns and canceled drafts stay traceable. A return for UV1
         # alone must never appear in UV3's document list.
         self.assertIn(partial_picking, documents(uv1_documents))

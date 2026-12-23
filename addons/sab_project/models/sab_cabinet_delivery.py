@@ -827,18 +827,52 @@ class StockPickingCabinetDelivery(models.Model):
         """Prepare all remaining quantities, preserving the existing full-return action."""
         return self._sab_prepare_cabinet_return()
 
+    def action_sab_view_cabinet_returns(self):
+        """Show only returns linked to this original delivery, including cancellations."""
+        self.ensure_one()
+        self.check_access('read')
+        if (not self.sab_dispatch_order_id or self.company_id != self.env.company
+                or self.return_id or self.state != 'done'):
+            raise ValidationError(_('Nur gebuchte SAB-P-Auslieferungen besitzen eine Rücknahmehistorie.'))
+        action = self.sab_dispatch_order_id.action_sab_view_order_cabinet_documents()
+        action['domain'].append(('return_id', '=', self.id))
+        action['name'] = _('Rücknahmen zu %s') % self.name
+        return action
+
+    def action_sab_open_original_cabinet_delivery(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.env.user.has_group('stock.group_stock_user'):
+            raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
+        original = self.return_id
+        if (not original or not self.sab_dispatch_order_id or self.company_id != self.env.company):
+            raise ValidationError(_('Keine eindeutige ursprüngliche SAB-P-Auslieferung vorhanden.'))
+        original.check_access('read')
+        self.sab_dispatch_order_id.check_access('read')
+        if (original.return_id or original.state != 'done' or original.company_id != self.company_id
+                or original.sab_dispatch_order_id != self.sab_dispatch_order_id):
+            raise ValidationError(_('Keine eindeutige ursprüngliche SAB-P-Auslieferung vorhanden.'))
+        return self._sab_open_cabinet_picking(original)
+
     def action_sab_open_partial_cabinet_return(self):
         self._sab_check_cabinet_booking_role()
         if (not self.sab_dispatch_order_id or self.company_id != self.env.company
                 or self.state != 'done' or self.return_id or not _cabinet_posting_evidence_is_consistent(self)):
             raise ValidationError(_('Nur gebuchte SAB-P-Auslieferungen können zurückgenommen werden.'))
         commands = []
+        has_remaining = False
         try:
             for move in self.move_ids:
                 remaining = _cabinet_return_remaining(move)
+                has_remaining = has_remaining or remaining > 0
                 commands.append(Command.create({'origin_move_id': move.id, 'remaining_quantity': remaining}))
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+        if (not has_remaining or self.env['stock.picking'].sudo().search_count([
+                ('return_id', '=', self.id), ('state', 'not in', ('done', 'cancel'))], limit=1)):
+            # Existing returns must be booked or canceled before a new one is possible.
+            # Do not open an empty or unusable quantity dialog.
+            return self.action_sab_view_cabinet_returns()
         wizard = self.env['sab.cabinet.return.wizard'].with_context({}, allowed_company_ids=[self.company_id.id]).create({
             'original_id': self.id, 'line_ids': commands})
         return {'type': 'ir.actions.act_window', 'name': _('Teilrücknahme vorbereiten'),
