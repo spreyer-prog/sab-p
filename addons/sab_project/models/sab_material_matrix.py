@@ -134,7 +134,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             ]
         cells += [render_percent_delta(now, base), render_percent_delta(now, tech),
                   matrix_bmk(row['bmk_values'])]
-        if not scoped_only and (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
+        if (row["key"] in purchase_keys or (not scoped_only and purchase_edit)) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:
                 supplier_text = supplier_cell_action(cells[13], row["current_ids"], procurement)

@@ -388,6 +388,46 @@ class MatrixProjectTechnicalEdit(models.Model):
         }
 
 
+    def _sab_matrix_project_purchase_groups(self, key=None):
+        """Resolve live package groups from the complete visible project scope."""
+        self.ensure_one()
+        _purchaser(self.env)
+        if key is not None and (not isinstance(key, str) or not key):
+            raise ValidationError(_('Ungültige Artikelauswahl.'))
+        orders = self._sab_project_matrix_orders()
+        if not orders:
+            raise ValidationError(_('Keine sichtbaren bestätigten Projektaufträge.'))
+        _project_matrix_members(orders, self, self.env.company)
+        groups = self.env['sab.bom.material.group']
+        for order in orders:
+            current = order._sab_matrix_purchase_groups()
+            if key is not None:
+                current = current.filtered(lambda group: group.material_key == key)
+            for group in current:
+                if (group.bom_id.order_id != order or group.bom_id.project_id != self
+                        or group.company_id != self.env.company
+                        or group.bom_id._sab_matrix_group_for_key(group.material_key) != group):
+                    raise ValidationError(_('Einkaufszuordnung wurde geändert. Bitte Matrix neu laden.'))
+            groups |= current
+        if not groups:
+            raise ValidationError(_('Keine aktuellen Einkaufspakete für diese Auswahl vorhanden.'))
+        return groups
+
+    def _sab_matrix_project_purchase_list(self, groups):
+        groups.check_access('read')
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('Einkauf: Projektartikel und Einkaufspakete auswählen'),
+            'res_model': 'sab.bom.material.group', 'view_mode': 'list',
+            'views': [(self.env.ref('sab_project.sab_project_matrix_purchase_group_list').id, 'list')],
+            'domain': [('id', 'in', sorted(groups.ids))],
+            'context': {'create': False}, 'target': 'current',
+        }
+
+    def action_sab_matrix_project_purchase_groups(self):
+        return self._sab_matrix_project_purchase_list(self._sab_matrix_project_purchase_groups())
+
+
 class MatrixTechnicalLine(models.Model):
     _inherit = "sab.project.bom.line"
 

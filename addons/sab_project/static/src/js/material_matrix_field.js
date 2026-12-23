@@ -177,7 +177,7 @@ export class SabMaterialMatrixField extends Component {
             return;
         }
         if (record.resModel === "project.project" && args &&
-            (!args[1] || !["technical", "technical-replace", "technical-remove", "technical-quantity", "purchase-cabinet", "supplier-cabinet"].includes(args[0]))) {
+            !["technical", "technical-replace", "technical-remove", "technical-quantity", "purchase-cabinet", "supplier-cabinet", "purchase", "supplier", "purchase-details"].includes(args[0])) {
             return;
         }
         if ((reviewCabinet || handoverCabinet || ["technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all", "technical-quantity", "technical-quantity-all"].includes(args?.[0])) && !["sale.order", "project.project"].includes(record.resModel)) {

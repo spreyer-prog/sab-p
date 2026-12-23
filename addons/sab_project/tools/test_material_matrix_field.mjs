@@ -234,3 +234,20 @@ test("project matrix add and supplier selectors reject invalid identities", asyn
     }
     assert.deepEqual(calls, []);
 });
+
+test("project matrix routes article-level purchase actions but not technical-wide actions", async () => {
+    for (const kind of ["purchase", "supplier", "purchase-details"]) {
+        const {widget, record, calls} = fixture();
+        record.resModel = "project.project";
+        await widget.onClick(event("#sab-matrix/" + kind + "/0/odoo:11:pcs:0"));
+        assert.equal(JSON.stringify(calls), JSON.stringify([
+            ["project.project", "action_sab_matrix_cell", [[7], kind, 0, "odoo:11:pcs:0"]],
+            {target: "new"}, "reload"]));
+    }
+    const {widget, record, calls} = fixture();
+    record.resModel = "project.project";
+    for (const kind of ["technical-all", "technical-replace-all", "technical-quantity-all"]) {
+        await widget.onClick(event("#sab-matrix/" + kind + "/0/odoo:11:pcs:0"));
+    }
+    assert.deepEqual(calls, []);
+});

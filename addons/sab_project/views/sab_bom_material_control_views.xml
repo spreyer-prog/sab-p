@@ -35,6 +35,29 @@
             </list>
         </field>
     </record>
+    <record id="sab_project_matrix_purchase_group_list" model="ir.ui.view">
+        <field name="name">sab.bom.material.group.project.matrix.list</field>
+        <field name="model">sab.bom.material.group</field>
+        <field name="inherit_id" ref="sab_project.sab_material_group_list"/>
+        <field name="mode">primary</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <xpath expr="//list/field[@name='bom_id']" position="before">
+                <field name="sab_matrix_order_id" string="Kundenauftrag" optional="show"/>
+            </xpath>
+            <xpath expr="//list/field[@name='technical_ek']" position="attributes">
+                <attribute name="optional">show</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='offer_delta']" position="attributes">
+                <attribute name="decoration-danger">offer_known and offer_delta &gt; 0</attribute>
+                <attribute name="decoration-success">offer_known and offer_delta &lt; 0</attribute>
+            </xpath>
+            <xpath expr="//list/field[@name='technical_delta']" position="attributes">
+                <attribute name="decoration-danger">technical_known and technical_delta &gt; 0</attribute>
+                <attribute name="decoration-success">technical_known and technical_delta &lt; 0</attribute>
+            </xpath>
+        </field>
+    </record>
     <record id="sab_supplier_material_review_group_list" model="ir.ui.view">
         <field name="name">sab.bom.material.group.supplier.review.list</field>
         <field name="model">sab.bom.material.group</field>

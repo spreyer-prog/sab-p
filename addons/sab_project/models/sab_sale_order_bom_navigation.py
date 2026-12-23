@@ -383,7 +383,8 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 for cid, label in columns if cid in editable)
         try:
             return (add_actions + render_matrix(columns, rows, offer, tech, currency, procurement=procurement,
-                                  edit_cabinets=editable, purchase_scopes=purchase_scopes, scoped_only=True)
+                                  edit_cabinets=editable, purchase_scopes=purchase_scopes,
+                                  purchase_keys={key for _, key in purchase_scopes}, scoped_only=True)
                     + render_cabinet_costs(columns, rows, offer, tech, references, currency,
                                            review_cabinet_ids=editable, handover_cabinet_ids=handover)
                     + render_article_cabinet_costs(columns, rows, offer, tech, references, currency))
@@ -447,6 +448,18 @@ class SabMaterialMatrixProjectNavigation(models.Model):
         return action
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
+        if kind in ('purchase', 'supplier', 'purchase-details'):
+            if type(cabinet_id) is not int or cabinet_id != 0 or not isinstance(key, str) or not key:
+                raise ValidationError(_('Ungültige projektweite Artikelauswahl.'))
+            groups = self._sab_matrix_project_purchase_groups(key)
+            if kind == 'purchase-details':
+                return groups.action_open_requirement_details()
+            if len(groups) == 1:
+                return (groups.action_assign_suppliers() if kind == 'supplier'
+                        else groups.action_edit_allocations())
+            # Multiple packages require explicit row selection for a supplier
+            # assignment or an edit; never change all packages by implication.
+            return self._sab_matrix_project_purchase_list(groups)
         if kind not in ('technical', 'technical-replace', 'technical-remove',
                         'technical-quantity', 'purchase-cabinet', 'supplier-cabinet'):
             raise ValidationError(_('Projektmatrix: Bitte eine einzelne Verteilerzuordnung auswählen.'))

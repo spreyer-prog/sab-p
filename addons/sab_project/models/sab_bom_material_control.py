@@ -620,6 +620,8 @@ class MaterialGroup(models.Model):
 
     bom_id = fields.Many2one('sab.project.bom', required=True, readonly=True, ondelete='cascade', index=True)
     company_id = fields.Many2one(related='bom_id.order_id.company_id', store=True, readonly=True)
+    sab_matrix_order_id = fields.Many2one(related='bom_id.order_id', string='Kundenauftrag',
+                                         compute_sudo=False, readonly=True)
     active = fields.Boolean(default=True, readonly=True)
     material_key = fields.Char(required=True, readonly=True, index=True)
     line_ids = fields.Many2many('sab.project.bom.line', 'sab_material_group_line_rel',

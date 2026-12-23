@@ -4234,3 +4234,55 @@ class TestMaterialControl(TransactionCase):
             wizard.action_apply()
         self.assertEqual((a.sab_material_current_ek, b.sab_material_current_ek,
                           foreign.sab_material_current_ek), (60, 60, 60))
+
+    def test_project_matrix_purchase_selection_preserves_order_identity(self):
+        a = self.order(names=('UV1', 'UV2'))
+        b = self.order(names=('UV1',))
+        ca, cb = self.cabinets(a), self.cabinets(b)
+        pa, pb = self.package(a, ca[0]), self.package(b, cb)
+        other = self.env['project.project'].create({'name': 'Unrelated purchasing project'})
+        foreign = self.order(names=('UV1',), sab_project_id=other.id)
+        pf = self.package(foreign, self.cabinets(foreign))
+        groups = (pa | pb).mapped('sab_material_group_ids').filtered('active')
+        baseline = deepcopy((ca | cb).mapped('sab_material_baseline'))
+        released = deepcopy((ca[0] | cb).mapped('sab_material_release_rows'))
+        key = groups[0].material_key
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(set(groups.mapped('sab_matrix_order_id').ids), {a.id, b.id})
+        self.assertTrue(pf.sab_material_group_ids)
+        expected = [('id', 'in', sorted(groups.ids))]
+        action = self.project.action_sab_matrix_project_purchase_groups()
+        self.assertEqual(action['domain'], expected)
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.sab_project_matrix_purchase_group_list').id, 'list')])
+        markup = str(self.project.sab_project_material_matrix_html)
+        self.assertIn('#sab-matrix/purchase/0/' + key, markup)
+        self.assertIn('#sab-matrix/supplier/0/' + key, markup)
+        for kind in ('purchase', 'supplier'):
+            self.assertEqual(self.project.action_sab_matrix_cell(kind, 0, key)['domain'], expected)
+        # Explicit group selection opens the existing immediate supplier dialog.
+        assignment = groups.action_assign_suppliers()
+        wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
+        self.assertEqual(wizard.state, 'assign')
+        self.assertEqual(set(wizard.group_ids.ids), set(groups.ids))
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_cell('purchase', ca[0].id, key)
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_cell('purchase', 0, 'odoo:999999999:pcs:0')
+        self.assertEqual((ca | cb).mapped('sab_material_baseline'), baseline)
+        self.assertEqual((ca[0] | cb).mapped('sab_material_release_rows'), released)
+        self.assertEqual(ca[1].state, 'draft')
+        self.assertFalse((pa | pb).purchase_requirement_ids)
+
+    def test_project_matrix_purchase_selection_requires_purchasing_role(self):
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Project matrix engineering only', 'login': 'sab-project-matrix-engineering-only-295',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('project.group_project_manager').id])],
+        })
+        self.assertFalse(user.has_group('sab_project.group_sab_purchasing'))
+        with self.assertRaises(AccessError):
+            self.project.with_user(user).action_sab_matrix_project_purchase_groups()
+        with self.assertRaises(AccessError):
+            self.project.with_user(user).action_sab_matrix_cell('supplier', 0, 'odoo:1:pcs:0')
