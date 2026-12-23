@@ -208,6 +208,18 @@ def _cabinet_selection_display(ordered, release_state, finished, reserved, deliv
             'open_quantity_display': str(remaining), 'delivery_status': status}
 
 
+def _cabinet_unstarted_selection_values(cabinet, has_bom, history_review):
+    """Keep every commissioned cabinet visible even before production exists."""
+    display = _cabinet_selection_display(cabinet.quantity, 'unstarted', False,
+        0, 0, 0, False, history_review, 0)
+    if not display['review']:
+        display['delivery_status'] = (_('Kein sichtbarer Fertigungsauftrag') if has_bom
+                                      else _('Keine sichtbare Einzelstückliste'))
+    return {'cabinet_line_id': cabinet.id, 'cabinet_name': cabinet.description,
+        'ordered_quantity': cabinet.quantity, 'approved_quantity': 0,
+        'reserved_quantity': 0, 'delivered_quantity': 0, **display}
+
+
 def _posting_covers(moves):
     return bool(moves) and set(moves.ids).issubset(_POSTING.get())
 
@@ -1200,10 +1212,23 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 production.sab_dispatch_ordered_quantity, release_state,
                 production.state == 'done' and bool(production.finished_at),
                 reserved, delivered, available, review, history_review, len(products))
-            result.append(Command.create({'production_id': production.id, 'cabinet_name': production.sab_dispatch_cabinet_name,
+            result.append(Command.create({'production_id': production.id,
+                'cabinet_line_id': production.bom_id.cabinet_line_id.id,
+                'cabinet_name': production.sab_dispatch_cabinet_name,
                 'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
                 'reserved_quantity': reserved, 'delivered_quantity': delivered, **display,
                 'product_id': products.id if len(products) == 1 else False}))
+        # The commissioned cabinet headers remain the source even if the
+        # BOM or production order has not yet been created.
+        cabinets = self.order_id.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
+        cabinets.check_access('read')
+        visible_boms = self.order_id.sab_bom_ids.filtered(lambda bom: bom.bom_scope == 'cabinet')
+        visible_boms.check_access('read')
+        represented = productions.bom_id.cabinet_line_id
+        bom_cabinets = visible_boms.cabinet_line_id
+        for cabinet in (cabinets - represented).sorted(key=lambda line: (line.sequence, line.id)):
+            result.append(Command.create(_cabinet_unstarted_selection_values(
+                cabinet, cabinet in bom_cabinets, history_review)))
         return result
 
     def _eligible_delivery_picking_types(self):
@@ -1323,6 +1348,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 if self.picking_id:
                     return self._open_picking()
                 selected = self.line_ids.filtered(lambda line: line.quantity != 0)
+                if any(not line.production_id for line in selected):
+                    raise ValidationError(_('Nur Verteiler mit zugehörigem Fertigungsauftrag sind auswählbar.'))
                 if not selected or any(not dispatch_quantity(line.quantity) or not line.product_id for line in selected):
                     raise ValidationError(_('Wählen Sie positive ganze Liefermengen und Fertigprodukte.'))
                 productions, products = selected.production_id, selected.product_id
@@ -1402,7 +1429,8 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
 
     wizard_id = fields.Many2one('sab.cabinet.delivery.wizard', required=True, ondelete='cascade')
     company_id = fields.Many2one(related='wizard_id.company_id')
-    production_id = fields.Many2one('sab.production.order', required=True, readonly=True)
+    production_id = fields.Many2one('sab.production.order', readonly=True)
+    cabinet_line_id = fields.Many2one('sab.offer.calculation.line', readonly=True)
     cabinet_name = fields.Char(readonly=True)
     ordered_quantity = fields.Float(string='Beauftragt', readonly=True)
     approved_quantity = fields.Integer(string='Freigegeben', readonly=True)
@@ -1427,6 +1455,8 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
         wizard, production = self.wizard_id, self.production_id
         wizard.check_access('read')
         wizard._check_scope()
+        if not production:
+            raise ValidationError(_('Für diesen Verteiler ist kein Fertigungsauftrag vorhanden.'))
         production.check_access('read')
         if (production.order_id != wizard.order_id or production.project_id != wizard.project_id
                 or production.bom_id.bom_scope != 'cabinet'):

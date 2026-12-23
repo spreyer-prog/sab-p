@@ -661,6 +661,40 @@ class TestCabinetFirstBom(TransactionCase):
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             first.with_user(user).action_sab_create_order_cabinet_delivery()
 
+    def test_delivery_selection_includes_cabinets_without_production(self):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'), quantities=(2, 3))
+        def selection():
+            action = order.action_sab_create_order_cabinet_delivery()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            return wizard, {line.cabinet_name: line for line in wizard.line_ids}
+        wizard, rows = selection()
+        self.assertEqual(set(rows), {'UV1', 'UV2'})
+        for name, quantity in (('UV1', 2), ('UV2', 3)):
+            row = rows[name]
+            self.assertFalse(row.production_id)
+            self.assertEqual(row.cabinet_line_id.description, name)
+            self.assertEqual(row.ordered_quantity, quantity)
+            self.assertEqual(row.open_quantity_display, str(quantity))
+            self.assertEqual(row.delivery_status, 'Keine sichtbare Einzelstückliste')
+            self.assertEqual(row.available_quantity, 0)
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(
+            boms[0].action_create_production_order()['res_id'])
+        wizard, rows = selection()
+        self.assertEqual(set(rows), {'UV1', 'UV2'})
+        self.assertEqual(rows['UV1'].production_id, production)
+        self.assertEqual(rows['UV2'].delivery_status, 'Kein sichtbarer Fertigungsauftrag')
+        self.assertFalse(rows['UV2'].eligible_product_ids)
+        with self.assertRaisesRegex(ValidationError, 'Fertigungsauftrag'), self.env.cr.savepoint():
+            rows['UV2'].quantity = 1
+            wizard.action_create_delivery_draft()
+        self.assertFalse(wizard.picking_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            rows['UV2'].action_sab_view_cabinet_documents()
+
     def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
