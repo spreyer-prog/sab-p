@@ -10,13 +10,21 @@ class ValidationError(Exception):
     pass
 
 
+class AccessError(Exception):
+    pass
+
+
 path = Path(__file__).resolve().parents[1] / 'models' / 'sab_native_purchase_material_validation.py'
 source = ast.parse(path.read_text(encoding='utf-8'))
 functions = [node for node in source.body if isinstance(node, ast.FunctionDef)]
 convert = Mock(return_value=(6, 4))
-ns = {'ValidationError': ValidationError, '_': lambda text: text,
+ns = {'ValidationError': ValidationError, 'AccessError': AccessError, '_': lambda text: text,
       '_reconciled_native_requirement_quantities': convert}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), ns)
+status_path = path.with_name('sab_odoo_purchase_project_status.py')
+access_guard, = [node for node in ast.parse(status_path.read_text(encoding='utf-8')).body
+                 if isinstance(node, ast.FunctionDef) and node.name == '_readable_native_purchase_order']
+exec(compile(ast.Module(body=[access_guard], type_ignores=[]), str(status_path), 'exec'), ns)
 validate = ns['_assert_bound_material_line']
 display = ns['_requirement_display_quantities']
 
@@ -51,9 +59,11 @@ class TestNativeMaterialValidation(unittest.TestCase):
         self.requirement = Requirement(odoo_product_id=self.product, _sab_check_stock_uoms=Mock(),
                                        bom_id=bom, bom_line_id=NS(id=20, bom_id=bom))
         self.line = NS(sab_purchase_requirement_id=self.requirement, display_type=False,
-                       product_id=self.product, product_uom_id='pack', order_id=NS(state='purchase'),
+                       product_id=self.product, product_uom_id='pack', order_id=NS(state='purchase', check_access=Mock()),
+                       check_access=Mock(),
                        _sab_check_current_material_identity=Mock())
         self.requirement.odoo_purchase_line_id = self.line
+        self.requirement.odoo_purchase_state = 'purchase'
 
     def test_valid_pack_checks_both_units(self):
         validate(self.line)
@@ -104,6 +114,17 @@ class TestNativeMaterialValidation(unittest.TestCase):
         self.line.order_id.state = 'cancel'
         self.assertEqual(display(self.requirement), (0, 0, False))
         convert.assert_not_called()
+
+    def test_restricted_order_is_not_counted(self):
+        for record in (self.line, self.line.order_id):
+            with self.subTest(record=record):
+                record.check_access.side_effect = AccessError('restricted')
+                ordered, received, issue = display(self.requirement)
+                self.assertEqual((ordered, received), (0, 0))
+                self.assertIn('nicht vollständig einsehbar', issue)
+                convert.assert_not_called()
+                record.check_access.side_effect = None
+        self.assertEqual(display(self.requirement), (6, 4, False))
 
     def test_no_order(self):
         self.requirement.odoo_purchase_line_id = False

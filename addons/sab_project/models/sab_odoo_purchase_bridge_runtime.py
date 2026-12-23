@@ -551,9 +551,13 @@ class ProjectProjectSabStandardPurchase(models.Model):
                     ("sab_project_ids", "in", [project.id]),
                     ("state", "!=", "cancel"),
                 ])
+                project.sab_standard_purchase_order_ids = orders
             except AccessError:
-                orders = PurchaseOrder
-            project.sab_standard_purchase_order_ids = orders
+                # Odoo 19 checks the comodel ACL even for an empty M2M assignment.
+                # This non-stored, user-context compute may cache only an empty tuple.
+                project._fields["sab_standard_purchase_order_ids"]._update_cache(project, ())
+                project.sab_standard_purchase_order_count = 0
+                continue
             project.sab_standard_purchase_order_count = len(orders)
 
     def action_view_sab_standard_purchase_orders(self):

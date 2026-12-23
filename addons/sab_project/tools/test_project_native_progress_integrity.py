@@ -11,6 +11,10 @@ class ValidationError(Exception):
     pass
 
 
+class AccessError(Exception):
+    pass
+
+
 def convert(requirement, line, *, round_quantity=True):
     if line.product_id != requirement.odoo_product_id:
         raise ValidationError('wrong product')
@@ -21,11 +25,11 @@ def convert(requirement, line, *, round_quantity=True):
 
 source = Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_project_status.py'
 names = {'_verified_native_requirement_quantities', '_reconciled_native_requirement_quantities',
-         '_project_native_purchase_progress',
+         '_project_native_purchase_progress', '_readable_native_purchase_order',
          '_native_requirement_receipt_status', '_native_requirement_display_receipt_status'}
 nodes = [node for node in ast.parse(source.read_text(encoding='utf-8')).body
          if isinstance(node, ast.FunctionDef) and node.name in names]
-scope = {'isfinite': isfinite, 'ValidationError': ValidationError,
+scope = {'isfinite': isfinite, 'ValidationError': ValidationError, 'AccessError': AccessError,
          '_': lambda message: message, '_native_requirement_quantities': convert}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
 progress = scope['_project_native_purchase_progress']
@@ -53,7 +57,8 @@ class ProjectProgress(unittest.TestCase):
         self.req = Requirement(odoo_product_id=self.product, bom_id=bom,
                                bom_line_id=N(id=20, bom_id=bom), check_access=Mock())
         self.line = N(display_type=False, product_id=self.product,
-                      sab_purchase_requirement_id=self.req, order_id=N(state='purchase'),
+                      sab_purchase_requirement_id=self.req, order_id=N(state='purchase', check_access=Mock()),
+                      check_access=Mock(),
                       qty_received_method='manual', product_qty=6, qty_received=2,
                       error=None, quantities=(6, 2),
                       _sab_check_current_material_identity=Mock())
@@ -85,6 +90,17 @@ class ProjectProgress(unittest.TestCase):
         self.req.check_access.side_effect = PermissionError('origin not visible')
         with self.assertRaises(PermissionError):
             self.check()
+
+    def test_native_acl_denied_excludes_commercial_progress(self):
+        for record in (self.line, self.line.order_id):
+            with self.subTest(record=record):
+                record.check_access.side_effect = AccessError('restricted')
+                ordered, received, issue = self.check()
+                self.assertEqual((ordered, received), (0, 0))
+                self.assertIn('nicht vollständig einsehbar', issue)
+                self.line._sab_check_current_material_identity.assert_not_called()
+                record.check_access.side_effect = None
+        self.assertEqual(self.check(), (4, 2, False))
 
     def test_draft(self):
         self.line.order_id.state = 'draft'

@@ -60,7 +60,9 @@ class Line:
     def __init__(self,req,unit,ordered,reported,moves=(),method='stock_moves'):
         self.sab_purchase_requirement_id=req;self.display_type=False;self.product_id=req.odoo_product_id
         self.product_uom_id=unit;self.product_qty=ordered;self.qty_received=reported;self.moves=moves;self.qty_received_method=method
-        self.order_id=N(state='purchase');req.odoo_purchase_line_id=self
+        self.order_id=N(state='purchase',check_access=lambda op: None);req.odoo_purchase_line_id=self
+        req.odoo_purchase_state='purchase'
+    def check_access(self,operation): assert operation=='read'
     def _sab_check_current_material_identity(self):
         if getattr(self, 'identity_error', False):
             raise ValidationError('Keine eindeutige Materialzuordnung')
@@ -70,7 +72,7 @@ class Line:
 source=Path(__file__).resolve().parents[1] / 'models' / 'sab_odoo_purchase_project_status.py'
 names={'_native_line_quantities_in_uom','_entry_stock_quantities','_check_entry_unit','_entry_rounded_quantity',
        '_native_requirement_quantities','_verified_native_requirement_quantities','_native_requirement_receipt_status',
-       '_native_requirement_display_receipt_status','_project_native_purchase_progress',
+       '_native_requirement_display_receipt_status','_project_native_purchase_progress','_readable_native_purchase_order',
        '_reconciled_native_requirement_quantities'}
 nodes=[node for node in ast.parse(source.read_text(encoding='utf-8')).body
        if isinstance(node,ast.FunctionDef) and node.name in names]
@@ -157,6 +159,15 @@ class VerifiedHistory(unittest.TestCase):
         self.assertEqual(result[:2],(0,0))
         self.assertIn('Stücklistenposition',result[2])
         self.assertEqual(ns['_project_native_purchase_progress'](self.req,line,6),result)
+
+    def test_restricted_order_is_excluded_from_both_displays(self):
+        line=self.line(6,2,[self.move(2)])
+        def deny(operation): raise AccessError('restricted')
+        line.order_id.check_access=deny
+        progress=ns['_project_native_purchase_progress'](self.req,line,6)
+        self.assertEqual(progress[:2],(0,0))
+        self.assertIn('nicht vollständig einsehbar',progress[2])
+        self.assertEqual(ns['_requirement_display_quantities'](self.req),progress)
 
     def test_nonrefundable_return_excluded(self):
         receipt=self.move(6);ret=self.move(2,origin=receipt,returned=True,refund=False)
