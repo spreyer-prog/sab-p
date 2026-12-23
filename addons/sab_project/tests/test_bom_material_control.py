@@ -1839,6 +1839,59 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(history_project.action_sab_open_project_ntg_billing()['domain'],
                          [('id', 'in', order.ids)])
 
+        # Full reversal restores the exact remaining contract and NTG quantities.
+        # The next invoice is a new native document, never a reset of the old one.
+        with self.assertRaises(AccessError):
+            order.with_user(self.env.ref('base.public_user')).action_sab_reissue_ntg_final()
+        replacement = self.env['account.move'].sudo().browse(
+            order.sudo().action_sab_reissue_ntg_final()['res_id'])
+        self.assertNotEqual(replacement, final)
+        self.assertEqual(replacement.state, 'draft')
+        self.assertEqual(replacement.sab_purchase_ntg_final_generation, 2)
+        self.assertEqual(replacement.sab_purchase_ntg_final_origin_id, order)
+        self.assertEqual(set(order.sudo().sab_purchase_ntg_final_move_ids.ids), {final.id, replacement.id})
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_id, replacement)
+        self.assertEqual(order.sudo().action_sab_reissue_ntg_final()['res_id'], replacement.id)
+        self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], replacement.id)
+        self.assertAlmostEqual(replacement.amount_untaxed, expected_net, places=2)
+        self.assertEqual(replacement.invoice_line_ids.filtered(lambda line: sale_row in line.sale_line_ids).sale_line_ids, sale_row)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            replacement.write({'sab_purchase_ntg_final_generation': 1})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            replacement._post(soft=False)
+        self.assertEqual(replacement.action_sab_book_ntg_final()['res_id'], replacement.id)
+        self.assertEqual(replacement.state, 'posted')
+        self.assertEqual(order.sudo().action_sab_reissue_ntg_final()['res_id'], replacement.id)
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_id, replacement)
+        self.assertEqual(final.state, 'posted')
+        self.assertEqual(correction.state, 'posted')
+        self.assertEqual(wizard.refund_moves()['res_id'], correction.id)
+        self.assertEqual(partial.state, 'posted')
+        self.assertEqual(advance.state, 'posted')
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net, base_net + entry['net'], places=2)
+        self.assertAlmostEqual(history_order.sab_purchase_ntg_history_delta, 0, places=2)
+        self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
+                         {partial.id, advance.id, final.id, correction.id, replacement.id})
+        second_wizard = self.env['account.move.reversal'].sudo().with_context(
+            active_model='account.move', active_ids=replacement.ids).create({
+                'move_ids': [Command.set(replacement.ids)], 'company_id': replacement.company_id.id,
+                'journal_id': replacement.journal_id.id, 'reason': 'SYN Folgerechnung berichtigen',
+                'date': replacement.invoice_date or replacement.date})
+        second_credit = self.env['account.move'].sudo().browse(second_wizard.refund_moves()['res_id'])
+        second_credit.action_post()
+        self.assertEqual(second_credit.state, 'posted')
+        self.assertEqual(second_credit.reversed_entry_id, replacement)
+        self.assertEqual(order.sudo().sab_purchase_ntg_final_document_state, 'corrected')
+        third = self.env['account.move'].sudo().browse(order.sudo().action_sab_reissue_ntg_final()['res_id'])
+        self.assertEqual(third.state, 'draft')
+        self.assertEqual(third.sab_purchase_ntg_final_generation, 3)
+        self.assertAlmostEqual(third.amount_untaxed, expected_net, places=2)
+        self.assertEqual(order.sudo().action_sab_reissue_ntg_final()['res_id'], third.id)
+        self.assertEqual(set(order.sudo().sab_purchase_ntg_final_move_ids.ids),
+                         {final.id, replacement.id, third.id})
+        self.assertTrue(all(move.state == 'posted' for move in final | correction | replacement | second_credit))
+        self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
+
     def test_native_purchase_ntg_manual_no_catalogue_match(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
