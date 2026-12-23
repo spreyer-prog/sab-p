@@ -147,6 +147,17 @@ def _checked_final_chain(origin, moves, reader_env):
     return moves[-1:], past
 
 
+def _verified_final_history(origin, history, reader_env):
+    """Only exact fully reversed final pairs may be excluded from a separate ledger."""
+    history = history.sudo()
+    verified = history.browse()
+    for move in history.filtered(lambda move: move.move_type == 'out_invoice'):
+        verified |= _check_reissued_final_pair(origin, move, reader_env)
+    if verified != history:
+        raise ValidationError(_('Nachtragsberichtigung: Schlussrechnungshistorie nicht vollständig belegt.'))
+    return verified
+
+
 def _lock_final_history_rows(env, moves):
     # The origin billing gate is already held by the caller.
     documents = moves | moves.sab_purchase_ntg_correction_ids
@@ -734,8 +745,6 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 posted.check_access('read')
                 return self._sab_ntg_final_draft_action(posted)
             self.browse(reviews.ids).check_access('read')
-            if prior_history and reviews.sab_purchase_ntg_separate_move_ids:
-                raise ValidationError(_('Neuausstellung: Separate NTG-Rechnungen oder deren Berichtigungen müssen zunächst individuell geprüft werden.'))
             rows = reviews.sab_purchase_ntg_source_ids
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             pairs = []
@@ -754,8 +763,10 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 review_pairs = _approved_sale_rows(review)
                 separate = Move.sudo().search([('sab_purchase_ntg_draft_review_id', '=', review.id)])
                 if separate:
+                    _lock_final_history_rows(self.env, separate)
                     balances, settled = _check_separate_ntg_ledger(
-                        separate, origin, review, review_pairs, self.env, allowed=existing, final=existing)
+                        separate, origin, review, review_pairs, self.env, allowed=existing, final=existing,
+                        prior_final_history=prior_history)
                     separate_balances.update(balances)
                     settled_history.update({line.id: settled for line, entry in review_pairs})
                 for line, entry in review_pairs:
@@ -926,7 +937,7 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
             raise ValidationError(_('Nur gebuchte Schlussrechnungen können berichtigt werden.'))
 
     def _sab_validate_ntg_correction(self, correction, *, allowed_final=None, allowed_final_credit=None,
-                                     allowed_separate_draft=None):
+                                     allowed_separate_draft=None, allowed_final_history=None):
         self.ensure_one()
         correction.ensure_one()
         source, credit = self.sudo(), correction.sudo()
@@ -934,6 +945,7 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         allowed_final = allowed_final.sudo() if allowed_final else empty
         allowed_final_credit = allowed_final_credit.sudo() if allowed_final_credit else empty
         allowed_separate_draft = allowed_separate_draft.sudo() if allowed_separate_draft else empty
+        allowed_final_history = allowed_final_history.sudo() if allowed_final_history else empty
         if (source.state != 'posted' or source.move_type != 'out_invoice'
                 or credit.move_type != 'out_refund' or credit.reversed_entry_id != source
                 or credit.sab_purchase_ntg_correction_of_id != source
@@ -949,6 +961,11 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         historical_credits = empty
         if review:
             original = review.sab_revision_of_id
+            if allowed_final_history:
+                if (credit.state != 'posted' or allowed_final_history & (allowed_final | allowed_final_credit)):
+                    raise ValidationError(_('Nachtragsberichtigung: Historische Schlussrechnungen nur bei gebuchter Berichtigung berücksichtigen.'))
+                allowed_final_history = _verified_final_history(original, allowed_final_history, self.env)
+                historical_credits |= allowed_final_history.filtered(lambda move: move.move_type == 'out_refund')
             rows = source.invoice_line_ids.filtered(lambda row: row.display_type in (False, 'product'))
             if allowed_final and (len(allowed_final) != 1
                     or allowed_final.sab_purchase_ntg_final_origin_id != original
@@ -985,10 +1002,10 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
                     or not rows or rows.sale_line_ids.order_id != review
                     or any(len(row.sale_line_ids) != 1 or row.is_downpayment for row in rows)
                     or (review.invoice_ids - source - credit - siblings - historical_credits
-                        - allowed_final - allowed_final_credit - allowed_separate_draft).filtered(
+                        - allowed_final - allowed_final_credit - allowed_separate_draft - allowed_final_history).filtered(
                         lambda move: move.state != 'cancel')):
                 raise ValidationError(_('Nachtragsberichtigung: Weitere Belege oder unklare historische Positionsherkunft zuerst klären.'))
-        elif allowed_final or allowed_final_credit or allowed_separate_draft:
+        elif allowed_final or allowed_final_credit or allowed_separate_draft or allowed_final_history:
             raise ValidationError(_('Nur eine separat vollständig berichtigte Nachtragsrechnung darf einen Nachfolgebeleg haben.'))
         elif source.sab_purchase_ntg_final_origin_id:
             # When this final invoice included a previously reversed separate
@@ -1016,7 +1033,8 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
                     prior_credit = installment.sab_purchase_ntg_correction_ids
                     if prior_credit:
                         installment._sab_validate_ntg_correction(prior_credit,
-                            allowed_final=source, allowed_final_credit=credit)
+                            allowed_final=source, allowed_final_credit=credit,
+                            allowed_final_history=prior_history)
                 historical_credits |= prior_credits
         # Complete reversal, not a partial refund. Other active linked credits
         # require individual reconciliation.

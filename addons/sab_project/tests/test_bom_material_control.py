@@ -1382,6 +1382,41 @@ class TestMaterialControl(TransactionCase):
                           if r.id in original_ids], original_order_lines)
         order_lines_with_advance = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
 
+        def assert_mixed_reissue(previous, previous_credit, expected_qty, unchanged):
+            historical = previous | previous_credit | unchanged | partial | advance
+            snapshot = [(move.id, move.state, move.invoice_line_ids.ids, move.amount_untaxed,
+                         move.amount_total) for move in historical]
+            replacement = self.env['account.move'].sudo().browse(
+                order.sudo().action_sab_reissue_ntg_final()['res_id'])
+            self.assertEqual(replacement.sab_purchase_ntg_final_generation,
+                             previous.sab_purchase_ntg_final_generation + 1)
+            self.assertEqual(replacement.state, 'draft')
+            self.assertEqual(sum(replacement.invoice_line_ids.filtered(
+                lambda row: sale_row in row.sale_line_ids).mapped('quantity')), expected_qty)
+            self.assertAlmostEqual(replacement.amount_untaxed, previous.amount_untaxed, places=2)
+            self.assertEqual(order.sudo().action_sab_reissue_ntg_final()['res_id'], replacement.id)
+            replacement.action_sab_book_ntg_final()
+            self.assertEqual(replacement.state, 'posted')
+            self.assertEqual(order.sudo().action_sab_reissue_ntg_final()['res_id'], replacement.id)
+            wizard = self.env['account.move.reversal'].sudo().with_context(
+                active_model='account.move', active_ids=replacement.ids).create({
+                    'move_ids': [Command.set(replacement.ids)], 'company_id': replacement.company_id.id,
+                    'journal_id': replacement.journal_id.id, 'reason': 'SYN gemischte Schlussrechnung berichtigen',
+                    'date': replacement.invoice_date or replacement.date})
+            replacement_credit = self.env['account.move'].sudo().browse(wizard.refund_moves()['res_id'])
+            replacement_credit.action_post()
+            self.assertEqual(replacement_credit.state, 'posted')
+            third = self.env['account.move'].sudo().browse(
+                order.sudo().action_sab_reissue_ntg_final()['res_id'])
+            self.assertEqual(third.sab_purchase_ntg_final_generation,
+                             replacement.sab_purchase_ntg_final_generation + 1)
+            self.assertEqual(sum(third.invoice_line_ids.filtered(
+                lambda row: sale_row in row.sale_line_ids).mapped('quantity')), expected_qty)
+            self.assertAlmostEqual(third.amount_untaxed, previous.amount_untaxed, places=2)
+            self.assertEqual([(move.id, move.state, move.invoice_line_ids.ids, move.amount_untaxed,
+                               move.amount_total) for move in historical], snapshot)
+            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
+
         # A cancelled unposted draft never consumes approved quantity. Explicit
         # continuation preserves both cancelled records and the posted first part.
         with self.assertRaisesRegex(ValidationError, 'SYN cancelled installments rollback'), self.env.cr.savepoint():
@@ -1503,6 +1538,8 @@ class TestMaterialControl(TransactionCase):
                 self.assertEqual(final_credit.state, 'posted')
                 self.assertEqual(ntg_part.state, 'posted')
                 self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
+                assert_mixed_reissue(reopened, final_credit, 1,
+                    ntg_part | next_part | second_credit | third_part | third_credit)
                 self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
                 raise ValidationError('SYN second installment rollback')
             self.env.invalidate_all()
@@ -1549,6 +1586,7 @@ class TestMaterialControl(TransactionCase):
             self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
             self.assertEqual(partial.state, 'posted')
             self.assertEqual(advance.state, 'posted')
+            assert_mixed_reissue(residual, residual_credit, 1, ntg_part)
             self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
             raise ValidationError('SYN partial NTG rollback')
         self.env.invalidate_all()
@@ -1627,6 +1665,15 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(revision.sudo().sab_purchase_ntg_final_document_state, 'not_included_posted')
             self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'posted')
             self.assertEqual(revision.sudo().action_sab_open_ntg_separate_document()['res_id'], separate.id)
+            self.assertEqual(sale_row.invoice_lines.move_id, separate)
+            rest_wizard = self.env['account.move.reversal'].sudo().with_context(
+                active_model='account.move', active_ids=rest.ids).create({
+                    'move_ids': [Command.set(rest.ids)], 'company_id': rest.company_id.id,
+                    'journal_id': rest.journal_id.id, 'reason': 'SYN voll separat abgerechneten NTG nicht erneut fakturieren',
+                    'date': rest.invoice_date or rest.date})
+            rest_credit = self.env['account.move'].sudo().browse(rest_wizard.refund_moves()['res_id'])
+            rest_credit.action_post()
+            assert_mixed_reissue(rest, rest_credit, 0, separate)
             self.assertEqual(sale_row.invoice_lines.move_id, separate)
             raise ValidationError('SYN separate rollback')
         self.env.invalidate_all()

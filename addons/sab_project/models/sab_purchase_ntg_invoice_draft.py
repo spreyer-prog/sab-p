@@ -134,12 +134,15 @@ def _ntg_remaining_pairs(pairs, balances):
 
 
 def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allowed=None,
-                               final=None, final_credit=None):
+                               final=None, final_credit=None, prior_final_history=None):
     """Validate all separate posted installments and exact reversals, once per source line."""
+
     all_moves = moves.sudo()
     cancelled = all_moves.filtered(lambda move: move.state == 'cancel')
     moves = all_moves - cancelled
     allowed = allowed.sudo() if allowed else moves.browse()
+    prior_final_history = prior_final_history.sudo() if prior_final_history else moves.browse()
+    allowed |= prior_final_history
     history = review.sudo().invoice_ids
     credits = all_moves.sab_purchase_ntg_correction_ids
     reversals = moves.env['account.move'].search([
@@ -168,7 +171,8 @@ def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allo
             pending_separate = allowed.filtered(lambda doc: doc.state == 'draft'
                 and doc.sab_purchase_ntg_draft_review_id == review)
             move._sab_validate_ntg_correction(credit, allowed_final=linked_final,
-                allowed_final_credit=linked_final_credit, allowed_separate_draft=pending_separate)
+                allowed_final_credit=linked_final_credit, allowed_separate_draft=pending_separate,
+                allowed_final_history=prior_final_history)
             continue
         remaining = _ntg_remaining_pairs(pairs, balances)
         balances.update(_check_separate_ntg_document(move, origin, review, remaining, allow_partial=True))
