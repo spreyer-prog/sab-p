@@ -174,7 +174,7 @@ class MatrixTechnicalEdit(models.Model):
 
     def _sab_matrix_purchase_action(self, kind, cabinet_id, key):
         self.ensure_one()
-        scoped = kind == "purchase-cabinet"
+        scoped = kind in ("purchase-cabinet", "supplier-cabinet")
         if (type(cabinet_id) is not int or not isinstance(key, str)
                 or (cabinet_id <= 0 if scoped else cabinet_id != 0)):
             raise ValidationError(_("Ungültige Einkaufs-Materialmatrix-Aktion."))
@@ -190,6 +190,11 @@ class MatrixTechnicalEdit(models.Model):
         for group in groups:
             if group.bom_id._sab_matrix_group_for_key(key) != group:
                 raise ValidationError(_("Artikelzuordnung wurde geändert. Bitte Matrix neu laden."))
+        if kind == "supplier-cabinet":
+            # The selected cabinet identifies exactly one live package group.
+            # Supplier master assignment applies to that group, not just one
+            # cabinet allocation; never collect other orders or packages here.
+            return groups.action_assign_suppliers()
         if scoped:
             return groups.bom_id._sab_matrix_scoped_purchase_action(groups, cabinet_id)
         if kind == "supplier":
@@ -257,7 +262,7 @@ class MatrixTechnicalEdit(models.Model):
         return action
 
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
-        if kind in ("purchase", "supplier", "purchase-cabinet", "purchase-details"):
+        if kind in ("purchase", "supplier", "purchase-cabinet", "supplier-cabinet", "purchase-details"):
             return self._sab_matrix_purchase_action(kind, cabinet_id, key)
         if kind in ("technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all",
                     "technical-quantity", "technical-quantity-all"):

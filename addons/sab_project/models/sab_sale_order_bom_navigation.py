@@ -376,8 +376,13 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                         for cid in group.line_ids.source_cabinet_bom_id.ids)
                 except AccessError:
                     continue
+        add_actions = Markup('')
+        if editable:
+            add_actions = Markup('<div class="d-flex flex-wrap gap-2 mb-2 d-print-none">%s</div>') % Markup(' ').join(
+                Markup('<a class="btn btn-outline-primary btn-sm" href="#sab-matrix/add/%s">%s – Material ergänzen</a>') % (cid, label)
+                for cid, label in columns if cid in editable)
         try:
-            return (render_matrix(columns, rows, offer, tech, currency, procurement=procurement,
+            return (add_actions + render_matrix(columns, rows, offer, tech, currency, procurement=procurement,
                                   edit_cabinets=editable, purchase_scopes=purchase_scopes, scoped_only=True)
                     + render_cabinet_costs(columns, rows, offer, tech, references, currency,
                                            review_cabinet_ids=editable, handover_cabinet_ids=handover)
@@ -430,9 +435,20 @@ class SabMaterialMatrixProjectNavigation(models.Model):
             raise ValidationError(_('Verteiler gehört nicht zur aktuellen Projektmaterialmatrix. Bitte neu laden.'))
         return orders[0]
 
+    def action_sab_matrix_add_for_cabinet(self, cabinet_id):
+        """Open the existing technical editor for the explicitly selected cabinet."""
+        order = self._sab_matrix_scoped_order(cabinet_id)
+        cabinet = order._sab_matrix_editable_cabinets().filtered(
+            lambda b: b.id == cabinet_id and b.order_id == order)
+        if len(cabinet) != 1:
+            raise ValidationError(_('Dieser Verteiler ist nicht mehr technisch bearbeitbar. Bitte Matrix neu laden.'))
+        action = order._sab_matrix_technical_action(cabinet)
+        action['context']['default_bom_id'] = cabinet.id
+        return action
+
     def action_sab_matrix_cell(self, kind, cabinet_id, key):
         if kind not in ('technical', 'technical-replace', 'technical-remove',
-                        'technical-quantity', 'purchase-cabinet'):
+                        'technical-quantity', 'purchase-cabinet', 'supplier-cabinet'):
             raise ValidationError(_('Projektmatrix: Bitte eine einzelne Verteilerzuordnung auswählen.'))
         return self._sab_matrix_scoped_order(cabinet_id).action_sab_matrix_cell(kind, cabinet_id, key)
 

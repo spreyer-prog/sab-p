@@ -133,6 +133,47 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(a.line_ids.quantity, 8)
         self.assertEqual(b.line_ids.quantity, 6)
 
+    def test_project_matrix_add_and_supplier_select_exact_order_and_package(self):
+        first = self.order(names=('UV1',))
+        second = self.order(names=('UV1',))
+        a = self.cabinets(first)
+        b = self.cabinets(second)
+        baseline = (a.sab_material_baseline, b.sab_material_baseline)
+        a.action_release()
+        package = self.package(first, a)
+        group = package.sab_material_group_ids.filtered('active')
+        self.assertEqual(len(group), 1)
+        key = group.material_key
+        orders = self.project._sab_project_matrix_orders()
+        html = str(self.project._sab_render_project_material_matrix(orders, interactive=True))
+        self.assertIn('#sab-matrix/add/%s' % b.id, html)
+        self.assertNotIn('#sab-matrix/add/%s' % a.id, html)
+        self.assertIn('#sab-matrix/supplier-cabinet/%s/%s' % (a.id, key), html)
+        self.assertNotIn('#sab-matrix/supplier-cabinet/%s/%s' % (b.id, key), html)
+        add = self.project.action_sab_matrix_add_for_cabinet(b.id)
+        self.assertEqual(add['res_model'], 'sab.project.bom.line')
+        self.assertEqual(add['context']['default_bom_id'], b.id)
+        self.assertEqual(add['context']['sab_matrix_cabinet_ids'], b.ids)
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_add_for_cabinet(a.id)
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_add_for_cabinet(max(a.id, b.id) + 1000000)
+        assignment = self.project.action_sab_matrix_cell('supplier-cabinet', a.id, key)
+        self.assertEqual(assignment['res_model'], 'sab.supplier.assignment.wizard')
+        wizard = self.env[assignment['res_model']].browse(assignment['res_id'])
+        self.assertEqual(wizard.state, 'assign')
+        self.assertEqual(wizard.group_ids, group)
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_cell('supplier-cabinet', b.id, key)
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_cell('supplier-cabinet', a.id, 'odoo:999999999:pcs:0')
+        exported = str(self.project._sab_render_project_material_matrix(orders))
+        self.assertNotIn('#sab-matrix/add/', exported)
+        self.assertNotIn('#sab-matrix/supplier-cabinet/', exported)
+        self.assertEqual((a.sab_material_baseline, b.sab_material_baseline), baseline)
+        self.assertEqual(a.line_ids.quantity, 6)
+        self.assertEqual(b.line_ids.quantity, 6)
+
     def test_project_matrix_refuses_incomplete_order_scope(self):
         first = self.order(names=('UV1',))
         self.cabinets(first)

@@ -7,12 +7,12 @@ import { standardFieldProps } from "@web/views/fields/standard_field_props";
 import { _t } from "@web/core/l10n/translation";
 
 export function parseMatrixLink(href) {
-    const match = /^#sab-matrix\/(technical|technical-add|technical-all|technical-replace|technical-remove|technical-replace-all|technical-remove-all|technical-quantity|technical-quantity-all|purchase-cabinet|purchase|supplier|purchase-details)\/(0|[1-9]\d*)\/((?:odoo|sab):[1-9]\d*:(?:pcs|m|kg|min|h|flat):[01])$/.exec(href || "");
+    const match = /^#sab-matrix\/(technical|technical-add|technical-all|technical-replace|technical-remove|technical-replace-all|technical-remove-all|technical-quantity|technical-quantity-all|purchase-cabinet|supplier-cabinet|purchase|supplier|purchase-details)\/(0|[1-9]\d*)\/((?:odoo|sab):[1-9]\d*:(?:pcs|m|kg|min|h|flat):[01])$/.exec(href || "");
     if (!match) {
         return null;
     }
     const cabinet = Number(match[2]);
-    if (!Number.isSafeInteger(cabinet) || ((match[1] === "technical" || match[1] === "technical-add" || match[1] === "technical-replace" || match[1] === "technical-remove" || match[1] === "technical-quantity" || match[1] === "purchase-cabinet") ? cabinet === 0 : cabinet !== 0)) {
+    if (!Number.isSafeInteger(cabinet) || ((match[1] === "technical" || match[1] === "technical-add" || match[1] === "technical-replace" || match[1] === "technical-remove" || match[1] === "technical-quantity" || match[1] === "purchase-cabinet" || match[1] === "supplier-cabinet") ? cabinet === 0 : cabinet !== 0)) {
         return null;
     }
     if (["technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all", "technical-quantity", "technical-quantity-all"].includes(match[1]) && !match[3].startsWith("odoo:")) {
@@ -29,6 +29,12 @@ export function parseMatrixReviewLink(href) {
 
 export function parseMatrixHandoverLink(href) {
     const match = /^#sab-matrix\/handover\/([1-9]\d*)$/.exec(href || "");
+    const id = match ? Number(match[1]) : 0;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export function parseMatrixAddLink(href) {
+    const match = /^#sab-matrix\/add\/([1-9]\d*)$/.exec(href || "");
     const id = match ? Number(match[1]) : 0;
     return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
@@ -160,14 +166,18 @@ export class SabMaterialMatrixField extends Component {
         const args = parseMatrixLink(href);
         const reviewCabinet = parseMatrixReviewLink(href);
         const handoverCabinet = parseMatrixHandoverLink(href);
+        const addCabinet = parseMatrixAddLink(href);
         const record = this.props.record;
-        if (!args && !reviewCabinet && !handoverCabinet) {
+        if (!args && !reviewCabinet && !handoverCabinet && !addCabinet) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
+        if ((addCabinet || args?.[0] === "supplier-cabinet") && record.resModel !== "project.project") {
+            return;
+        }
         if (record.resModel === "project.project" && args &&
-            (!args[1] || !["technical", "technical-replace", "technical-remove", "technical-quantity", "purchase-cabinet"].includes(args[0]))) {
+            (!args[1] || !["technical", "technical-replace", "technical-remove", "technical-quantity", "purchase-cabinet", "supplier-cabinet"].includes(args[0]))) {
             return;
         }
         if ((reviewCabinet || handoverCabinet || ["technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all", "technical-quantity", "technical-quantity-all"].includes(args?.[0])) && !["sale.order", "project.project"].includes(record.resModel)) {
@@ -182,7 +192,9 @@ export class SabMaterialMatrixField extends Component {
                 this.notification.add(_t("Bitte zuerst die offenen Formularänderungen speichern oder verwerfen."), { type: "warning" });
                 return;
             }
-            const result = reviewCabinet
+            const result = addCabinet
+                ? await this.orm.call(record.resModel, "action_sab_matrix_add_for_cabinet", [[record.resId], addCabinet])
+                : reviewCabinet
                 ? await this.orm.call(record.resModel, "action_sab_matrix_review", [[record.resId], reviewCabinet])
                 : handoverCabinet
                     ? await this.orm.call(record.resModel, "action_sab_matrix_handover", [[record.resId], handoverCabinet])

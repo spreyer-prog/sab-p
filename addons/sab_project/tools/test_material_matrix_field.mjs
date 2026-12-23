@@ -199,3 +199,38 @@ test('multi-token search and clearing preserves reference rows',()=>{assert.equa
 test('quantity and unknown shortages are distinct',()=>{for(const [v,a,b] of [['1.5',true,false],['1,5',true,false],['0',false,false],['Nicht erfasst',false,true],['Mengenprüfung erforderlich',false,true],['Nicht disponiert',false,false]]){assert.equal(scope.matches({...base,Fehlmenge:v},'','shortage'),a);assert.equal(scope.matches({...base,Fehlmenge:v},'','unclear'),b);}});
 test('unresolved supplier and signal are visible without inferring approval',()=>{assert.equal(scope.matches(base,'','supplier'),false);for(const v of ['Nicht zugeordnet','ABB\nLieferant nicht auswählbar – prüfen','Gültigkeit nicht erfasst','–'])assert.equal(scope.matches({...base,Lieferant:v},'','supplier'),true);for(const v of ['Rot','Gelb – Bestellgrenze 5 pcs','Nicht erfasst'])assert.equal(scope.matches({...base,'Artikel-Ampel':v},'','signal'),true);assert.equal(scope.matches({...base,'Artikel-Ampel':'Grün'},'','signal'),false);assert.equal(scope.matches({...base,'Aktueller EK':'Nicht erfasst'},'','cost'),true);});
 test('only actual matrix rows are hidden, fixed header identity and filter reset',()=>{const headings=['Pos.','Artikel','LV / NTG','Optional','Einheit','Gesamtmenge','Angebots-EK','Aktueller EK','Δ Angebot','Technik-EK','Δ Technik','Bemerkung','Artikelnummer','Lieferant','Voraussichtlicher Liefertermin','Fehlmenge','Bestellung','Artikel-Ampel','Angebotsmenge','Ø Angebots-EK/Einheit','Ø aktueller EK/Einheit','Technikmenge','Ø Technik-EK/Einheit','Δ Angebot (%)','Δ Technik (%)','BMK','Artikel'];const row=(values)=>({cells:headings.map((h,i)=>({textContent:i===26?'Fake Cabinet':values[h]??''})),hidden:false});const rows=[row(base),row({...base,Artikel:'Sicherung',Artikelnummer:'ABC',Fehlmenge:'0'})];const table={querySelectorAll:s=>s.includes('thead')?headings.map(textContent=>({textContent})):rows};const root={querySelectorAll:s=>{assert.equal(s,'.sab_material_matrix_table');return [table];}};assert.equal(scope.filter(root,'','shortage').visible,1);assert.deepEqual(rows.map(r=>r.hidden),[false,true]);assert.equal(scope.filter(root,'fake cabinet','all').visible,0);assert.equal(scope.filter(root,'','all').visible,2);assert.deepEqual(rows.map(r=>r.hidden),[false,false]);});
+
+test("project matrix add and supplier selectors dispatch to the exact project and cabinet", async () => {
+    for (const [href, method, args] of [
+        ["#sab-matrix/add/3", "action_sab_matrix_add_for_cabinet", [[7], 3]],
+        ["#sab-matrix/supplier-cabinet/3/odoo:11:pcs:0", "action_sab_matrix_cell",
+            [[7], "supplier-cabinet", 3, "odoo:11:pcs:0"]],
+    ]) {
+        const { widget, record, calls } = fixture();
+        record.resModel = "project.project";
+        await widget.onClick(event(href));
+        assert.equal(JSON.stringify(calls), JSON.stringify([
+            ["project.project", method, args], { target: "new" }, "reload"]));
+        assert.equal(widget.pending, false);
+        for (const model of ["sale.order", "sab.project.bom"]) {
+            record.resModel = model;
+            await widget.onClick(event(href));
+            assert.equal(calls.length, 3);
+        }
+        const dirty = fixture(true);
+        dirty.record.resModel = "project.project";
+        await dirty.widget.onClick(event(href));
+        assert.deepEqual(dirty.calls, ["warning"]);
+    }
+});
+
+test("project matrix add and supplier selectors reject invalid identities", async () => {
+    const { widget, record, calls } = fixture();
+    record.resModel = "project.project";
+    for (const href of ["#sab-matrix/add/0", "#sab-matrix/add/03",
+        "#sab-matrix/add/9007199254740992", "#sab-matrix/supplier-cabinet/0/odoo:11:pcs:0",
+        "#sab-matrix/supplier-cabinet/3/odoo:11:invalid:0"]) {
+        await widget.onClick(event(href));
+    }
+    assert.deepEqual(calls, []);
+});

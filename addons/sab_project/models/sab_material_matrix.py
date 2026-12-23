@@ -160,7 +160,10 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             if cid in edit_cabinets and row["quantities"][cid] > 0
             else link("technical-add", cid, row["key"], qty(row["quantities"][cid]))
             if not scoped_only and cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0
-            else link("purchase-cabinet", cid, row["key"], qty(row["quantities"][cid]))
+            else (Markup('%s<br/>%s') % (
+                    link("purchase-cabinet", cid, row["key"], qty(row["quantities"][cid])),
+                    link("supplier-cabinet", cid, row["key"], "Lieferant (Paket)"))
+                  if scoped_only else link("purchase-cabinet", cid, row["key"], qty(row["quantities"][cid])))
             if row["quantities"][cid] > 0 and (purchase_edit or (cid, row["key"]) in purchase_scopes)
             else qty(row["quantities"][cid])
             for cid, _ in columns

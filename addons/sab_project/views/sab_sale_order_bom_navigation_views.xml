@@ -103,7 +103,7 @@
                 </header>
                 <sheet>
                     <group><field name="name" readonly="1"/></group>
-                    <div class="text-muted">Sichtbare bestätigte Aufträge der aktiven Firma. Mengen eines Verteilers anklicken, um die zugehörigen technischen oder Einkaufspositionen direkt zu bearbeiten. Technische Freigabe und Einkaufsübergabe beziehen sich auf den jeweiligen Verteiler. Neue Artikel, Lieferantenauswahl und Sammelbearbeitung über die jeweilige Auftragsmatrix. Offene Nachtragsentwürfe sind keine bestätigten Aufträge.</div>
+                    <div class="text-muted">Sichtbare bestätigte Aufträge der aktiven Firma. Mengen eines Verteilers anklicken, um die zugehörigen technischen oder Einkaufspositionen direkt zu bearbeiten. Technische Freigabe und Einkaufsübergabe beziehen sich auf den jeweiligen Verteiler. Neue Artikel über „Material ergänzen“ am gewünschten Verteiler. „Lieferant (Paket)“ öffnet die Lieferantenzuordnung der eindeutig zugehörigen Artikelgruppe; sie gilt für das Einkaufspaket. Sammelbearbeitung bleibt in der jeweiligen Auftragsmatrix. Offene Nachtragsentwürfe sind keine bestätigten Aufträge.</div>
                     <div class="alert alert-warning" role="alert" invisible="not sab_project_matrix_problem">
                         <field name="sab_project_matrix_problem" nolabel="1" readonly="1"/>
                     </div>
