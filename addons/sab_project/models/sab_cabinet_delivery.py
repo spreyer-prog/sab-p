@@ -1106,6 +1106,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
 
     project_id = fields.Many2one('project.project', required=True, readonly=True)
     order_id = fields.Many2one('sale.order', string='Kundenauftrag')
+    order_fixed = fields.Boolean(string='Fester Kundenauftrag', readonly=True, copy=False)
     company_id = fields.Many2one(related='order_id.company_id')
     picking_type_id = fields.Many2one('stock.picking.type', string='Auslieferung aus Lager')
     eligible_picking_type_ids = fields.Many2many(
@@ -1123,6 +1124,13 @@ class SabCabinetDeliveryWizard(models.TransientModel):
     def write(self, vals):
         if 'picking_id' in vals:
             raise ValidationError(_('Lieferentwurf kann nicht geändert werden.'))
+        for wizard in self:
+            if ('project_id' in vals and vals['project_id'] != wizard.project_id.id
+                    or 'order_fixed' in vals and bool(vals['order_fixed']) != wizard.order_fixed):
+                raise ValidationError(_('Projekt und Auftragsbindung des Lieferdialogs können nicht geändert werden.'))
+            if ('order_id' in vals and vals['order_id'] != wizard.order_id.id
+                    and (wizard.order_fixed or wizard.picking_id)):
+                raise ValidationError(_('Der Kundenauftrag ist in diesem Lieferdialog fest vorgegeben.'))
         return super().write(vals)
 
     def _check_scope(self):
@@ -1215,7 +1223,12 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             'res_id': self.id, 'target': 'new'}
 
     def _open_picking(self):
+        self.ensure_one()
         self.picking_id.check_access('read')
+        if (self.picking_id.sab_dispatch_order_id != self.order_id
+                or self.picking_id.sab_dispatch_project_id != self.project_id
+                or self.picking_id.company_id != self.env.company):
+            raise ValidationError(_('Der vorhandene Lieferentwurf gehört nicht zum gewählten Auftrag und Projekt.'))
         return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferentwurf'), 'res_model': 'stock.picking',
             'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
             'res_id': self.picking_id.id, 'target': 'current'}
@@ -1559,7 +1572,8 @@ class ProjectCabinetDelivery(models.Model):
         self.check_access('read')
         if not self._sab_has_cabinet_delivery_role():
             raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
-        if order is not None:
+        fixed_order = order is not None
+        if fixed_order:
             order.ensure_one()
             order.check_access('read')
             if (order.sab_project_id != self or order.company_id != self.env.company
@@ -1572,7 +1586,7 @@ class ProjectCabinetDelivery(models.Model):
                 raise ValidationError(_('Kein verbindlicher Kundenauftrag für dieses Projekt vorhanden.'))
             order = orders if len(orders) == 1 else self.env['sale.order']
         wizard = self.env['sab.cabinet.delivery.wizard'].with_context({}, allowed_company_ids=[self.env.company.id]).create({
-            'project_id': self.id, 'order_id': order.id if order else False})
+            'project_id': self.id, 'order_id': order.id if order else False, 'order_fixed': fixed_order})
         if wizard.order_id:
             wizard._sab_select_delivery_picking_type()
             wizard.line_ids = wizard._line_commands()

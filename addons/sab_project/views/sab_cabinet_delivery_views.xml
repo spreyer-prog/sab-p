@@ -8,7 +8,9 @@
                 <group>
                     <field name="project_id"/>
                     <field name="company_id" invisible="1"/>
-                    <field name="order_id" required="1" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
+                    <field name="order_fixed" invisible="1"/>
+                    <field name="picking_id" invisible="1"/>
+                    <field name="order_id" required="1" readonly="order_fixed or picking_id" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
                     <field name="eligible_picking_type_ids" invisible="1"/>
                     <field name="picking_type_id" required="order_id and eligible_picking_type_ids" readonly="not order_id" domain="[('id', 'in', eligible_picking_type_ids)]" options="{'no_create': True}"/>
                     <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
@@ -181,9 +183,10 @@
         </field>
     </record>
     <record id="action_report_sab_cabinet_delivery_draft" model="ir.actions.report">
-        <field name="name">SAB-P Lieferschein – Entwurf</field>
+        <field name="name">SAB-P Lieferschein / Rücknahmeschein</field>
         <field name="model">stock.picking</field>
         <field name="report_type">qweb-pdf</field>
+        <field name="print_report_name">('Gesperrt' if object.sab_cabinet_report_review_reason() else ('Ruecknahmeschein' if object.return_id else 'Lieferschein') + ('' if object.state == 'done' else '_ENTWURF')) + '_' + (object.name or '').replace('/', '-')</field>
         <field name="report_name">sab_project.report_sab_cabinet_delivery_draft</field>
         <field name="report_file">sab_project.report_sab_cabinet_delivery_draft</field>
     </record>

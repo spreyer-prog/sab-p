@@ -622,11 +622,24 @@ class TestCabinetFirstBom(TransactionCase):
         project_wizard = self.env[action['res_model']].browse(action['res_id'])
         self.assertFalse(project_wizard.order_id)
         self.assertFalse(project_wizard.line_ids)
+        self.assertFalse(project_wizard.order_fixed)
+        project_wizard.order_id = second
+        project_wizard.action_reload_cabinets()
+        self.assertEqual(project_wizard.line_ids.mapped('cabinet_name'), ['UV2'])
+        project_wizard.order_id = first
+        project_wizard.action_reload_cabinets()
+        self.assertEqual(project_wizard.line_ids.mapped('cabinet_name'), ['UV1'])
         for order, label in ((first, 'UV1'), (second, 'UV2')):
             self.assertTrue(order.sab_can_create_order_cabinet_delivery)
             action = order.action_sab_create_order_cabinet_delivery()
             wizard = self.env[action['res_model']].browse(action['res_id'])
             self.assertEqual(wizard.project_id, self.project)
+            self.assertEqual(wizard.order_id, order)
+            self.assertTrue(wizard.order_fixed)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.order_id = second if order == first else first
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.order_fixed = False
             self.assertEqual(wizard.order_id, order)
             self.assertEqual(wizard.line_ids.mapped('cabinet_name'), [label])
             self.assertFalse(wizard.line_ids.available_quantity)
@@ -736,6 +749,10 @@ class TestCabinetFirstBom(TransactionCase):
         row(first, 'UV3').write({'quantity': 1, 'product_id': finished.id})
         picking = self.env['stock.picking'].browse(first.action_create_delivery_draft()['res_id'])
         self.assertEqual(first.action_create_delivery_draft()['res_id'], picking.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.order_id = False
+        self.assertEqual(first.order_id, order)
+        self.assertEqual(first.action_create_delivery_draft()['res_id'], picking.id)
         self.assertEqual(picking.state, 'draft')
         self.assertEqual(picking.partner_id, order.partner_shipping_id)
         self.assertEqual(picking.sab_dispatch_order_id, order)
@@ -823,6 +840,9 @@ class TestCabinetFirstBom(TransactionCase):
         direct = picking.with_context(discard_logo_check=True).action_sab_print_cabinet_delivery_draft()
         self.assertEqual(direct['report_name'], action['report_name'])
         report = self.env.ref('sab_project.action_report_sab_cabinet_delivery_draft')
+        from odoo.tools.safe_eval import safe_eval
+        self.assertEqual(safe_eval(report.print_report_name, {'object': picking}),
+                         'Lieferschein_ENTWURF_' + picking.name.replace('/', '-'))
         html, output_format = report._render_qweb_html(report.report_name, picking.ids)
         self.assertEqual(output_format, 'html')
         document = etree.HTML(html)
@@ -1074,6 +1094,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(outgoing.sab_dispatch_booked_at, outgoing.date_done)
         self.assertFalse(outgoing.sab_cabinet_report_review_reason())
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertEqual(safe_eval(report.print_report_name, {'object': outgoing}),
+                         'Lieferschein_' + outgoing.name.replace('/', '-'))
         final_html, _format = report._render_qweb_html(report.report_name, outgoing.ids)
         self.assertNotIn('ENTWURF', ' '.join(etree.HTML(final_html).xpath('//body//text()')))
         self.assertIn(order.name, ' '.join(etree.HTML(final_html).xpath('//body//text()')))
@@ -1087,8 +1109,12 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(correction.return_id, outgoing)
         self.assertEqual(correction.move_ids.origin_returned_move_id, outgoing.move_ids)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertEqual(safe_eval(report.print_report_name, {'object': correction}),
+                         'Ruecknahmeschein_ENTWURF_' + correction.name.replace('/', '-'))
         correction.action_sab_book_cabinets()
         self.assertEqual(correction.state, 'done')
+        self.assertEqual(safe_eval(report.print_report_name, {'object': correction}),
+                         'Ruecknahmeschein_' + correction.name.replace('/', '-'))
         self.assertEqual(outgoing.state, 'done')
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 0)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 3)
