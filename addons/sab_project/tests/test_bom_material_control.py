@@ -3862,6 +3862,81 @@ class TestMaterialControl(TransactionCase):
             wizard.action_apply()
         self.assertEqual(cabinets.mapped('sab_material_current_ek'), [86, 60, 86])
 
+    def test_project_matrix_multiple_add_keeps_order_and_cabinet_identity(self):
+        first = self.order(names=('UV1', 'UV2'))
+        second = self.order(names=('UV1',))
+        a = self.cabinets(first)
+        b = self.cabinets(second)
+        a[1].action_release()
+        cabinets = a | b
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        revisions = cabinets.mapped('sab_material_revision')
+        action = self.project.action_sab_matrix_add_multiple()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(wizard.project_id, self.project)
+        self.assertFalse(wizard.order_id)
+        self.assertEqual(set(wizard.available_cabinet_ids.ids), {a[0].id, b.id})
+        self.assertFalse(wizard.cabinet_ids)
+        selected = a[0] | b
+        values = {'cabinet_ids': [Command.set(selected.ids)],
+                  'product_id': self.replacement.odoo_product_id.id, 'quantity': 2,
+                  'unit_purchase_price': 13, 'reason': 'Projektweite Sammelergänzung'}
+        wizard.write(values)
+        self.assertEqual(wizard.preview_total, 52)
+        tree = etree.HTML(str(wizard.projected_cost_html))
+        currency = self.env.company.currency_id.name
+        cells = tree.xpath("//tr[td[1]='Gesamt' and td[2]='Verbindlich']/td")
+        self.assertEqual([''.join(cell.itertext()).strip() for cell in cells][2:5],
+                         ['180.00 ' + currency, '232.00 ' + currency, '+52.00 ' + currency])
+        for order in (first, second):
+            label = '%s / UV1' % (order.sab_offer_reference or order.name)
+            self.assertTrue(tree.xpath("//tr[td[1]=$label]", label=label))
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [60, 60, 60])
+        with self.assertRaises(ValidationError):
+            wizard.write({'project_id': False})
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        stale_action = self.project.action_sab_matrix_add_multiple()
+        stale = self.env[stale_action['res_model']].browse(stale_action['res_id'])
+        stale.write(dict(values, confirm_add=True))
+        wizard.confirm_add = True
+        wizard.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [86, 60, 86])
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_revision'),
+                         [revisions[0] + 1, revisions[1], revisions[2] + 1])
+        self.assertEqual(a[1].sab_material_release_ek, 60)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        with self.assertRaises(ValidationError):
+            stale.action_apply()
+        self.assertEqual(cabinets.mapped('sab_material_current_ek'), [86, 60, 86])
+
+    def test_project_matrix_multiple_add_refuses_foreign_and_unreleased_scope(self):
+        a = self.cabinets(self.order(names=('UV1',)))
+        b = self.cabinets(self.order(names=('UV1',)))
+        other = self.env['project.project'].create({'name': 'Unrelated synthetic project'})
+        foreign = self.cabinets(self.order(names=('UV1',), sab_project_id=other.id))
+        action = self.project.action_sab_matrix_add_multiple()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'cabinet_ids': [Command.set((a | foreign).ids)],
+                      'product_id': self.replacement.odoo_product_id.id, 'quantity': 1,
+                      'unit_purchase_price': 13, 'reason': 'Fremder Verteiler', 'confirm_add': True})
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        wizard.write({'cabinet_ids': [Command.set((a | b).ids)], 'confirm_add': True})
+        b.action_release()
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual((a.sab_material_current_ek, b.sab_material_current_ek,
+                          foreign.sab_material_current_ek), (60, 60, 60))
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Project multi-add without roles', 'login': 'sab-project-multi-add-no-roles',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            self.project.with_user(user).action_sab_matrix_add_multiple()
+
     def test_matrix_multiple_material_add_projection_keeps_unknown_existing_costs(self):
         order = self.order(names=('UV1', 'UV2', 'UV3'))
         cabinets = self.cabinets(order)

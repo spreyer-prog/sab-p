@@ -106,7 +106,10 @@ def load_applier():
                 for i in (1, 3))
             self.cabinet_ids = Records(self.available_cabinet_ids)
             self.source_revisions = {'1': 1, '3': 1}
-            self.order_id = SimpleNamespace(company_id=1, _sab_lock_bom_order=lambda: None,
+            self.project_id = False
+            self.scope_company_id = 1
+            self.scope_order_ids = [1]
+            self.order_id = SimpleNamespace(ids=[1], company_id=1, _sab_lock_bom_order=lambda: None,
                 invalidate_recordset=lambda fields: None,
                 _sab_matrix_editable_cabinets=lambda: self.available_cabinet_ids)
             product = SimpleNamespace(id=42, active=True, type='consu', sab_is_montage_time=False,
@@ -132,8 +135,14 @@ def load_applier():
 
     cls = ast.ClassDef(name='MatrixTechnicalAdd', bases=[ast.Name(id='Base', ctx=ast.Load())],
                        keywords=[], body=[method], decorator_list=[])
+    def resolve(order, project, company):
+        assert company == 1
+        orders = project.orders if project else order
+        editable = orders._sab_matrix_editable_cabinets()
+        return orders, editable, editable
+
     ns = {**load_helpers(), 'Base': Base, '_': lambda v: v, 'ValidationError': ValueError,
-          '_engineer': lambda env: None, '_technical_edit': edit}
+          '_engineer': lambda env: None, '_technical_edit': edit, '_matrix_add_scope': resolve}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(SOURCE), 'exec'), ns)
     return ns['MatrixTechnicalAdd']()
 
@@ -154,7 +163,8 @@ class MatrixMultiAddTests(unittest.TestCase):
 
     def test_protected_scope_and_replay(self):
         wizard = load_writer()
-        for field in ('order_id', 'available_cabinet_ids', 'source_revisions', 'applied'):
+        for field in ('order_id', 'project_id', 'scope_company_id', 'scope_order_ids',
+                      'available_cabinet_ids', 'source_revisions', 'applied'):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 wizard.write({field: False})
         wizard.applied = True
@@ -186,6 +196,26 @@ class MatrixMultiAddTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'zwischenzeitlich geändert'):
             wizard.action_apply()
         self.assertFalse(wizard.env.created)
+
+    def test_project_membership_change_prevents_any_write(self):
+        wizard = load_applier()
+        wizard.project_id = SimpleNamespace(orders=wizard.order_id)
+        wizard.scope_order_ids = [1, 2]
+        wizard.confirm_add = True
+        with self.assertRaisesRegex(ValueError, 'Projektaufträge wurden zwischenzeitlich geändert'):
+            wizard.action_apply()
+        self.assertFalse(wizard.env.created)
+        self.assertFalse(wizard.applied)
+
+    def test_project_scope_uses_same_guarded_write(self):
+        wizard = load_applier()
+        wizard.order_id.ids = [1, 2]
+        wizard.project_id = SimpleNamespace(orders=wizard.order_id)
+        wizard.scope_order_ids = [1, 2]
+        wizard.confirm_add = True
+        self.assertEqual(wizard.action_apply(), {'type': 'ir.actions.act_window_close'})
+        self.assertEqual([r['bom_id'] for r in wizard.env.created], [1, 3])
+        self.assertTrue(wizard.applied)
 
     def test_apply_creates_selected_rows_once_with_audit(self):
         wizard = load_applier()

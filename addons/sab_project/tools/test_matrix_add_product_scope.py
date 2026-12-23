@@ -35,6 +35,7 @@ class WizardBase:
         self.unit_purchase_price = 23
         self.confirm_add = True
         self.order_id = SimpleNamespace(company_id=1)
+        self.scope_company_id = False
         self.products = {p.id: p for p in (self.product_id, product(2, 13,
             uom_id='uom.product_uom_meter'), product(3, 0), product(4, 23),
             product(5, 6, type='service'), product(6, 8, company_id=2),
@@ -137,6 +138,15 @@ class ProductScopeTests(unittest.TestCase):
                 w._compute_preview()
                 self.assertFalse(w.material_add_allowed or w.preview_known)
                 self.assertEqual((w.preview_each, w.preview_total), (0, 0))
+
+    def test_project_preview_uses_captured_company_without_order(self):
+        w = wizard()
+        w.order_id = SimpleNamespace(company_id=False)
+        w.scope_company_id = 1
+        w.product_id = w.products[2]
+        w._onchange_material_product()
+        w._compute_preview()
+        self.assertEqual((w.unit_purchase_price, w.preview_each, w.preview_total), (13, 26, 52))
 
     def test_unknown_cost_not_mistaken_for_free_material(self):
         w = wizard()
