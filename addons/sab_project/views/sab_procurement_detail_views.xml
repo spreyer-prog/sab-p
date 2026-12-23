@@ -243,7 +243,7 @@
                 <field name="sab_material_procured_percent"
                        string="Beschaffung gesichert (%)"
                        optional="show"/>
-                <field name="sab_native_purchase_issue_count" string="Bestellzuordnungen prüfen"
+                <field name="sab_native_purchase_issue_count" string="Bestellprüfung / Sicht eingeschränkt"
                        decoration-danger="sab_native_purchase_issue_count &gt; 0" optional="show"/>
             </field>
         </field>

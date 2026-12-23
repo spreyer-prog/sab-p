@@ -173,14 +173,17 @@ class SabPurchaseRequirementOdooBridge(models.Model):
         "odoo_purchase_line_id.qty_received",
         "odoo_purchase_line_id.qty_invoiced",
     )
+    @api.depends_context("uid", "company")
     def _compute_procurement_quantities(self):
+        from .sab_odoo_purchase_project_status import _readable_native_purchase_order
+
         super()._compute_procurement_quantities()
         for requirement in self:
             line = requirement.odoo_purchase_line_id
             if not line or requirement.state == "cancel":
                 continue
-            order = line.order_id
-            if order.state == "cancel":
+            order = _readable_native_purchase_order(line)
+            if not order or order.state == "cancel":
                 continue
             if line.qty_received >= (line.product_qty or 0.0) - 1e-9:
                 requirement.stock_status = "received"

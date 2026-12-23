@@ -1,8 +1,10 @@
 """Keep native purchase material identity and requirement-unit display coherent."""
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
-from .sab_odoo_purchase_project_status import _reconciled_native_requirement_quantities
+from .sab_odoo_purchase_project_status import (
+    _readable_native_purchase_order, _reconciled_native_requirement_quantities,
+)
 from .sab_receipt_cost import project_purchase_net_cost
 
 
@@ -119,7 +121,14 @@ def _check_current_purchase_links(lines):
 
 def _requirement_display_quantities(requirement):
     line = requirement.odoo_purchase_line_id
-    if not line or line.order_id.state == 'cancel':
+    if not line:
+        return 0.0, 0.0, False
+    order = _readable_native_purchase_order(line)
+    if not order:
+        if requirement.odoo_purchase_state == 'cancel':
+            return 0.0, 0.0, False
+        return 0.0, 0.0, _("Die Bestellposition ist für diese Anzeige nicht vollständig einsehbar.")
+    if order.state == 'cancel':
         return 0.0, 0.0, False
     try:
         if (line.sab_purchase_requirement_id != requirement
@@ -129,6 +138,8 @@ def _requirement_display_quantities(requirement):
         _assert_bound_material_line(line)
         line._sab_check_current_material_identity()
         ordered, received = _reconciled_native_requirement_quantities(requirement, line)
+    except AccessError:
+        return 0.0, 0.0, _("Die Bestellposition ist für diese Anzeige nicht vollständig einsehbar.")
     except ValidationError as error:
         # A historical inconsistent link must remain inspectable. Do not
         # repair it, count it as valid zero, or prevent opening the record.

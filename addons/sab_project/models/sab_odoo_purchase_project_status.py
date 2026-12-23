@@ -247,16 +247,35 @@ def _native_requirement_display_receipt_status(requirement, line):
         return 'ordered'
 
 
+def _readable_native_purchase_order(line):
+    """Return the native order only when both records are readable; never sudo."""
+    if not line:
+        return False
+    try:
+        line.check_access('read')
+        order = line.order_id
+        order.check_access('read')
+    except AccessError:
+        return False
+    return order
+
+
 def _project_native_purchase_progress(requirement, line, required):
-    """Invalid links contribute no commercial progress; report the issue."""
+    """Invalid or unreadable links contribute no commercial progress."""
+    order = _readable_native_purchase_order(line)
+    if not order:
+        return 0.0, 0.0, _("Die Bestellposition ist für diese Anzeige nicht vollständig einsehbar.")
     try:
         requirement._sab_check_bom_source()
         line._sab_check_current_material_identity()
         ordered, received = _reconciled_native_requirement_quantities(requirement, line)
+        state = order.state
+    except AccessError:
+        return 0.0, 0.0, _("Die Bestellposition ist für diese Anzeige nicht vollständig einsehbar.")
     except ValidationError as error:
         return 0.0, 0.0, str(error)
     received = max(received, 0.0)
-    return (max(ordered - received, 0.0) if line.order_id.state == 'purchase' else 0.0,
+    return (max(ordered - received, 0.0) if state == 'purchase' else 0.0,
             min(received, required), False)
 
 
@@ -264,8 +283,9 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
     _inherit = "project.project"
 
     sab_native_purchase_issue_count = fields.Integer(
-        string="Bestellzuordnungen prüfen",
-        help="Anzahl der Materialpositionen mit unklarem aktivem Bestellbezug. "
+        string="Bestellprüfung / Sicht eingeschränkt",
+        help="Anzahl der Materialpositionen mit unklarem oder für die aktuelle Rolle "
+             "nicht vollständig einsehbarem aktivem Bestellbezug. "
              "Nicht als gesicherte Beschaffung gezählt; Lagerbestand bleibt unverändert.",
         compute="_compute_procurement_overview",
     )
@@ -349,7 +369,13 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 standard_line = requirement.odoo_purchase_line_id
                 standard_ordered_open = 0.0
                 standard_received = 0.0
-                active_standard = standard_line and standard_line.order_id.state != "cancel"
+                # The stored requirement state is already visible to project roles.
+                # Never traverse an unreadable purchase line just to decide whether
+                # the project overview should report a restricted quantity.
+                standard_order = _readable_native_purchase_order(standard_line)
+                active_standard = standard_line and (
+                    standard_order.state if standard_order else requirement.odoo_purchase_state
+                ) != "cancel"
                 if active_standard:
                     standard_ordered_open, standard_received, issue = (
                         _project_native_purchase_progress(requirement, standard_line, required)
@@ -357,7 +383,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                     if issue:
                         native_issue_count += 1
                     else:
-                        standard_orders |= standard_line.order_id
+                        standard_orders |= standard_order
 
                 legacy_line = requirement.purchase_order_line_id
                 legacy_ordered_open = 0.0
@@ -427,13 +453,13 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
             project.sab_material_missing_percent = max(
                 100.0 - project.sab_material_available_percent,
                 0.0,
-            )
+            ) if available_ratios else 0.0
             project.sab_material_procured_percent = min(
                 max(procured_percent, 0.0),
                 100.0,
             )
             project.sab_purchase_order_count = (
-                len(standard_orders) if standard_orders else len(legacy_orders)
+                project.sab_standard_purchase_order_count or len(legacy_orders)
             )
 
             released_boms = project.sab_bom_ids.filtered(
@@ -483,9 +509,7 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
 
     def action_view_sab_purchase_orders(self):
         self.ensure_one()
-        standard_orders = self.sab_purchase_requirement_ids.mapped(
-            "odoo_purchase_order_id"
-        )
-        if standard_orders:
+        self.check_access("read")
+        if self.sab_standard_purchase_order_ids:
             return self.action_view_sab_standard_purchase_orders()
         return super().action_view_sab_purchase_orders()

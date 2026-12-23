@@ -216,11 +216,19 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
         "odoo_purchase_line_id.qty_received",
         "odoo_purchase_line_id.qty_invoiced",
     )
+    @api.depends_context("uid", "company")
     def _compute_procurement_quantities(self):
+        from .sab_odoo_purchase_project_status import _readable_native_purchase_order
+
         super()._compute_procurement_quantities()
         for requirement in self:
             line = requirement.odoo_purchase_line_id
             if not line or requirement.state == "cancel":
+                continue
+            order = _readable_native_purchase_order(line)
+            if not order:
+                # The inherited project ledger remains usable without native
+                # purchase-document rights; no extra receipt allocation is assumed.
                 continue
 
             required = max(requirement.quantity or 0.0, 0.0)
@@ -247,7 +255,6 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
             )
             requirement.suggested_order_quantity = requirement.shortage_quantity
 
-            order = line.order_id
             if order.state == "cancel":
                 continue
             if line.qty_received >= (line.product_qty or 0.0) - 1e-9:
@@ -533,16 +540,26 @@ class ProjectProjectSabStandardPurchase(models.Model):
         "sab_purchase_requirement_ids.odoo_purchase_order_id",
         "sab_purchase_requirement_ids.odoo_purchase_order_id.state",
     )
+    @api.depends_context("uid", "company")
     def _compute_sab_standard_purchase_orders(self):
+        PurchaseOrder = self.env["purchase.order"]
         for project in self:
-            orders = project.sab_purchase_requirement_ids.mapped(
-                "odoo_purchase_order_id"
-            ).filtered(lambda order: order.state != "cancel")
+            try:
+                PurchaseOrder.check_access("read")
+                orders = PurchaseOrder.search([
+                    ("sab_is_suite_order", "=", True),
+                    ("sab_project_ids", "in", [project.id]),
+                    ("state", "!=", "cancel"),
+                ])
+            except AccessError:
+                orders = PurchaseOrder
             project.sab_standard_purchase_order_ids = orders
             project.sab_standard_purchase_order_count = len(orders)
 
     def action_view_sab_standard_purchase_orders(self):
         self.ensure_one()
+        self.check_access("read")
+        self.env["purchase.order"].check_access("read")
         return {
             "type": "ir.actions.act_window",
             "name": _("Odoo-Bestellungen – %s") % self.display_name,
@@ -550,7 +567,7 @@ class ProjectProjectSabStandardPurchase(models.Model):
             "view_mode": "list,form",
             "domain": [
                 ("sab_is_suite_order", "=", True),
-                ("sab_project_ids", "in", self.id),
+                ("sab_project_ids", "in", [self.id]),
             ],
             "context": {"create": False},
             "target": "current",

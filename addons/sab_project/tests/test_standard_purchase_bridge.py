@@ -313,6 +313,56 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(receipt.state, "done")
         return receipt
 
+    def test_project_overview_with_native_purchase_without_purchase_role(self):
+        from odoo.exceptions import AccessError
+
+        _cabinet, _total, _package, requirement, purchase = self._confirm_standard_purchase_order()
+        company = purchase.company_id
+        manager = self.env["res.users"].sudo().create({
+            "name": "SYN Technik ohne Bestellrecht",
+            "login": "syn-techniker-projekt-bestellung@example.invalid",
+            "company_id": company.id,
+            "company_ids": [Command.set(company.ids)],
+            "group_ids": [Command.set([
+                self.env.ref("base.group_user").id,
+                self.env.ref("project.group_project_manager").id,
+            ])],
+        })
+        with self.assertRaises(AccessError):
+            purchase.with_user(manager).check_access("read")
+        project = requirement.project_id
+        permitted = project.read(["sab_standard_purchase_order_ids"])[0]
+        self.assertIn(purchase.id, permitted["sab_standard_purchase_order_ids"])
+        restricted = project.with_user(manager)
+        overview = restricted.read([
+            "sab_material_requirement_count", "sab_material_available_percent",
+            "sab_material_procured_percent", "sab_native_purchase_issue_count",
+            "sab_standard_purchase_order_ids", "sab_standard_purchase_order_count",
+        ])[0]
+        self.assertGreater(overview["sab_material_requirement_count"], 0)
+        self.assertGreater(overview["sab_native_purchase_issue_count"], 0)
+        self.assertFalse(overview["sab_standard_purchase_order_ids"])
+        self.assertEqual(overview["sab_standard_purchase_order_count"], 0)
+        line = requirement.with_user(manager).read([
+            "sab_native_ordered_requirement_qty", "sab_native_received_requirement_qty",
+            "sab_native_quantity_issue",
+        ])[0]
+        self.assertEqual(line["sab_native_ordered_requirement_qty"], 0)
+        self.assertEqual(line["sab_native_received_requirement_qty"], 0)
+        self.assertTrue(line["sab_native_quantity_issue"])
+        with self.assertRaises(AccessError):
+            restricted.action_view_sab_standard_purchase_orders()
+        # The role-specific read cache must not erase the buyer's own order list.
+        self.assertIn(purchase.id, project.sab_standard_purchase_order_ids.ids)
+        self.assertEqual(purchase.state, "purchase")
+
+    def test_empty_project_overview_does_not_report_missing_material(self):
+        project = self.env["project.project"].sudo().create({
+            "name": "SYN Projekt ohne Materialbedarf",
+        })
+        self.assertEqual(project.sab_material_requirement_count, 0)
+        self.assertEqual(project.sab_material_missing_percent, 0.0)
+
     def test_native_order_approval_and_confirmation_caught_failure_are_atomic(self):
         from unittest.mock import patch
 
