@@ -1372,6 +1372,52 @@ class TestMaterialControl(TransactionCase):
                           if r.id in original_ids], original_order_lines)
         order_lines_with_advance = [(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line]
 
+        # A cancelled unposted draft never consumes approved quantity. Explicit
+        # continuation preserves both cancelled records and the posted first part.
+        with self.assertRaisesRegex(ValidationError, 'SYN cancelled installments rollback'), self.env.cr.savepoint():
+            cancelled = self.env['account.move'].sudo().browse(
+                revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
+            cancelled.button_cancel()
+            self.assertEqual(cancelled.state, 'cancel')
+            self.assertFalse(cancelled.posted_before)
+            self.env.invalidate_all()
+            self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'cancel')
+            self.assertIn('Rest 2', revision.sudo().sab_purchase_ntg_residual_note)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                cancelled.write({'state': 'draft'})
+            with self.assertRaises(AccessError):
+                revision.with_user(self.env.ref('base.public_user')).action_sab_prepare_ntg_next_invoice_draft()
+            first = self.env['account.move'].sudo().browse(
+                revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+            self.assertEqual(first.sab_purchase_ntg_installment_no, 2)
+            self.assertEqual(first.invoice_line_ids.ensure_one().quantity, 2)
+            self.assertEqual(revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'], first.id)
+            first.invoice_line_ids.ensure_one().quantity = 1
+            first.action_sab_book_ntg_partial()
+            self.assertEqual(first.state, 'posted')
+            abandoned = self.env['account.move'].sudo().browse(
+                revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+            abandoned.button_cancel()
+            self.env.invalidate_all()
+            self.assertEqual(revision.sudo().sab_purchase_ntg_separate_document_state, 'cancel')
+            self.assertIn('Rest 1', revision.sudo().sab_purchase_ntg_residual_note)
+            successor = self.env['account.move'].sudo().browse(
+                revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+            self.assertEqual(successor.sab_purchase_ntg_installment_no, 4)
+            self.assertEqual(successor.invoice_line_ids.ensure_one().quantity, 1)
+            self.assertEqual(revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'], successor.id)
+            successor.action_sab_book_ntg_separate()
+            self.assertEqual(successor.state, 'posted')
+            self.assertEqual(first.state, 'posted')
+            self.assertEqual(cancelled.state, 'cancel')
+            self.assertEqual(abandoned.state, 'cancel')
+            self.assertAlmostEqual(first.amount_untaxed + successor.amount_untaxed, entry['net'], places=2)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                revision.sudo().action_sab_prepare_ntg_next_invoice_draft()
+            self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
+            raise ValidationError('SYN cancelled installments rollback')
+        self.env.invalidate_all()
+
         # One explicit partial NTG before the first final invoice. The native
         # final draft must charge only the remaining approved quantity and net.
         with self.assertRaisesRegex(ValidationError, 'SYN partial NTG rollback'), self.env.cr.savepoint():

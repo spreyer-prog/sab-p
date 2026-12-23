@@ -143,8 +143,12 @@
                         <field name="sab_purchase_ntg_residual_note" readonly="1" invisible="not sab_purchase_ntg_residual_note"/>
                         <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" class="btn-secondary"
                                 string="Weitere Teilnachtragsrechnung vorbereiten"
-                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state != 'none'"
+                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state != 'none' or sab_purchase_ntg_separate_document_state == 'cancel'"
                                 confirm="Nur die noch offenen genehmigten NTG-Mengen in einen weiteren Rechnungsentwurf übernehmen? Keine Buchung oder Versand."/>
+                        <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" class="btn-secondary"
+                                string="Stornierten Nachtragsentwurf neu vorbereiten"
+                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state != 'none' or sab_purchase_ntg_separate_document_state != 'cancel'"
+                                confirm="Nur die noch offenen genehmigten NTG-Mengen in einen neuen Rechnungsentwurf übernehmen? Der stornierte Beleg bleibt erhalten. Keine Buchung oder Versand."/>
                         <button name="action_sab_open_ntg_invoice_drafts" type="object" string="Alle separaten Nachtragsrechnungen" class="btn-secondary"
                                 invisible="not sab_purchase_ntg_separate_document_id"/>
                         <button name="action_sab_prepare_ntg_residual_final" type="object" class="btn-primary"

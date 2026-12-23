@@ -405,7 +405,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         separate, status = self._sab_visible_ntg_separate_document()
         finals = origin.sudo().sab_purchase_ntg_final_move_ids.with_env(self.env)
         finals.check_access('read')
-        if (status not in ('posted', 'corrected') or not separate or separate not in moves
+        if (status not in ('posted', 'corrected', 'cancel') or not separate or separate not in moves
                 or len(finals) > 1 or any(move.state != 'draft' for move in finals)
                 or _review_overview_status(self.sudo(), origin.sudo()) != 'documented'):
             raise ValidationError(_('Keine eindeutig offene Teilnachtragsrechnung vor der ersten Schlussrechnung.'))

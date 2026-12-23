@@ -136,19 +136,25 @@ def _ntg_remaining_pairs(pairs, balances):
 def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allowed=None,
                                final=None, final_credit=None):
     """Validate all separate posted installments and exact reversals, once per source line."""
-    moves = moves.sudo().filtered(lambda move: move.state != 'cancel')
+    all_moves = moves.sudo()
+    cancelled = all_moves.filtered(lambda move: move.state == 'cancel')
+    moves = all_moves - cancelled
     allowed = allowed.sudo() if allowed else moves.browse()
     history = review.sudo().invoice_ids
-    credits = moves.sab_purchase_ntg_correction_ids
+    credits = all_moves.sab_purchase_ntg_correction_ids
     reversals = moves.env['account.move'].search([
-        ('reversed_entry_id', 'in', moves.ids), ('state', '!=', 'cancel')])
-    visible = (moves | history | credits | reversals | allowed).with_env(reader_env)
+        ('reversed_entry_id', 'in', all_moves.ids), ('state', '!=', 'cancel')])
+    visible = (all_moves | history | credits | reversals | allowed).with_env(reader_env)
     visible.check_access('read')
     visible.invoice_line_ids.check_access('read')
     visible.invoice_line_ids.sale_line_ids.check_access('read')
-    if (any(move.state != 'posted' for move in moves)
+    if (any(move.posted_before or move.move_type != 'out_invoice'
+            or move.company_id != origin.company_id or move.sab_purchase_ntg_draft_review_id != review
+            or move.sab_purchase_ntg_final_origin_id or move.sab_purchase_ntg_correction_of_id
+            or move.reversed_entry_id or move.sab_purchase_ntg_correction_ids for move in cancelled)
+            or any(move.state != 'posted' for move in moves)
             or reversals != credits
-            or (history - moves - credits - allowed).filtered(lambda move: move.state != 'cancel')):
+            or (history - all_moves - credits - allowed).filtered(lambda move: move.state != 'cancel')):
         raise ValidationError(_('Nachtragsabrechnung: Offene oder nicht eindeutig zugeordnete Belege zuerst klären.'))
     balances = {line.id: (entry['quantity'], entry['net']) for line, entry in pairs}
     for move in moves.sorted('sab_purchase_ntg_installment_no'):
@@ -242,8 +248,8 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
                 move = Move.browse(existing.sorted('sab_purchase_ntg_installment_no')[-1:].id)
                 return self._sab_ntg_invoice_draft_action(move)
             if continuation:
-                if not existing.filtered(lambda move: move.state == 'posted'):
-                    raise ValidationError(_('Weitere Teilrechnung: Zuerst eine separate Rechnung buchen.'))
+                if not existing.filtered(lambda move: move.state in ('posted', 'cancel')):
+                    raise ValidationError(_('Weitere Teilrechnung: Zuerst eine separate Rechnung buchen oder einen ungebuchten Entwurf stornieren.'))
                 if Move.sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
                     raise ValidationError(_('Weitere Teilrechnung: Nur vor der ersten Schlussrechnung zulässig.'))
             elif review.invoice_ids:
@@ -338,6 +344,9 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             raise AccessError(_('Die Herkunft und Folge des Nachtrags-Prüfentwurfs sind festgeschrieben.'))
         marked = self.sudo().filtered(_DRAFT_FIELD)
         if marked:
+            if ('state' in vals and vals['state'] != 'cancel'
+                    and marked.filtered(lambda move: move.state == 'cancel')):
+                raise ValidationError(_('Stornierte Nachtragsentwürfe nicht zurücksetzen. Bitte einen neuen Folgeentwurf vorbereiten.'))
             if vals.get('auto_post', 'no') != 'no':
                 raise ValidationError(_('Separate Nachtragsrechnungen dürfen nicht automatisch gebucht werden.'))
             if vals.get('state') == 'posted' and not _is_authorized_final_booking(self):
