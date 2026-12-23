@@ -17,6 +17,9 @@
                 </group>
                 <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
                 <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Lagerbestand wird erst durch die separate Reservierungsaktion reserviert. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
+                <div class="alert alert-warning" role="alert" invisible="not reload_notice">
+                    <field name="reload_notice" nolabel="1" readonly="1"/>
+                </div>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="available_quantity == 0 and not review" decoration-danger="review">
                         <field name="company_id" column_invisible="True"/>

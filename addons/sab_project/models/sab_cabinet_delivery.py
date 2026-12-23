@@ -1153,6 +1153,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
     project_id = fields.Many2one('project.project', required=True, readonly=True)
     order_id = fields.Many2one('sale.order', string='Kundenauftrag')
     order_fixed = fields.Boolean(string='Fester Kundenauftrag', readonly=True, copy=False)
+    reload_notice = fields.Text(string='Auswahlprüfung', readonly=True)
     company_id = fields.Many2one(related='order_id.company_id')
     picking_type_id = fields.Many2one('stock.picking.type', string='Auslieferung aus Lager')
     eligible_picking_type_ids = fields.Many2many(
@@ -1262,6 +1263,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
 
     @api.onchange('order_id')
     def _onchange_order_id(self):
+        self.reload_notice = False
         self._sab_select_delivery_picking_type()
         self.line_ids = self._line_commands()
 
@@ -1271,8 +1273,30 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         self._check_scope()
         if self.picking_id:
             return self._open_picking()
+        selections = [(line.production_id.id, line.cabinet_line_id.id,
+                       line.product_id, line.quantity, line.cabinet_name)
+                      for line in self.line_ids
+                      if line.quantity or (line.product_id and line.available_quantity > 0)]
         self._sab_select_delivery_picking_type(preserve=True)
         self.line_ids = self._line_commands()
+        discarded = []
+        seen = set()
+        for production_id, cabinet_id, product, quantity, name in selections:
+            key = (production_id, cabinet_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            matches = self.line_ids.filtered(lambda line: production_id and cabinet_id
+                and line.production_id.id == production_id and line.cabinet_line_id.id == cabinet_id)
+            if (sum((p, c) == key for p, c, *_rest in selections) != 1
+                    or len(matches) != 1 or matches.review or not product
+                    or product not in matches.eligible_product_ids
+                    or (quantity and (not dispatch_quantity(quantity) or quantity > matches.available_quantity))):
+                discarded.append(name or _('Unbekannter Verteiler'))
+                continue
+            matches.write({'product_id': product.id, 'quantity': quantity})
+        self.reload_notice = (_('Auswahl nicht mehr zulässig, bitte neu wählen: %s') % ', '.join(discarded)
+                              if discarded else False)
         return self._open()
 
     def _open(self):
