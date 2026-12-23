@@ -166,7 +166,11 @@ export class SabMaterialMatrixField extends Component {
         }
         event.preventDefault();
         event.stopPropagation();
-        if ((reviewCabinet || handoverCabinet || ["technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all", "technical-quantity", "technical-quantity-all"].includes(args?.[0])) && record.resModel !== "sale.order") {
+        if (record.resModel === "project.project" && args &&
+            (!args[1] || !["technical", "technical-replace", "technical-remove", "technical-quantity", "purchase-cabinet"].includes(args[0]))) {
+            return;
+        }
+        if ((reviewCabinet || handoverCabinet || ["technical-replace", "technical-remove", "technical-replace-all", "technical-remove-all", "technical-quantity", "technical-quantity-all"].includes(args?.[0])) && !["sale.order", "project.project"].includes(record.resModel)) {
             return;
         }
         if (!record.resId || this.pending) {

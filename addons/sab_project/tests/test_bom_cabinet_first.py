@@ -113,6 +113,26 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(b.line_ids.quantity, 6)
         self.assertEqual(first.action_open_sab_material_matrix()['res_model'], 'sale.order')
 
+        # Interactive project matrix delegates exact cabinet identities to
+        # their own order, even when both cabinets have identical names.
+        from ..models.sab_material_logic import material_key
+        interactive = etree.HTML(str(self.project._sab_render_project_material_matrix(orders, interactive=True)))
+        hrefs = interactive.xpath('//a[starts-with(@href, "#sab-matrix/")]/@href')
+        key = material_key(a.line_ids._sab_material_row())
+        for cabinet in (a, b):
+            self.assertIn('#sab-matrix/technical/%s/%s' % (cabinet.id, key), hrefs)
+            self.assertIn('#sab-matrix/review/%s' % cabinet.id, hrefs)
+            editor = self.project.action_sab_matrix_cell('technical', cabinet.id, key)
+            self.assertEqual(editor['res_model'], 'sab.project.bom.line')
+            self.assertEqual(editor['res_id'], cabinet.line_ids.id)
+        self.assertFalse(any('/0/' in href for href in hrefs))
+        for kind, cid in [('technical-all', 0), ('technical-add', a.id),
+                          ('technical', -1), ('technical', max(a.id, b.id) + 1000000)]:
+            with self.assertRaises(ValidationError):
+                self.project.action_sab_matrix_cell(kind, cid, key)
+        self.assertEqual(a.line_ids.quantity, 8)
+        self.assertEqual(b.line_ids.quantity, 6)
+
     def test_project_matrix_refuses_incomplete_order_scope(self):
         first = self.order(names=('UV1',))
         self.cabinets(first)

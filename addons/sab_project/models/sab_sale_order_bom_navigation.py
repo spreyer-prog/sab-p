@@ -338,7 +338,7 @@ class SabMaterialMatrixProjectNavigation(models.Model):
             ('sab_project_id', '=', self.id), ('company_id', '=', self.env.company.id),
             ('state', 'in', ('sale', 'done')), ('sab_purchase_ntg_review', '=', False)], order='id')
 
-    def _sab_render_project_material_matrix(self, orders):
+    def _sab_render_project_material_matrix(self, orders, *, interactive=False):
         self.ensure_one()
         if not orders:
             raise ValidationError(_("Keine sichtbaren bestätigten Aufträge der aktiven Firma."))
@@ -361,9 +361,26 @@ class SabMaterialMatrixProjectNavigation(models.Model):
         except AccessError:
             procurement = {}
         currency = self.env.company.currency_id.name
+        editable, handover, purchase_scopes = [], [], set()
+        if interactive:
+            engineering_allowed = (self.env.is_superuser()
+                or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('project.group_project_manager'))
+            if engineering_allowed:
+                editable = cabinets.filtered(lambda b: b.state == 'draft' and not b.sab_handover_package_id).ids
+                handover = cabinets.filtered(lambda b: b.state == 'released' and not b.sab_handover_package_id).ids
+            for order in orders:
+                try:
+                    groups = order._sab_matrix_purchase_groups()
+                    purchase_scopes.update((cid, group.material_key) for group in groups
+                        for cid in group.line_ids.source_cabinet_bom_id.ids)
+                except AccessError:
+                    continue
         try:
-            return (render_matrix(columns, rows, offer, tech, currency, procurement=procurement)
-                    + render_cabinet_costs(columns, rows, offer, tech, references, currency)
+            return (render_matrix(columns, rows, offer, tech, currency, procurement=procurement,
+                                  edit_cabinets=editable, purchase_scopes=purchase_scopes, scoped_only=True)
+                    + render_cabinet_costs(columns, rows, offer, tech, references, currency,
+                                           review_cabinet_ids=editable, handover_cabinet_ids=handover)
                     + render_article_cabinet_costs(columns, rows, offer, tech, references, currency))
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
@@ -380,7 +397,7 @@ class SabMaterialMatrixProjectNavigation(models.Model):
             try:
                 orders = project._sab_project_matrix_orders()
                 project.sab_project_matrix_order_ids = orders
-                project.sab_project_material_matrix_html = project._sab_render_project_material_matrix(orders)
+                project.sab_project_material_matrix_html = project._sab_render_project_material_matrix(orders, interactive=True)
             except AccessError:
                 project.sab_project_matrix_problem = _("Der Materialumfang ist mit diesen Rechten nicht vollständig lesbar.")
             except ValidationError as exc:
@@ -402,6 +419,28 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 'res_model': 'project.project', 'res_id': self.id, 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],
                 'target': 'current', 'context': {'create': False}}
+
+    def _sab_matrix_scoped_order(self, cabinet_id):
+        self.ensure_one()
+        if type(cabinet_id) is not int or cabinet_id <= 0:
+            raise ValidationError(_('Bitte einen eindeutigen Verteiler auswählen.'))
+        members = _project_matrix_members(self._sab_project_matrix_orders(), self, self.env.company)
+        orders = [order for order, cabinet in members if cabinet.id == cabinet_id]
+        if len(orders) != 1:
+            raise ValidationError(_('Verteiler gehört nicht zur aktuellen Projektmaterialmatrix. Bitte neu laden.'))
+        return orders[0]
+
+    def action_sab_matrix_cell(self, kind, cabinet_id, key):
+        if kind not in ('technical', 'technical-replace', 'technical-remove',
+                        'technical-quantity', 'purchase-cabinet'):
+            raise ValidationError(_('Projektmatrix: Bitte eine einzelne Verteilerzuordnung auswählen.'))
+        return self._sab_matrix_scoped_order(cabinet_id).action_sab_matrix_cell(kind, cabinet_id, key)
+
+    def action_sab_matrix_review(self, cabinet_id):
+        return self._sab_matrix_scoped_order(cabinet_id).action_sab_matrix_review(cabinet_id)
+
+    def action_sab_matrix_handover(self, cabinet_id):
+        return self._sab_matrix_scoped_order(cabinet_id).action_sab_matrix_handover(cabinet_id)
 
     def _sab_matrix_export_source(self):
         markup = self._sab_render_project_material_matrix(self._sab_project_matrix_orders())

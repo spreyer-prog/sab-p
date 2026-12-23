@@ -73,7 +73,8 @@ def _technical_quantity_cell(link, cabinet_id, row, qty):
 
 
 def render_matrix(columns, current, offer=None, technical=None, currency="EUR", *, procurement=None,
-                  edit_cabinets=(), purchase_edit=False, purchase_keys=(), purchase_scopes=()):
+                  edit_cabinets=(), purchase_edit=False, purchase_keys=(), purchase_scopes=(),
+                  scoped_only=False):
     rows = matrix_data(columns, current, offer, technical)
     labels = Counter(name for _, name in columns)
     headers = ["Pos.", "Artikel", "LV / NTG", "Optional", "Einheit",
@@ -133,7 +134,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             ]
         cells += [render_percent_delta(now, base), render_percent_delta(now, tech),
                   matrix_bmk(row['bmk_values'])]
-        if (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
+        if not scoped_only and (purchase_edit or row["key"] in purchase_keys) and row["current_ids"]:
             cells[1] = link("purchase", 0, row["key"], cells[1])
             if procurement is not None:
                 supplier_text = supplier_cell_action(cells[13], row["current_ids"], procurement)
@@ -145,7 +146,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
                     row['key'], cells[16], cells[16])
         editable_scopes = [cid for cid, _ in columns
                            if cid in edit_cabinets and row["quantities"][cid] > 0]
-        if len(editable_scopes) > 1:
+        if not scoped_only and len(editable_scopes) > 1:
             cells[1] = Markup('%s<br/>%s') % (
                 cells[1], link("technical-all", 0, row["key"], "Technik: alle bearbeitbaren Zuordnungen"))
             if row["key"].startswith("odoo:"):
@@ -158,7 +159,7 @@ def render_matrix(columns, current, offer=None, technical=None, currency="EUR", 
             _technical_quantity_cell(link, cid, row, qty)
             if cid in edit_cabinets and row["quantities"][cid] > 0
             else link("technical-add", cid, row["key"], qty(row["quantities"][cid]))
-            if cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0
+            if not scoped_only and cid in edit_cabinets and row["current_ids"] and row["quantities"][cid] == 0
             else link("purchase-cabinet", cid, row["key"], qty(row["quantities"][cid]))
             if row["quantities"][cid] > 0 and (purchase_edit or (cid, row["key"]) in purchase_scopes)
             else qty(row["quantities"][cid])
