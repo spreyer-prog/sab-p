@@ -305,6 +305,34 @@ class SabProjectBomProcurementPackage(models.Model):
             )
         return True
 
+    def action_sab_open_source_cabinets(self):
+        self.ensure_one()
+        self.check_access("read")
+        if self.bom_scope != "procurement":
+            raise ValidationError(_("Bitte ein Beschaffungspaket auswählen."))
+        cabinets = self.source_cabinet_bom_ids
+        if not cabinets:
+            raise ValidationError(_("Dieses Beschaffungspaket enthält keine Verteiler."))
+        cabinets.check_access("read")
+        if cabinets.filtered(lambda cabinet: cabinet.bom_scope != "cabinet"
+                             or cabinet.project_id != self.project_id
+                             or cabinet.order_id != self.order_id):
+            raise ValidationError(_("Die Verteilerzuordnung des Beschaffungspakets ist nicht eindeutig."))
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Verteiler – %s") % (self.procurement_reference or self.display_name),
+            "res_model": "sab.project.bom",
+            "view_mode": "list,form",
+            "views": [
+                (self.env.ref("sab_project.view_sab_project_bom_list").id, "list"),
+                (self.env.ref("sab_project.view_sab_project_bom_form").id, "form"),
+            ],
+            "domain": [("id", "in", cabinets.ids), ("bom_scope", "=", "cabinet"),
+                       ("project_id", "=", self.project_id.id), ("order_id", "=", self.order_id.id)],
+            "context": {"create": False},
+            "target": "current",
+        }
+
     def action_assign_picking(self):
         self.ensure_one()
         if getattr(self, "bom_scope", "total") != "procurement":

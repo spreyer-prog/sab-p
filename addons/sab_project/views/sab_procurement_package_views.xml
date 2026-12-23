@@ -111,6 +111,9 @@
                 <attribute name="invisible">state != 'released' or bom_scope != 'procurement'</attribute>
             </button>
             <xpath expr="//form/header" position="inside">
+                <button name="action_sab_open_source_cabinets" type="object"
+                        string="Enthaltene Verteiler öffnen" icon="fa-th-large"
+                        invisible="bom_scope != 'procurement' or source_cabinet_count == 0"/>
                 <button name="action_assign_picking"
                         type="object"
                         string="Kommissionierung zuweisen"
@@ -248,6 +251,9 @@
             </field>
             <field name="name" position="after">
                 <field name="source_cabinet_count" string="Schaltschränke"/>
+                <button name="action_sab_open_source_cabinets" type="object"
+                        string="Enthaltene Verteiler öffnen" icon="fa-th-large"
+                        invisible="source_cabinet_count == 0"/>
                 <field name="procurement_acknowledged" string="Geöffnet" widget="boolean_toggle" readonly="1"/>
                 <field name="picking_user_id" string="Kommissionierung" optional="show"/>
                 <field name="picking_state" widget="badge" optional="show"/>

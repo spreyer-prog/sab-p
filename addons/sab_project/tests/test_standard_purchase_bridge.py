@@ -367,6 +367,22 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(line["sab_native_ordered_requirement_qty"], 0)
         self.assertEqual(line["sab_native_received_requirement_qty"], 0)
         self.assertTrue(line["sab_native_quantity_issue"])
+        cabinet_action = restricted.action_view_sab_switchboards()
+        self.assertEqual(cabinet_action["res_model"], "sab.project.bom")
+        self.assertEqual(tuple(cabinet_action["views"][0]), (
+            self.env.ref("sab_project.view_sab_project_bom_list").id, "list",
+        ))
+        self.assertFalse(cabinet_action["context"]["create"])
+        self.assertIn(_cabinet, self.env["sab.project.bom"].search(cabinet_action["domain"]))
+        self.assertNotIn(_package, self.env["sab.project.bom"].search(cabinet_action["domain"]))
+        acknowledged = _package.procurement_acknowledged
+        package_action = _package.action_sab_open_source_cabinets()
+        self.assertEqual(package_action["res_model"], "sab.project.bom")
+        self.assertFalse(package_action["context"]["create"])
+        self.assertEqual(self.env["sab.project.bom"].search(package_action["domain"]), _cabinet)
+        self.assertEqual(_package.procurement_acknowledged, acknowledged)
+        with self.assertRaises(ValidationError):
+            _total.action_sab_open_source_cabinets()
         material_action = restricted.action_view_sab_material_requirements()
         self.assertEqual(material_action["res_model"], "sab.purchase.requirement")
         self.assertEqual(tuple(material_action["views"][0]), (

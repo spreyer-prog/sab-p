@@ -188,15 +188,22 @@ class ProjectProjectProcurement(models.Model):
 
     def action_view_sab_switchboards(self):
         self.ensure_one()
+        self.check_access("read")
+        self.env["sab.project.bom"].check_access("read")
         return {
             "type": "ir.actions.act_window",
             "name": _("Verteiler – %s") % self.display_name,
             "res_model": "sab.project.bom",
             "view_mode": "list,form",
+            "views": [
+                (self.env.ref("sab_project.view_sab_project_bom_list").id, "list"),
+                (self.env.ref("sab_project.view_sab_project_bom_form").id, "form"),
+            ],
             "domain": [
                 ("project_id", "=", self.id),
                 ("bom_scope", "=", "cabinet"),
             ],
+            "context": {"create": False},
             "target": "current",
         }
 
