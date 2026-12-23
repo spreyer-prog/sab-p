@@ -513,6 +513,34 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         })
         return action
 
+    def action_view_sab_purchase_issues(self):
+        """Open precisely the current material rows counted by the warning."""
+        self.ensure_one()
+        self.check_access("read")
+        requirements = self._sab_current_procurement_requirements()
+        requirements.check_access("read")
+        issue_ids = []
+        for requirement in requirements:
+            required = max(requirement.quantity or 0.0, 0.0)
+            line = requirement.odoo_purchase_line_id
+            if required <= 0 or not line:
+                continue
+            order = _readable_native_purchase_order(line)
+            if (order.state if order else requirement.odoo_purchase_state) == "cancel":
+                continue
+            _ordered, _received, issue = _project_native_purchase_progress(
+                requirement, line, required,
+            )
+            if issue:
+                issue_ids.append(requirement.id)
+        action = self.action_view_sab_material_requirements()
+        action.update({
+            "name": _("Bestellzuordnungen prüfen – %s") % self.display_name,
+            "domain": [("project_id", "=", self.id), ("id", "in", issue_ids)],
+            "context": dict(action.get("context", {}), create=False),
+        })
+        return action
+
     def action_view_sab_purchase_orders(self):
         self.ensure_one()
         self.check_access("read")

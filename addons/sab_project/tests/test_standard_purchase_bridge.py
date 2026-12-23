@@ -393,6 +393,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertIn(("project_id", "=", project.id), material_action["domain"])
         self.assertIn(requirement.id, dict((field, value) for field, _op, value
                       in material_action["domain"])["id"])
+        issue_action = restricted.action_view_sab_purchase_issues()
+        self.assertEqual(issue_action["res_model"], "sab.purchase.requirement")
+        self.assertEqual(issue_action["views"], material_action["views"])
+        self.assertFalse(issue_action["context"]["create"])
+        self.assertIn(("project_id", "=", project.id), issue_action["domain"])
+        issue_rows = self.env["sab.purchase.requirement"].with_user(manager).search(
+            issue_action["domain"])
+        self.assertIn(requirement.with_user(manager), issue_rows)
+        self.assertEqual(len(issue_rows), overview["sab_native_purchase_issue_count"])
+        self.assertEqual(
+            len(self.env["sab.purchase.requirement"].search(
+                project.action_view_sab_purchase_issues()["domain"])),
+            project.sab_native_purchase_issue_count,
+        )
         with self.assertRaises(AccessError):
             restricted.action_view_sab_standard_purchase_orders()
         # The role-specific read cache must not erase the buyer's own order list.
@@ -405,6 +419,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         })
         self.assertEqual(project.sab_material_requirement_count, 0)
         self.assertEqual(project.sab_material_missing_percent, 0.0)
+        self.assertIn(("id", "in", []), project.action_view_sab_purchase_issues()["domain"])
 
     def test_native_order_approval_and_confirmation_caught_failure_are_atomic(self):
         from unittest.mock import patch

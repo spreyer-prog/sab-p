@@ -27,6 +27,9 @@
                 <button name="action_open_sab_material_matrix" type="object"
                         string="Materialmatrix öffnen" icon="fa-table"
                         groups="project.group_project_manager,base.group_system"/>
+                <button name="action_view_sab_purchase_issues" type="object"
+                        string="Bestellzuordnungen prüfen" icon="fa-exclamation-triangle"
+                        invisible="sab_native_purchase_issue_count == 0"/>
                 <button name="action_view_sab_material_requirements"
                         type="object"
                         string="Gesamtmaterial öffnen"
