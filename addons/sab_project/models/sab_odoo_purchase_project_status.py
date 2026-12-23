@@ -491,11 +491,16 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
 
     def action_view_sab_material_requirements(self):
         self.ensure_one()
-        return {
-            "type": "ir.actions.act_window",
+        self.check_access("read")
+        action = self.env["ir.actions.actions"]._for_xml_id(
+            "sab_project.action_sab_purchase_requirement"
+        )
+        action.update({
             "name": _("Materialbedarf – %s") % self.display_name,
-            "res_model": "sab.purchase.requirement",
-            "view_mode": "list,form",
+            "views": [
+                (self.env.ref("sab_project.view_sab_purchase_requirement_list").id, "list"),
+                (self.env.ref("sab_project.view_sab_purchase_requirement_form").id, "form"),
+            ],
             "domain": [
                 ("project_id", "=", self.id),
                 ("id", "in", self._sab_current_procurement_requirements().ids),
@@ -505,7 +510,8 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 "search_default_group_project": 0,
             },
             "target": "current",
-        }
+        })
+        return action
 
     def action_view_sab_purchase_orders(self):
         self.ensure_one()

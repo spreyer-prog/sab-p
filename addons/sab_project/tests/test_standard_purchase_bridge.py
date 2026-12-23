@@ -333,6 +333,23 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         project = requirement.project_id
         permitted = project.read(["sab_standard_purchase_order_ids"])[0]
         self.assertIn(purchase.id, permitted["sab_standard_purchase_order_ids"])
+        order_action = project.action_view_sab_purchase_orders()
+        self.assertEqual(order_action["res_model"], "purchase.order")
+        self.assertEqual(tuple(order_action["views"][0]), (
+            self.env.ref("sab_project.view_sab_standard_purchase_order_list").id, "list",
+        ))
+        self.assertEqual(order_action["search_view_id"][0],
+                         self.env.ref("sab_project.view_sab_standard_purchase_order_search").id)
+        self.assertEqual(order_action["context"]["search_default_sab_active"], 1)
+        self.assertFalse(order_action["context"]["create"])
+        self.assertIn(purchase, self.env["purchase.order"].search(order_action["domain"]))
+        self.assertIn(("sab_project_ids", "in", [project.id]), order_action["domain"])
+        search_arch = etree.fromstring(self.env.ref(
+            "sab_project.view_sab_standard_purchase_order_search").sudo().arch_db.encode())
+        active_filter = search_arch.xpath("//filter[@name='sab_active']")
+        self.assertEqual(len(active_filter), 1)
+        self.assertEqual(active_filter[0].get("domain"), "[('state','!=','cancel')]")
+        self.assertEqual(active_filter[0].getnext().tag, "separator")
         restricted = project.with_user(manager)
         overview = restricted.read([
             "sab_material_requirement_count", "sab_material_available_percent",
@@ -350,6 +367,16 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(line["sab_native_ordered_requirement_qty"], 0)
         self.assertEqual(line["sab_native_received_requirement_qty"], 0)
         self.assertTrue(line["sab_native_quantity_issue"])
+        material_action = restricted.action_view_sab_material_requirements()
+        self.assertEqual(material_action["res_model"], "sab.purchase.requirement")
+        self.assertEqual(tuple(material_action["views"][0]), (
+            self.env.ref("sab_project.view_sab_purchase_requirement_list").id, "list",
+        ))
+        self.assertEqual(material_action["search_view_id"][0],
+                         self.env.ref("sab_project.view_sab_purchase_requirement_search").id)
+        self.assertIn(("project_id", "=", project.id), material_action["domain"])
+        self.assertIn(requirement.id, dict((field, value) for field, _op, value
+                      in material_action["domain"])["id"])
         with self.assertRaises(AccessError):
             restricted.action_view_sab_standard_purchase_orders()
         # The role-specific read cache must not erase the buyer's own order list.

@@ -564,15 +564,16 @@ class ProjectProjectSabStandardPurchase(models.Model):
         self.ensure_one()
         self.check_access("read")
         self.env["purchase.order"].check_access("read")
-        return {
-            "type": "ir.actions.act_window",
+        action = self.env["ir.actions.actions"]._for_xml_id(
+            "sab_project.action_sab_standard_purchase_order_all"
+        )
+        action.update({
             "name": _("Odoo-Bestellungen – %s") % self.display_name,
-            "res_model": "purchase.order",
-            "view_mode": "list,form",
             "domain": [
                 ("sab_is_suite_order", "=", True),
                 ("sab_project_ids", "in", [self.id]),
             ],
-            "context": {"create": False},
+            "context": {"create": False, "search_default_sab_active": 1},
             "target": "current",
-        }
+        })
+        return action

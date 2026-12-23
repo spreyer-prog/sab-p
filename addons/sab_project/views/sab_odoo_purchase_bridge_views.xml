@@ -107,6 +107,8 @@
                 <field name="sab_project_ids"/>
                 <field name="sab_source_cabinet_bom_ids"/>
                 <separator/>
+                <filter name="sab_active" string="Aktive Bestellungen" domain="[('state','!=','cancel')]"/>
+                <separator/>
                 <filter name="sab_drafts" string="Bestellvorschläge" domain="[('state','in',('draft','sent','to approve'))]"/>
                 <filter name="sab_open_receipts" string="Lieferung offen / prüfen" domain="[('state','=','purchase'),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]"/>
                 <filter name="sab_received" string="Wareneingang vollständig" domain="[('state','=','purchase'),('receipt_status','=','full'),('sab_receipt_has_open_qty','=',False),('sab_receipt_has_quantity_issue','=',False)]"/>
