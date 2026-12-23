@@ -170,6 +170,10 @@
         <field name="inherit_id" ref="sab_project.sab_sale_order_form_inherit"/>
         <field name="arch" type="xml">
             <xpath expr="//button[@name='action_generate_sab_bom']" position="after">
+                <field name="sab_can_create_order_cabinet_delivery" invisible="1"/>
+                <button name="action_sab_create_order_cabinet_delivery" type="object" string="Lieferschein erstellen"
+                        groups="stock.group_stock_user" class="btn-secondary"
+                        invisible="not sab_can_create_order_cabinet_delivery"/>
                 <button name="action_sab_view_order_cabinet_documents" type="object" string="Lieferscheine / Rücknahmen"
                         groups="stock.group_stock_user" class="btn-secondary"
                         invisible="not sab_project_id or state not in ('sale', 'done', 'cancel') or sab_purchase_ntg_review"/>

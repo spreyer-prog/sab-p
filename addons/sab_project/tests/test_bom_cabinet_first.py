@@ -608,6 +608,46 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(production.sab_dispatch_approved_at)
         self.assertFalse(production.sab_dispatch_approved_by_id)
 
+    def test_delivery_entry_from_specific_confirmed_order(self):
+        from odoo.exceptions import AccessError
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        first = self.order(names=('UV1',))
+        second = self.order(names=('UV2',))
+        for order in (first, second):
+            bom = self.cabinets(order)[0]
+            bom.action_release()
+            bom.action_create_production_order()
+        action = self.project.action_sab_create_cabinet_delivery_draft()
+        project_wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertFalse(project_wizard.order_id)
+        self.assertFalse(project_wizard.line_ids)
+        for order, label in ((first, 'UV1'), (second, 'UV2')):
+            self.assertTrue(order.sab_can_create_order_cabinet_delivery)
+            action = order.action_sab_create_order_cabinet_delivery()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.project_id, self.project)
+            self.assertEqual(wizard.order_id, order)
+            self.assertEqual(wizard.line_ids.mapped('cabinet_name'), [label])
+            self.assertFalse(wizard.line_ids.available_quantity)
+            self.assertFalse(wizard.picking_id)
+        draft = self.env['sale.order'].create({'partner_id': self.partner.id,
+            'sab_project_id': self.project.id, 'sab_calculation_source': 'schematic'})
+        self.assertFalse(draft.sab_can_create_order_cabinet_delivery)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            draft.action_sab_create_order_cabinet_delivery()
+        other_project = self.env['project.project'].create({'name': 'SYN anderes Lieferprojekt'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            other_project._sab_open_cabinet_delivery_wizard(order=first)
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN Versand nur Lager', 'login': 'syn.dispatch.stock.only@example.invalid',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('stock.group_stock_user').id])],
+        })
+        self.assertFalse(user.has_group('project.group_project_manager'))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            first.with_user(user).action_sab_create_order_cabinet_delivery()
+
     def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})

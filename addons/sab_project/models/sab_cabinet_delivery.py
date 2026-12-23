@@ -1505,6 +1505,25 @@ class SabCabinetReturnWizardLine(models.TransientModel):
 class SaleOrderCabinetDelivery(models.Model):
     _inherit = 'sale.order'
 
+    sab_can_create_order_cabinet_delivery = fields.Boolean(
+        compute='_compute_sab_can_create_order_cabinet_delivery', compute_sudo=False)
+
+    @api.depends('sab_project_id', 'company_id', 'state', 'sab_purchase_ntg_review')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_can_create_order_cabinet_delivery(self):
+        allowed = self.env['project.project']._sab_has_cabinet_delivery_role()
+        for order in self:
+            order.sab_can_create_order_cabinet_delivery = bool(
+                allowed and order.sab_project_id and order.company_id == self.env.company
+                and order.state in ('sale', 'done') and not order.sab_purchase_ntg_review)
+
+    def action_sab_create_order_cabinet_delivery(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.sab_project_id:
+            raise ValidationError(_('Kein SAB-P-Projekt zugeordnet.'))
+        return self.sab_project_id._sab_open_cabinet_delivery_wizard(order=self)
+
     def action_sab_view_order_cabinet_documents(self):
         """Use the project's protected picking views, scoped to this specific order."""
         self.ensure_one()
@@ -1533,16 +1552,27 @@ class ProjectCabinetDelivery(models.Model):
             project.sab_can_create_cabinet_delivery = allowed
 
     def action_sab_create_cabinet_delivery_draft(self):
+        return self._sab_open_cabinet_delivery_wizard()
+
+    def _sab_open_cabinet_delivery_wizard(self, order=None):
         self.ensure_one()
         self.check_access('read')
         if not self._sab_has_cabinet_delivery_role():
             raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
-        orders = self.env['sale.order'].search([('sab_project_id', '=', self.id), ('company_id', '=', self.env.company.id),
-            ('state', 'in', ('sale', 'done')), ('sab_purchase_ntg_review', '=', False)], limit=2)
-        if not orders:
-            raise ValidationError(_('Kein verbindlicher Kundenauftrag für dieses Projekt vorhanden.'))
+        if order is not None:
+            order.ensure_one()
+            order.check_access('read')
+            if (order.sab_project_id != self or order.company_id != self.env.company
+                    or order.state not in ('sale', 'done') or order.sab_purchase_ntg_review):
+                raise ValidationError(_('Nur ein verbindlicher Kundenauftrag dieses Projekts und der aktiven Firma ist zulässig.'))
+        else:
+            orders = self.env['sale.order'].search([('sab_project_id', '=', self.id), ('company_id', '=', self.env.company.id),
+                ('state', 'in', ('sale', 'done')), ('sab_purchase_ntg_review', '=', False)], limit=2)
+            if not orders:
+                raise ValidationError(_('Kein verbindlicher Kundenauftrag für dieses Projekt vorhanden.'))
+            order = orders if len(orders) == 1 else self.env['sale.order']
         wizard = self.env['sab.cabinet.delivery.wizard'].with_context({}, allowed_company_ids=[self.env.company.id]).create({
-            'project_id': self.id, 'order_id': orders.id if len(orders) == 1 else False})
+            'project_id': self.id, 'order_id': order.id if order else False})
         if wizard.order_id:
             wizard._sab_select_delivery_picking_type()
             wizard.line_ids = wizard._line_commands()
