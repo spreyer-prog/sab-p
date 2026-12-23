@@ -180,27 +180,37 @@ def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allo
 
 
 def _check_separate_ntg_final_history(Move, origin, review, pairs):
-    """Allow a new, distinct NTG after an intact posted final invoice only."""
+    """Allow a distinct NTG only after an intact current final and exact prior reversals."""
+    # Local import avoids a module-level cycle with the final invoice model.
+    from .sab_purchase_ntg_final_draft import _checked_final_chain, _lock_final_history_rows
+
     finals = Move.sudo().search([('sab_purchase_ntg_final_origin_id', '=', origin.id)])
     if not finals:
         return
     Move.browse(finals.ids).check_access('read')
-    if (len(finals) != 1 or finals.state != 'posted' or finals.move_type != 'out_invoice'
-            or finals.company_id != origin.company_id or finals.currency_id != origin.currency_id
-            or finals.partner_id != origin.partner_invoice_id
-            or finals.partner_shipping_id != origin.partner_shipping_id
-            or finals.fiscal_position_id != origin.fiscal_position_id
-            or finals.invoice_payment_term_id != origin.payment_term_id
-            or finals.sab_purchase_ntg_draft_review_id or finals.sab_purchase_ntg_correction_of_id
-            or finals.reversed_entry_id or finals.sab_purchase_ntg_correction_ids
-            or Move.sudo().search_count([('reversed_entry_id', '=', finals.id), ('state', '!=', 'cancel')])):
+    # Both callers already hold the original order billing gate.
+    _lock_final_history_rows(Move.env, finals)
+    current, _past = _checked_final_chain(origin, finals, Move.env)
+    if (len(current) != 1 or current.state != 'posted' or current.move_type != 'out_invoice'
+            or current.company_id != origin.company_id or current.currency_id != origin.currency_id
+            or current.partner_id != origin.partner_invoice_id
+            or current.partner_shipping_id != origin.partner_shipping_id
+            or current.fiscal_position_id != origin.fiscal_position_id
+            or current.invoice_payment_term_id != origin.payment_term_id
+            or current.sab_purchase_ntg_draft_review_id or current.sab_purchase_ntg_correction_of_id
+            or current.reversed_entry_id or current.sab_purchase_ntg_correction_ids
+            or Move.sudo().search_count([('reversed_entry_id', '=', current.id), ('state', '!=', 'cancel')])):
         raise ValidationError(_('Vorhandene Schlussrechnung ist nicht eindeutig gebucht oder wird berichtigt. Bitte zuerst klären.'))
-    rows = finals.invoice_line_ids.filtered(lambda row: row.display_type in (False, 'product'))
-    if (not rows or any(len(row.sale_line_ids) != 1 for row in rows)
-            or review in rows.sale_line_ids.order_id
-            or any(other != origin and (not other.sab_purchase_ntg_review or other.sab_revision_of_id != origin)
-                   for other in rows.sale_line_ids.order_id)):
-        raise ValidationError(_('Der Nachtrag ist bereits in der Schlussrechnung enthalten oder deren Positionsherkunft ist unklar.'))
+    visible = finals.with_env(Move.env).invoice_line_ids
+    visible.check_access('read')
+    visible.sale_line_ids.check_access('read')
+    for final in finals:
+        rows = final.invoice_line_ids.filtered(lambda row: row.display_type in (False, 'product'))
+        if (not rows or any(len(row.sale_line_ids) != 1 for row in rows)
+                or review in rows.sale_line_ids.order_id
+                or any(other != origin and (not other.sab_purchase_ntg_review or other.sab_revision_of_id != origin)
+                       for other in rows.sale_line_ids.order_id)):
+            raise ValidationError(_('Der Nachtrag ist bereits in einer Schlussrechnung enthalten oder deren Positionsherkunft ist unklar.'))
     materials = {entry['material_id'] for line, entry in pairs}
     for other in (origin.sab_purchase_ntg_review_ids - review).filtered('sab_purchase_ntg_approved_at'):
         snapshot = other.sab_purchase_ntg_approved_snapshot

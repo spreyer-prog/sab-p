@@ -1772,57 +1772,60 @@ class TestMaterialControl(TransactionCase):
 
         # A distinct approved technical addition may arrive after final billing.
         # Keep the original posted final unchanged; bill only the new source.
-        with self.assertRaisesRegex(ValidationError, 'SYN late NTG rollback'), self.env.cr.savepoint():
-            late_article = self.env['sab.supplier.product'].create({
-                'supplier_id': article.supplier_id.id, 'product_id': self.replacement.id,
-                'supplier_article_number': 'SYN-LATE-NTG', 'purchase_price': 17})
-            late_item = self.env['sab.calculation.item'].create({
-                'name': 'SYN later NTG', 'quotation_text': 'SYN later material',
-                'product_line_ids': [Command.create({
-                    'product_id': self.replacement.id, 'quantity': 1, 'unit': 'pcs'})]})
-            late_wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
-            late_wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
-                'article_id': late_article.id, 'quantity': 2, 'price_unit': 19,
-                'reason': 'SYN additional scope after final invoice'})
-            late_wizard.action_add()
-            later = order.sab_purchase_ntg_open_review_id
-            self.assertTrue(later)
-            self.assertNotEqual(later, revision)
-            late_source = later.sab_purchase_ntg_source_ids.ensure_one()
-            late_item.product_line_ids.with_context(
-                sab_ntg_source_id=late_source.id).action_sab_select_purchase_ntg_candidate()
-            later.write({'sab_purchase_ntg_approval_reference': 'SYN later customer order'})
-            later.action_sab_purchase_ntg_approve_customer()
-            self.assertEqual(later.sab_purchase_ntg_overview_status, 'documented')
-            late_entry = later.sab_purchase_ntg_approved_snapshot['lines'][0]
-            late_sale_row = later.order_line.filtered(
-                lambda row: row.sab_calculation_source_line_id.id == late_entry['calculation_line_id'])
-            late_sale_row.product_id.product_tmpl_id.sudo().with_company(company).property_account_income_id = income
-            self.assertEqual(later.sudo().sab_purchase_ntg_final_document_state, 'not_included_posted')
-            final_lines = final.invoice_line_ids.ids
-            late = self.env['account.move'].sudo().browse(
-                later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
-            self.assertEqual(late.invoice_line_ids.sale_line_ids, late_sale_row)
-            self.assertNotIn(sale_row, late.invoice_line_ids.sale_line_ids)
-            self.assertEqual(late.action_sab_book_ntg_separate()['res_id'], late.id)
-            self.assertEqual(late.state, 'posted')
-            self.assertAlmostEqual(late.amount_untaxed, late_entry['net'], places=2)
-            self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
-                             {partial.id, advance.id, final.id, late.id})
-            self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
-            self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
-                                   base_net + entry['net'] + late_entry['net'], places=2)
-            self.assertEqual(later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], late.id)
-            credit = correct_separate(late, later)
-            self.assertEqual(set(late_sale_row.invoice_lines.move_id.ids), {late.id, credit.id})
-            self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], final.id)
-            self.assertEqual(final.state, 'posted')
-            self.assertEqual(final.invoice_line_ids.ids, final_lines)
-            self.assertAlmostEqual(final.amount_untaxed, expected_net, places=2)
-            self.assertEqual(partial.state, 'posted')
-            self.assertEqual(advance.state, 'posted')
-            raise ValidationError('SYN late NTG rollback')
-        self.env.invalidate_all()
+        def assert_late_ntg_after_final(current_final, prior_documents):
+            with self.assertRaisesRegex(ValidationError, 'SYN late NTG rollback'), self.env.cr.savepoint():
+                late_article = self.env['sab.supplier.product'].create({
+                    'supplier_id': article.supplier_id.id, 'product_id': self.replacement.id,
+                    'supplier_article_number': 'SYN-LATE-NTG', 'purchase_price': 17})
+                late_item = self.env['sab.calculation.item'].create({
+                    'name': 'SYN later NTG', 'quotation_text': 'SYN later material',
+                    'product_line_ids': [Command.create({
+                        'product_id': self.replacement.id, 'quantity': 1, 'unit': 'pcs'})]})
+                late_wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+                late_wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets.id,
+                    'article_id': late_article.id, 'quantity': 2, 'price_unit': 19,
+                    'reason': 'SYN additional scope after final invoice'})
+                late_wizard.action_add()
+                later = order.sab_purchase_ntg_open_review_id
+                self.assertTrue(later)
+                self.assertNotEqual(later, revision)
+                late_source = later.sab_purchase_ntg_source_ids.ensure_one()
+                late_item.product_line_ids.with_context(
+                    sab_ntg_source_id=late_source.id).action_sab_select_purchase_ntg_candidate()
+                later.write({'sab_purchase_ntg_approval_reference': 'SYN later customer order'})
+                later.action_sab_purchase_ntg_approve_customer()
+                self.assertEqual(later.sab_purchase_ntg_overview_status, 'documented')
+                late_entry = later.sab_purchase_ntg_approved_snapshot['lines'][0]
+                late_sale_row = later.order_line.filtered(
+                    lambda row: row.sab_calculation_source_line_id.id == late_entry['calculation_line_id'])
+                late_sale_row.product_id.product_tmpl_id.sudo().with_company(company).property_account_income_id = income
+                self.assertEqual(later.sudo().sab_purchase_ntg_final_document_state, 'not_included_posted')
+                final_lines = current_final.invoice_line_ids.ids
+                late = self.env['account.move'].sudo().browse(
+                    later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
+                self.assertEqual(late.invoice_line_ids.sale_line_ids, late_sale_row)
+                self.assertNotIn(sale_row, late.invoice_line_ids.sale_line_ids)
+                self.assertEqual(late.action_sab_book_ntg_separate()['res_id'], late.id)
+                self.assertEqual(late.state, 'posted')
+                self.assertAlmostEqual(late.amount_untaxed, late_entry['net'], places=2)
+                self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
+                                 {partial.id, advance.id, current_final.id, late.id} | prior_documents)
+                self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
+                self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
+                                       base_net + entry['net'] + late_entry['net'], places=2)
+                self.assertEqual(later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], late.id)
+                credit = correct_separate(late, later)
+                self.assertEqual(set(late_sale_row.invoice_lines.move_id.ids), {late.id, credit.id})
+                self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], current_final.id)
+                self.assertEqual(current_final.state, 'posted')
+                self.assertEqual(current_final.invoice_line_ids.ids, final_lines)
+                self.assertAlmostEqual(current_final.amount_untaxed, expected_net, places=2)
+                self.assertEqual(partial.state, 'posted')
+                self.assertEqual(advance.state, 'posted')
+                raise ValidationError('SYN late NTG rollback')
+            self.env.invalidate_all()
+
+        assert_late_ntg_after_final(final, set())
 
         # Native credit-note wizard: full exact reversal, no replacement or
         # automatic posting, original and previous advances stay posted.
@@ -1919,6 +1922,7 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(history_order.sab_purchase_ntg_history_delta, 0, places=2)
         self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
                          {partial.id, advance.id, final.id, correction.id, replacement.id})
+        assert_late_ntg_after_final(replacement, {final.id, correction.id})
         second_wizard = self.env['account.move.reversal'].sudo().with_context(
             active_model='account.move', active_ids=replacement.ids).create({
                 'move_ids': [Command.set(replacement.ids)], 'company_id': replacement.company_id.id,
