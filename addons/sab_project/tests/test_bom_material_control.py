@@ -1388,6 +1388,68 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(ntg_part.action_sab_book_ntg_partial()['res_id'], ntg_part.id)
             self.assertEqual(revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], ntg_part.id)
             self.assertAlmostEqual(ntg_part.amount_untaxed, entry['unit_vk'], places=2)
+            # A second native installment contains only the unbilled quantity;
+            # a repeated preparation must reopen it, not create another draft.
+            with self.assertRaisesRegex(ValidationError, 'SYN second installment rollback'), self.env.cr.savepoint():
+                next_part = self.env['account.move'].sudo().browse(
+                    revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+                self.assertNotEqual(next_part, ntg_part)
+                self.assertEqual(next_part.sab_purchase_ntg_installment_no, 2)
+                self.assertEqual(next_part.invoice_line_ids.ensure_one().quantity, 1)
+                self.assertEqual(revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'], next_part.id)
+                with self.assertRaises(AccessError):
+                    revision.with_user(self.env.ref('base.public_user')).action_sab_prepare_ntg_next_invoice_draft()
+                next_part.invoice_line_ids.ensure_one().quantity = 2
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    next_part.action_sab_book_ntg_separate()
+                next_part.invoice_line_ids.ensure_one().quantity = 1
+                next_part.action_sab_book_ntg_separate()
+                self.assertEqual(next_part.state, 'posted')
+                self.assertEqual(ntg_part.state, 'posted')
+                self.assertAlmostEqual(next_part.amount_untaxed + ntg_part.amount_untaxed, entry['net'], places=2)
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    revision.sudo().action_sab_prepare_ntg_next_invoice_draft()
+                all_billed = self.env['account.move'].sudo().browse(
+                    order.sudo().action_sab_prepare_ntg_final_draft()['res_id'])
+                self.assertFalse(all_billed.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids))
+                self.assertAlmostEqual(all_billed.amount_untaxed,
+                    base_net - partial.amount_untaxed - advance.amount_untaxed, places=2)
+                all_billed.unlink()
+                # Reverse only the second installment; the first remains posted
+                # and the subsequent final draft consumes precisely the reopened amount.
+                second_credit = correct_separate(next_part, revision)
+                self.assertEqual(second_credit.state, 'posted')
+                self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
+                # A corrected installment releases only its own amount. A new
+                # draft may be booked against this verified historical credit.
+                third_part = self.env['account.move'].sudo().browse(
+                    revision.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+                self.assertEqual(third_part.sab_purchase_ntg_installment_no, 3)
+                self.assertEqual(third_part.invoice_line_ids.ensure_one().quantity, 1)
+                third_part.action_sab_book_ntg_separate()
+                self.assertEqual(third_part.state, 'posted')
+                third_credit = correct_separate(third_part, revision)
+                self.assertEqual(third_credit.state, 'posted')
+                reopened = self.env['account.move'].sudo().browse(
+                    order.sudo().action_sab_prepare_ntg_final_draft()['res_id'])
+                self.assertEqual(reopened.invoice_line_ids.filtered(lambda row: sale_row in row.sale_line_ids).quantity, 1)
+                self.assertAlmostEqual(reopened.amount_untaxed,
+                    base_net + entry['net'] - partial.amount_untaxed - advance.amount_untaxed - ntg_part.amount_untaxed, places=2)
+                reopened.action_sab_book_ntg_final()
+                self.assertEqual(reopened.state, 'posted')
+                reversal = self.env['account.move.reversal'].sudo().with_context(
+                    active_model='account.move', active_ids=reopened.ids).create({
+                        'move_ids': [Command.set(reopened.ids)], 'company_id': reopened.company_id.id,
+                        'journal_id': reopened.journal_id.id, 'reason': 'SYN Rest nach mehreren Teilrechnungen',
+                        'date': reopened.invoice_date or reopened.date})
+                final_credit = self.env['account.move'].sudo().browse(reversal.refund_moves()['res_id'])
+                final_credit.action_post()
+                self.assertEqual(final_credit.state, 'posted')
+                self.assertEqual(ntg_part.state, 'posted')
+                self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
+                self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], order_lines_with_advance)
+                raise ValidationError('SYN second installment rollback')
+            self.env.invalidate_all()
             with self.assertRaisesRegex(ValidationError, 'SYN partial correction rollback'), self.env.cr.savepoint():
                 part_credit = correct_separate(ntg_part, revision)
                 reopened = self.env['account.move'].sudo().browse(

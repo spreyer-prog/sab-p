@@ -128,6 +128,47 @@ def _check_separate_ntg_document(move, origin, review, pairs, *, allow_partial=F
     _check_draft_amounts(move, pairs)
 
 
+def _ntg_remaining_pairs(pairs, balances):
+    return [(line, dict(entry, quantity=balances[line.id][0], net=balances[line.id][1]))
+            for line, entry in pairs if balances[line.id][0] > 0]
+
+
+def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allowed=None,
+                               final=None, final_credit=None):
+    """Validate all separate posted installments and exact reversals, once per source line."""
+    moves = moves.sudo().filtered(lambda move: move.state != 'cancel')
+    allowed = allowed.sudo() if allowed else moves.browse()
+    history = review.sudo().invoice_ids
+    credits = moves.sab_purchase_ntg_correction_ids
+    reversals = moves.env['account.move'].search([
+        ('reversed_entry_id', 'in', moves.ids), ('state', '!=', 'cancel')])
+    visible = (moves | history | credits | reversals | allowed).with_env(reader_env)
+    visible.check_access('read')
+    visible.invoice_line_ids.check_access('read')
+    visible.invoice_line_ids.sale_line_ids.check_access('read')
+    if (any(move.state != 'posted' for move in moves)
+            or reversals != credits
+            or (history - moves - credits - allowed).filtered(lambda move: move.state != 'cancel')):
+        raise ValidationError(_('Nachtragsabrechnung: Offene oder nicht eindeutig zugeordnete Belege zuerst klären.'))
+    balances = {line.id: (entry['quantity'], entry['net']) for line, entry in pairs}
+    for move in moves.sorted('sab_purchase_ntg_installment_no'):
+        _check_separate_ntg_document(move, origin, review, pairs, allow_partial=True)
+        credit = move.sab_purchase_ntg_correction_ids
+        if credit:
+            if len(credit) != 1 or credit.state != 'posted':
+                raise ValidationError(_('Nachtragsabrechnung: Offene Berichtigung zuerst klären.'))
+            linked_final = final if final and review in final.invoice_line_ids.sale_line_ids.order_id else None
+            linked_final_credit = final_credit if linked_final else None
+            pending_separate = allowed.filtered(lambda doc: doc.state == 'draft'
+                and doc.sab_purchase_ntg_draft_review_id == review)
+            move._sab_validate_ntg_correction(credit, allowed_final=linked_final,
+                allowed_final_credit=linked_final_credit, allowed_separate_draft=pending_separate)
+            continue
+        remaining = _ntg_remaining_pairs(pairs, balances)
+        balances.update(_check_separate_ntg_document(move, origin, review, remaining, allow_partial=True))
+    return balances, moves | credits
+
+
 def _check_separate_ntg_final_history(Move, origin, review, pairs):
     """Allow a new, distinct NTG after an intact posted final invoice only."""
     finals = Move.sudo().search([('sab_purchase_ntg_final_origin_id', '=', origin.id)])
@@ -170,6 +211,12 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
         self.check_access('read')
 
     def action_sab_prepare_ntg_invoice_draft(self):
+        return self._sab_prepare_ntg_invoice_draft(continuation=False)
+
+    def action_sab_prepare_ntg_next_invoice_draft(self):
+        return self._sab_prepare_ntg_invoice_draft(continuation=True)
+
+    def _sab_prepare_ntg_invoice_draft(self, *, continuation):
         self.ensure_one()
         self._sab_check_ntg_invoice_draft_user()
         origin = self.sab_revision_of_id
@@ -190,11 +237,16 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             if not _documented_approval_matches(review, origin.sudo()):
                 raise ValidationError(_('Nur ein aktuell übereinstimmender, dokumentierter Nachtrag kann vorbereitet werden.'))
             existing = Move.sudo().search([(_DRAFT_FIELD, '=', self.id)])
-            if existing:
-                move = Move.browse(existing.id)
-                move.check_access('read')
+            Move.browse(existing.ids).check_access('read')
+            if existing and not continuation:
+                move = Move.browse(existing.sorted('sab_purchase_ntg_installment_no')[-1:].id)
                 return self._sab_ntg_invoice_draft_action(move)
-            if review.invoice_ids:
+            if continuation:
+                if not existing.filtered(lambda move: move.state == 'posted'):
+                    raise ValidationError(_('Weitere Teilrechnung: Zuerst eine separate Rechnung buchen.'))
+                if Move.sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
+                    raise ValidationError(_('Weitere Teilrechnung: Nur vor der ersten Schlussrechnung zulässig.'))
+            elif review.invoice_ids:
                 raise ValidationError(_('Es existieren bereits Rechnungsverknüpfungen zu diesem Nachtrag. Bitte kaufmännisch prüfen.'))
             if any(getattr(review, field) != getattr(origin.sudo(), field) for field in (
                     'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
@@ -203,6 +255,18 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             # an invoice. No sudo creation or new accounting authorization.
             pairs = _approved_sale_rows(review)
             _check_separate_ntg_final_history(Move, origin.sudo(), review, pairs)
+            if continuation:
+                open_drafts = existing.filtered(lambda move: move.state == 'draft')
+                if len(open_drafts) > 1:
+                    raise ValidationError(_('Weitere Teilrechnung: Mehrere offene Entwürfe zuerst klären.'))
+                balances, _settled = _check_separate_ntg_ledger(
+                    existing - open_drafts, origin.sudo(), review, pairs, self.env, allowed=open_drafts)
+                pairs = _ntg_remaining_pairs(pairs, balances)
+                if not pairs:
+                    raise ValidationError(_('Der Nachtrag ist vollständig separat abgerechnet.'))
+                if open_drafts:
+                    return self._sab_ntg_invoice_draft_action(Move.browse(open_drafts.id))
+            sequence_no = max(existing.mapped('sab_purchase_ntg_installment_no'), default=0) + 1
             sale_lines = self.env['sale.order.line'].browse([line.id for line, entry in pairs])
             sale_lines.check_access('read')
             values = origin._prepare_invoice()
@@ -211,11 +275,12 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             values.update({'transaction_ids': [Command.clear()], 'state': 'draft', 'auto_post': 'no',
                            'invoice_origin': '%s / %s' % (origin.name, self.name),
                            'narration': False, _DRAFT_FIELD: self.id,
+                           'sab_purchase_ntg_installment_no': sequence_no,
                            'invoice_line_ids': [Command.create(sale_lines.browse(line.id)._prepare_invoice_line(
                                quantity=entry['quantity'], sequence=sequence,
                                name='%s – %s' % (entry['lv_position'], entry['description'])))
                                for sequence, (line, entry) in enumerate(pairs, 1)]})
-            token = _DRAFT_CREATE.set((self.env.cr, self.env.uid, self.id))
+            token = _DRAFT_CREATE.set((self.env.cr, self.env.uid, self.id, sequence_no))
             try:
                 move = Move.with_context({}, allowed_company_ids=[self.company_id.id],
                                          default_move_type='out_invoice').create(values)
@@ -249,23 +314,28 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
 
     sab_purchase_ntg_draft_review_id = fields.Many2one('sale.order', string='Technischer Nachtragsentwurf',
         readonly=True, copy=False, index=True, ondelete='restrict', check_company=True)
-    _unique_ntg_draft = models.Constraint('UNIQUE(sab_purchase_ntg_draft_review_id)',
-        'Für diesen Nachtrag existiert bereits ein Rechnungs-Prüfentwurf.')
+    sab_purchase_ntg_installment_no = fields.Integer(string='Nachtragsrechnungsfolge',
+        default=1, required=True, readonly=True, copy=False)
+    _unique_ntg_draft = models.Constraint('UNIQUE(sab_purchase_ntg_draft_review_id, sab_purchase_ntg_installment_no)',
+        'Für diesen Nachtrag existiert bereits ein Rechnungsbeleg dieser Folge.')
 
     @api.model_create_multi
     def create(self, vals_list):
         default_review = self.env.context.get('default_' + _DRAFT_FIELD)
         for vals in vals_list:
             review_id = vals.get(_DRAFT_FIELD, default_review)
-            if review_id and (_DRAFT_CREATE.get() != (self.env.cr, self.env.uid, review_id)
+            sequence_no = vals.get('sab_purchase_ntg_installment_no',
+                                   self.env.context.get('default_sab_purchase_ntg_installment_no', 1))
+            if review_id and (_DRAFT_CREATE.get() != (self.env.cr, self.env.uid, review_id, sequence_no)
+                    or type(sequence_no) is not int or sequence_no < 1
                     or vals.get('state') != 'draft' or vals.get('auto_post') != 'no'):
                 raise AccessError(_('Nachtragsrechnungsentwürfe werden nur über den dokumentierten Nachtrag erstellt.'))
         return super().create([dict(vals, **{_DRAFT_FIELD: vals.get(_DRAFT_FIELD, default_review) or False})
                                for vals in vals_list])
 
     def write(self, vals):
-        if _DRAFT_FIELD in vals:
-            raise AccessError(_('Die Herkunft des Nachtrags-Prüfentwurfs ist festgeschrieben.'))
+        if _DRAFT_FIELD in vals or 'sab_purchase_ntg_installment_no' in vals:
+            raise AccessError(_('Die Herkunft und Folge des Nachtrags-Prüfentwurfs sind festgeschrieben.'))
         marked = self.sudo().filtered(_DRAFT_FIELD)
         if marked:
             if vals.get('auto_post', 'no') != 'no':
@@ -283,7 +353,7 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
         return super().copy_data(default)
 
     def action_sab_book_ntg_partial(self):
-        """One separate partial invoice; the existing final invoice bills the exact rest."""
+        """Book part of the currently unbilled approved quantity."""
         return self.action_sab_book_ntg_separate(partial=True)
 
     def action_sab_book_ntg_separate(self, *, partial=False):
@@ -319,10 +389,17 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             if any(getattr(source, field) != getattr(original, field) for field in (
                     'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
                 raise ValidationError(_('Nachtragskonditionen weichen vom Ursprungsauftrag ab.'))
-            if (source.invoice_ids - self.sudo()).filtered(lambda move: move.state != 'cancel'):
-                raise ValidationError(_('Weitere aktive Rechnungen oder Gutschriften zu diesem Nachtrag zuerst klären.'))
             pairs = _approved_sale_rows(source)
             _check_separate_ntg_final_history(self.env['account.move'], original, source, pairs)
+            previous = source.sab_purchase_ntg_separate_move_ids - self.sudo()
+            if any(move.sab_purchase_ntg_installment_no >= self.sab_purchase_ntg_installment_no
+                   for move in previous):
+                raise ValidationError(_('Nachtragsrechnung: Belegfolge wurde geändert.'))
+            balances_before, _settled = _check_separate_ntg_ledger(
+                previous, original, source, pairs, self.env, allowed=self.sudo())
+            pairs = _ntg_remaining_pairs(pairs, balances_before)
+            if not pairs:
+                raise ValidationError(_('Der Nachtrag ist bereits vollständig abgerechnet.'))
             self.env['sale.order.line'].browse([line.id for line, _entry in pairs]).check_access('read')
             if partial and self.env['account.move'].sudo().search_count([
                     ('sab_purchase_ntg_final_origin_id', '=', original.id)]):
