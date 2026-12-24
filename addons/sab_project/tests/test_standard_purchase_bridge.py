@@ -1498,6 +1498,56 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                           for move in order.picking_ids.move_ids], booked_moves)
         self.assertFalse(order.invoice_ids)
 
+    def test_native_overdue_delivery_uses_open_article_quantities(self):
+        from ast import literal_eval
+        _cabinet, _total, _package, requirement, order = self._create_standard_purchase_order()
+        bound = requirement.odoo_purchase_line_id
+        extra = self.env["sab.native.stock.extra"].browse(
+            order.action_sab_add_free_stock()["res_id"])
+        extra.write({"article_id": self.supplier_product.id, "quantity": 5,
+                     "price_unit": 26})
+        extra.action_add()
+        free = extra.result_line_id
+        self.assertNotEqual(bound, free)
+        today = fields.Date.context_today(order)
+        yesterday = today - timedelta(days=1)
+        tomorrow = today + timedelta(days=1)
+        order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        order.write({"sab_supplier_confirmation_number": "SYN-AB-LATE",
+                     "sab_supplier_confirmation_date": today})
+        bound.write({"sab_supplier_confirmed_delivery_date": yesterday})
+        free.write({"sab_supplier_confirmed_delivery_date": tomorrow})
+        order.action_sab_record_supplier_confirmation()
+        if order.sab_supplier_confirmation_state == "deviation":
+            order.action_sab_accept_supplier_confirmation()
+        action = self.env.ref("sab_project.action_sab_native_overdue_lines")
+        order_action = self.env.ref("sab_project.action_sab_standard_overdue_purchase_orders")
+        line_domain = literal_eval(action.domain) + [("id", "in", order.order_line.ids)]
+        order_domain = literal_eval(order_action.domain) + [("id", "=", order.id)]
+        self.assertEqual(bound.sab_delivery_overdue_days, 1)
+        self.assertEqual(free.sab_delivery_overdue_days, 0)
+        self.assertEqual(order.sab_delivery_overdue_count, 1)
+        self.assertEqual(self.env["purchase.order.line"].search(line_domain), bound)
+        self.assertEqual(self.env["purchase.order"].search(order_domain), order)
+        for qty, count, remainder in ((1, 1, 5), (5, 0, 0)):
+            entry = self.env["sab.receipt.entry"].browse(
+                order.action_sab_receipt_entry()["res_id"])
+            entry.delivery_note = "SYN-LATE-%s" % qty
+            for row in entry.line_ids:
+                row.delivery_qty = qty if row.purchase_line_id == bound else 0
+            entry.action_book()
+            order.invalidate_recordset()
+            (bound | free).invalidate_recordset()
+            self.assertEqual(bound.sab_receipt_open_stock_qty, remainder)
+            self.assertEqual(free.sab_receipt_open_stock_qty, 5)
+            self.assertEqual(order.sab_delivery_overdue_count, count)
+            self.assertEqual(self.env["purchase.order.line"].search(line_domain),
+                             bound if count else bound.browse())
+            self.assertEqual(self.env["purchase.order"].search(order_domain),
+                             order if count else order.browse())
+        self.assertFalse(order.invoice_ids)
+
     def test_native_rfq_commitment_becomes_physical_receipt(self):
         from ..models.sab_minimum_stock_native_rfqs import read_native_rfq_commitments
         from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
