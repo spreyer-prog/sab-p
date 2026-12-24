@@ -426,8 +426,8 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],
                 'target': 'current', 'context': {'create': False}}
 
-    def action_sab_matrix_project_packages(self):
-        """Open current project packages, including those awaiting purchase review."""
+    def _sab_matrix_project_packages(self):
+        """Resolve current project packages, including those awaiting purchase review."""
         self.ensure_one()
         if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                 or self.env.user.has_group('sab_project.group_sab_purchasing')
@@ -448,11 +448,42 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 raise ValidationError(_('Einkaufspaket nicht eindeutig zugeordnet. Bitte Matrix neu laden.'))
         if not packages:
             raise ValidationError(_('Noch keine freigegebenen Einzelstücklisten an den Einkauf übergeben.'))
+        return packages
+
+    def action_sab_matrix_project_packages(self):
+        packages = self._sab_matrix_project_packages()
         return {'type': 'ir.actions.act_window', 'name': _('Projekt: Einkaufspakete und Freigabe'),
                 'res_model': 'sab.project.bom', 'view_mode': 'list',
                 'views': [(self.env.ref('sab_project.sab_project_matrix_package_list').id, 'list')],
                 'domain': [('id', 'in', sorted(packages.ids))], 'target': 'current',
                 'context': {'create': False}}
+
+    def action_sab_matrix_project_order_requirements(self):
+        """Select individual released requirements, without creating any order."""
+        self.ensure_one()
+        Requirement = self.env['sab.purchase.requirement']
+        Requirement._sab_check_standard_purchase_user()
+        packages = self._sab_matrix_project_packages().filtered(
+            lambda b: b.purchase_release_state == 'released')
+        requirements = packages.mapped('purchase_requirement_ids').exists()
+        requirements.check_access('read')
+        requirements._sab_check_bom_source()
+        if any(r.project_id != self or r.bom_id not in packages
+               or r.order_id != r.bom_id.order_id for r in requirements):
+            raise ValidationError(_('Materialanforderung nicht eindeutig zugeordnet. Bitte Matrix neu laden.'))
+        requirements = requirements.filtered(
+            lambda r: r.state == 'open' and not r.optional and not r.bom_line_id.sab_material_removed
+            and r.quantity_to_order > 0
+            and (not r.odoo_purchase_line_id or r.odoo_purchase_order_id.state == 'cancel')
+            and (not r.purchase_order_line_id or r.purchase_order_id.state == 'cancel'))
+        if not requirements:
+            raise ValidationError(_('Keine offenen Bestellpositionen in den für Einkauf freigegebenen Paketen.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Projekt: Offene Bestellpositionen'),
+                'res_model': 'sab.purchase.requirement', 'view_mode': 'list,form',
+                'views': [(self.env.ref('sab_project.sab_project_matrix_order_requirement_list').id, 'list'),
+                          (self.env.ref('sab_project.view_sab_purchase_requirement_form').id, 'form')],
+                'domain': [('project_id', '=', self.id), ('id', 'in', sorted(requirements.ids))],
+                'target': 'current', 'context': {'create': False}}
 
     def _sab_matrix_scoped_order(self, cabinet_id):
         self.ensure_one()

@@ -4302,6 +4302,51 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual((ca | cb).mapped('sab_material_baseline'), baseline)
         self.assertEqual((ca[0] | cb).mapped('sab_material_release_rows'), released)
 
+    def test_project_matrix_open_order_requirements(self):
+        a, b = self.order(names=('UV1',)), self.order(names=('UV1',))
+        c = self.order(names=('UV2',))
+        ca, cb, cc = self.cabinets(a), self.cabinets(b), self.cabinets(c)
+        pa, pb, pc = self.package(a, ca), self.package(b, cb), self.package(c, cc)
+        other = self.env['project.project'].create({'name': 'Foreign project order selection'})
+        foreign = self.order(names=('UV1',), sab_project_id=other.id)
+        pf = self.package(foreign, self.cabinets(foreign))
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_project_order_requirements()
+        for package in pa | pb | pf:
+            package.action_release_for_purchase()
+        selected = (pa | pb).purchase_requirement_ids
+        base = deepcopy((ca | cb | cc).mapped('sab_material_baseline'))
+        tech = deepcopy((ca | cb | cc).mapped('sab_material_release_rows'))
+        action = self.project.action_sab_matrix_project_order_requirements()
+        self.assertEqual(action['domain'], [('project_id', '=', self.project.id),
+                                            ('id', 'in', sorted(selected.ids))])
+        self.assertEqual(action['res_model'], 'sab.purchase.requirement')
+        view = self.env['ir.ui.view'].browse(action['views'][0][0])
+        self.assertIn('action_create_standard_purchase_orders_from_selection', view.arch_db)
+        self.assertIn('quantity_to_order', view.arch_db)
+        self.assertIn('source_cabinet_bom_id', view.arch_db)
+        self.assertFalse(selected.odoo_purchase_line_id)
+        self.assertFalse(pc.purchase_requirement_ids)
+        self.supplier_product(self.product)
+        choice = selected.action_create_standard_purchase_orders_from_selection()
+        self.assertEqual(choice['res_model'], 'sab.supplier.choice.wizard')
+        wizard = self.env[choice['res_model']].browse(choice['res_id'])
+        self.assertEqual(wizard.line_ids.requirement_id, selected)
+        order_action = wizard.action_continue()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        native = selected.odoo_purchase_order_id
+        self.assertEqual(len(native), 1)
+        self.assertEqual(native.state, 'draft')
+        self.assertEqual(native.order_line.product_qty, 12)
+        self.assertEqual(len(native.order_line), 1)
+        self.assertEqual(native.order_line._sab_material_requirements(), selected)
+        self.assertFalse(pf.purchase_requirement_ids.odoo_purchase_line_id)
+        self.assertFalse(pc.purchase_requirement_ids)
+        self.assertEqual((ca | cb | cc).mapped('sab_material_baseline'), base)
+        self.assertEqual((ca | cb | cc).mapped('sab_material_release_rows'), tech)
+        with self.assertRaises(ValidationError):
+            self.project.action_sab_matrix_project_order_requirements()
+
     def test_project_matrix_purchase_selection_requires_purchasing_role(self):
         user = self.env['res.users'].with_context(no_reset_password=True).create({
             'name': 'Project matrix engineering only', 'login': 'sab-project-matrix-engineering-only-295',
@@ -4313,6 +4358,8 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(user.has_group('sab_project.group_sab_purchasing'))
         with self.assertRaises(AccessError):
             self.project.with_user(user).action_sab_matrix_project_packages()
+        with self.assertRaises(AccessError):
+            self.project.with_user(user).action_sab_matrix_project_order_requirements()
         with self.assertRaises(AccessError):
             self.project.with_user(user).action_sab_matrix_project_purchase_groups()
         with self.assertRaises(AccessError):
