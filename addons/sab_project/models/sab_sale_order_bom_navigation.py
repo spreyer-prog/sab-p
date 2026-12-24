@@ -245,6 +245,19 @@ class SaleOrderSabBomNavigation(models.Model):
             "target": "current", "context": {"create": False},
         }
 
+    def _sab_matrix_purchase_project(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.sab_project_id:
+            raise ValidationError(_('Der Auftrag besitzt kein SAB-P Projekt.'))
+        return self.sab_project_id
+
+    def action_sab_matrix_order_packages(self):
+        return self._sab_matrix_purchase_project()._sab_matrix_packages_action(order=self)
+
+    def action_sab_matrix_order_requirements(self):
+        return self._sab_matrix_purchase_project()._sab_matrix_order_requirements_action(order=self)
+
 
 class SabMaterialMatrixBomNavigation(models.Model):
     _inherit = "sab.project.bom"
@@ -426,14 +439,25 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],
                 'target': 'current', 'context': {'create': False}}
 
-    def _sab_matrix_project_packages(self):
+    def _sab_matrix_package_orders(self, order=None):
+        if order is None:
+            return self._sab_project_matrix_orders()
+        _check_matrix_export_access(self)
+        order.ensure_one()
+        order.check_access('read')
+        if (order.sab_project_id != self or order.company_id != self.env.company
+                or order.state not in ('sale', 'done') or order.sab_purchase_ntg_review):
+            raise ValidationError(_('Kein gültiger bestätigter Auftrag der aktiven Projektmatrix.'))
+        return order
+
+    def _sab_matrix_project_packages(self, order=None):
         """Resolve current project packages, including those awaiting purchase review."""
         self.ensure_one()
         if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                 or self.env.user.has_group('sab_project.group_sab_purchasing')
                 or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
             raise AccessError(_('Die Einkaufspakete sind Einkauf und Bestellfreigabe vorbehalten.'))
-        orders = self._sab_project_matrix_orders()
+        orders = self._sab_matrix_package_orders(order)
         members = _project_matrix_members(orders, self, self.env.company)
         cabinet_orders = {cabinet.id: order.id for order, cabinet in members}
         packages = orders.mapped('sab_matrix_package_ids').filtered(lambda b: b.state == 'released')
@@ -451,19 +475,26 @@ class SabMaterialMatrixProjectNavigation(models.Model):
         return packages
 
     def action_sab_matrix_project_packages(self):
-        packages = self._sab_matrix_project_packages()
-        return {'type': 'ir.actions.act_window', 'name': _('Projekt: Einkaufspakete und Freigabe'),
+        return self._sab_matrix_packages_action()
+
+    def _sab_matrix_packages_action(self, order=None):
+        packages = self._sab_matrix_project_packages(order)
+        return {'type': 'ir.actions.act_window',
+                'name': _('Auftrag: Einkaufspakete und Freigabe') if order is not None else _('Projekt: Einkaufspakete und Freigabe'),
                 'res_model': 'sab.project.bom', 'view_mode': 'list',
                 'views': [(self.env.ref('sab_project.sab_project_matrix_package_list').id, 'list')],
                 'domain': [('id', 'in', sorted(packages.ids))], 'target': 'current',
                 'context': {'create': False}}
 
     def action_sab_matrix_project_order_requirements(self):
+        return self._sab_matrix_order_requirements_action()
+
+    def _sab_matrix_order_requirements_action(self, order=None):
         """Select individual released requirements, without creating any order."""
         self.ensure_one()
         Requirement = self.env['sab.purchase.requirement']
         Requirement._sab_check_standard_purchase_user()
-        packages = self._sab_matrix_project_packages().filtered(
+        packages = self._sab_matrix_project_packages(order).filtered(
             lambda b: b.purchase_release_state == 'released')
         requirements = packages.mapped('purchase_requirement_ids').exists()
         requirements.check_access('read')
@@ -478,11 +509,15 @@ class SabMaterialMatrixProjectNavigation(models.Model):
             and (not r.purchase_order_line_id or r.purchase_order_id.state == 'cancel'))
         if not requirements:
             raise ValidationError(_('Keine offenen Bestellpositionen in den für Einkauf freigegebenen Paketen.'))
-        return {'type': 'ir.actions.act_window', 'name': _('Projekt: Offene Bestellpositionen'),
+        domain = [('project_id', '=', self.id), ('id', 'in', sorted(requirements.ids))]
+        if order is not None:
+            domain.insert(1, ('order_id', '=', order.id))
+        return {'type': 'ir.actions.act_window',
+                'name': _('Auftrag: Offene Bestellpositionen') if order is not None else _('Projekt: Offene Bestellpositionen'),
                 'res_model': 'sab.purchase.requirement', 'view_mode': 'list,form',
                 'views': [(self.env.ref('sab_project.sab_project_matrix_order_requirement_list').id, 'list'),
                           (self.env.ref('sab_project.view_sab_purchase_requirement_form').id, 'form')],
-                'domain': [('project_id', '=', self.id), ('id', 'in', sorted(requirements.ids))],
+                'domain': domain,
                 'target': 'current', 'context': {'create': False}}
 
     def _sab_matrix_scoped_order(self, cabinet_id):

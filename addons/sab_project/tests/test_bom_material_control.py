@@ -4269,6 +4269,9 @@ class TestMaterialControl(TransactionCase):
         self.assertIn('action_review_purchase_costs', package_view.arch_db)
         self.assertIn('action_open_material_groups', package_view.arch_db)
         self.assertNotIn(pf.id, package_action['domain'][0][2])
+        self.assertEqual(a.action_sab_matrix_order_packages()['domain'], [('id', 'in', pa.ids)])
+        self.assertEqual(b.action_sab_matrix_order_packages()['domain'], [('id', 'in', pb.ids)])
+        self.assertEqual(foreign.action_sab_matrix_order_packages()['domain'], [('id', 'in', pf.ids)])
         expected = [('id', 'in', sorted(groups.ids))]
         action = self.project.action_sab_matrix_project_purchase_groups()
         self.assertEqual(action['domain'], expected)
@@ -4321,6 +4324,20 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(action['domain'], [('project_id', '=', self.project.id),
                                             ('id', 'in', sorted(selected.ids))])
         self.assertEqual(action['res_model'], 'sab.purchase.requirement')
+        for source, package in ((a, pa), (b, pb), (foreign, pf)):
+            scoped = source.action_sab_matrix_order_requirements()
+            self.assertEqual(scoped['domain'], [('project_id', '=', source.sab_project_id.id),
+                                                ('order_id', '=', source.id),
+                                                ('id', 'in', sorted(package.purchase_requirement_ids.ids))])
+        with self.assertRaises(ValidationError):
+            c.action_sab_matrix_order_requirements()
+        # The single-order project shortcut must expose both purchasing entry points.
+        single_action = other.action_open_sab_material_matrix()
+        self.assertEqual(single_action['res_model'], 'sale.order')
+        self.assertEqual(single_action['res_id'], foreign.id)
+        matrix_view = self.env['ir.ui.view'].browse(single_action['views'][0][0])
+        self.assertIn('action_sab_matrix_order_packages', matrix_view.arch_db)
+        self.assertIn('action_sab_matrix_order_requirements', matrix_view.arch_db)
         view = self.env['ir.ui.view'].browse(action['views'][0][0])
         self.assertIn('action_create_standard_purchase_orders_from_selection', view.arch_db)
         self.assertIn('quantity_to_order', view.arch_db)
@@ -4346,6 +4363,9 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual((ca | cb | cc).mapped('sab_material_release_rows'), tech)
         with self.assertRaises(ValidationError):
             self.project.action_sab_matrix_project_order_requirements()
+        with self.assertRaises(ValidationError):
+            a.action_sab_matrix_order_requirements()
+        self.assertTrue(foreign.action_sab_matrix_order_requirements()['domain'])
 
     def test_project_matrix_purchase_selection_requires_purchasing_role(self):
         user = self.env['res.users'].with_context(no_reset_password=True).create({
@@ -4356,6 +4376,11 @@ class TestMaterialControl(TransactionCase):
                                       self.env.ref('project.group_project_manager').id])],
         })
         self.assertFalse(user.has_group('sab_project.group_sab_purchasing'))
+        order = self.order(names=('UV1',))
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_order_packages()
+        with self.assertRaises(AccessError):
+            order.with_user(user).action_sab_matrix_order_requirements()
         with self.assertRaises(AccessError):
             self.project.with_user(user).action_sab_matrix_project_packages()
         with self.assertRaises(AccessError):
