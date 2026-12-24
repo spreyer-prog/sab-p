@@ -474,6 +474,62 @@ class SabProductionDocument(models.Model):
                 if result in ("niO", "nr") and not note:
                     raise ValidationError(_("Endkontrolle %s benötigt eine Begründung.") % label)
 
+    def _sab_conformity_protocol_evidence(self):
+        """Read only the newest visible proof for this exact physical cabinet.
+
+        A completed protocol is evidence of recorded results, not a declaration
+        of conformity. Never fall back to an older passing revision.
+        """
+        self.ensure_one()
+        self.check_access("read")
+        if self.document_type != "conformity":
+            raise ValidationError(_("Prüfnachweise gehören zur Konformitätsvorlage."))
+        evidence = {}
+        for kind, prefix, codes in (
+            ("production_test", "sab_test", PRODUCTION_TEST_CHECK_CODES),
+            ("final_inspection", "sab_final", FINAL_INSPECTION_CHECK_CODES),
+        ):
+            item = {"summary": _("Kein sichtbarer Prüfstand"), "checks": {},
+                    "inspector": "", "date": ""}
+            evidence[kind] = item
+            records = self.search([
+                ("production_order_id", "=", self.production_order_id.id),
+                ("cabinet_bom_id", "=", self.cabinet_bom_id.id),
+                ("cabinet_instance_no", "=", self.cabinet_instance_no),
+                ("document_type", "=", kind),
+            ], order="sab_protocol_revision desc, id desc", limit=2)
+            if not records:
+                continue
+            record = records[0]
+            record.check_access("read")
+            label = _("Prüfstand %s") % record.sab_protocol_revision
+            if len(records) > 1 and records[1].sab_protocol_revision == record.sab_protocol_revision:
+                item["summary"] = label + ": " + _("mehrdeutige Zuordnung")
+                continue
+            if record.state != "completed":
+                item["summary"] = label + ": " + _("nicht abgeschlossen")
+                continue
+            snapshot = record.sab_protocol_header_snapshot
+            if not snapshot or not record.sab_protocol_completed_at:
+                item["summary"] = label + ": " + _("historisch, ohne Abschlussnachweis")
+                continue
+            identity_fields = ("project_reference", "project_name", "customer_name", "cabinet_name")
+            if any(name not in snapshot or (snapshot[name] or False) != (self[name] or False)
+                   for name in identity_fields):
+                item["summary"] = label + ": " + _("Dokumentkopf abweichend – prüfen")
+                continue
+            checks = {
+                code: {"result": record["%s_%s_result" % (prefix, code)] or "",
+                       "note": record["%s_%s_note" % (prefix, code)] or ""}
+                for code in codes
+            }
+            item.update(checks=checks, inspector=record.inspector_name or "",
+                        date=fields.Date.to_string(record.inspection_date) if record.inspection_date else "")
+            item["summary"] = label + ": " + (_("abgeschlossen, niO vorhanden")
+                if any(check["result"] == "niO" for check in checks.values())
+                else _("abgeschlossen – Ergebnisse siehe Prüfprotokoll"))
+        return evidence
+
     def action_mark_completed(self):
         self.write({"state": "completed"})
         return True

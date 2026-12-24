@@ -790,6 +790,24 @@ class TestCabinetFirstBom(TransactionCase):
         blank_body = lxml_html.fromstring(blank).text_content()
         self.assertNotIn('SYN-Pruefer-315', blank_body)
         self.assertNotIn('SYN-Abweichung-315', blank_body)
+        conformities = production.document_ids.filtered(lambda d: d.document_type == 'conformity')
+        conf_first = conformities.filtered(lambda d: d.cabinet_instance_no == 1)
+        conf_second = conformities.filtered(lambda d: d.cabinet_instance_no == 2)
+        proof = conf_first._sab_conformity_protocol_evidence()
+        self.assertEqual(proof['production_test']['checks']['1_0']['result'], 'niO')
+        self.assertEqual(proof['production_test']['inspector'], 'SYN-Pruefer-315')
+        self.assertFalse(conf_second._sab_conformity_protocol_evidence()['production_test']['checks'])
+        for report_id in ('action_report_sab_conformity_studio', 'action_report_sab_production_documents'):
+            conformity_report = self.env.ref('sab_project.' + report_id)
+            content = self.env['ir.actions.report']._render_qweb_html(conformity_report.report_name, conf_first.ids)[0]
+            page_tree = lxml_html.fromstring(content)
+            self.assertIn('keine Konformitätsfreigabe', page_tree.text_content())
+            self.assertIn('SYN-Pruefer-315', page_tree.text_content())
+            row = page_tree.xpath("//tr[td[normalize-space(.)='1.0']]")[0]
+            self.assertEqual(row.xpath('./td[3]')[0].text_content().strip(), 'niO')
+            self.assertIn('SYN-Abweichung-315', row.xpath('./td[4]')[0].text_content())
+            other_content = self.env['ir.actions.report']._render_qweb_html(conformity_report.report_name, conf_second.ids)[0]
+            self.assertNotIn('SYN-Abweichung-315', lxml_html.fromstring(other_content).text_content())
         final_doc = production.document_ids.filtered(
             lambda d: d.document_type == 'final_inspection' and d.cabinet_instance_no == 1)
         final_doc.write({'inspector_name': 'SYN-Endpruefer-315',
@@ -824,6 +842,10 @@ class TestCabinetFirstBom(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             repeat.write({'sab_protocol_revision': 10})
         self.assertEqual(first.sab_test_1_0_result, 'niO')
+        pending_proof = conf_first._sab_conformity_protocol_evidence()['production_test']
+        self.assertFalse(pending_proof['checks'])
+        self.assertIn('Prüfstand 2', pending_proof['summary'])
+        self.assertIn('nicht abgeschlossen', pending_proof['summary'])
         production.action_prepare_production_documents()
         self.assertEqual(len(production.document_ids.filtered(
             lambda d: d.document_type == 'production_test' and d.cabinet_instance_no == 1)), 2)

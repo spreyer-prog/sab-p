@@ -44,8 +44,14 @@ class TestConformityOriginalContract(unittest.TestCase):
                 for index, marker in enumerate(markers):
                     rendered = etree.tostring(pages[index], encoding="unicode")
                     self.assertIn(marker, rendered)
-                    self.assertIn("doc.inspection_date", rendered)
-                    self.assertIn("doc.inspector_name", rendered)
+                    self.assertIn("keine Konformitätsfreigabe", rendered)
+                    if index == 1:
+                        self.assertIn("sab_conf_production['date']", rendered)
+                        self.assertIn("sab_conf_production['inspector']", rendered)
+                        self.assertEqual(len(pages[index].xpath(".//span[contains(@t-out, \"sab_conf_production['checks']\")]")), 50)
+                    else:
+                        self.assertIn("doc.inspection_date", rendered)
+                        self.assertIn("doc.inspector_name", rendered)
 
     def test_original_inspection_checklist_rows_are_not_lost(self):
         expected = (

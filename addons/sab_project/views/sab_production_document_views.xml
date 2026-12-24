@@ -63,6 +63,7 @@
                 </header>
                 <sheet>
                     <h1><field name="name" readonly="1"/></h1>
+                    <div class="alert alert-info" role="alert" invisible="document_type != 'conformity'">Konformitätsvorlage: Der Druck übernimmt nur den neuesten abgeschlossenen, zu diesem Schrank passenden Prüfstand. Er enthält keine Konformitätsfreigabe und keine Unterschrift.</div>
                     <div class="alert alert-warning" role="alert" invisible="document_type not in ('production_test','final_inspection') or state != 'completed' or sab_protocol_completed_at">Historisches Protokoll ohne eingefrorenen Abschlusskopf. Eine neue Wiederholungsprüfung erzeugt einen getrennten Prüfstand.</div>
                     <group string="Projekt- und Verteilerdaten" col="4">
                         <field name="production_order_id" readonly="1"/>
