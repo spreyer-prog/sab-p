@@ -17,6 +17,11 @@ PRODUCTION_DOCUMENT_TYPES = [
 
 
 PRODUCTION_TEST_CHECK_CODES = ("1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "1_6", "1_7", "2_0", "2_1", "2_2", "2_3", "3_0", "3_1", "3_2", "3_3", "3_4", "4_0", "4_1", "4_2", "4_3", "5_0", "6_0", "6_1", "6_2",)
+PRODUCTION_TEST_INPUT_FIELDS = tuple(
+    "sab_test_%s_%s" % (code, suffix)
+    for code in PRODUCTION_TEST_CHECK_CODES
+    for suffix in ("result", "note")
+)
 PRODUCTION_TEST_RESULTS = [("iO", "iO – in Ordnung"), ("niO", "niO – nicht in Ordnung"), ("nr", "nr – nicht relevant")]
 
 
@@ -141,6 +146,11 @@ class SabProductionDocument(models.Model):
     inspection_date = fields.Date(string="Prüfdatum")
     next_maintenance_date = fields.Date(string="Nächster vorgeschlagener Wartungstermin")
     note = fields.Text(string="Bemerkung")
+
+    sab_print_marked_at = fields.Datetime(
+        string="Zuletzt als gedruckt markiert", readonly=True, copy=False, tracking=True,
+        help="Manuelle Druckkennzeichnung, kein Nachweis einer tatsächlichen Druckerausgabe.",
+    )
 
     sab_test_measurement_status = fields.Selection(
         [("recorded", "Messwerte ausdrücklich erfasst"), ("not_applicable", "Nicht anwendbar")],
@@ -358,7 +368,12 @@ class SabProductionDocument(models.Model):
                     _("Die laufende Schranknummer muss zwischen 1 und der Schrankanzahl liegen.")
                 )
 
-    @api.constrains("state")
+    @api.constrains(
+        "state", "document_type", "inspector_name", "inspection_date",
+        "sab_test_measurement_status", "sab_test_device_reference", "sab_test_measurement_note",
+        "test_voltage", "insulation_resistance", "protective_conductor_resistance",
+        *PRODUCTION_TEST_INPUT_FIELDS,
+    )
     def _sab_check_production_test_completion(self):
         for record in self:
             if record.document_type != "production_test" or record.state != "completed":
@@ -411,8 +426,23 @@ class SabProductionDocument(models.Model):
         self.write({"state": "completed"})
         return True
 
+    def write(self, vals):
+        if 'state' in vals or 'document_type' in vals:
+            for record in self:
+                if (record.document_type in ('production_test', 'final_inspection')
+                        and record.state == 'completed'
+                        and (vals.get('state', record.state) != record.state
+                             or vals.get('document_type', record.document_type) != record.document_type)):
+                    raise ValidationError(_('Ein ausgefülltes Prüfprotokoll darf nicht zurückgestuft oder umgewidmet werden.'))
+        return super().write(vals)
+
     def action_mark_printed(self):
-        self.write({"state": "printed"})
+        protocols = self.filtered(lambda d: d.document_type in ('production_test', 'final_inspection'))
+        if protocols:
+            protocols.write({'sab_print_marked_at': fields.Datetime.now()})
+        other = self - protocols
+        if other:
+            other.write({'state': 'printed'})
         return True
 
 

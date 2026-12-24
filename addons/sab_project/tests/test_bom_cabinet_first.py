@@ -758,6 +758,21 @@ class TestCabinetFirstBom(TransactionCase):
         first.action_mark_completed()
         self.assertEqual(first.state, 'completed')
         self.assertEqual(second.state, 'draft')
+        second.action_mark_printed()
+        self.assertEqual(second.state, 'draft')
+        self.assertTrue(second.sab_print_marked_at)
+        first.action_mark_printed()
+        self.assertEqual(first.state, 'completed')
+        self.assertTrue(first.sab_print_marked_at)
+        for invalid in (
+            {'sab_test_1_0_note': False}, {'test_voltage': 0},
+            {'sab_test_device_reference': False}, {'inspector_name': False},
+            {'state': 'printed'}, {'state': 'draft'}, {'document_type': 'nameplate'},
+        ):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                first.write(invalid)
+        self.assertEqual(first.state, 'completed')
+        self.assertEqual(first.sab_test_1_0_note, 'SYN-Abweichung-315')
         self.assertFalse(second.sab_test_1_0_result)
         report = self.env.ref('sab_project.action_report_sab_production_test_studio')
         html = self.env['ir.actions.report']._render_qweb_html(report.report_name, first.ids)[0]
@@ -824,7 +839,23 @@ class TestCabinetFirstBom(TransactionCase):
             first.write({'sab_final_3_7_result': False})
         self.assertEqual(first.sab_final_3_7_result, 'nr')
         self.assertEqual(second.state, 'draft')
-        self.assertFalse(second.sab_final_1_0_result)
+        first.action_mark_printed()
+        self.assertEqual(first.state, 'completed')
+        self.assertTrue(first.sab_print_marked_at)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'state': 'printed'})
+        # Legacy printed blank templates are still fillable and can be completed.
+        second.write({'state': 'printed'})
+        second_values = dict(values, sab_final_1_0_note='SYN Zweitprüfung',
+                             sab_final_3_7_note='SYN Nicht anwendbar',
+                             sab_final_3_7_initials='XY317')
+        second_values.update({'sab_final_%s_initials' % code: 'SECOND317' for code in FINAL_INSPECTION_CHECK_CODES})
+        second.write(second_values)
+        second.action_mark_completed()
+        self.assertEqual(second.state, 'completed')
+        self.assertEqual(first.sab_final_1_0_note, 'SYN-Abweichung-316')
+        # Keep the second report free of first-instance marks.
+        self.assertEqual(second.sab_final_1_0_note, 'SYN Zweitprüfung')
         report = self.env.ref('sab_project.action_report_sab_final_inspection_studio')
         html = self.env['ir.actions.report']._render_qweb_html(report.report_name, first.ids)[0]
         tree = lxml_html.fromstring(html)

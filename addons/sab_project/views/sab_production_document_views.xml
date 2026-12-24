@@ -55,8 +55,8 @@
         <field name="arch" type="xml">
             <form string="SAB-P Protokoll / Fertigungsdokument">
                 <header>
-                    <button name="action_mark_completed" type="object" string="Als ausgefüllt markieren" class="btn-primary" invisible="state != 'draft'"/>
-                    <button name="action_mark_printed" type="object" string="Als gedruckt markieren" class="btn-primary" invisible="state == 'printed'"/>
+                    <button name="action_mark_completed" type="object" string="Als ausgefüllt markieren" class="btn-primary" invisible="state == 'completed' or (state != 'draft' and document_type not in ('production_test','final_inspection'))"/>
+                    <button name="action_mark_printed" type="object" string="Als gedruckt markieren" class="btn-primary" invisible="state == 'printed' and document_type not in ('production_test','final_inspection')"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,completed,printed"/>
                 </header>
                 <sheet>
@@ -78,6 +78,7 @@
                         <field name="responsible_name" readonly="1"/>
                         <field name="delivery_date" readonly="1"/>
                         <field name="document_type" readonly="1"/>
+                        <field name="sab_print_marked_at" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
                     </group>
                     <group string="Typenschild / technische Daten" col="4" invisible="document_type not in ('nameplate','production_test','final_inspection','conformity')">
                         <field name="cabinet_width_mm"/>
