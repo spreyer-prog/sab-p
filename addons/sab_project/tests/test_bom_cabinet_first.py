@@ -722,6 +722,67 @@ class TestCabinetFirstBom(TransactionCase):
         foreign_row.unlink()
         self.assertEqual(len(wizard._selected_documents()), 2)
 
+    def test_production_test_records_individual_results_and_print_data(self):
+        from ..models.sab_production_document import PRODUCTION_TEST_CHECK_CODES
+
+        order = self.order(names=('UV-SYN-PROTOCOL',), quantities=(2,))
+        cabinet = self.cabinets(order)[0]
+        cabinet.action_release()
+        production = self.env['sab.production.order'].browse(
+            cabinet.action_create_production_order()['res_id'])
+        production.action_prepare_production_documents()
+        docs = production.document_ids.filtered(lambda d: d.document_type == 'production_test')
+        first = docs.filtered(lambda d: d.cabinet_instance_no == 1)
+        second = docs.filtered(lambda d: d.cabinet_instance_no == 2)
+        self.assertEqual(len(PRODUCTION_TEST_CHECK_CODES), 25)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_mark_completed()
+        values = {'inspector_name': 'SYN-Pruefer-315',
+                  'inspection_date': '2026-12-24',
+                  'sab_test_device_reference': 'SYN-Geraet-315',
+                  'sab_test_measurement_status': 'recorded',
+                  'test_voltage': 500, 'insulation_resistance': 250,
+                  'protective_conductor_resistance': 0}
+        # Use the database date rather than a fixed future date on other runners.
+        from odoo import fields
+        values['inspection_date'] = fields.Date.context_today(first)
+        values.update({'sab_test_%s_result' % code: 'iO' for code in PRODUCTION_TEST_CHECK_CODES})
+        values['sab_test_1_0_result'] = 'niO'
+        first.write(values)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'state': 'completed'})
+        self.assertEqual(first.state, 'draft')
+        first.write({'sab_test_1_0_note': 'SYN-Abweichung-315'})
+        first.action_mark_completed()
+        self.assertEqual(first.state, 'completed')
+        self.assertEqual(second.state, 'draft')
+        self.assertFalse(second.sab_test_1_0_result)
+        report = self.env.ref('sab_project.action_report_sab_production_test_studio')
+        html = self.env['ir.actions.report']._render_qweb_html(report.report_name, first.ids)[0]
+        from lxml import html as lxml_html
+        tree = lxml_html.fromstring(html)
+        body = tree.text_content()
+        self.assertIn('SYN-Pruefer-315', body)
+        self.assertIn('SYN-Geraet-315', body)
+        self.assertIn('SYN-Abweichung-315', body)
+        self.assertIn('niO', body)
+        row = tree.xpath("//tr[td[normalize-space(.)='1.0']]")[0]
+        self.assertEqual(row.xpath('./td[3]')[0].text_content().strip(), 'niO')
+        self.assertTrue(tree.xpath("//tr[td[contains(., 'Ergebnis Rpe:')]]/td[2][contains(., '0')]"))
+        blank = self.env['ir.actions.report']._render_qweb_html(report.report_name, second.ids)[0]
+        blank_body = lxml_html.fromstring(blank).text_content()
+        self.assertNotIn('SYN-Pruefer-315', blank_body)
+        self.assertNotIn('SYN-Abweichung-315', blank_body)
+        final_doc = production.document_ids.filtered(
+            lambda d: d.document_type == 'final_inspection' and d.cabinet_instance_no == 1)
+        final_doc.write({'inspector_name': 'SYN-Endpruefer-315',
+                         'inspection_date': fields.Date.context_today(final_doc)})
+        final_report = self.env.ref('sab_project.action_report_sab_final_inspection_studio')
+        final_html = final_report._render_qweb_html(final_report.report_name, final_doc.ids)[0]
+        self.assertIn('SYN-Endpruefer-315', lxml_html.fromstring(final_html).text_content())
+
     def test_delivery_entry_from_specific_confirmed_order(self):
         from odoo.exceptions import AccessError
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):

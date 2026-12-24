@@ -103,6 +103,64 @@
                         <field name="inspector_name"/>
                         <field name="inspection_date"/>
                     </group>
+                    <group string="Messwertnachweis" col="4" invisible="document_type != 'production_test'">
+                        <field name="sab_test_measurement_status"/>
+                        <field name="sab_test_device_reference" invisible="sab_test_measurement_status != 'recorded'"/>
+                        <field name="sab_test_measurement_note" invisible="sab_test_measurement_status != 'not_applicable'"/>
+                    </group>
+                    <group string="Einzelprüfungen der Fertigung" col="4" invisible="document_type != 'production_test'">
+                        <div colspan="4" class="text-muted">Jede Prüfposition ausdrücklich bewerten. Bei niO oder nr ist die Bemerkung Pflicht. Ausgefüllt bedeutet dokumentiert, nicht freigegeben.</div>
+                        <field name="sab_test_1_0_result"/>
+                        <field name="sab_test_1_0_note"/>
+                        <field name="sab_test_1_1_result"/>
+                        <field name="sab_test_1_1_note"/>
+                        <field name="sab_test_1_2_result"/>
+                        <field name="sab_test_1_2_note"/>
+                        <field name="sab_test_1_3_result"/>
+                        <field name="sab_test_1_3_note"/>
+                        <field name="sab_test_1_4_result"/>
+                        <field name="sab_test_1_4_note"/>
+                        <field name="sab_test_1_5_result"/>
+                        <field name="sab_test_1_5_note"/>
+                        <field name="sab_test_1_6_result"/>
+                        <field name="sab_test_1_6_note"/>
+                        <field name="sab_test_1_7_result"/>
+                        <field name="sab_test_1_7_note"/>
+                        <field name="sab_test_2_0_result"/>
+                        <field name="sab_test_2_0_note"/>
+                        <field name="sab_test_2_1_result"/>
+                        <field name="sab_test_2_1_note"/>
+                        <field name="sab_test_2_2_result"/>
+                        <field name="sab_test_2_2_note"/>
+                        <field name="sab_test_2_3_result"/>
+                        <field name="sab_test_2_3_note"/>
+                        <field name="sab_test_3_0_result"/>
+                        <field name="sab_test_3_0_note"/>
+                        <field name="sab_test_3_1_result"/>
+                        <field name="sab_test_3_1_note"/>
+                        <field name="sab_test_3_2_result"/>
+                        <field name="sab_test_3_2_note"/>
+                        <field name="sab_test_3_3_result"/>
+                        <field name="sab_test_3_3_note"/>
+                        <field name="sab_test_3_4_result"/>
+                        <field name="sab_test_3_4_note"/>
+                        <field name="sab_test_4_0_result"/>
+                        <field name="sab_test_4_0_note"/>
+                        <field name="sab_test_4_1_result"/>
+                        <field name="sab_test_4_1_note"/>
+                        <field name="sab_test_4_2_result"/>
+                        <field name="sab_test_4_2_note"/>
+                        <field name="sab_test_4_3_result"/>
+                        <field name="sab_test_4_3_note"/>
+                        <field name="sab_test_5_0_result"/>
+                        <field name="sab_test_5_0_note"/>
+                        <field name="sab_test_6_0_result"/>
+                        <field name="sab_test_6_0_note"/>
+                        <field name="sab_test_6_1_result"/>
+                        <field name="sab_test_6_1_note"/>
+                        <field name="sab_test_6_2_result"/>
+                        <field name="sab_test_6_2_note"/>
+                    </group>
                     <group>
                         <field name="note"/>
                     </group>

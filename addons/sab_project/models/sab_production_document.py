@@ -1,3 +1,5 @@
+import math
+
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 
@@ -12,6 +14,10 @@ PRODUCTION_DOCUMENT_TYPES = [
     ("info_sheet", "Infoschild / Prüfhinweis"),
     ("add_pack", "Beipackzettel"),
 ]
+
+
+PRODUCTION_TEST_CHECK_CODES = ("1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "1_6", "1_7", "2_0", "2_1", "2_2", "2_3", "3_0", "3_1", "3_2", "3_3", "3_4", "4_0", "4_1", "4_2", "4_3", "5_0", "6_0", "6_1", "6_2",)
+PRODUCTION_TEST_RESULTS = [("iO", "iO – in Ordnung"), ("niO", "niO – nicht in Ordnung"), ("nr", "nr – nicht relevant")]
 
 
 class SabProductionDocument(models.Model):
@@ -128,6 +134,63 @@ class SabProductionDocument(models.Model):
     next_maintenance_date = fields.Date(string="Nächster vorgeschlagener Wartungstermin")
     note = fields.Text(string="Bemerkung")
 
+    sab_test_measurement_status = fields.Selection(
+        [("recorded", "Messwerte ausdrücklich erfasst"), ("not_applicable", "Nicht anwendbar")],
+        string="Messwertstatus", copy=False, tracking=True,
+    )
+    sab_test_device_reference = fields.Char(string="Prüfgerät / Inventar- oder Seriennummer", copy=False)
+    sab_test_measurement_note = fields.Char(string="Begründung Messwerte", copy=False)
+    sab_test_1_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.0 Schranktyp bzw. mechanische Schäden", copy=False)
+    sab_test_1_0_note = fields.Char(string="Bemerkung 1.0", copy=False)
+    sab_test_1_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.1 Verschlusssystem", copy=False)
+    sab_test_1_1_note = fields.Char(string="Bemerkung 1.1", copy=False)
+    sab_test_1_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.2 Beflanschung bzw. M-Verschraubungen", copy=False)
+    sab_test_1_2_note = fields.Char(string="Bemerkung 1.2", copy=False)
+    sab_test_1_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.3 Gerätebeschriftungen / Bezeichnungsschilder", copy=False)
+    sab_test_1_3_note = fields.Char(string="Bemerkung 1.3", copy=False)
+    sab_test_1_4_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.4 Leitungsfarben Hauptstromkreise", copy=False)
+    sab_test_1_4_note = fields.Char(string="Bemerkung 1.4", copy=False)
+    sab_test_1_5_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.5 Leitungsfarben Steuerstromkreise", copy=False)
+    sab_test_1_5_note = fields.Char(string="Bemerkung 1.5", copy=False)
+    sab_test_1_6_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.6 PE-Leiter, Leitungsfarben, Führung", copy=False)
+    sab_test_1_6_note = fields.Char(string="Bemerkung 1.6", copy=False)
+    sab_test_1_7_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.7 Gerätebestückung entspr. Zeichnung / Stückliste", copy=False)
+    sab_test_1_7_note = fields.Char(string="Bemerkung 1.7", copy=False)
+    sab_test_2_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.0 Betätigungselemente", copy=False)
+    sab_test_2_0_note = fields.Char(string="Bemerkung 2.0", copy=False)
+    sab_test_2_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.1 Türkupplungen", copy=False)
+    sab_test_2_1_note = fields.Char(string="Bemerkung 2.1", copy=False)
+    sab_test_2_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.2 Schraubverbindungen/Geräteeinbau (Stichproben)", copy=False)
+    sab_test_2_2_note = fields.Char(string="Bemerkung 2.2", copy=False)
+    sab_test_2_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.3 Leitungsführung / Befestigung (nicht über Kanten)", copy=False)
+    sab_test_2_3_note = fields.Char(string="Bemerkung 2.3", copy=False)
+    sab_test_3_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.0 Hauptstromkreise entspr. Stromlaufplan", copy=False)
+    sab_test_3_0_note = fields.Char(string="Bemerkung 3.0", copy=False)
+    sab_test_3_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.1 Steuerstromkreise entspr. Stromlaufplan", copy=False)
+    sab_test_3_1_note = fields.Char(string="Bemerkung 3.1", copy=False)
+    sab_test_3_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.2 Ein-/Ausgänge mit PG überprüft (bei SPS-Steuerung)", copy=False)
+    sab_test_3_2_note = fields.Char(string="Bemerkung 3.2", copy=False)
+    sab_test_3_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.3 Leuchtmelder", copy=False)
+    sab_test_3_3_note = fields.Char(string="Bemerkung 3.3", copy=False)
+    sab_test_3_4_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.4 Einhaltung der Isolationswiderstände (>200MΩ)", copy=False)
+    sab_test_3_4_note = fields.Char(string="Bemerkung 3.4", copy=False)
+    sab_test_4_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="4.0 Anordnung der Betätigungselemente", copy=False)
+    sab_test_4_0_note = fields.Char(string="Bemerkung 4.0", copy=False)
+    sab_test_4_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="4.1 Überprüfung der Gehäuse, Abdeckungen", copy=False)
+    sab_test_4_1_note = fields.Char(string="Bemerkung 4.1", copy=False)
+    sab_test_4_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="4.2 Überprüfung der Schutzleiterbahnen und deren Verbindungen, insbesondere an leitenden Konstruktionsteilen, Bedienteilen etc.", copy=False)
+    sab_test_4_2_note = fields.Char(string="Bemerkung 4.2", copy=False)
+    sab_test_4_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="4.3 Überprüfung der Schutzisolierung auf mechanische Beanspruchung", copy=False)
+    sab_test_4_3_note = fields.Char(string="Bemerkung 4.3", copy=False)
+    sab_test_5_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="5.0 Kabeleinführungen/Dichtungen/Verschlüsse etc.", copy=False)
+    sab_test_5_0_note = fields.Char(string="Bemerkung 5.0", copy=False)
+    sab_test_6_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="6.0 Anlage gereinigt", copy=False)
+    sab_test_6_0_note = fields.Char(string="Bemerkung 6.0", copy=False)
+    sab_test_6_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="6.1 Schaltpläne, Bedienungsanleitungen beigefügt", copy=False)
+    sab_test_6_1_note = fields.Char(string="Bemerkung 6.1", copy=False)
+    sab_test_6_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="6.2 Versandbereitschaft", copy=False)
+    sab_test_6_2_note = fields.Char(string="Bemerkung 6.2", copy=False)
+
     _document_per_cabinet = models.Constraint(
         "UNIQUE(production_order_id, cabinet_bom_id, cabinet_instance_no, document_type)",
         "Diese Dokumentart existiert für diesen physischen Schrank bereits.",
@@ -225,6 +288,34 @@ class SabProductionDocument(models.Model):
                 raise ValidationError(
                     _("Die laufende Schranknummer muss zwischen 1 und der Schrankanzahl liegen.")
                 )
+
+    @api.constrains("state")
+    def _sab_check_production_test_completion(self):
+        for record in self:
+            if record.document_type != "production_test" or record.state != "completed":
+                continue
+            if not (record.inspector_name or "").strip() or not record.inspection_date:
+                raise ValidationError(_("Prüfer und Prüfdatum müssen angegeben werden."))
+            if record.inspection_date > fields.Date.context_today(record):
+                raise ValidationError(_("Das Prüfdatum darf nicht in der Zukunft liegen."))
+            for code in PRODUCTION_TEST_CHECK_CODES:
+                result = getattr(record, "sab_test_%s_result" % code)
+                note = (getattr(record, "sab_test_%s_note" % code) or "").strip()
+                if result not in ("iO", "niO", "nr"):
+                    raise ValidationError(_("Prüfposition %s ist noch nicht bewertet.") % code.replace("_", "."))
+                if result in ("niO", "nr") and not note:
+                    raise ValidationError(_("Prüfposition %s benötigt eine Begründung.") % code.replace("_", "."))
+            if record.sab_test_measurement_status == "recorded":
+                if not (record.sab_test_device_reference or "").strip():
+                    raise ValidationError(_("Das verwendete Prüfgerät muss angegeben werden."))
+                if (not all(math.isfinite(value) for value in (record.test_voltage, record.insulation_resistance, record.protective_conductor_resistance))
+                        or record.test_voltage <= 0 or record.insulation_resistance < 0 or record.protective_conductor_resistance < 0):
+                    raise ValidationError(_("Die erfassten Messwerte sind ungültig."))
+            elif record.sab_test_measurement_status == "not_applicable":
+                if not (record.sab_test_measurement_note or "").strip():
+                    raise ValidationError(_("Bitte begründen, warum die Messwerte nicht anwendbar sind."))
+            else:
+                raise ValidationError(_("Messwerte ausdrücklich bestätigen oder Nichtanwendbarkeit begründen."))
 
     def action_mark_completed(self):
         self.write({"state": "completed"})
