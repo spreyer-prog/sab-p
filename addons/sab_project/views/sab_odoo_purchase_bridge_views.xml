@@ -409,6 +409,7 @@
                     <field name="sab_supplier_delivery_note_date"/>
                     <field name="sab_supplier_delivery_note_file" filename="sab_supplier_delivery_note_filename"/>
                     <field name="sab_supplier_delivery_note_filename" invisible="1"/>
+                    <field name="sab_supplier_receipt_discrepancy" readonly="state in ('done','cancel')" placeholder="Artikelnummer, abgelehnte Menge und Grund"/>
                 </group>
                 <div class="alert alert-info" role="alert" invisible="not sab_is_suite_receipt or state in ('done','cancel')">
                     Nur tatsächlich gelieferte Mengen eintragen. Nicht gelieferte Artikel auf Menge 0 setzen. Offene Mengen bleiben in der Bestellung und werden bei Teillieferungen automatisch als Restlieferung angelegt. Eingangsrechnungen werden getrennt über die Bestellung erfasst.

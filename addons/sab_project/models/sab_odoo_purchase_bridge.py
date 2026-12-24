@@ -686,6 +686,10 @@ class StockPickingSabPurchaseBridge(models.Model):
         string="Dateiname Lieferschein",
         copy=False,
     )
+    sab_supplier_receipt_discrepancy = fields.Text(
+        string="Interne Lieferabweichung / beschädigte oder falsche Ware",
+        copy=False,
+    )
 
     @api.depends(
         "move_ids.sab_purchase_requirement_id",

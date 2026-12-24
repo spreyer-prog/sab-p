@@ -1556,11 +1556,29 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             entry = self.env["sab.receipt.entry"].browse(
                 order.action_sab_receipt_entry()["res_id"])
             entry.delivery_note = "SYN-LATE-%s" % qty
+            self.assertFalse(entry.delivery_file or entry.discrepancy_note)
+            original_picking = entry.picking_id
+            scan = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0u8AAAAASUVORK5CYII="
+            filename = "SYN-LATE-%s.png" % qty
+            note = "Synthetische Lieferabweichung %s" % qty
+            entry.write({"delivery_file": scan, "delivery_filename": filename,
+                         "discrepancy_note": note})
+            entry = self.env["sab.receipt.entry"].browse(
+                entry.action_show_individual()["res_id"])
+            self.assertEqual(entry.with_context(bin_size=False).delivery_file, scan)
+            self.assertEqual(entry.delivery_filename, filename)
+            self.assertEqual(entry.discrepancy_note, note)
             for row in entry.line_ids:
                 row.delivery_qty = qty if row.purchase_line_id == bound else 0
             entry.action_book()
             order.invalidate_recordset()
             (bound | free).invalidate_recordset()
+            self.assertEqual(original_picking.state, "done")
+            self.assertEqual(original_picking.with_context(bin_size=False).sab_supplier_delivery_note_file, scan)
+            self.assertEqual(original_picking.sab_supplier_delivery_note_filename, filename)
+            self.assertEqual(original_picking.sab_supplier_receipt_discrepancy, note)
+            for pending in order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel")):
+                self.assertFalse(pending.sab_supplier_delivery_note_file or pending.sab_supplier_receipt_discrepancy)
             self.assertEqual(bound.sab_receipt_open_stock_qty, remainder)
             self.assertEqual(free.sab_receipt_open_stock_qty, 5)
             self.assertEqual(order.sab_delivery_overdue_count, count)

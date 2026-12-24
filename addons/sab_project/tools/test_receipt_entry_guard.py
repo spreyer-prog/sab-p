@@ -8,6 +8,7 @@ G = run_path(str(Path(__file__).resolve().parents[1] / 'wizard' / 'sab_receipt_e
 create_reviewed_entry = G['create_reviewed_entry']
 assert_review_creation = G['assert_review_creation']
 assert_header_edit = G['assert_header_edit']
+receipt_document_values = G['receipt_document_values']
 assert_line_edit = G['assert_line_edit']
 
 
@@ -63,6 +64,24 @@ class TestReceiptEntryGuard(unittest.TestCase):
         assert_header_edit({'delivery_note': 'SYN-123', 'delivery_date': '2026-12-21'})
         assert_header_edit({'line_ids': [(1, 8, {'delivery_qty': 2}), [1, 9, {'confirm_overdelivery': True}]]}, [8, 9])
         assert_header_edit({'line_ids': []}, [8, 9])
+
+    def test_receipt_document_and_discrepancy(self):
+        assert_header_edit({'delivery_file': b'YWJj', 'delivery_filename': 'scan.pdf',
+                            'discrepancy_note': 'beschädigt'})
+        values = receipt_document_values(' 123 ', '2026-12-24', b'YWJj',
+                                         'C:\\fakepath\\scan.pdf', ' beschädigt ')
+        self.assertEqual(values['sab_supplier_delivery_note_number'], '123')
+        self.assertEqual(values['sab_supplier_delivery_note_file'], b'YWJj')
+        self.assertEqual(values['sab_supplier_delivery_note_filename'], 'scan.pdf')
+        self.assertEqual(values['sab_supplier_receipt_discrepancy'], 'beschädigt')
+        self.assertEqual(receipt_document_values('123', '2026-12-24', False, 'old', ' '),
+                         {'sab_supplier_delivery_note_number': '123',
+                          'sab_supplier_delivery_note_date': '2026-12-24'})
+        for invalid in ('!', '123', True, b'%%%%'):
+            with self.subTest(data=invalid), self.assertRaises(ValueError):
+                receipt_document_values('123', '2026-12-24', invalid, 'scan.pdf', None)
+        with self.assertRaises(ValueError):
+            receipt_document_values('123', '2026-12-24', b'YWJj', 'bad\nname', None)
 
     def test_line_identity_cannot_be_replaced(self):
         for field in ('wizard_id', 'purchase_line_id', 'member_line_ids', 'open_member_count', 'allocation_label',

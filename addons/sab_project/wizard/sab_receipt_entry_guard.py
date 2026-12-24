@@ -1,9 +1,12 @@
 """Server-owned receipt review state, independent of client context flags."""
 from contextvars import ContextVar
+from base64 import b64decode
+from binascii import Error as BinaryError
 
 
 _REVIEW_CREATION = ContextVar('sab_receipt_entry_review_creation', default=None)
-_HEADER_FIELDS = frozenset(('delivery_note', 'delivery_date', 'line_ids'))
+_HEADER_FIELDS = frozenset(('delivery_note', 'delivery_date', 'delivery_file',
+                            'delivery_filename', 'discrepancy_note', 'line_ids'))
 _LINE_FIELDS = frozenset(('delivery_qty', 'confirm_overdelivery', 'is_skipped', 'previous_delivery_qty'))
 _ERROR = 'Wareneingangszuordnung und Prüfstand werden ausschließlich serverseitig erzeugt. Bitte Dialog neu öffnen.'
 
@@ -46,3 +49,23 @@ def assert_header_edit(vals, member_ids=()):
             raise ValueError(_ERROR)
         seen.add(command[1])
         assert_line_edit(command[2])
+
+
+def receipt_document_values(note, date, data, filename, discrepancy):
+    """Native picking metadata only; never derive quantities from a document."""
+    values = {'sab_supplier_delivery_note_number': note.strip(),
+              'sab_supplier_delivery_note_date': date}
+    if data:
+        try:
+            if not isinstance(data, (str, bytes)) or not b64decode(data, validate=True):
+                raise ValueError('empty document')
+        except (BinaryError, ValueError, TypeError) as exc:
+            raise ValueError('Ungültige Lieferscheindatei. Bitte erneut hochladen.') from exc
+        name = (filename or '').replace('\\', '/').rsplit('/', 1)[-1].strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in name):
+            raise ValueError('Ungültiger Dateiname des Lieferscheins.')
+        values.update(sab_supplier_delivery_note_file=data,
+                      sab_supplier_delivery_note_filename=name if name not in ('', '.', '..') else 'Lieferschein')
+    if discrepancy and discrepancy.strip():
+        values['sab_supplier_receipt_discrepancy'] = discrepancy.strip()
+    return values

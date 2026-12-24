@@ -17,7 +17,8 @@ from .sab_receipt_entry_transfer import transfer_group_entries
 from .sab_receipt_skip_history import normalize_skip_history, undo_skip_selection
 from .sab_receipt_commercial_signature import receipt_commercial_signature
 from .sab_receipt_entry_guard import (create_reviewed_entry, assert_review_creation,
-                                      assert_header_edit, assert_line_edit)
+                                      assert_header_edit, assert_line_edit,
+                                      receipt_document_values)
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -92,7 +93,9 @@ class PurchaseOrderReceiptEntry(models.Model):
         if (not warehouse or warehouse.reception_steps != 'one_step' or self.dest_address_id
                 or picking.picking_type_id != self.picking_type_id or picking.picking_type_id.code != 'incoming'
                 or picking.company_id != self.company_id or not picking.sab_is_suite_receipt or picking.return_id
-                or picking.sab_supplier_delivery_note_number or source.usage != 'supplier'
+                or picking.sab_supplier_delivery_note_number
+                or picking.with_context(bin_size=True).sab_supplier_delivery_note_file
+                or picking.sab_supplier_receipt_discrepancy or source.usage != 'supplier'
                 or dest != warehouse.lot_stock_id):
             raise ValidationError('Nur ein noch nicht erfasster direkter Lieferanteneingang ist für die Sammelerfassung geeignet. Bitte sonst den nativen Wareneingang öffnen.')
         rows = []
@@ -190,7 +193,10 @@ class PurchaseOrderReceiptEntry(models.Model):
                      for row in source_entry.line_ids},
                 )
                 document = {'delivery_note': source_entry.delivery_note,
-                            'delivery_date': source_entry.delivery_date}
+                            'delivery_date': source_entry.delivery_date,
+                            'delivery_file': source_entry.with_context(bin_size=False).delivery_file,
+                            'delivery_filename': source_entry.delivery_filename,
+                            'discrepancy_note': source_entry.discrepancy_note}
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
 
@@ -275,6 +281,9 @@ class SabReceiptEntry(models.TransientModel):
     skipped_count = fields.Integer(string='Zurückgestellte Positionen', compute='_compute_can_undo_skip')
     delivery_note = fields.Char(string='Lieferanten-Lieferscheinnummer')
     delivery_date = fields.Date(string='Lieferscheindatum', required=True, default=fields.Date.context_today)
+    delivery_file = fields.Binary(string='Lieferschein / Scan', attachment=False, copy=False)
+    delivery_filename = fields.Char(copy=False)
+    discrepancy_note = fields.Text(string='Interne Lieferabweichung / beschädigte oder falsche Ware', copy=False)
     line_ids = fields.One2many('sab.receipt.entry.line', 'wizard_id', string='Liefermengen')
 
     booking_kind = fields.Selection(
@@ -570,11 +579,15 @@ class SabReceiptEntry(models.TransientModel):
                         move_deliveries.append((move, uom._compute_quantity(
                             distribution[index], move.product_uom, round=False,
                         )))
+                document_values = receipt_document_values(
+                    self.delivery_note, self.delivery_date,
+                    self.with_context(bin_size=False).delivery_file,
+                    self.delivery_filename, self.discrepancy_note,
+                )
                 # All rows must validate before touching any native movement.
                 for move, delivery in move_deliveries:
                     move.quantity = delivery
-                current.write({'sab_supplier_delivery_note_number': self.delivery_note.strip(),
-                               'sab_supplier_delivery_note_date': self.delivery_date})
+                current.write(document_values)
                 current.button_validate()
                 env.flush_all()
                 env.invalidate_all(flush=False)
