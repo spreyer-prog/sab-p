@@ -19,6 +19,7 @@
                 <field name="cabinet_instance_label" string="Physischer Schrank"/>
                 <field name="cabinet_product_id" string="Schrankprodukt" optional="show"/>
                 <field name="document_type"/>
+                <field name="sab_protocol_revision" string="Prüfstand" optional="show"/>
                 <field name="state" widget="badge"/>
                 <field name="delivery_date" optional="show"/>
                 <field name="responsible_name" optional="show"/>
@@ -57,10 +58,12 @@
                 <header>
                     <button name="action_mark_completed" type="object" string="Als ausgefüllt markieren" class="btn-primary" invisible="state == 'completed' or (state != 'draft' and document_type not in ('production_test','final_inspection'))"/>
                     <button name="action_mark_printed" type="object" string="Als gedruckt markieren" class="btn-primary" invisible="state == 'printed' and document_type not in ('production_test','final_inspection')"/>
+                    <button name="action_start_reinspection" type="object" string="Wiederholungsprüfung anlegen" class="btn-primary" invisible="state != 'completed' or document_type not in ('production_test','final_inspection')"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,completed,printed"/>
                 </header>
                 <sheet>
                     <h1><field name="name" readonly="1"/></h1>
+                    <div class="alert alert-warning" role="alert" invisible="document_type not in ('production_test','final_inspection') or state != 'completed' or sab_protocol_completed_at">Historisches Protokoll ohne eingefrorenen Abschlusskopf. Eine neue Wiederholungsprüfung erzeugt einen getrennten Prüfstand.</div>
                     <group string="Projekt- und Verteilerdaten" col="4">
                         <field name="production_order_id" readonly="1"/>
                         <field name="cabinet_bom_id" readonly="1"/>
@@ -79,154 +82,158 @@
                         <field name="delivery_date" readonly="1"/>
                         <field name="document_type" readonly="1"/>
                         <field name="sab_print_marked_at" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
+                        <field name="sab_protocol_revision" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
+                        <field name="sab_previous_protocol_id" readonly="1" invisible="not sab_previous_protocol_id"/>
+                        <field name="sab_protocol_completed_at" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
+                        <field name="sab_protocol_completed_by_id" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
                     </group>
                     <group string="Typenschild / technische Daten" col="4" invisible="document_type not in ('nameplate','production_test','final_inspection','conformity')">
-                        <field name="cabinet_width_mm"/>
-                        <field name="type_designation"/>
-                        <field name="cabinet_type"/>
-                        <field name="construction_year"/>
-                        <field name="standard_family"/>
-                        <field name="standard_part"/>
-                        <field name="rated_voltage"/>
-                        <field name="rated_current"/>
-                        <field name="frequency"/>
-                        <field name="busbar_current"/>
-                        <field name="protection_class"/>
-                        <field name="ip_rating"/>
+                        <field name="cabinet_width_mm" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="type_designation" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="cabinet_type" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="construction_year" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="standard_family" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="standard_part" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="rated_voltage" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="rated_current" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="frequency" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="busbar_current" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="protection_class" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="ip_rating" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                     </group>
                     <group string="Prüfdaten" col="4" invisible="document_type not in ('production_test','final_inspection','info_sheet')">
-                        <field name="test_voltage"/>
-                        <field name="insulation_resistance"/>
-                        <field name="protective_conductor_resistance"/>
-                        <field name="next_maintenance_date"/>
+                        <field name="test_voltage" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="insulation_resistance" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="protective_conductor_resistance" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="next_maintenance_date" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                     </group>
                     <group string="Prüfer und Prüfdatum" col="4" invisible="document_type not in ('production_test','final_inspection','info_sheet','conformity')">
-                        <field name="inspector_name"/>
-                        <field name="inspection_date"/>
+                        <field name="inspector_name" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="inspection_date" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                     </group>
                     <group string="Einzelprüfungen der Endkontrolle" col="6" invisible="document_type != 'final_inspection'">
                         <div colspan="6" class="text-muted">Je Position Ergebnis und tatsächliches Prüferkürzel angeben. Bei niO oder nr ist die Bemerkung Pflicht. Ausgefüllt bedeutet dokumentiert, nicht freigegeben.</div>
-                        <field name="sab_final_1_0_result"/>
-                        <field name="sab_final_1_0_initials"/>
-                        <field name="sab_final_1_0_note"/>
-                        <field name="sab_final_1_1_result"/>
-                        <field name="sab_final_1_1_initials"/>
-                        <field name="sab_final_1_1_note"/>
-                        <field name="sab_final_1_2_result"/>
-                        <field name="sab_final_1_2_initials"/>
-                        <field name="sab_final_1_2_note"/>
-                        <field name="sab_final_1_3_result"/>
-                        <field name="sab_final_1_3_initials"/>
-                        <field name="sab_final_1_3_note"/>
-                        <field name="sab_final_1_4_result"/>
-                        <field name="sab_final_1_4_initials"/>
-                        <field name="sab_final_1_4_note"/>
-                        <field name="sab_final_1_5_result"/>
-                        <field name="sab_final_1_5_initials"/>
-                        <field name="sab_final_1_5_note"/>
-                        <field name="sab_final_1_6_result"/>
-                        <field name="sab_final_1_6_initials"/>
-                        <field name="sab_final_1_6_note"/>
-                        <field name="sab_final_1_7_result"/>
-                        <field name="sab_final_1_7_initials"/>
-                        <field name="sab_final_1_7_note"/>
-                        <field name="sab_final_1_8_result"/>
-                        <field name="sab_final_1_8_initials"/>
-                        <field name="sab_final_1_8_note"/>
-                        <field name="sab_final_2_1_result"/>
-                        <field name="sab_final_2_1_initials"/>
-                        <field name="sab_final_2_1_note"/>
-                        <field name="sab_final_2_2_result"/>
-                        <field name="sab_final_2_2_initials"/>
-                        <field name="sab_final_2_2_note"/>
-                        <field name="sab_final_2_3_result"/>
-                        <field name="sab_final_2_3_initials"/>
-                        <field name="sab_final_2_3_note"/>
-                        <field name="sab_final_3_0_result"/>
-                        <field name="sab_final_3_0_initials"/>
-                        <field name="sab_final_3_0_note"/>
-                        <field name="sab_final_3_1_result"/>
-                        <field name="sab_final_3_1_initials"/>
-                        <field name="sab_final_3_1_note"/>
-                        <field name="sab_final_3_2_result"/>
-                        <field name="sab_final_3_2_initials"/>
-                        <field name="sab_final_3_2_note"/>
-                        <field name="sab_final_3_3_result"/>
-                        <field name="sab_final_3_3_initials"/>
-                        <field name="sab_final_3_3_note"/>
-                        <field name="sab_final_3_4_result"/>
-                        <field name="sab_final_3_4_initials"/>
-                        <field name="sab_final_3_4_note"/>
-                        <field name="sab_final_3_5_result"/>
-                        <field name="sab_final_3_5_initials"/>
-                        <field name="sab_final_3_5_note"/>
-                        <field name="sab_final_3_6_result"/>
-                        <field name="sab_final_3_6_initials"/>
-                        <field name="sab_final_3_6_note"/>
-                        <field name="sab_final_3_7_result"/>
-                        <field name="sab_final_3_7_initials"/>
-                        <field name="sab_final_3_7_note"/>
+                        <field name="sab_final_1_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_0_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_1_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_2_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_3_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_4_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_4_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_4_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_5_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_5_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_5_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_6_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_6_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_6_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_7_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_7_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_7_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_8_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_8_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_1_8_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_1_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_2_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_3_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_2_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_0_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_1_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_2_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_3_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_4_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_4_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_4_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_5_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_5_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_5_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_6_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_6_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_6_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_7_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_7_initials" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_final_3_7_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                     </group>
                     <group string="Messwertnachweis" col="4" invisible="document_type != 'production_test'">
-                        <field name="sab_test_measurement_status"/>
+                        <field name="sab_test_measurement_status" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                         <field name="sab_test_device_reference" invisible="sab_test_measurement_status != 'recorded'"/>
                         <field name="sab_test_measurement_note" invisible="sab_test_measurement_status != 'not_applicable'"/>
                     </group>
                     <group string="Einzelprüfungen der Fertigung" col="4" invisible="document_type != 'production_test'">
                         <div colspan="4" class="text-muted">Jede Prüfposition ausdrücklich bewerten. Bei niO oder nr ist die Bemerkung Pflicht. Ausgefüllt bedeutet dokumentiert, nicht freigegeben.</div>
-                        <field name="sab_test_1_0_result"/>
-                        <field name="sab_test_1_0_note"/>
-                        <field name="sab_test_1_1_result"/>
-                        <field name="sab_test_1_1_note"/>
-                        <field name="sab_test_1_2_result"/>
-                        <field name="sab_test_1_2_note"/>
-                        <field name="sab_test_1_3_result"/>
-                        <field name="sab_test_1_3_note"/>
-                        <field name="sab_test_1_4_result"/>
-                        <field name="sab_test_1_4_note"/>
-                        <field name="sab_test_1_5_result"/>
-                        <field name="sab_test_1_5_note"/>
-                        <field name="sab_test_1_6_result"/>
-                        <field name="sab_test_1_6_note"/>
-                        <field name="sab_test_1_7_result"/>
-                        <field name="sab_test_1_7_note"/>
-                        <field name="sab_test_2_0_result"/>
-                        <field name="sab_test_2_0_note"/>
-                        <field name="sab_test_2_1_result"/>
-                        <field name="sab_test_2_1_note"/>
-                        <field name="sab_test_2_2_result"/>
-                        <field name="sab_test_2_2_note"/>
-                        <field name="sab_test_2_3_result"/>
-                        <field name="sab_test_2_3_note"/>
-                        <field name="sab_test_3_0_result"/>
-                        <field name="sab_test_3_0_note"/>
-                        <field name="sab_test_3_1_result"/>
-                        <field name="sab_test_3_1_note"/>
-                        <field name="sab_test_3_2_result"/>
-                        <field name="sab_test_3_2_note"/>
-                        <field name="sab_test_3_3_result"/>
-                        <field name="sab_test_3_3_note"/>
-                        <field name="sab_test_3_4_result"/>
-                        <field name="sab_test_3_4_note"/>
-                        <field name="sab_test_4_0_result"/>
-                        <field name="sab_test_4_0_note"/>
-                        <field name="sab_test_4_1_result"/>
-                        <field name="sab_test_4_1_note"/>
-                        <field name="sab_test_4_2_result"/>
-                        <field name="sab_test_4_2_note"/>
-                        <field name="sab_test_4_3_result"/>
-                        <field name="sab_test_4_3_note"/>
-                        <field name="sab_test_5_0_result"/>
-                        <field name="sab_test_5_0_note"/>
-                        <field name="sab_test_6_0_result"/>
-                        <field name="sab_test_6_0_note"/>
-                        <field name="sab_test_6_1_result"/>
-                        <field name="sab_test_6_1_note"/>
-                        <field name="sab_test_6_2_result"/>
-                        <field name="sab_test_6_2_note"/>
+                        <field name="sab_test_1_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_4_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_4_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_5_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_5_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_6_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_6_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_7_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_1_7_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_2_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_4_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_3_4_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_3_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_4_3_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_5_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_5_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_6_0_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_6_0_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_6_1_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_6_1_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_6_2_result" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
+                        <field name="sab_test_6_2_note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                     </group>
                     <group>
-                        <field name="note"/>
+                        <field name="note" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>
                     </group>
                 </sheet>
                 <chatter/>

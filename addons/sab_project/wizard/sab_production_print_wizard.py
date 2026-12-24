@@ -179,6 +179,9 @@ class SabProductionPrintWizard(models.TransientModel):
                     and d.cabinet_instance_no == no
                     and d.document_type == document_type
                 )
+                if document_type in ("production_test", "final_inspection") and document:
+                    latest = max(document.mapped("sab_protocol_revision"))
+                    document = document.filtered(lambda d: d.sab_protocol_revision == latest)
                 if len(document) != 1:
                     raise ValidationError(_("Ein ausgewähltes Fertigungsblatt fehlt oder ist nicht eindeutig: %s / Schrank %s / %s. Bitte Dokumente erneut vorbereiten und die Auswahl prüfen.") % (cabinet.display_name, no, document_type))
                 document.check_access("read")

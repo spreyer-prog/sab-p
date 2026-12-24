@@ -84,6 +84,8 @@ class SabProductionDocumentPrinting(models.Model):
         # Der sichtbare Dateiname muss die Dokumentart sein. Projekt- und
         # Verteilerbezeichnungen gehören in den Dokumentinhalt und dürfen den
         # Dateityp für Lager und Fertigung nicht verdecken.
+        if first.document_type in ("production_test", "final_inspection") and first.sab_protocol_revision > 1:
+            document_label = "%s – Prüfstand %s" % (document_label, first.sab_protocol_revision)
         return self._sab_safe_pdf_part(document_label) or "Fertigungsdokument"
 
     def _sab_production_report_action(self):

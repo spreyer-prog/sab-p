@@ -797,6 +797,40 @@ class TestCabinetFirstBom(TransactionCase):
         final_report = self.env.ref('sab_project.action_report_sab_final_inspection_studio')
         final_html = final_report._render_qweb_html(final_report.report_name, final_doc.ids)[0]
         self.assertIn('SYN-Endpruefer-315', lxml_html.fromstring(final_html).text_content())
+        # Closed evidence is immutable, even when the changed result would be valid.
+        self.assertTrue(first.sab_protocol_completed_at)
+        self.assertEqual(first.sab_protocol_completed_by_id, self.env.user)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'sab_test_1_0_result': 'iO'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.unlink()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'sab_protocol_header_snapshot': {}})
+        old_date = first.delivery_date
+        from datetime import timedelta
+        production.project_id.write({'sab_delivery_date': (old_date or fields.Date.context_today(first)) + timedelta(days=14)})
+        self.assertEqual(first.delivery_date, old_date)
+        self.assertNotEqual(second.delivery_date, old_date)
+        repeat = self.env[first._name].browse(first.action_start_reinspection()['res_id'])
+        self.assertEqual(repeat.sab_protocol_revision, 2)
+        self.assertEqual(repeat.sab_previous_protocol_id, first)
+        self.assertEqual(repeat.state, 'draft')
+        self.assertFalse(repeat.inspector_name)
+        self.assertFalse(repeat.sab_test_1_0_result)
+        self.assertFalse(repeat.sab_print_marked_at)
+        self.assertEqual(first.action_start_reinspection()['res_id'], repeat.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            repeat.write({'cabinet_instance_no': 2})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            repeat.write({'sab_protocol_revision': 10})
+        self.assertEqual(first.sab_test_1_0_result, 'niO')
+        production.action_prepare_production_documents()
+        self.assertEqual(len(production.document_ids.filtered(
+            lambda d: d.document_type == 'production_test' and d.cabinet_instance_no == 1)), 2)
+        wizard = self.env['sab.production.print.wizard'].with_context(
+            default_production_order_id=production.id).create({})
+        wizard.line_ids.filtered(lambda l: l.cabinet_instance_no == 1).write({'print_production_test': True})
+        self.assertEqual(wizard._selected_documents(), repeat)
 
     def test_final_inspection_records_each_check_and_prints_per_instance(self):
         from odoo import fields
@@ -870,6 +904,15 @@ class TestCabinetFirstBom(TransactionCase):
         blank = self.env['ir.actions.report']._render_qweb_html(report.report_name, second.ids)[0]
         self.assertNotIn('SY316', lxml_html.fromstring(blank).text_content())
         self.assertNotIn('SYN-Abweichung-316', lxml_html.fromstring(blank).text_content())
+        repeat = self.env[first._name].browse(first.action_start_reinspection()['res_id'])
+        self.assertEqual(repeat.sab_protocol_revision, 2)
+        self.assertFalse(repeat.sab_final_1_0_result)
+        self.assertFalse(repeat.sab_final_1_0_initials)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            repeat.action_mark_completed()
+        self.assertEqual(first.sab_final_1_0_result, 'niO')
+        self.assertEqual(second.sab_protocol_revision, 1)
+        self.assertIn('Prüfstand 2', repeat._sab_pdf_filename())
 
     def test_delivery_entry_from_specific_confirmed_order(self):
         from odoo.exceptions import AccessError

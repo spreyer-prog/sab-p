@@ -33,6 +33,29 @@ FINAL_INSPECTION_INPUT_FIELDS = tuple(
 )
 
 
+PROTOCOL_TYPES = ("production_test", "final_inspection")
+PROTOCOL_HEADER_FIELDS = (
+    "project_reference", "project_name", "customer_name", "customer_street",
+    "customer_zip", "customer_city", "responsible_name", "delivery_date", "cabinet_name",
+)
+PROTOCOL_EVIDENCE_FIELDS = frozenset(PROTOCOL_HEADER_FIELDS + PRODUCTION_TEST_INPUT_FIELDS
+    + FINAL_INSPECTION_INPUT_FIELDS + (
+        "production_order_id", "order_id", "project_id", "cabinet_bom_id", "cabinet_line_id",
+        "cabinet_product_id", "cabinet_instance_no", "cabinet_instance_count",
+        "cabinet_instance_label", "name", "document_type", "state", "cabinet_width_mm",
+        "type_designation", "cabinet_type", "construction_year", "standard_family",
+        "standard_part", "rated_voltage", "rated_current", "frequency", "busbar_current",
+        "protection_class", "ip_rating", "test_voltage", "insulation_resistance",
+        "protective_conductor_resistance", "inspector_name", "inspection_date",
+        "next_maintenance_date", "note", "sab_test_measurement_status",
+        "sab_test_device_reference", "sab_test_measurement_note",
+    ))
+PROTOCOL_SYSTEM_FIELDS = frozenset((
+    "sab_protocol_revision", "sab_previous_protocol_id", "sab_protocol_header_snapshot",
+    "sab_protocol_completed_at", "sab_protocol_completed_by_id",
+))
+
+
 class SabProductionDocument(models.Model):
     _name = "sab.production.document"
     _description = "SAB-P Fertigungsdokument"
@@ -270,8 +293,19 @@ class SabProductionDocument(models.Model):
     sab_final_3_7_initials = fields.Char(string="Prüferkürzel 3.7", copy=False)
     sab_final_3_7_note = fields.Char(string="Bemerkung 3.7", copy=False)
 
+    sab_protocol_revision = fields.Integer(string="Prüfstand", default=1, required=True, readonly=True, copy=False)
+    sab_previous_protocol_id = fields.Many2one(
+        "sab.production.document", string="Vorheriges Prüfprotokoll", readonly=True,
+        copy=False, ondelete="restrict", index=True,
+    )
+    sab_protocol_header_snapshot = fields.Json(readonly=True, copy=False)
+    sab_protocol_completed_at = fields.Datetime(string="Abgeschlossen am", readonly=True, copy=False)
+    sab_protocol_completed_by_id = fields.Many2one(
+        "res.users", string="Abgeschlossen durch", readonly=True, copy=False, ondelete="restrict",
+    )
+
     _document_per_cabinet = models.Constraint(
-        "UNIQUE(production_order_id, cabinet_bom_id, cabinet_instance_no, document_type)",
+        "UNIQUE(production_order_id, cabinet_bom_id, cabinet_instance_no, document_type, sab_protocol_revision)",
         "Diese Dokumentart existiert für diesen physischen Schrank bereits.",
     )
 
@@ -290,6 +324,7 @@ class SabProductionDocument(models.Model):
 
     @api.depends(
         "document_type",
+        "sab_protocol_revision",
         "project_reference",
         "cabinet_name",
         "cabinet_instance_no",
@@ -310,17 +345,34 @@ class SabProductionDocument(models.Model):
                         record.cabinet_instance_count,
                     )
                 parts.append(cabinet_label)
+            if record.document_type in PROTOCOL_TYPES:
+                parts.append(_("Prüfstand %s") % record.sab_protocol_revision)
             record.name = " – ".join(parts)
 
     @api.depends(
+        "sab_protocol_header_snapshot",
         "production_order_id.order_id",
         "production_order_id.project_id",
         "production_order_id.responsible_user_id",
+        "production_order_id.responsible_user_id.name",
         "production_order_id.delivery_date",
+        "production_order_id.order_id.sab_offer_reference",
+        "production_order_id.order_id.name",
+        "production_order_id.order_id.partner_id.name",
+        "production_order_id.order_id.partner_id.street",
+        "production_order_id.order_id.partner_id.zip",
+        "production_order_id.order_id.partner_id.city",
+        "production_order_id.project_id.sab_project_reference",
+        "production_order_id.project_id.name",
+        "cabinet_bom_id.name",
         "cabinet_bom_id.cabinet_line_id.description",
     )
     def _compute_prefill(self):
         for record in self:
+            if record.sab_protocol_header_snapshot:
+                for field_name in PROTOCOL_HEADER_FIELDS:
+                    record[field_name] = record.sab_protocol_header_snapshot.get(field_name) or False
+                continue
             order = record.order_id
             project = record.project_id
             customer = order.partner_id if order else False
@@ -426,15 +478,114 @@ class SabProductionDocument(models.Model):
         self.write({"state": "completed"})
         return True
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        clean = []
+        for vals in vals_list:
+            if PROTOCOL_SYSTEM_FIELDS.intersection(vals):
+                raise ValidationError(_("Prüfstand und Abschlussdaten werden ausschließlich vom System vergeben."))
+            clean.append(dict(vals, sab_protocol_revision=1, sab_previous_protocol_id=False,
+                              sab_protocol_header_snapshot=False, sab_protocol_completed_at=False,
+                              sab_protocol_completed_by_id=False))
+        records = super().create(clean)
+        records.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")._sab_capture_protocol_header()
+        return records
+
+    def _sab_lock_protocol_rows(self):
+        if not self:
+            return
+        self.check_access("write")
+        self.flush_recordset()
+        self.env.cr.execute(
+            "SELECT id FROM sab_production_document WHERE id IN %s ORDER BY id FOR UPDATE",
+            [tuple(self.ids)],
+        )
+        self.invalidate_recordset()
+
+    def _sab_capture_protocol_header(self):
+        for record in self:
+            if record.sab_protocol_header_snapshot:
+                continue
+            record._sab_check_production_test_completion()
+            record._sab_check_final_inspection_completion()
+            snapshot = {name: record[name] or False for name in PROTOCOL_HEADER_FIELDS}
+            if snapshot["delivery_date"]:
+                snapshot["delivery_date"] = fields.Date.to_string(snapshot["delivery_date"])
+            super(SabProductionDocument, record).write({
+                "sab_protocol_header_snapshot": snapshot,
+                "sab_protocol_completed_at": fields.Datetime.now(),
+                "sab_protocol_completed_by_id": self.env.user.id,
+            })
+
     def write(self, vals):
-        if 'state' in vals or 'document_type' in vals:
-            for record in self:
-                if (record.document_type in ('production_test', 'final_inspection')
-                        and record.state == 'completed'
-                        and (vals.get('state', record.state) != record.state
-                             or vals.get('document_type', record.document_type) != record.document_type)):
-                    raise ValidationError(_('Ein ausgefülltes Prüfprotokoll darf nicht zurückgestuft oder umgewidmet werden.'))
+        if PROTOCOL_SYSTEM_FIELDS.intersection(vals):
+            raise ValidationError(_("Prüfstand und Abschlussdaten dürfen nicht direkt geändert werden."))
+        if PROTOCOL_EVIDENCE_FIELDS.intersection(vals):
+            self._sab_lock_protocol_rows()
+            identity = {"production_order_id", "cabinet_bom_id", "cabinet_instance_no",
+                        "cabinet_instance_count", "document_type"}
+            if identity.intersection(vals) and self.filtered(lambda d: d.sab_previous_protocol_id):
+                raise ValidationError(_("Die Schrankzuordnung einer Wiederholungsprüfung ist unveränderlich."))
+            completed = self.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")
+            if completed:
+                raise ValidationError(_("Ausgefüllte Prüfprotokolle sind gesperrt. Bitte eine Wiederholungsprüfung anlegen."))
+            result = super().write(vals)
+            self.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")._sab_capture_protocol_header()
+            return result
         return super().write(vals)
+
+    @api.ondelete(at_uninstall=False)
+    def _sab_prevent_completed_protocol_deletion(self):
+        self._sab_lock_protocol_rows()
+        if self.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed"):
+            raise ValidationError(_("Ausgefüllte Prüfprotokolle dürfen nicht gelöscht werden."))
+
+    def action_start_reinspection(self):
+        self.ensure_one()
+        self._sab_lock_protocol_rows()
+        if self.document_type not in PROTOCOL_TYPES or self.state != "completed":
+            raise ValidationError(_("Nur ein ausgefülltes Prüfprotokoll kann erneut geprüft werden."))
+        successor = self.search([("sab_previous_protocol_id", "=", self.id)], limit=2)
+        if len(successor) > 1:
+            raise ValidationError(_("Mehrdeutige Prüfstandkette. Bitte Zuordnung prüfen."))
+        if not successor:
+            production = self.production_order_id
+            production.check_access("read")
+            if (self.cabinet_bom_id not in production._sab_document_cabinets()
+                    or self.cabinet_instance_no > production._sab_physical_cabinet_count(self.cabinet_bom_id)):
+                raise ValidationError(_("Der physische Schrank gehört nicht mehr zum aktuellen Fertigungsumfang."))
+            vals = {
+                **production._sab_cabinet_product_snapshot_values(self.cabinet_bom_id),
+                "production_order_id": production.id,
+                "cabinet_bom_id": self.cabinet_bom_id.id,
+                "cabinet_instance_no": self.cabinet_instance_no,
+                "cabinet_instance_count": production._sab_physical_cabinet_count(self.cabinet_bom_id),
+                "document_type": self.document_type,
+                "state": "draft",
+                "sab_protocol_revision": self.sab_protocol_revision + 1,
+                "sab_previous_protocol_id": self.id,
+                "sab_protocol_header_snapshot": False,
+                "sab_protocol_completed_at": False,
+                "sab_protocol_completed_by_id": False,
+                "inspector_name": False,
+                "inspection_date": False,
+                "sab_test_measurement_status": False,
+                "sab_test_device_reference": False,
+                "sab_test_measurement_note": False,
+                "test_voltage": 0.0,
+                "insulation_resistance": 0.0,
+                "protective_conductor_resistance": 0.0,
+                "sab_print_marked_at": False,
+                **{name: False for name in PRODUCTION_TEST_INPUT_FIELDS + FINAL_INSPECTION_INPUT_FIELDS},
+            }
+            context = {key: value for key, value in self.env.context.items() if not key.startswith("default_")}
+            successor = super(SabProductionDocument, self.with_context(context)).create([vals])
+        successor.check_access("read")
+        return {
+            "type": "ir.actions.act_window", "name": _("Wiederholungsprüfung"),
+            "res_model": self._name, "res_id": successor.id,
+            "view_mode": "form", "target": "current",
+        }
 
     def action_mark_printed(self):
         protocols = self.filtered(lambda d: d.document_type in ('production_test', 'final_inspection'))
@@ -459,6 +610,12 @@ class SabProductionOrderDocuments(models.Model):
         string="Dokumente",
         compute="_compute_document_count",
     )
+
+    @api.ondelete(at_uninstall=False)
+    def _sab_prevent_protocol_cascade(self):
+        documents = self.mapped("document_ids")
+        if documents.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed"):
+            raise ValidationError(_("Fertigungsaufträge mit abgeschlossenen Prüfprotokollen dürfen nicht gelöscht werden."))
 
     @api.depends("document_ids")
     def _compute_document_count(self):
