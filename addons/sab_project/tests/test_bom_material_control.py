@@ -4262,6 +4262,13 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(groups), 2)
         self.assertEqual(set(groups.mapped('sab_matrix_order_id').ids), {a.id, b.id})
         self.assertTrue(pf.sab_material_group_ids)
+        package_action = self.project.action_sab_matrix_project_packages()
+        self.assertEqual(package_action['domain'], [('id', 'in', sorted((pa | pb).ids))])
+        self.assertEqual(package_action['res_model'], 'sab.project.bom')
+        package_view = self.env['ir.ui.view'].browse(package_action['views'][0][0])
+        self.assertIn('action_review_purchase_costs', package_view.arch_db)
+        self.assertIn('action_open_material_groups', package_view.arch_db)
+        self.assertNotIn(pf.id, package_action['domain'][0][2])
         expected = [('id', 'in', sorted(groups.ids))]
         action = self.project.action_sab_matrix_project_purchase_groups()
         self.assertEqual(action['domain'], expected)
@@ -4284,6 +4291,16 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual((ca[0] | cb).mapped('sab_material_release_rows'), released)
         self.assertEqual(ca[1].state, 'draft')
         self.assertFalse((pa | pb).purchase_requirement_ids)
+        # Review and release one package via the existing action exposed in the new list.
+        review = self.env['sab.bom.material.review'].browse(pa.action_review_purchase_costs()['res_id'])
+        self.assertEqual(review.bom_id, pa)
+        self.assertEqual(review.release_kind, 'purchase')
+        review.acknowledge_unknown = True
+        review.action_confirm()
+        self.assertEqual(pa.purchase_release_state, 'released')
+        self.assertNotEqual(pb.purchase_release_state, 'released')
+        self.assertEqual((ca | cb).mapped('sab_material_baseline'), baseline)
+        self.assertEqual((ca[0] | cb).mapped('sab_material_release_rows'), released)
 
     def test_project_matrix_purchase_selection_requires_purchasing_role(self):
         user = self.env['res.users'].with_context(no_reset_password=True).create({
@@ -4294,6 +4311,8 @@ class TestMaterialControl(TransactionCase):
                                       self.env.ref('project.group_project_manager').id])],
         })
         self.assertFalse(user.has_group('sab_project.group_sab_purchasing'))
+        with self.assertRaises(AccessError):
+            self.project.with_user(user).action_sab_matrix_project_packages()
         with self.assertRaises(AccessError):
             self.project.with_user(user).action_sab_matrix_project_purchase_groups()
         with self.assertRaises(AccessError):

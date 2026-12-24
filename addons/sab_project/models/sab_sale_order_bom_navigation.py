@@ -426,6 +426,34 @@ class SabMaterialMatrixProjectNavigation(models.Model):
                 'views': [(self.env.ref('sab_project.sab_project_material_matrix_form').id, 'form')],
                 'target': 'current', 'context': {'create': False}}
 
+    def action_sab_matrix_project_packages(self):
+        """Open current project packages, including those awaiting purchase review."""
+        self.ensure_one()
+        if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sab_project.group_sab_purchasing')
+                or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
+            raise AccessError(_('Die Einkaufspakete sind Einkauf und Bestellfreigabe vorbehalten.'))
+        orders = self._sab_project_matrix_orders()
+        members = _project_matrix_members(orders, self, self.env.company)
+        cabinet_orders = {cabinet.id: order.id for order, cabinet in members}
+        packages = orders.mapped('sab_matrix_package_ids').filtered(lambda b: b.state == 'released')
+        packages.check_access('read')
+        packages.mapped('source_cabinet_bom_ids').check_access('read')
+        for package in packages:
+            if (package.project_id != self or package.order_id not in orders
+                    or not package.source_cabinet_bom_ids
+                    or any(cabinet_orders.get(c.id) != package.order_id.id
+                           or c.state != 'released' or c.sab_handover_package_id != package
+                           for c in package.source_cabinet_bom_ids)):
+                raise ValidationError(_('Einkaufspaket nicht eindeutig zugeordnet. Bitte Matrix neu laden.'))
+        if not packages:
+            raise ValidationError(_('Noch keine freigegebenen Einzelstücklisten an den Einkauf übergeben.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Projekt: Einkaufspakete und Freigabe'),
+                'res_model': 'sab.project.bom', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.sab_project_matrix_package_list').id, 'list')],
+                'domain': [('id', 'in', sorted(packages.ids))], 'target': 'current',
+                'context': {'create': False}}
+
     def _sab_matrix_scoped_order(self, cabinet_id):
         self.ensure_one()
         if type(cabinet_id) is not int or cabinet_id <= 0:
