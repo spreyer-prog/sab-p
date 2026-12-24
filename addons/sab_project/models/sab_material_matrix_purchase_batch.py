@@ -54,7 +54,7 @@ class ProjectPurchaseGroup(models.Model):
                                           'rows': rows, 'fingerprints': fingerprints}
 
     def action_sab_matrix_purchase_batch(self):
-        project, _, _, snapshot = self._sab_batch_snapshot()
+        project, orders, members, snapshot = self._sab_batch_snapshot()
         wizard = self.env['sab.matrix.purchase.batch']._open(project, self, snapshot)
         return _window(wizard._name, wizard, _('Projektmaterial im Einkauf gemeinsam ändern'),
                        'sab_project.sab_matrix_purchase_batch_form')
@@ -117,9 +117,9 @@ class ProjectPurchaseBatch(models.TransientModel):
                     or (product.company_id and product.company_id != self.env.company)
                     or product.uom_id != old.uom_id):
                 raise ValidationError(_('Bitte einen anderen zulässigen Materialartikel mit gleicher Einheit wählen.'))
-        for _, cabinet in members:
+        for order, cabinet in members:
             cabinet.line_ids.check_access('read')
-        rows = [row for _, cabinet in members for row in cabinet._sab_material_rows()]
+        rows = [row for order, cabinet in members for row in cabinet._sab_material_rows()]
         projected = _matrix_project_change_rows(rows, snapshot['rows'], self.operation,
                                                 self.new_quantity, self.unit_purchase_price, self.product_id.id)
         columns, refs = [], {}
