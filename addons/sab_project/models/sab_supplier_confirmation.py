@@ -153,15 +153,17 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
     )
 
     @api.depends(
+        "order_line.sab_purchase_requirement_id",
+        "order_line.sab_free_stock_article_id",
+        "order_line.product_id",
+        "order_line.display_type",
         "order_line.sab_supplier_quantity_deviation",
         "order_line.sab_supplier_price_deviation",
         "order_line.sab_supplier_delivery_deviation",
     )
     def _compute_sab_supplier_confirmation_summary(self):
         for order in self:
-            lines = order.order_line.filtered(
-                lambda line: line.sab_purchase_requirement_id and not line.display_type
-            )
+            lines = order._sab_confirmation_lines()
             order.sab_supplier_confirmation_has_deviation = any(
                 line.sab_supplier_quantity_deviation
                 or line.sab_supplier_price_deviation
@@ -172,7 +174,8 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
     def _sab_confirmation_lines(self):
         self.ensure_one()
         return self.order_line.filtered(
-            lambda line: line.sab_purchase_requirement_id and not line.display_type
+            lambda line: not line.display_type and line.product_id
+            and (line.sab_purchase_requirement_id or line.sab_free_stock_article_id)
         )
 
     def _sab_check_confirmation_editor(self):
@@ -186,8 +189,13 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
         )
 
     def _sab_snapshot_approved_order_values(self):
-        for order in self.filtered("sab_is_suite_order"):
-            for line in order._sab_confirmation_lines():
+        for order in self.filtered(lambda order: order.sab_is_suite_order and order.state == "purchase"):
+            order.check_access("read")
+            if order.company_id not in order.env.companies:
+                raise AccessError("Keine Berechtigung für diese Firma.")
+            lines = order._sab_confirmation_lines()
+            lines.check_access("read")
+            for line in lines:
                 values = {}
                 if not line.sab_ordered_quantity_snapshot:
                     values["sab_ordered_quantity_snapshot"] = line.product_qty
@@ -200,7 +208,10 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                         else False
                     )
                 if values:
-                    line.write(values)
+                    # A pure approver may approve, not edit commercial lines.
+                    # Only these server-derived reference fields are written.
+                    target = line.sudo() if order._sab_is_pure_purchase_approver() else line
+                    target.write(values)
         return True
 
     def button_approve(self, force=False):
@@ -264,6 +275,25 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                 )
         return True
 
+    def _sab_check_confirmation_acceptance(self):
+        for order in self:
+            if (not order.sab_is_suite_order or order.state != "purchase"
+                    or order.sab_supplier_confirmation_state != "deviation"):
+                raise ValidationError("Für diese Bestellung liegt keine freizugebende AB-Abweichung vor.")
+            lines = order._sab_confirmation_lines()
+            lines._sab_lock_membership_change()
+            lines.invalidate_recordset()
+            lines.check_access("write")
+            for line in lines:
+                confirmed_qty = line.sab_supplier_confirmed_quantity or line.product_qty
+                if ((line.sab_free_stock_article_id or line.sab_material_allocation_grouped)
+                        and confirmed_qty != line.product_qty):
+                    raise ValidationError(_(
+                        "Mengenabweichungen bei Lager- oder Sammelpositionen müssen vor der Übernahme "
+                        "mit der Materialzuordnung und Artikel-Ampel neu geprüft werden."
+                    ))
+        return True
+
     def action_sab_accept_supplier_confirmation(self):
         if not (
             self.env.is_superuser()
@@ -272,9 +302,15 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
             raise AccessError(
                 "Abweichende Lieferanten-Auftragsbestätigungen dürfen nur durch die SAB-P Bestellfreigabe übernommen werden."
             )
+        self.check_access("write")
+        with self.env.cr.savepoint():
+            self._sab_lock_membership_heads()
+            self.invalidate_recordset()
+            self._sab_check_confirmation_acceptance()
+            return self._sab_apply_supplier_confirmation()
+
+    def _sab_apply_supplier_confirmation(self):
         for order in self:
-            if order.sab_supplier_confirmation_state != "deviation":
-                raise ValidationError("Für diese Bestellung liegt keine freizugebende AB-Abweichung vor.")
             for line in order._sab_confirmation_lines():
                 confirmed_qty = line.sab_supplier_confirmed_quantity or line.product_qty
                 if float_compare(

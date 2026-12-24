@@ -52,9 +52,11 @@
                         <list editable="bottom" create="0" delete="0">
                             <field name="display_type" column_invisible="True"/>
                             <field name="product_id" readonly="1"/>
-                            <field name="sab_project_id" string="Projekt" readonly="1" optional="show"/>
-                            <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show"/>
-                            <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>
+                            <field name="sab_material_allocation_grouped" column_invisible="True"/>
+                            <field name="sab_project_id" string="Projekt" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
+                            <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
+                            <field name="sab_grouped_allocation_summary" readonly="1" optional="show"/>
+                            <field name="sab_ordered_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>
                             <field name="sab_ordered_quantity_snapshot" string="Bestellt" readonly="1"/>
                             <field name="sab_supplier_confirmed_quantity" string="AB-Menge"/>
                             <field name="sab_supplier_quantity_deviation" string="Mengenabw." readonly="1"/>

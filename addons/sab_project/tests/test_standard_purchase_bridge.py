@@ -1351,6 +1351,71 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(line.sab_ordered_quantity_snapshot, 6.0)
         self.assertTrue(line._sab_check_persisted_material_allocations())
 
+    def test_supplier_confirmation_includes_explicit_stock_lines(self):
+        _cabinet, _total, _package, requirement, order = self._create_standard_purchase_order()
+        bound = requirement.odoo_purchase_line_id
+        extra = self.env["sab.native.stock.extra"].browse(
+            order.action_sab_add_free_stock()["res_id"])
+        extra.write({"article_id": self.supplier_product.id, "quantity": 5,
+                     "price_unit": 26})
+        extra.action_add()
+        free = extra.result_line_id
+        self.assertNotEqual(bound, free)
+        self.assertFalse(free.sab_purchase_requirement_id)
+        self.assertEqual(free.sab_free_stock_article_id, self.supplier_product)
+        self.assertEqual(set(order._sab_confirmation_lines().ids), set((bound | free).ids))
+        note = self.env["purchase.order.line"].create({
+            "order_id": order.id, "display_type": "line_note", "name": "SYN AB note",
+        })
+        self.assertNotIn(note, order._sab_confirmation_lines())
+        allocations = free._sab_allocation_rows()
+        order.button_approve()
+        self.assertEqual(order.state, "purchase")
+        original_date = fields.Date.to_date(free.date_planned)
+        self.assertEqual(free.sab_ordered_quantity_snapshot, 5)
+        self.assertEqual(free.sab_ordered_price_snapshot, 26)
+        self.assertEqual(free.sab_ordered_delivery_date_snapshot, original_date)
+        self.assertFalse(note.sab_ordered_quantity_snapshot)
+        order.write({"sab_supplier_confirmation_number": "SYN-AB-STOCK",
+                     "sab_supplier_confirmation_date": fields.Date.today()})
+        confirmed_date = original_date + timedelta(days=5)
+        free.write({"sab_supplier_confirmed_quantity": 5,
+                    "sab_supplier_confirmed_price": 27,
+                    "sab_supplier_confirmed_delivery_date": confirmed_date})
+        order.action_sab_record_supplier_confirmation()
+        order.invalidate_recordset()
+        free.invalidate_recordset()
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        self.assertTrue(order.sab_supplier_confirmation_has_deviation)
+        self.assertTrue(free.sab_supplier_price_deviation)
+        self.assertTrue(free.sab_supplier_delivery_deviation)
+        self.assertFalse(free.sab_supplier_quantity_deviation)
+        self.assertEqual((free.product_qty, free.price_unit), (5, 26))
+        self.assertEqual(fields.Date.to_date(free.date_planned), original_date)
+        self.assertEqual(bound.sab_supplier_confirmed_quantity, bound.product_qty)
+        self.assertEqual(free._sab_allocation_rows(), allocations)
+        self.assertEqual(allocations.quantity, 5)
+        self.assertFalse(order.invoice_ids)
+        self.assertTrue(free._sab_check_persisted_material_allocations())
+        free.write({"sab_supplier_confirmed_quantity": 6})
+        with self.assertRaisesRegex(ValidationError, "Mengenabweichungen bei Lager- oder Sammelpositionen"):
+            order.action_sab_accept_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        self.assertEqual((free.product_qty, free.price_unit), (5, 26))
+        self.assertEqual(allocations.quantity, 5)
+        free.write({"sab_supplier_confirmed_quantity": 5})
+        order.action_sab_accept_supplier_confirmation()
+        order.invalidate_recordset()
+        free.invalidate_recordset()
+        self.assertEqual(order.sab_supplier_confirmation_state, "accepted")
+        self.assertEqual((free.product_qty, free.price_unit), (5, 27))
+        self.assertEqual(fields.Date.to_date(free.date_planned), confirmed_date)
+        self.assertEqual(free.sab_ordered_price_snapshot, 26)
+        self.assertEqual(free._sab_allocation_rows(), allocations)
+        self.assertEqual(allocations.quantity, 5)
+        self.assertTrue(free._sab_check_persisted_material_allocations())
+        self.assertFalse(order.invoice_ids)
+
     def test_native_rfq_commitment_becomes_physical_receipt(self):
         from ..models.sab_minimum_stock_native_rfqs import read_native_rfq_commitments
         from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
@@ -3316,6 +3381,10 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         check_allocations()
         self.assertEqual(order.sab_requirement_count, 7)
         self.assertEqual(set(order.sab_source_cabinet_bom_ids.ids), set(cabinets.ids))
+        self.assertEqual(set(order._sab_confirmation_lines().ids), set(lines.ids))
+        for line in lines:
+            self.assertEqual(line.sab_ordered_quantity_snapshot, line.product_qty)
+            self.assertEqual(line.sab_ordered_price_snapshot, line.price_unit)
         entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
         entry.delivery_note = 'SYN-AGG-PARTIAL'
         remaining = {product_ids[code]: quantity for code, quantity in partial_totals.items()}
