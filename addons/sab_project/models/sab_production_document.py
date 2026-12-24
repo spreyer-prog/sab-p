@@ -20,6 +20,14 @@ PRODUCTION_TEST_CHECK_CODES = ("1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "1_6", 
 PRODUCTION_TEST_RESULTS = [("iO", "iO – in Ordnung"), ("niO", "niO – nicht in Ordnung"), ("nr", "nr – nicht relevant")]
 
 
+FINAL_INSPECTION_CHECK_CODES = ("1_0", "1_1", "1_2", "1_3", "1_4", "1_5", "1_6", "1_7", "1_8", "2_1", "2_2", "2_3", "3_0", "3_1", "3_2", "3_3", "3_4", "3_5", "3_6", "3_7",)
+FINAL_INSPECTION_INPUT_FIELDS = tuple(
+    "sab_final_%s_%s" % (code, suffix)
+    for code in FINAL_INSPECTION_CHECK_CODES
+    for suffix in ("result", "initials", "note")
+)
+
+
 class SabProductionDocument(models.Model):
     _name = "sab.production.document"
     _description = "SAB-P Fertigungsdokument"
@@ -191,6 +199,67 @@ class SabProductionDocument(models.Model):
     sab_test_6_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="6.2 Versandbereitschaft", copy=False)
     sab_test_6_2_note = fields.Char(string="Bemerkung 6.2", copy=False)
 
+    sab_final_1_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.0 Anziehmomente der Schraubverbindungen (Stichproben)", copy=False)
+    sab_final_1_0_initials = fields.Char(string="Prüferkürzel 1.0", copy=False)
+    sab_final_1_0_note = fields.Char(string="Bemerkung 1.0", copy=False)
+    sab_final_1_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.1 Hochstrom-Verbindungen gekennzeichnet", copy=False)
+    sab_final_1_1_initials = fields.Char(string="Prüferkürzel 1.1", copy=False)
+    sab_final_1_1_note = fields.Char(string="Bemerkung 1.1", copy=False)
+    sab_final_1_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.2 Sicherungseinsätze eingebaut", copy=False)
+    sab_final_1_2_initials = fields.Char(string="Prüferkürzel 1.2", copy=False)
+    sab_final_1_2_note = fields.Char(string="Bemerkung 1.2", copy=False)
+    sab_final_1_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.3 Schaltplantasche eingebaut", copy=False)
+    sab_final_1_3_initials = fields.Char(string="Prüferkürzel 1.3", copy=False)
+    sab_final_1_3_note = fields.Char(string="Bemerkung 1.3", copy=False)
+    sab_final_1_4_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.4 Abdeckungen komplett eingebaut", copy=False)
+    sab_final_1_4_initials = fields.Char(string="Prüferkürzel 1.4", copy=False)
+    sab_final_1_4_note = fields.Char(string="Bemerkung 1.4", copy=False)
+    sab_final_1_5_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.5 Kennzeichnung aller Geräte", copy=False)
+    sab_final_1_5_initials = fields.Char(string="Prüferkürzel 1.5", copy=False)
+    sab_final_1_5_note = fields.Char(string="Bemerkung 1.5", copy=False)
+    sab_final_1_6_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.6 Transporttrennung nach Vorgabe", copy=False)
+    sab_final_1_6_initials = fields.Char(string="Prüferkürzel 1.6", copy=False)
+    sab_final_1_6_note = fields.Char(string="Bemerkung 1.6", copy=False)
+    sab_final_1_7_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.7 Schutzklasse SK I/II nach Vorgabe", copy=False)
+    sab_final_1_7_initials = fields.Char(string="Prüferkürzel 1.7", copy=False)
+    sab_final_1_7_note = fields.Char(string="Bemerkung 1.7", copy=False)
+    sab_final_1_8_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="1.8 Schutzart IPxx nach Vorgabe", copy=False)
+    sab_final_1_8_initials = fields.Char(string="Prüferkürzel 1.8", copy=False)
+    sab_final_1_8_note = fields.Char(string="Bemerkung 1.8", copy=False)
+    sab_final_2_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.1 Türerden eingebaut", copy=False)
+    sab_final_2_1_initials = fields.Char(string="Prüferkürzel 2.1", copy=False)
+    sab_final_2_1_note = fields.Char(string="Bemerkung 2.1", copy=False)
+    sab_final_2_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.2 Grundparametrierung der Messgeräte", copy=False)
+    sab_final_2_2_initials = fields.Char(string="Prüferkürzel 2.2", copy=False)
+    sab_final_2_2_note = fields.Char(string="Bemerkung 2.2", copy=False)
+    sab_final_2_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="2.3 Anlage geprüft (siehe Prüfprotokoll)", copy=False)
+    sab_final_2_3_initials = fields.Char(string="Prüferkürzel 2.3", copy=False)
+    sab_final_2_3_note = fields.Char(string="Bemerkung 2.3", copy=False)
+    sab_final_3_0_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.0 Schrankbeschriftung", copy=False)
+    sab_final_3_0_initials = fields.Char(string="Prüferkürzel 3.0", copy=False)
+    sab_final_3_0_note = fields.Char(string="Bemerkung 3.0", copy=False)
+    sab_final_3_1_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.1 Prüfaufkleber angebracht", copy=False)
+    sab_final_3_1_initials = fields.Char(string="Prüferkürzel 3.1", copy=False)
+    sab_final_3_1_note = fields.Char(string="Bemerkung 3.1", copy=False)
+    sab_final_3_2_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.2 Schaltschrank fotografiert", copy=False)
+    sab_final_3_2_initials = fields.Char(string="Prüferkürzel 3.2", copy=False)
+    sab_final_3_2_note = fields.Char(string="Bemerkung 3.2", copy=False)
+    sab_final_3_3_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.3 Änderungen im Schaltplan eingetragen", copy=False)
+    sab_final_3_3_initials = fields.Char(string="Prüferkürzel 3.3", copy=False)
+    sab_final_3_3_note = fields.Char(string="Bemerkung 3.3", copy=False)
+    sab_final_3_4_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.4 Schaltplan zur Revision ins technische Büro gegeben", copy=False)
+    sab_final_3_4_initials = fields.Char(string="Prüferkürzel 3.4", copy=False)
+    sab_final_3_4_note = fields.Char(string="Bemerkung 3.4", copy=False)
+    sab_final_3_5_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.5 Fehlende Komponenten gemeldet bzw. nachbestellt", copy=False)
+    sab_final_3_5_initials = fields.Char(string="Prüferkürzel 3.5", copy=False)
+    sab_final_3_5_note = fields.Char(string="Bemerkung 3.5", copy=False)
+    sab_final_3_6_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.6 Dokumentation vollständig beigefügt", copy=False)
+    sab_final_3_6_initials = fields.Char(string="Prüferkürzel 3.6", copy=False)
+    sab_final_3_6_note = fields.Char(string="Bemerkung 3.6", copy=False)
+    sab_final_3_7_result = fields.Selection(PRODUCTION_TEST_RESULTS, string="3.7 Beipack vollständig zusammengestellt und im Schrank deponiert", copy=False)
+    sab_final_3_7_initials = fields.Char(string="Prüferkürzel 3.7", copy=False)
+    sab_final_3_7_note = fields.Char(string="Bemerkung 3.7", copy=False)
+
     _document_per_cabinet = models.Constraint(
         "UNIQUE(production_order_id, cabinet_bom_id, cabinet_instance_no, document_type)",
         "Diese Dokumentart existiert für diesen physischen Schrank bereits.",
@@ -316,6 +385,27 @@ class SabProductionDocument(models.Model):
                     raise ValidationError(_("Bitte begründen, warum die Messwerte nicht anwendbar sind."))
             else:
                 raise ValidationError(_("Messwerte ausdrücklich bestätigen oder Nichtanwendbarkeit begründen."))
+
+    @api.constrains("state", "document_type", "inspector_name", "inspection_date", *FINAL_INSPECTION_INPUT_FIELDS)
+    def _sab_check_final_inspection_completion(self):
+        for record in self:
+            if record.document_type != "final_inspection" or record.state != "completed":
+                continue
+            if not (record.inspector_name or "").strip() or not record.inspection_date:
+                raise ValidationError(_("Prüfer und Prüfdatum müssen angegeben werden."))
+            if record.inspection_date > fields.Date.context_today(record):
+                raise ValidationError(_("Das Prüfdatum darf nicht in der Zukunft liegen."))
+            for code in FINAL_INSPECTION_CHECK_CODES:
+                result = getattr(record, "sab_final_%s_result" % code)
+                initials = (getattr(record, "sab_final_%s_initials" % code) or "").strip()
+                note = (getattr(record, "sab_final_%s_note" % code) or "").strip()
+                label = code.replace("_", ".")
+                if result not in ("iO", "niO", "nr"):
+                    raise ValidationError(_("Endkontrolle %s ist noch nicht bewertet.") % label)
+                if not initials:
+                    raise ValidationError(_("Endkontrolle %s benötigt ein Prüferkürzel.") % label)
+                if result in ("niO", "nr") and not note:
+                    raise ValidationError(_("Endkontrolle %s benötigt eine Begründung.") % label)
 
     def action_mark_completed(self):
         self.write({"state": "completed"})

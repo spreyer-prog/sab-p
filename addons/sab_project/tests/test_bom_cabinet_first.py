@@ -783,6 +783,63 @@ class TestCabinetFirstBom(TransactionCase):
         final_html = final_report._render_qweb_html(final_report.report_name, final_doc.ids)[0]
         self.assertIn('SYN-Endpruefer-315', lxml_html.fromstring(final_html).text_content())
 
+    def test_final_inspection_records_each_check_and_prints_per_instance(self):
+        from odoo import fields
+        from lxml import html as lxml_html
+        from ..models.sab_production_document import FINAL_INSPECTION_CHECK_CODES
+
+        order = self.order(names=('UV-SYN-ENDKONTROLLE',), quantities=(2,))
+        cabinet = self.cabinets(order)[0]
+        cabinet.action_release()
+        production = self.env['sab.production.order'].browse(
+            cabinet.action_create_production_order()['res_id'])
+        production.action_prepare_production_documents()
+        docs = production.document_ids.filtered(lambda d: d.document_type == 'final_inspection')
+        first = docs.filtered(lambda d: d.cabinet_instance_no == 1)
+        second = docs.filtered(lambda d: d.cabinet_instance_no == 2)
+        self.assertEqual(len(FINAL_INSPECTION_CHECK_CODES), 20)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_mark_completed()
+        values = {'inspector_name': 'SYN-Endpruefer-316',
+                  'inspection_date': fields.Date.context_today(first)}
+        for code in FINAL_INSPECTION_CHECK_CODES:
+            values['sab_final_%s_result' % code] = 'iO'
+            values['sab_final_%s_initials' % code] = 'SY316'
+        values['sab_final_1_0_result'] = 'niO'
+        values['sab_final_3_7_result'] = 'nr'
+        values['sab_final_3_7_initials'] = False
+        first.write(values)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'state': 'completed'})
+        first.write({'sab_final_1_0_note': 'SYN-Abweichung-316',
+                     'sab_final_3_7_note': 'SYN-Nicht-anwendbar-316'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_mark_completed()
+        first.write({'sab_final_3_7_initials': 'XY316'})
+        first.action_mark_completed()
+        self.assertEqual(first.state, 'completed')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'sab_final_3_7_result': False})
+        self.assertEqual(first.sab_final_3_7_result, 'nr')
+        self.assertEqual(second.state, 'draft')
+        self.assertFalse(second.sab_final_1_0_result)
+        report = self.env.ref('sab_project.action_report_sab_final_inspection_studio')
+        html = self.env['ir.actions.report']._render_qweb_html(report.report_name, first.ids)[0]
+        tree = lxml_html.fromstring(html)
+        row = tree.xpath("//tr[td[normalize-space(.)='1.0']]")[0]
+        self.assertIn('SY316', row.xpath('./td[3]')[0].text_content())
+        self.assertIn('niO', row.xpath('./td[3]')[0].text_content())
+        self.assertIn('SYN-Abweichung-316', row.xpath('./td[4]')[0].text_content())
+        row = tree.xpath("//tr[td[normalize-space(.)='3.7']]")[0]
+        self.assertIn('XY316', row.xpath('./td[3]')[0].text_content())
+        self.assertIn('nr', row.xpath('./td[3]')[0].text_content())
+        self.assertIn('SYN-Nicht-anwendbar-316', row.xpath('./td[4]')[0].text_content())
+        blank = self.env['ir.actions.report']._render_qweb_html(report.report_name, second.ids)[0]
+        self.assertNotIn('SY316', lxml_html.fromstring(blank).text_content())
+        self.assertNotIn('SYN-Abweichung-316', lxml_html.fromstring(blank).text_content())
+
     def test_delivery_entry_from_specific_confirmed_order(self):
         from odoo.exceptions import AccessError
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
