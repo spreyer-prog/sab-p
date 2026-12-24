@@ -1530,6 +1530,28 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(order.sab_delivery_overdue_count, 1)
         self.assertEqual(self.env["purchase.order.line"].search(line_domain), bound)
         self.assertEqual(self.env["purchase.order"].search(order_domain), order)
+        # Queue only synthetic addresses. Never invoke the actual SMTP sender.
+        self.env.user.partner_id.email = "buyer-overdue@example.invalid"
+        order.partner_id.email = "supplier-overdue@example.invalid"
+        mail_domain = [("model", "=", "purchase.order"), ("res_id", "=", order.id),
+                       ("subject", "=", "Liefertermin-Nachfrage – Bestellung %s" % order.name)]
+        mails = self.env["mail.mail"].sudo()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            (bound | free).action_sab_queue_delivery_reminder()
+        self.assertFalse(mails.search(mail_domain))
+        bound.action_sab_queue_delivery_reminder()
+        mail = mails.search(mail_domain)
+        self.assertEqual(len(mail), 1)
+        self.assertEqual(mail.state, "outgoing")
+        self.assertEqual(mail.email_to, "supplier-overdue@example.invalid")
+        self.assertEqual(mail.author_id, self.env.user.partner_id)
+        self.assertIn("offen: 6", mail.body_html)
+        self.assertIn(yesterday.isoformat(), mail.body_html)
+        self.assertNotIn(tomorrow.isoformat(), mail.body_html)
+        self.assertFalse(mail.attachment_ids or mail.recipient_ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bound.action_sab_queue_delivery_reminder()
+        self.assertEqual(mails.search(mail_domain), mail)
         for qty, count, remainder in ((1, 1, 5), (5, 0, 0)):
             entry = self.env["sab.receipt.entry"].browse(
                 order.action_sab_receipt_entry()["res_id"])
@@ -1546,6 +1568,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                              bound if count else bound.browse())
             self.assertEqual(self.env["purchase.order"].search(order_domain),
                              order if count else order.browse())
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            bound.action_sab_queue_delivery_reminder()
+        self.assertEqual(mails.search(mail_domain), mail)
         self.assertFalse(order.invoice_ids)
 
     def test_native_rfq_commitment_becomes_physical_receipt(self):
