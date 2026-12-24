@@ -669,6 +669,59 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(production.sab_dispatch_approved_at)
         self.assertFalse(production.sab_dispatch_approved_by_id)
 
+    def test_production_documents_follow_own_cabinet_and_complete_print_selection(self):
+        from ..models.sab_production_document import PRODUCTION_DOCUMENT_TYPES
+        from ..models.sab_production_document_printing import EXTRA_PRODUCTION_DOCUMENT_TYPES
+
+        order = self.order(names=('UV1', 'UV2'), quantities=(2, 1))
+        first, second = self.cabinets(order)
+        (first | second).action_release()
+        Production = self.env['sab.production.order']
+        a, b = [Production.browse(c.action_create_production_order()['res_id'])
+                for c in (first, second)]
+        expected_types = set(dict(PRODUCTION_DOCUMENT_TYPES + EXTRA_PRODUCTION_DOCUMENT_TYPES))
+        for production, cabinet, quantity in ((a, first, 2), (b, second, 1)):
+            production.action_prepare_production_documents()
+            docs = production.document_ids
+            self.assertEqual(docs.mapped('cabinet_bom_id'), cabinet)
+            self.assertEqual(len(docs), quantity * len(expected_types))
+            self.assertEqual(set(docs.mapped('document_type')), expected_types)
+            self.assertEqual(set(docs.mapped('cabinet_instance_no')), set(range(1, quantity + 1)))
+            production.action_prepare_production_documents()
+            self.assertEqual(production.document_ids, docs)
+        Document = self.env['sab.production.document']
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            Document.create({'production_order_id': a.id, 'cabinet_bom_id': second.id,
+                             'document_type': 'run_card', 'cabinet_instance_no': 1})
+        Wizard = self.env['sab.production.print.wizard'].with_context(
+            default_production_order_id=a.id, active_id=a.id)
+        wizard = Wizard.create(Wizard.default_get(['production_order_id', 'line_ids']))
+        self.assertEqual(len(wizard.line_ids), 2)
+        self.assertEqual(wizard.line_ids.mapped('cabinet_bom_id'), first)
+        # A partially populated dialog must refresh both physical cabinets.
+        wizard.line_ids.filtered(lambda line: line.cabinet_instance_no == 2).unlink()
+        wizard.action_select_all()
+        self.assertEqual(len(wizard.line_ids), 2)
+        self.assertEqual(len(wizard._selected_documents()), 18)
+        wizard.action_clear_all()
+        row = wizard.line_ids.filtered(lambda line: line.cabinet_instance_no == 1)
+        row.write({'print_run_card': True, 'print_nameplate': True})
+        self.assertEqual(len(wizard._selected_documents()), 2)
+        missing = a.document_ids.filtered(lambda d: d.cabinet_instance_no == 1
+                                          and d.document_type == 'nameplate')
+        missing.unlink()
+        with self.assertRaisesRegex(ValidationError, 'fehlt'), self.env.cr.savepoint():
+            wizard.action_print_selected()
+        a.action_prepare_production_documents()
+        self.assertEqual(len(wizard._selected_documents()), 2)
+        foreign_row = self.env['sab.production.print.wizard.line'].create({
+            'wizard_id': wizard.id, 'cabinet_bom_id': second.id,
+            'cabinet_instance_no': 1, 'print_run_card': True})
+        with self.assertRaisesRegex(ValidationError, 'Schrankzuordnung'), self.env.cr.savepoint():
+            wizard.action_print_selected()
+        foreign_row.unlink()
+        self.assertEqual(len(wizard._selected_documents()), 2)
+
     def test_delivery_entry_from_specific_confirmed_order(self):
         from odoo.exceptions import AccessError
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):

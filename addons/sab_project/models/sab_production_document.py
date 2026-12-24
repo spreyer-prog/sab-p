@@ -208,7 +208,10 @@ class SabProductionDocument(models.Model):
     @api.constrains("cabinet_bom_id", "production_order_id")
     def _check_same_order(self):
         for record in self:
-            if record.cabinet_bom_id.order_id != record.production_order_id.order_id:
+            production = record.production_order_id
+            if (record.cabinet_bom_id.order_id != production.order_id
+                    or (production.bom_id.bom_scope == "cabinet"
+                        and record.cabinet_bom_id != production.bom_id)):
                 raise ValidationError(
                     _("Der ausgewählte Verteiler gehört nicht zum Fertigungsauftrag.")
                 )
@@ -296,16 +299,22 @@ class SabProductionOrderDocuments(models.Model):
             "note": template.sab_nameplate_notes or False,
         }
 
+    def _sab_document_cabinets(self):
+        """Cabinet-first production owns only its own cabinet; legacy total orders keep their scope."""
+        self.ensure_one()
+        bom = self.bom_id
+        if bom.bom_scope == "cabinet":
+            bom.check_access("read")
+            return bom
+        return self.env["sab.project.bom"].search(
+            [("order_id", "=", self.order_id.id), ("bom_scope", "=", "cabinet")],
+            order="id",
+        )
+
     def action_prepare_production_documents(self):
         Document = self.env["sab.production.document"]
         for production in self:
-            cabinet_boms = self.env["sab.project.bom"].search(
-                [
-                    ("order_id", "=", production.order_id.id),
-                    ("bom_scope", "=", "cabinet"),
-                ],
-                order="id",
-            )
+            cabinet_boms = production._sab_document_cabinets()
             if not cabinet_boms:
                 raise ValidationError(
                     _("Für den Auftrag sind keine Verteilerstücklisten vorhanden.")
@@ -346,10 +355,13 @@ class SabProductionOrderDocuments(models.Model):
     def action_view_production_documents(self):
         self.ensure_one()
         action = self.env.ref("sab_project.action_sab_production_documents").read()[0]
+        domain = [("production_order_id", "=", self.id)]
+        if self.bom_id.bom_scope == "cabinet":
+            domain.append(("cabinet_bom_id", "=", self.bom_id.id))
         action.update(
             {
                 "name": _("Protokolle & Fertigungsdokumente"),
-                "domain": [("production_order_id", "=", self.id)],
+                "domain": domain,
                 "context": {"default_production_order_id": self.id},
                 "target": "main",
             }

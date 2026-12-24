@@ -136,14 +136,13 @@ class SabProductionOrderPrinting(models.Model):
         result = super().action_prepare_production_documents()
         Document = self.env["sab.production.document"]
         for production in self:
-            obsolete_documents = production.document_ids.filtered(
-                lambda document: document.document_type in OBSOLETE_PRODUCTION_DOCUMENT_TYPES
-            )
-            if obsolete_documents:
-                obsolete_documents.unlink()
-
+            # Historical documents are not deleted by preparing a new print set.
+            cabinets = production._sab_document_cabinets()
             base_documents = production.document_ids.filtered(
-                lambda document: document.document_type not in dict(EXTRA_PRODUCTION_DOCUMENT_TYPES)
+                lambda document: document.cabinet_bom_id in cabinets
+                and document.document_type not in OBSOLETE_PRODUCTION_DOCUMENT_TYPES
+                and document.document_type not in dict(EXTRA_PRODUCTION_DOCUMENT_TYPES)
+                and 0 < document.cabinet_instance_no <= production._sab_physical_cabinet_count(document.cabinet_bom_id)
             )
             instances = {}
             for document in base_documents:

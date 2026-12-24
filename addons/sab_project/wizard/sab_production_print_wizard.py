@@ -44,9 +44,11 @@ class SabProductionPrintWizard(models.TransientModel):
     @api.model
     def _sab_print_rows_for_production(self, production):
         grouped = {}
+        cabinets = production._sab_document_cabinets()
         documents = production.document_ids.filtered(
-            lambda document: bool(document.cabinet_bom_id)
-            and (document.cabinet_instance_no or 0) > 0
+            lambda document: document.cabinet_bom_id in cabinets
+            and document.document_type in DOCUMENT_FIELD_MAP
+            and 0 < document.cabinet_instance_no <= production._sab_physical_cabinet_count(document.cabinet_bom_id)
         )
         for document in documents.sorted(
             key=lambda d: (
@@ -107,9 +109,9 @@ class SabProductionPrintWizard(models.TransientModel):
             Line.create({"wizard_id": self.id, **row})
             existing_keys.add(key)
         self.invalidate_recordset(["line_ids"])
+        current_keys = {(row["cabinet_bom_id"], row["cabinet_instance_no"]) for row in rows}
         return self.line_ids.filtered(
-            lambda line: bool(line.cabinet_bom_id)
-            and (line.cabinet_instance_no or 0) > 0
+            lambda line: (line.cabinet_bom_id.id, line.cabinet_instance_no) in current_keys
         )
 
     def action_select_all(self):
@@ -157,20 +159,29 @@ class SabProductionPrintWizard(models.TransientModel):
     def _selected_documents(self):
         self.ensure_one()
         selected = self.env["sab.production.document"]
-        valid_lines = self.line_ids.filtered(
-            lambda line: bool(line.cabinet_bom_id)
-            and (line.cabinet_instance_no or 0) > 0
-        )
-        for line in valid_lines:
-            for document_type, field_name in DOCUMENT_FIELD_MAP.items():
-                if not getattr(line, field_name):
-                    continue
-                document = self.production_order_id.document_ids.filtered(
-                    lambda d, cabinet=line.cabinet_bom_id, no=line.cabinet_instance_no, dtype=document_type:
-                    d.cabinet_bom_id == cabinet
+        production = self.production_order_id
+        cabinets = production._sab_document_cabinets()
+        seen = set()
+        for line in self.line_ids:
+            types = [kind for kind, field in DOCUMENT_FIELD_MAP.items() if getattr(line, field)]
+            if not types:
+                continue
+            cabinet = line.cabinet_bom_id
+            no = line.cabinet_instance_no
+            key = (cabinet.id, no)
+            if (not cabinet or cabinet not in cabinets or no <= 0
+                    or no > production._sab_physical_cabinet_count(cabinet) or key in seen):
+                raise ValidationError(_("Die Druckauswahl enthält eine ungültige oder doppelte Schrankzuordnung. Bitte neu öffnen."))
+            seen.add(key)
+            for document_type in types:
+                document = production.document_ids.filtered(
+                    lambda d: d.cabinet_bom_id == cabinet
                     and d.cabinet_instance_no == no
-                    and d.document_type == dtype
-                )[:1]
+                    and d.document_type == document_type
+                )
+                if len(document) != 1:
+                    raise ValidationError(_("Ein ausgewähltes Fertigungsblatt fehlt oder ist nicht eindeutig: %s / Schrank %s / %s. Bitte Dokumente erneut vorbereiten und die Auswahl prüfen.") % (cabinet.display_name, no, document_type))
+                document.check_access("read")
                 selected |= document
         return selected
 
