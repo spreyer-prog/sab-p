@@ -16,6 +16,7 @@ from .sab_purchase_ntg_billing import (
 )
 from .sab_purchase_ntg_invoice_draft import (
     _approved_sale_rows, _same_number, _check_separate_ntg_document, _check_separate_ntg_ledger,
+    _check_separate_ntg_final_history,
 )
 from .sab_purchase_ntg_overview import _review_overview_status
 from .sab_purchase_ntg_scope import invoice_customer_matches
@@ -477,7 +478,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             order.sab_purchase_ntg_separate_correction_document_id = (
                 move.sab_purchase_ntg_correction_ids if state in ('correction_draft', 'correction_cancelled', 'corrected') else False)
 
-    sab_purchase_ntg_residual_note = fields.Text(string='Offene NTG-Restmengen vor Schlussrechnung',
+    sab_purchase_ntg_residual_note = fields.Text(string='Offene genehmigte NTG-Restmengen',
         compute='_compute_sab_purchase_ntg_residual_note', compute_sudo=False, groups=_HISTORY_GROUPS)
 
     def _sab_ntg_residual_scope(self):
@@ -488,15 +489,22 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         separate, status = self._sab_visible_ntg_separate_document()
         finals = origin.sudo().sab_purchase_ntg_final_move_ids.with_env(self.env)
         finals.check_access('read')
+        late = bool(finals and all(move.state == 'posted' for move in finals))
         if (status not in ('posted', 'corrected', 'cancel') or not separate or separate not in moves
-                or len(finals) > 1 or any(move.state != 'draft' for move in finals)
+                or (not late and (len(finals) > 1 or any(move.state != 'draft' for move in finals)))
                 or _review_overview_status(self.sudo(), origin.sudo()) != 'documented'):
-            raise ValidationError(_('Keine eindeutig offene Teilnachtragsrechnung vor der ersten Schlussrechnung.'))
+            raise ValidationError(_('Keine eindeutig offene separate Nachtragsrechnung.'))
         self.sudo().order_line.with_env(self.env).check_access('read')
         pairs = _approved_sale_rows(self.sudo())
+        if late:
+            # Preview only: creation and posting revalidate the complete final
+            # chain under the billing gate. No posted final may contain this NTG.
+            _check_separate_ntg_final_history(
+                self.env['account.move'], origin.sudo(), self.sudo(), pairs, lock=False)
+        allowed_final = finals.browse() if late else finals
         balances, _settled = _check_separate_ntg_ledger(
             self.sudo().sab_purchase_ntg_separate_move_ids, origin.sudo(), self.sudo(),
-            pairs, self.env, allowed=finals, final=finals)
+            pairs, self.env, allowed=allowed_final, final=allowed_final)
         rows = []
         for line, entry in pairs:
             qty, net = balances[line.id]
@@ -514,6 +522,9 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         'sab_purchase_ntg_separate_move_ids.invoice_line_ids.price_subtotal',
         'sab_purchase_ntg_separate_move_ids.reversal_move_ids.state',
         'sab_revision_of_id.sab_purchase_ntg_final_move_ids.state',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.sab_purchase_ntg_correction_ids.state',
+        'sab_revision_of_id.sab_purchase_ntg_final_move_ids.invoice_line_ids.sale_line_ids.order_id',
+        'sab_purchase_ntg_final_document_state',
         'invoice_ids.state', 'order_line.product_uom_qty', 'order_line.price_unit')
     @api.depends_context('uid', 'company')
     def _compute_sab_purchase_ntg_residual_note(self):
@@ -531,6 +542,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         # The preview is never billing authority: recompute and delegate to the
         # existing locked, exact contract and full-history validation.
         origin, _note = self._sab_ntg_residual_scope()
+        if origin.sudo().sab_purchase_ntg_final_move_ids.filtered(lambda move: move.state == 'posted'):
+            raise ValidationError(_('Die Schlussrechnung bleibt unverändert. Bitte eine separate Nachtragsrechnung über die Restmengen vorbereiten.'))
         return origin.action_sab_prepare_ntg_final_draft()
 
     def action_sab_prepare_ntg_reissued_final(self):

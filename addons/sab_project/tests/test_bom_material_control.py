@@ -1805,17 +1805,42 @@ class TestMaterialControl(TransactionCase):
                     later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
                 self.assertEqual(late.invoice_line_ids.sale_line_ids, late_sale_row)
                 self.assertNotIn(sale_row, late.invoice_line_ids.sale_line_ids)
-                self.assertEqual(late.action_sab_book_ntg_separate()['res_id'], late.id)
+                late.invoice_line_ids.ensure_one().quantity = 1
+                self.assertEqual(late.action_sab_book_ntg_partial()['res_id'], late.id)
                 self.assertEqual(late.state, 'posted')
-                self.assertAlmostEqual(late.amount_untaxed, late_entry['net'], places=2)
+                self.assertIn('Rest 1', later.sudo().sab_purchase_ntg_residual_note)
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    later.sudo().action_sab_prepare_ntg_residual_final()
+                followup = self.env['account.move'].sudo().browse(
+                    later.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+                self.assertEqual(followup.invoice_line_ids.sale_line_ids, late_sale_row)
+                self.assertEqual(followup.invoice_line_ids.quantity, 1)
+                self.assertEqual(followup.sab_purchase_ntg_installment_no, 2)
+                self.assertEqual(later.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'], followup.id)
+                followup.invoice_line_ids.quantity = 2
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    followup.action_sab_book_ntg_separate()
+                followup.invoice_line_ids.quantity = 1
+                self.assertEqual(followup.action_sab_book_ntg_separate()['res_id'], followup.id)
+                self.assertEqual(followup.state, 'posted')
+                self.assertAlmostEqual(late.amount_untaxed + followup.amount_untaxed, late_entry['net'], places=2)
                 self.assertEqual(set(history_order.action_sab_open_ntg_billing_history()['domain'][0][2]),
-                                 {partial.id, advance.id, current_final.id, late.id} | prior_documents)
+                                 {partial.id, advance.id, current_final.id, late.id, followup.id} | prior_documents)
                 self.assertTrue(history_order.sab_purchase_ntg_history_net_available)
                 self.assertAlmostEqual(history_order.sab_purchase_ntg_history_posted_net,
                                        base_net + entry['net'] + late_entry['net'], places=2)
-                self.assertEqual(later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], late.id)
-                credit = correct_separate(late, later)
-                self.assertEqual(set(late_sale_row.invoice_lines.move_id.ids), {late.id, credit.id})
+                self.assertFalse(later.sudo().sab_purchase_ntg_residual_note)
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    later.sudo().action_sab_prepare_ntg_next_invoice_draft()
+                self.assertEqual(later.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], followup.id)
+                credit = correct_separate(followup, later)
+                self.assertEqual(set(late_sale_row.invoice_lines.move_id.ids), {late.id, followup.id, credit.id})
+                self.assertIn('Rest 1', later.sudo().sab_purchase_ntg_residual_note)
+                retry = self.env['account.move'].sudo().browse(
+                    later.sudo().action_sab_prepare_ntg_next_invoice_draft()['res_id'])
+                self.assertEqual(retry.sab_purchase_ntg_installment_no, 3)
+                self.assertEqual(retry.invoice_line_ids.quantity, 1)
+                self.assertEqual(retry.invoice_line_ids.sale_line_ids, late_sale_row)
                 self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], current_final.id)
                 self.assertEqual(current_final.state, 'posted')
                 self.assertEqual(current_final.invoice_line_ids.ids, final_lines)

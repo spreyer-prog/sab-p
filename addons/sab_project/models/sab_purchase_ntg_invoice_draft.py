@@ -179,8 +179,12 @@ def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allo
     return balances, moves | credits
 
 
-def _check_separate_ntg_final_history(Move, origin, review, pairs):
-    """Allow a distinct NTG only after an intact current final and exact prior reversals."""
+def _check_separate_ntg_final_history(Move, origin, review, pairs, *, lock=True):
+    """Allow a distinct NTG only after an intact current final and exact prior reversals.
+
+    Read-only previews may skip row locks; all creation and posting callers
+    must use the default locked validation under the original billing gate.
+    """
     # Local import avoids a module-level cycle with the final invoice model.
     from .sab_purchase_ntg_final_draft import _checked_final_chain, _lock_final_history_rows
 
@@ -189,7 +193,8 @@ def _check_separate_ntg_final_history(Move, origin, review, pairs):
         return
     Move.browse(finals.ids).check_access('read')
     # Both callers already hold the original order billing gate.
-    _lock_final_history_rows(Move.env, finals)
+    if lock:
+        _lock_final_history_rows(Move.env, finals)
     current, _past = _checked_final_chain(origin, finals, Move.env)
     if (len(current) != 1 or current.state != 'posted' or current.move_type != 'out_invoice'
             or current.company_id != origin.company_id or current.currency_id != origin.currency_id
@@ -264,8 +269,6 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             if continuation:
                 if not existing.filtered(lambda move: move.state in ('posted', 'cancel')):
                     raise ValidationError(_('Weitere Teilrechnung: Zuerst eine separate Rechnung buchen oder einen ungebuchten Entwurf stornieren.'))
-                if Move.sudo().search_count([('sab_purchase_ntg_final_origin_id', '=', origin.id)]):
-                    raise ValidationError(_('Weitere Teilrechnung: Nur vor der ersten Schlussrechnung zulässig.'))
             elif review.invoice_ids:
                 raise ValidationError(_('Es existieren bereits Rechnungsverknüpfungen zu diesem Nachtrag. Bitte kaufmännisch prüfen.'))
             if any(getattr(review, field) != getattr(origin.sudo(), field) for field in (
@@ -424,9 +427,6 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             if not pairs:
                 raise ValidationError(_('Der Nachtrag ist bereits vollständig abgerechnet.'))
             self.env['sale.order.line'].browse([line.id for line, _entry in pairs]).check_access('read')
-            if partial and self.env['account.move'].sudo().search_count([
-                    ('sab_purchase_ntg_final_origin_id', '=', original.id)]):
-                raise ValidationError(_('Teilnachtragsrechnung: Nur vor der ersten Schlussrechnung zulässig.'))
             balances = _check_separate_ntg_document(self.sudo(), original, source, pairs, allow_partial=True) if partial else None
             if partial:
                 if not any(qty > 0 for qty, _net in balances.values()):
