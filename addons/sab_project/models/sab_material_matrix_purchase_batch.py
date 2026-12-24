@@ -5,7 +5,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from .sab_bom_material_control import _purchaser, _window
 from .sab_material_logic import material_key
-from .sab_material_matrix_edit import _matrix_project_change_rows
+from .sab_material_matrix_edit import _matrix_project_change_rows, _render_matrix_change_details
 from .sab_material_matrix_costs import render_cabinet_costs
 from .sab_sale_order_bom_navigation import _project_matrix_members
 
@@ -132,7 +132,8 @@ class ProjectPurchaseBatch(models.TransientModel):
             cabinet.line_ids.check_access('read')
         rows = [row for order, cabinet in members for row in cabinet._sab_material_rows()]
         projected = _matrix_project_change_rows(rows, snapshot['rows'], self.operation,
-                                                self.new_quantity, self.unit_purchase_price, self.product_id.id)
+                                                self.new_quantity, self.unit_purchase_price, self.product_id.id,
+                                                self.product_id.display_name if self.product_id else None)
         if self.operation == 'remove':
             _assert_nonempty_after_removal(snapshot['rows'], projected, members)
         columns, refs = [], {}
@@ -149,7 +150,8 @@ class ProjectPurchaseBatch(models.TransientModel):
         return (Markup('<h4>%s</h4>') % _('Projekt vor Änderung')
                 + render_cabinet_costs(columns, rows, combined(0), combined(1), refs, currency)
                 + Markup('<h4>%s</h4>') % _('Projekt nach Änderung')
-                + render_cabinet_costs(columns, projected, combined(0), combined(1), refs, currency))
+                + render_cabinet_costs(columns, projected, combined(0), combined(1), refs, currency)
+                + _render_matrix_change_details(columns, projected, snapshot['rows'], refs, currency))
 
     @api.depends('operation', 'new_quantity', 'product_id', 'unit_purchase_price', 'snapshot', 'applied')
     def _compute_preview(self):

@@ -4206,6 +4206,18 @@ class TestMaterialControl(TransactionCase):
         replace = wizard_for('action_sab_matrix_replace_selected')
         replace.write({'product_id': self.replacement.odoo_product_id.id,
                        'unit_purchase_price': 13, 'reason': 'Projektweiter Austausch'})
+        preview = etree.HTML(str(replace.projected_cost_html))
+        details = preview.xpath("//table[thead/tr/th='Geplant']/tbody/tr")
+        self.assertEqual(len(details), 2)
+        for row in details:
+            self.assertIn(self.replacement.odoo_product_id.display_name, ''.join(row[4].itertext()))
+            self.assertIn('13.0000', ''.join(row[4].itertext()))
+        new_key = 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id
+        old_key = 'odoo:%s:pcs:0' % self.product.odoo_product_id.id
+        amounts = lambda key: [''.join(cell.itertext()).strip() for cell in
+                               preview.xpath("//tr[td[13]=$key]/td[9]", key=key)]
+        self.assertEqual(amounts(new_key), ['104.00 ' + self.env.company.currency_id.name] * 2)
+        self.assertEqual(amounts(old_key), ['0.00 ' + self.env.company.currency_id.name] * 2)
         replace.action_apply()
         self.assertEqual(cabinets.mapped('sab_material_current_ek'), [104, 60, 104])
         remove = wizard_for('action_sab_matrix_remove_selected')
@@ -4317,6 +4329,18 @@ class TestMaterialControl(TransactionCase):
         selected = (pa | pb).mapped('sab_material_group_ids').filtered('active')
         replace = batch(selected, {'operation': 'replace', 'product_id': self.replacement.odoo_product_id.id,
                                    'unit_purchase_price': 13})
+        preview = etree.HTML(str(replace.cost_preview))
+        details = preview.xpath("//table[thead/tr/th='Geplant']/tbody/tr")
+        self.assertEqual(len(details), 2)
+        for row in details:
+            self.assertIn(self.replacement.odoo_product_id.display_name, ''.join(row[4].itertext()))
+            self.assertIn('13.0000', ''.join(row[4].itertext()))
+        new_key = 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id
+        old_key = 'odoo:%s:pcs:0' % self.product.odoo_product_id.id
+        amounts = lambda key: [''.join(cell.itertext()).strip() for cell in
+                               preview.xpath("//tr[td[13]=$key]/td[9]", key=key)]
+        self.assertEqual(amounts(new_key), ['104.00 ' + self.env.company.currency_id.name] * 2)
+        self.assertEqual(amounts(old_key), ['0.00 ' + self.env.company.currency_id.name] * 2)
         replace.action_apply()
         self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [104, 60, 104])
         selected = (pa | pb).mapped('sab_material_group_ids').filtered('active')

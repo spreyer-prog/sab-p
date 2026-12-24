@@ -11,6 +11,7 @@ from .sab_bom_material_control import _engineer, _purchaser, _window
 from .sab_bom_material_technical_audit import _technical_edit
 from .sab_material_logic import material_key, totals
 from .sab_material_matrix_costs import render_cabinet_costs
+from .sab_material_matrix_article_costs import render_article_cabinet_costs
 from .sab_sale_order_bom_navigation import _project_matrix_members
 
 
@@ -55,7 +56,7 @@ def _matrix_selection_cabinet_preview(rows, operation, price, new_quantity):
     return result
 
 
-def _matrix_project_change_rows(rows, snapshot, operation, quantity, price, product_id=False):
+def _matrix_project_change_rows(rows, snapshot, operation, quantity, price, product_id=False, product_label=None):
     """Project only the saved allocation identities, including repeated articles in one UV."""
     selected = {row['id']: row for row in snapshot}
     if not selected or len(selected) != len(snapshot) or operation not in ('quantity', 'replace', 'remove'):
@@ -77,11 +78,47 @@ def _matrix_project_change_rows(rows, snapshot, operation, quantity, price, prod
             projected.append(dict(row, quantity=quantity))
         elif operation == 'replace':
             projected.append(dict(row, odoo_product_id=product_id, product_id=False,
-                                  supplier_product_id=False, unit_purchase_price=price))
+                                  supplier_product_id=False, unit_purchase_price=price,
+                                  product=product_label or 'odoo:%s' % product_id))
         # Removal omits this exact row, leaving all frozen references intact.
     if seen != set(selected):
         raise ValueError('Die Materialauswahl ist nicht mehr vollständig. Bitte Matrix neu laden.')
     return projected
+
+
+def _render_matrix_change_details(columns, projected, selected, refs, currency):
+    """Show exact affected allocations and article reference costs before confirmation."""
+    affected = {row['cabinet_id'] for row in selected}
+    scoped_columns = [(cid, label) for cid, label in columns if cid in affected]
+    labels = dict(scoped_columns)
+    selected_ids = {row['id'] for row in selected}
+    planned = {row['id']: row for row in projected if row['id'] in selected_ids}
+
+    def describe(row):
+        if row is None:
+            return 'Entfällt'
+        price = row['unit_purchase_price']
+        return '%s | %g %s | %s' % (row.get('product') or material_key(row),
+            row['quantity'], row['unit'],
+            ('%.4f %s / Einheit' % (price, currency)) if price > 0 else 'EK nicht erfasst')
+
+    detail = Markup('').join(Markup('<tr><td>%s (#%s)</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>') % (
+        labels[row['cabinet_id']], row['cabinet_id'], row.get('lv') or '–', row.get('bmk') or '–',
+        describe(row), describe(planned.get(row['id']))) for row in selected)
+    scoped_refs = {cid: refs[cid] for cid in affected}
+
+    def combined(index):
+        if all(pair[index] is not None for pair in scoped_refs.values()):
+            return [row for pair in scoped_refs.values() for row in pair[index]]
+        return None
+
+    return (Markup('<h5>Ausgewählte Materialzuordnungen – Alt / Neu</h5><div class="table-responsive">'
+                   '<table class="table table-sm"><thead><tr><th>Auftrag / Verteiler</th><th>LV / NTG</th>'
+                   '<th>BMK</th><th>Bisher</th><th>Geplant</th></tr></thead><tbody>%s</tbody></table></div>') % detail
+            + Markup('<h5>Artikelkosten der betroffenen Verteiler nach Änderung</h5>')
+            + render_article_cabinet_costs(scoped_columns,
+                [row for row in projected if row['cabinet_id'] in affected],
+                combined(0), combined(1), scoped_refs, currency))
 
 
 def _matrix_project_editable_scope(project, expected_order_ids=None):
@@ -596,7 +633,8 @@ class MatrixTechnicalReplace(models.TransientModel):
             if scope['order_id'] != order.id or matching != set(lines.ids):
                 raise ValidationError(_('Der Verteilerumfang wurde geändert. Bitte Matrix neu laden.'))
         projected = _matrix_project_change_rows(rows, snapshot, source.operation,
-                                                self.new_quantity, self.unit_purchase_price, product.id)
+                                                self.new_quantity, self.unit_purchase_price, product.id,
+                                                product.display_name if product else None)
         columns, references = [], {}
         for member, cabinet in members:
             label = cabinet.cabinet_line_id.description or cabinet.name
@@ -611,8 +649,9 @@ class MatrixTechnicalReplace(models.TransientModel):
             if all(pair[index] is not None for pair in refs.values()):
                 return [r for pair in refs.values() for r in pair[index]]
             return None
-        return render_cabinet_costs(columns, projected, combined(0), combined(1), refs,
-                                    order.company_id.currency_id.name)
+        currency = order.company_id.currency_id.name
+        return (render_cabinet_costs(columns, projected, combined(0), combined(1), refs, currency)
+                + _render_matrix_change_details(columns, projected, snapshot, refs, currency))
 
     @api.depends('source_fingerprint', 'operation', 'unit_purchase_price', 'new_quantity')
     def _compute_selected_costs(self):
