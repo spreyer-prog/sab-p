@@ -82,4 +82,22 @@
     <field name="perm_create" eval="1"/>
     <field name="perm_unlink" eval="1"/>
   </record>
+  <record id="access_matrix_purchase_batch_buyer" model="ir.model.access">
+      <field name="name">Projektweite Einkaufs-Sammeländerung</field>
+      <field name="model_id" ref="model_sab_matrix_purchase_batch"/>
+      <field name="group_id" ref="sab_project.group_sab_purchasing"/>
+      <field name="perm_read" eval="1"/>
+      <field name="perm_write" eval="1"/>
+      <field name="perm_create" eval="1"/>
+      <field name="perm_unlink" eval="1"/>
+  </record>
+  <record id="access_matrix_purchase_batch_admin" model="ir.model.access">
+      <field name="name">Projektweite Einkaufs-Sammeländerung Administration</field>
+      <field name="model_id" ref="model_sab_matrix_purchase_batch"/>
+      <field name="group_id" ref="base.group_system"/>
+      <field name="perm_read" eval="1"/>
+      <field name="perm_write" eval="1"/>
+      <field name="perm_create" eval="1"/>
+      <field name="perm_unlink" eval="1"/>
+  </record>
 </odoo>

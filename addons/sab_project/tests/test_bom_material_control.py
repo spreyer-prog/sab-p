@@ -4286,3 +4286,75 @@ class TestMaterialControl(TransactionCase):
             self.project.with_user(user).action_sab_matrix_project_purchase_groups()
         with self.assertRaises(AccessError):
             self.project.with_user(user).action_sab_matrix_cell('supplier', 0, 'odoo:1:pcs:0')
+
+    def test_project_purchase_batch_quantity_exchange_removal(self):
+        self.receive(self.product, 20)
+        a, b = self.order(names=('UV1', 'UV2')), self.order(names=('UV1',))
+        ca, cb = self.cabinets(a), self.cabinets(b)
+        pa, pb = self.package(a, ca[0]), self.package(b, cb)
+        pa.action_release_for_purchase(); pb.action_release_for_purchase()
+        selected = (pa | pb).mapped('sab_material_group_ids').filtered('active')
+        base = deepcopy((ca | cb).mapped('sab_material_baseline'))
+        tech = deepcopy((ca[0] | cb).mapped('sab_material_release_rows'))
+        def batch(groups, values):
+            action = groups.action_sab_matrix_purchase_batch()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            wizard.write(dict(values, reason='Synthetische Einkaufsoptimierung', confirm_allocation=True))
+            self.assertTrue(wizard.preview_valid, wizard.cost_preview)
+            return wizard
+        quantity = batch(selected, {'operation': 'quantity', 'new_quantity': 8})
+        self.assertIn('220.00 ' + self.env.company.currency_id.name, str(quantity.cost_preview))
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [60, 60, 60])
+        quantity.action_apply()
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [80, 60, 80])
+        self.assertTrue(quantity.applied)
+        requirements = (pa | pb).purchase_requirement_ids
+        self.assertEqual(requirements.mapped('quantity'), [8, 8])
+        self.assertEqual(requirements.mapped('project_reserved_quantity'), [8, 8])
+        self.assertFalse(requirements.odoo_purchase_line_id)
+        with self.assertRaises(ValidationError):
+            quantity.action_apply()
+        selected = (pa | pb).mapped('sab_material_group_ids').filtered('active')
+        replace = batch(selected, {'operation': 'replace', 'product_id': self.replacement.odoo_product_id.id,
+                                   'unit_purchase_price': 13})
+        replace.action_apply()
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [104, 60, 104])
+        selected = (pa | pb).mapped('sab_material_group_ids').filtered('active')
+        remove = batch(selected, {'operation': 'remove'})
+        remove.action_apply()
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [0, 60, 0])
+        self.assertEqual((ca | cb).mapped('sab_material_baseline'), base)
+        self.assertEqual((ca[0] | cb).mapped('sab_material_release_rows'), tech)
+        self.assertEqual(len(pa.sab_material_change_ids), 3)
+        self.assertEqual(len(pb.sab_material_change_ids), 3)
+
+    def test_project_purchase_batch_rejects_stale_and_forged_selection(self):
+        a, b = self.order(names=('UV1',)), self.order(names=('UV1',))
+        ca, cb = self.cabinets(a), self.cabinets(b)
+        pa, pb = self.package(a, ca), self.package(b, cb)
+        groups = (pa | pb).mapped('sab_material_group_ids').filtered('active')
+        action = groups.action_sab_matrix_purchase_batch()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'new_quantity': 9, 'reason': 'Veraltete Auswahl', 'confirm_allocation': True})
+        with self.assertRaises(ValidationError):
+            wizard.write({'group_ids': [Command.set(pa.sab_material_group_ids.ids)]})
+        with self.assertRaises(AccessError):
+            self.env['sab.matrix.purchase.batch'].create({'project_id': self.project.id})
+        Editor = type(self.env['sab.bom.material.edit'])
+        original_apply = Editor.action_apply
+        def fail_second(editor):
+            if editor.bom_id == pb:
+                raise ValidationError('Synthetische Sperre des zweiten Pakets')
+            return original_apply(editor)
+        with patch.object(Editor, 'action_apply', fail_second), self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [60, 60])
+        self.assertFalse((pa | pb).sab_material_change_ids)
+        self.assertFalse(wizard.applied)
+        other = self.edit(pb.sab_material_group_ids)
+        other.line_ids.quantity = 7
+        self.apply(other)
+        with self.assertRaises(ValidationError):
+            wizard.action_apply()
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [60, 70])
+        self.assertFalse(wizard.applied)
