@@ -5,6 +5,29 @@ from odoo.exceptions import ValidationError
 class SabPurchaseRequirementStandardOrderSelection(models.Model):
     _inherit = "sab.purchase.requirement"
 
+    def action_sab_matrix_review_supplier(self):
+        """Review a single released material requirement without creating an order."""
+        self.ensure_one()
+        self._sab_check_standard_purchase_user()
+        self._sab_check_bom_source()
+        self._sab_check_native_purchase_company()
+        self._sab_lock_material_ordering()
+        if (not self.bom_id.sab_cabinet_first or self.bom_id.bom_scope != 'procurement'
+                or self.bom_id.purchase_release_state != 'released'
+                or self.state != 'open' or self.optional or self.bom_line_id.sab_material_removed
+                or self.quantity_to_order <= 0 or self.odoo_purchase_line_id or self.purchase_order_line_id
+                or not self.odoo_product_id):
+            raise ValidationError(_('Diese Materialposition ist nicht mehr frei zur Lieferantenauswahl. Bitte Matrix neu laden.'))
+        company = self.bom_id._sab_purchase_workflow_order().company_id
+        assignment = self.env['sab.supplier.assignment.wizard']
+        if not assignment._candidates(self.odoo_product_id, company, self._sab_expected_odoo_uom()):
+            return assignment._open(requirements=self, ask_confirmation=False, resume_order=True)
+        context = {'active_ids': self.ids, 'sab_requirement_ids': self.ids}
+        wizard = self.env['sab.supplier.choice.wizard'].with_context(**context).create({})
+        return {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
+                'target': 'new', 'context': context}
+
     def action_create_standard_purchase_orders_from_selection(self):
         """Create native Odoo purchase orders only for explicitly selected rows.
 

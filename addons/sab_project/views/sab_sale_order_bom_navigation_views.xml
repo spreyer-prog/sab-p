@@ -141,6 +141,8 @@
                 <field name="shortage_quantity" string="Fehlmenge"/>
                 <field name="quantity_to_order" string="Bestellmenge"/>
                 <field name="supplier_id" string="Lieferant"/>
+                <button name="action_sab_matrix_review_supplier" type="object" string="Lieferant / EK prüfen" icon="fa-truck"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <field name="unit_purchase_price" string="Netto-EK je Einheit"/>
                 <field name="sab_purchase_signal" string="Artikel-Ampel" widget="badge"
                        decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>

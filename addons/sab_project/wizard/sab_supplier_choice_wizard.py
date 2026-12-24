@@ -40,6 +40,15 @@ class SabSupplierChoiceWizard(models.TransientModel):
 
     line_ids = fields.One2many('sab.supplier.choice.wizard.line', 'wizard_id', string='Lieferantenauswahl')
 
+    can_apply_without_order = fields.Boolean(compute='_compute_can_apply_without_order')
+
+    @api.depends('line_ids.requirement_id.bom_id.sab_cabinet_first', 'line_ids.requirement_id.bom_id.bom_scope')
+    def _compute_can_apply_without_order(self):
+        for wizard in self:
+            requirements = wizard.line_ids.mapped('requirement_id')
+            wizard.can_apply_without_order = bool(requirements) and all(
+                r.bom_id.sab_cabinet_first and r.bom_id.bom_scope == 'procurement' for r in requirements)
+
     @api.model
     def default_get(self, fields_list):
         _check_purchaser(self.env)
@@ -109,6 +118,12 @@ class SabSupplierChoiceWizard(models.TransientModel):
         return super().write(vals)
 
     def action_continue(self):
+        return self._sab_apply_reviewed_suppliers(create_order=True)
+
+    def action_apply_without_order(self):
+        return self._sab_apply_reviewed_suppliers(create_order=False)
+
+    def _sab_apply_reviewed_suppliers(self, *, create_order):
         self.ensure_one()
         _check_purchaser(self.env)
         self.check_access('write')
@@ -119,6 +134,9 @@ class SabSupplierChoiceWizard(models.TransientModel):
             raise ValidationError(_('Doppelte Materialposition in der Lieferantenauswahl.'))
         with self.env.cr.savepoint():
             requirements._sab_lock_material_ordering()
+            if not create_order and requirements.filtered(lambda r: not r.bom_id.sab_cabinet_first
+                    or r.bom_id.bom_scope != 'procurement'):
+                raise ValidationError(_('Lieferanten ohne Bestellung können nur für freigegebene Gesamtstücklisten übernommen werden.'))
             selections = {}
             for line in self.line_ids:
                 requirement = line.requirement_id
@@ -132,7 +150,9 @@ class SabSupplierChoiceWizard(models.TransientModel):
                     'unit_purchase_price': line.selected_unit_purchase_price,
                 }
             requirements._sab_apply_supplier_costs(selections)
-            return requirements.action_create_standard_purchase_orders()
+            if create_order:
+                return requirements.action_create_standard_purchase_orders()
+            return {'type': 'ir.actions.act_window_close'}
 
 
 class SabSupplierChoiceWizardLine(models.TransientModel):
