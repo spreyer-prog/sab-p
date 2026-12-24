@@ -1,3 +1,5 @@
+import math
+
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.float_utils import float_compare
@@ -33,6 +35,16 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
         digits="Product Price",
         copy=False,
     )
+    sab_supplier_zero_quantity_confirmed = fields.Boolean(
+        string="AB-Menge ausdrücklich 0",
+        help="Lieferant bestätigt keine Lieferung. Nicht mit fehlender Eingabe verwechseln.",
+        copy=False,
+    )
+    sab_supplier_zero_price_confirmed = fields.Boolean(
+        string="AB-EK ausdrücklich 0",
+        help="Lieferant bestätigt eine kostenfreie Position.",
+        copy=False,
+    )
     sab_supplier_confirmed_delivery_date = fields.Date(
         string="AB-Liefertermin",
         copy=False,
@@ -50,12 +62,37 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
         compute="_compute_sab_supplier_confirmation_deviation",
     )
 
+    @api.onchange("sab_supplier_zero_quantity_confirmed", "sab_supplier_zero_price_confirmed")
+    def _onchange_sab_confirmation_explicit_zero(self):
+        for line in self:
+            if line.sab_supplier_zero_quantity_confirmed:
+                line.sab_supplier_confirmed_quantity = 0.0
+            if line.sab_supplier_zero_price_confirmed:
+                line.sab_supplier_confirmed_price = 0.0
+
+    def _sab_validate_confirmation_values(self):
+        for line in self:
+            for value, explicit_zero in (
+                (line.sab_supplier_confirmed_quantity, line.sab_supplier_zero_quantity_confirmed),
+                (line.sab_supplier_confirmed_price, line.sab_supplier_zero_price_confirmed),
+            ):
+                if not math.isfinite(value) or value < 0:
+                    raise ValidationError(_("AB-Menge und AB-EK müssen endlich und nicht negativ sein."))
+                if explicit_zero and value != 0:
+                    raise ValidationError(_("Eine ausdrücklich bestätigte Null darf keinen abweichenden Zahlenwert enthalten."))
+        return True
+
     @api.depends(
         "sab_ordered_quantity_snapshot",
         "sab_ordered_price_snapshot",
         "sab_ordered_delivery_date_snapshot",
         "sab_supplier_confirmed_quantity",
         "sab_supplier_confirmed_price",
+        "sab_supplier_zero_quantity_confirmed",
+        "sab_supplier_zero_price_confirmed",
+        "product_qty",
+        "price_unit",
+        "date_planned",
         "sab_supplier_confirmed_delivery_date",
         "product_uom_id",
         "order_id.currency_id",
@@ -69,7 +106,7 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
             )
             price_reference = (
                 line.sab_ordered_price_snapshot
-                if line.sab_ordered_price_snapshot
+                if line.sab_ordered_quantity_snapshot or line.sab_ordered_price_snapshot
                 else line.price_unit
             )
             date_reference = (
@@ -77,7 +114,7 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
                 or (fields.Date.to_date(line.date_planned) if line.date_planned else False)
             )
             line.sab_supplier_quantity_deviation = bool(
-                line.sab_supplier_confirmed_quantity
+                (line.sab_supplier_confirmed_quantity or line.sab_supplier_zero_quantity_confirmed)
                 and float_compare(
                     line.sab_supplier_confirmed_quantity,
                     quantity_reference or 0.0,
@@ -86,7 +123,7 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
             )
             currency = line.order_id.currency_id or line.company_id.currency_id
             line.sab_supplier_price_deviation = bool(
-                line.sab_supplier_confirmed_price
+                (line.sab_supplier_confirmed_price or line.sab_supplier_zero_price_confirmed)
                 and float_compare(
                     line.sab_supplier_confirmed_price,
                     price_reference or 0.0,
@@ -199,7 +236,7 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                 values = {}
                 if not line.sab_ordered_quantity_snapshot:
                     values["sab_ordered_quantity_snapshot"] = line.product_qty
-                if not line.sab_ordered_price_snapshot:
+                if not line.sab_ordered_quantity_snapshot and not line.sab_ordered_price_snapshot:
                     values["sab_ordered_price_snapshot"] = line.price_unit
                 if not line.sab_ordered_delivery_date_snapshot:
                     values["sab_ordered_delivery_date_snapshot"] = (
@@ -231,12 +268,14 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
             if not order.sab_supplier_confirmation_date:
                 raise ValidationError("Bitte das Datum der Lieferanten-Auftragsbestätigung eintragen.")
 
+            lines = order._sab_confirmation_lines()
+            lines._sab_validate_confirmation_values()
             order._sab_snapshot_approved_order_values()
-            for line in order._sab_confirmation_lines():
+            for line in lines:
                 values = {}
-                if not line.sab_supplier_confirmed_quantity:
+                if not line.sab_supplier_confirmed_quantity and not line.sab_supplier_zero_quantity_confirmed:
                     values["sab_supplier_confirmed_quantity"] = line.product_qty
-                if not line.sab_supplier_confirmed_price:
+                if not line.sab_supplier_confirmed_price and not line.sab_supplier_zero_price_confirmed:
                     values["sab_supplier_confirmed_price"] = line.price_unit
                 if not line.sab_supplier_confirmed_delivery_date:
                     values["sab_supplier_confirmed_delivery_date"] = (
@@ -284,7 +323,21 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
             lines._sab_lock_membership_change()
             lines.invalidate_recordset()
             lines.check_access("write")
+            lines._sab_validate_confirmation_values()
             for line in lines:
+                if line.sab_supplier_zero_quantity_confirmed:
+                    raise ValidationError(_(
+                        "Der Lieferant bestätigt eine Nullmenge. Bitte den offenen Bestellbedarf "
+                        "gesondert klären; die Bestellung wird nicht automatisch storniert."
+                    ))
+                if line.sab_supplier_zero_price_confirmed and (
+                    line.qty_received or line.qty_invoiced or line.invoice_lines
+                    or line.move_ids.filtered(lambda move: move.state == "done")
+                ):
+                    raise ValidationError(_(
+                        "Ein bestätigter Nullpreis darf nach Wareneingang oder Rechnung "
+                        "nicht automatisch übernommen werden. Bitte die Belege gesondert klären."
+                    ))
                 confirmed_qty = line.sab_supplier_confirmed_quantity or line.product_qty
                 if ((line.sab_free_stock_article_id or line.sab_material_allocation_grouped)
                         and confirmed_qty != line.product_qty):
@@ -324,7 +377,10 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                     )
                 values = {
                     "product_qty": confirmed_qty,
-                    "price_unit": line.sab_supplier_confirmed_price or line.price_unit,
+                    "price_unit": (
+                        0.0 if line.sab_supplier_zero_price_confirmed
+                        else line.sab_supplier_confirmed_price or line.price_unit
+                    ),
                 }
                 if line.sab_supplier_confirmed_delivery_date:
                     values["date_planned"] = fields.Datetime.to_datetime(

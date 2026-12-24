@@ -59,9 +59,11 @@
                             <field name="sab_ordered_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>
                             <field name="sab_ordered_quantity_snapshot" string="Bestellt" readonly="1"/>
                             <field name="sab_supplier_confirmed_quantity" string="AB-Menge"/>
+                            <field name="sab_supplier_zero_quantity_confirmed" string="0 bestätigt" optional="show" readonly="display_type"/>
                             <field name="sab_supplier_quantity_deviation" string="Mengenabw." readonly="1"/>
                             <field name="sab_ordered_price_snapshot" string="Bestell-EK" readonly="1"/>
                             <field name="sab_supplier_confirmed_price" string="AB-EK"/>
+                            <field name="sab_supplier_zero_price_confirmed" string="0 EUR bestätigt" optional="show" readonly="display_type"/>
                             <field name="sab_supplier_price_deviation" string="Preisabw." readonly="1"/>
                             <field name="sab_ordered_delivery_date_snapshot" string="Bestelltermin" readonly="1"/>
                             <field name="sab_supplier_confirmed_delivery_date" string="AB-Liefertermin"/>

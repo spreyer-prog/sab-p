@@ -1416,6 +1416,88 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertTrue(free._sab_check_persisted_material_allocations())
         self.assertFalse(order.invoice_ids)
 
+        # A deliberately confirmed zero price before any receipt or bill
+        # must not silently restore the previously accepted price.
+        free.write({"sab_supplier_confirmed_price": 0.0,
+                    "sab_supplier_zero_price_confirmed": True})
+        order.action_sab_record_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        self.assertTrue(free.sab_supplier_price_deviation)
+        order.action_sab_accept_supplier_confirmation()
+        self.assertEqual(free.price_unit, 0.0)
+        self.assertEqual(free.sab_ordered_price_snapshot, 26)
+        self.assertEqual(free._sab_allocation_rows(), allocations)
+        self.assertEqual(allocations.quantity, 5)
+        self.assertTrue(free._sab_check_persisted_material_allocations())
+        self.assertFalse(order.invoice_ids)
+
+    def test_supplier_confirmation_explicit_zero_is_not_missing_input(self):
+        _cabinet, _total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        line = order.order_line
+        original_quantity = line.product_qty
+        original_price = line.price_unit
+        original_moves = [(move.id, move.product_uom_qty, move.state)
+                          for move in order.picking_ids.move_ids]
+        order.write({"sab_supplier_confirmation_number": "SYN-AB-ZERO",
+                     "sab_supplier_confirmation_date": fields.Date.today()})
+        line.write({"sab_supplier_confirmed_quantity": 0.0,
+                    "sab_supplier_confirmed_price": 0.0,
+                    "sab_supplier_zero_quantity_confirmed": True,
+                    "sab_supplier_zero_price_confirmed": True})
+        order.action_sab_record_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        self.assertTrue(line.sab_supplier_quantity_deviation)
+        self.assertTrue(line.sab_supplier_price_deviation)
+        self.assertEqual((line.sab_supplier_confirmed_quantity,
+                          line.sab_supplier_confirmed_price), (0.0, 0.0))
+        with self.assertRaisesRegex(ValidationError, "Nullmenge"):
+            order.action_sab_accept_supplier_confirmation()
+        self.assertEqual((line.product_qty, line.price_unit),
+                         (original_quantity, original_price))
+        self.assertEqual([(move.id, move.product_uom_qty, move.state)
+                          for move in order.picking_ids.move_ids], original_moves)
+        line.write({"sab_supplier_confirmed_quantity": original_quantity})
+        with self.assertRaisesRegex(ValidationError, "bestätigte Null"):
+            order.action_sab_record_supplier_confirmation()
+        with self.assertRaisesRegex(ValidationError, "bestätigte Null"):
+            order.action_sab_accept_supplier_confirmation()
+        line.write({"sab_supplier_zero_quantity_confirmed": False,
+                    "sab_supplier_confirmed_quantity": 0.0,
+                    "sab_supplier_zero_price_confirmed": False,
+                    "sab_supplier_confirmed_price": 0.0})
+        order.action_sab_record_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "matched")
+        self.assertEqual((line.sab_supplier_confirmed_quantity,
+                          line.sab_supplier_confirmed_price),
+                         (original_quantity, original_price))
+        self.assertEqual((line.sab_ordered_quantity_snapshot,
+                          line.sab_ordered_price_snapshot),
+                         (original_quantity, original_price))
+        self.assertFalse(order.invoice_ids)
+
+        # The new zero-price transfer must never rewrite a line with
+        # actual historical goods receipts, including a partial receipt.
+        entry = self.env["sab.receipt.entry"].browse(
+            order.action_sab_receipt_entry()["res_id"])
+        entry.delivery_note = "SYN-AB-ZERO-RECEIPT"
+        for row in entry.line_ids:
+            row.delivery_qty = 1
+        entry.action_book()
+        line.invalidate_recordset()
+        self.assertEqual(line.qty_received, 1)
+        booked_moves = [(move.id, move.product_uom_qty, move.state)
+                        for move in order.picking_ids.move_ids]
+        line.write({"sab_supplier_confirmed_price": 0.0,
+                    "sab_supplier_zero_price_confirmed": True})
+        order.action_sab_record_supplier_confirmation()
+        with self.assertRaisesRegex(ValidationError, "Nullpreis"):
+            order.action_sab_accept_supplier_confirmation()
+        self.assertEqual((line.product_qty, line.price_unit, line.qty_received),
+                         (original_quantity, original_price, 1))
+        self.assertEqual([(move.id, move.product_uom_qty, move.state)
+                          for move in order.picking_ids.move_ids], booked_moves)
+        self.assertFalse(order.invoice_ids)
+
     def test_native_rfq_commitment_becomes_physical_receipt(self):
         from ..models.sab_minimum_stock_native_rfqs import read_native_rfq_commitments
         from ..models.sab_minimum_stock_native_receipts import read_confirmed_native_receipts
