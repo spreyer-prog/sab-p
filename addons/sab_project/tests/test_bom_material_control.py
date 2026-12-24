@@ -1841,6 +1841,20 @@ class TestMaterialControl(TransactionCase):
                 self.assertEqual(retry.sab_purchase_ntg_installment_no, 3)
                 self.assertEqual(retry.invoice_line_ids.quantity, 1)
                 self.assertEqual(retry.invoice_line_ids.sale_line_ids, late_sale_row)
+                # Accounting navigation must retain the complete separate history,
+                # including corrected installments, without leaking the original final.
+                separate_history = later.sudo().action_sab_open_ntg_separate_history()
+                self.assertEqual(set(separate_history['domain'][0][2]),
+                                 {late.id, followup.id, credit.id, retry.id})
+                self.assertFalse(separate_history['context']['create'])
+                all_separate = set(history_order.action_sab_open_ntg_separate_history()['domain'][0][2])
+                self.assertTrue({late.id, followup.id, credit.id, retry.id}.issubset(all_separate))
+                self.assertFalse({partial.id, advance.id, current_final.id}.intersection(all_separate))
+                for document in (late, followup, credit, retry):
+                    self.assertEqual(document.action_sab_open_ntg_contract_source()['res_id'], later.id)
+                self.assertEqual(current_final.action_sab_open_ntg_contract_source()['res_id'], order.id)
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    partial.action_sab_open_ntg_contract_source()
                 self.assertEqual(order.sudo().action_sab_prepare_ntg_final_draft()['res_id'], current_final.id)
                 self.assertEqual(current_final.state, 'posted')
                 self.assertEqual(current_final.invoice_line_ids.ids, final_lines)

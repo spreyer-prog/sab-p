@@ -315,6 +315,23 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             raise ValidationError(_('Abrechnungshistorie: Fremde Firma oder Belegart.'))
         return origin, orders, moves
 
+    def action_sab_open_ntg_separate_history(self):
+        """Show the complete readable separate invoice/reversal scope, not the contract final."""
+        origin, orders, moves = self._sab_ntg_billing_history_scope()
+        reviews = self if self.sab_purchase_ntg_review else orders - origin
+        separate = moves.filtered(lambda move: move.sab_purchase_ntg_draft_review_id in reviews)
+        related = separate
+        frontier = separate
+        while frontier:
+            frontier = moves.filtered(lambda move: move.reversed_entry_id in frontier
+                                      or move.sab_purchase_ntg_correction_of_id in frontier) - related
+            related |= frontier
+        return {'type': 'ir.actions.act_window', 'name': _('Separate Nachtragsrechnungen und Berichtigungen'),
+                'res_model': 'account.move', 'view_mode': 'list,form', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_account_move_sab_ntg_billing_history_list').id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', related.ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
     def action_sab_open_ntg_billing_history(self):
         _origin, _orders, moves = self._sab_ntg_billing_history_scope()
         return {'type': 'ir.actions.act_window', 'name': _('Abrechnungshistorie – Auftrag und Nachträge'),
@@ -921,6 +938,29 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         string='SAB-P-Rechnungsberichtigung', readonly=True, copy=False)
     _unique_ntg_correction = models.Constraint('UNIQUE(sab_purchase_ntg_correction_of_id)',
         'Für diese SAB-P-Rechnung existiert bereits eine Berichtigung.')
+
+    def action_sab_open_ntg_contract_source(self):
+        """Navigate back to the exact original order or technical review, without changing it."""
+        self.ensure_one()
+        self.check_access('read')
+        document = self.sab_purchase_ntg_correction_of_id or self
+        document.check_access('read')
+        if document != self and self.reversed_entry_id != document:
+            raise ValidationError(_('Die Berichtigung ist nicht eindeutig zugeordnet.'))
+        review = document.sab_purchase_ntg_draft_review_id
+        final_origin = document.sab_purchase_ntg_final_origin_id
+        if bool(review) == bool(final_origin):
+            raise ValidationError(_('Keine eindeutige SAB-P-Abrechnungsgrundlage vorhanden.'))
+        source = review or final_origin
+        origin, orders, moves = source._sab_ntg_billing_history_scope()
+        if (self not in moves or document not in moves or source not in orders
+                or self.company_id != origin.company_id or document.company_id != origin.company_id
+                or (review and not review.sab_purchase_ntg_review)
+                or (final_origin and final_origin != origin)):
+            raise ValidationError(_('Die Abrechnungsgrundlage gehört nicht eindeutig zu diesem Beleg.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Abrechnungsgrundlage öffnen'),
+                'res_model': 'sale.order', 'res_id': source.id, 'view_mode': 'form',
+                'views': [(False, 'form')], 'target': 'current', 'context': {'create': False}}
 
     def _sab_lock_ntg_correction_scope(self, correction=None):
         self.ensure_one()
