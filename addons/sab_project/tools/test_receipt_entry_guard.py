@@ -9,6 +9,7 @@ create_reviewed_entry = G['create_reviewed_entry']
 assert_review_creation = G['assert_review_creation']
 assert_header_edit = G['assert_header_edit']
 receipt_document_values = G['receipt_document_values']
+receipt_rejection_values = G['receipt_rejection_values']
 assert_line_edit = G['assert_line_edit']
 
 
@@ -82,6 +83,23 @@ class TestReceiptEntryGuard(unittest.TestCase):
                 receipt_document_values('123', '2026-12-24', invalid, 'scan.pdf', None)
         with self.assertRaises(ValueError):
             receipt_document_values('123', '2026-12-24', b'YWJj', 'bad\nname', None)
+
+    def test_rejection_requires_zero_quantities_and_reason(self):
+        result = receipt_rejection_values([(1, 0), (2, 0)], ' REJECT-1 ', '2026-12-24',
+                                          b'YWJj', 'scan.pdf', ' Falsche Ware ')
+        self.assertEqual(result['sab_supplier_delivery_note_number'], 'REJECT-1')
+        self.assertEqual(result['sab_supplier_receipt_discrepancy'], 'Falsche Ware')
+        self.assertEqual(result['sab_supplier_delivery_note_file'], b'YWJj')
+        for entries in ([], [(1, 1)], [(1, -1)], [(1, 0.00001)], [(1, float('nan'))],
+                        [(1, 0), (2, float('inf'))]):
+            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, 'exakt 0'):
+                receipt_rejection_values(entries, 'R', '2026-12-24', False, None, 'Grund')
+        with self.assertRaisesRegex(ValueError, 'Begründung'):
+            receipt_rejection_values([(1, 0)], 'R', '2026-12-24', False, None, ' ')
+        with self.assertRaisesRegex(ValueError, 'Lieferscheinnummer'):
+            receipt_rejection_values([(1, 0)], '', '2026-12-24', False, None, 'Grund')
+        with self.assertRaisesRegex(ValueError, 'Lieferscheindatei'):
+            receipt_rejection_values([(1, 0)], 'R', '2026-12-24', b'%%%%', 'scan.pdf', 'Grund')
 
     def test_line_identity_cannot_be_replaced(self):
         for field in ('wizard_id', 'purchase_line_id', 'member_line_ids', 'open_member_count', 'allocation_label',

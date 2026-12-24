@@ -62,7 +62,7 @@
                 </div>
                 <field name="booking_kind" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="booking_kind != 'invalid'">
-                    Bitte mindestens eine positive, gültige Liefermenge erfassen und gegebenenfalls Überlieferungen bestätigen.
+                    Bitte mindestens eine positive, gültige Liefermenge erfassen und gegebenenfalls Überlieferungen bestätigen. Bei vollständig abgelehnter Lieferung alle Liefermengen auf 0 setzen und den Grund sowie den Lieferschein erfassen. Ablehnung dokumentieren bucht keine Ware und lässt alle Bestellmengen offen.
                 </div>
                 <footer>
                     <button name="action_book_full" type="object" string="Kompletten Wareneingang buchen" class="btn-primary"
@@ -71,6 +71,9 @@
                     <button name="action_book_partial" type="object" string="Teilwareneingang buchen" class="btn-primary"
                             invisible="booking_kind != 'partial'"
                             confirm="Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen. Es wird keine Eingangsrechnung erstellt."/>
+                    <button name="action_record_rejected_delivery" type="object" string="Lieferung vollständig abgelehnt dokumentieren" class="btn-secondary"
+                            invisible="superseded or booking_kind != 'invalid'"
+                            confirm="Keine Ware angenommen? Ablehnung intern dokumentieren, ohne Lagerbuchung, Rechnung, Storno oder E-Mail. Alle offenen Mengen bleiben bestehen."/>
                     <button name="action_undo_last_skip" type="object" string="Letzte Rückstellung rückgängig" class="btn-secondary"
                             invisible="superseded or not can_undo_skip"/>
                     <button name="action_restore_skipped" type="object" string="Alle Rückstellungen rückgängig" class="btn-secondary"

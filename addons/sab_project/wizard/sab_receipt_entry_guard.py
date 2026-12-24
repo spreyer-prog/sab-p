@@ -69,3 +69,14 @@ def receipt_document_values(note, date, data, filename, discrepancy):
     if discrepancy and discrepancy.strip():
         values['sab_supplier_receipt_discrepancy'] = discrepancy.strip()
     return values
+
+
+def receipt_rejection_values(entries, note, date, data, filename, discrepancy):
+    """Reject every delivered item without making a zero-quantity stock booking."""
+    if not entries or any(quantity != 0 for _, quantity in entries):
+        raise ValueError('Für eine vollständige Ablehnung müssen alle Liefermengen exakt 0 sein.')
+    if not (note or '').strip() or not date:
+        raise ValueError('Bitte Lieferscheinnummer und Datum angeben.')
+    if not (discrepancy or '').strip():
+        raise ValueError('Bitte die Begründung der vollständigen Lieferablehnung erfassen.')
+    return receipt_document_values(note, date, data, filename, discrepancy)

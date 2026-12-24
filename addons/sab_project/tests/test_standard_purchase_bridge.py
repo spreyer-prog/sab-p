@@ -2644,6 +2644,67 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(requirement.shortage_quantity, 0)
         self.assertEqual(requirement.state, 'received')
 
+    def test_receipt_entry_rejected_delivery_is_not_a_booking(self):
+        from odoo.exceptions import AccessError
+
+        _cabinet, _total, _package, requirement, order = self._confirm_standard_purchase_order()
+        line = order.order_line
+        picking = order.picking_ids
+        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        snapshot = entry.snapshot
+        reservations = requirement.project_reserved_quantity
+        entry.write({'delivery_note': 'SYN-REJECTED',
+                     'delivery_file': b'YWJj', 'delivery_filename': 'rejected.pdf',
+                     'discrepancy_note': 'Falsche Ware, vollständig abgelehnt'})
+        with self.assertRaisesRegex(ValidationError, 'exakt 0'):
+            entry.action_record_rejected_delivery()
+        entry.action_clear_delivery_quantities()
+        entry.discrepancy_note = ' '
+        with self.assertRaisesRegex(ValidationError, 'Begründung'):
+            entry.action_record_rejected_delivery()
+        entry.discrepancy_note = 'Falsche Ware, vollständig abgelehnt'
+        with self.assertRaises(AccessError):
+            entry.with_user(self.env.ref('base.public_user')).action_record_rejected_delivery()
+        with self.assertRaisesRegex(ValidationError, 'positive Liefermenge'):
+            entry.action_book()
+        entry.action_record_rejected_delivery()
+        self.assertTrue(entry.superseded)
+        self.assertEqual(order._sab_receipt_entry_data()[2], snapshot)
+        self.assertEqual(requirement.project_reserved_quantity, reservations)
+        self.assertEqual(line.qty_received, 0)
+        self.assertFalse(order.invoice_ids)
+        self.assertFalse(picking.sab_supplier_delivery_note_number)
+        self.assertFalse(picking.sab_supplier_delivery_note_file)
+        self.assertFalse(picking.sab_supplier_receipt_discrepancy)
+        messages = self.env['mail.message'].sudo().search([
+            ('model', '=', 'stock.picking'), ('res_id', '=', picking.id),
+            ('subject', '=', 'Lieferung vollständig abgelehnt'),
+        ])
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages.is_internal)
+        self.assertEqual(messages.author_id, self.env.user.partner_id)
+        self.assertIn('SYN-REJECTED', messages.body)
+        self.assertIn('Falsche Ware', messages.body)
+        self.assertEqual(messages.attachment_ids.name, 'rejected.pdf')
+        self.assertEqual(messages.attachment_ids.res_model, 'stock.picking')
+        self.assertEqual(messages.attachment_ids.res_id, picking.id)
+        self.assertFalse(messages.attachment_ids.public)
+        self.assertFalse(messages.notification_ids)
+        self.assertFalse(self.env['mail.mail'].sudo().search_count([
+            ('mail_message_id', '=', messages.id),
+        ]))
+        with self.assertRaisesRegex(ValidationError, 'bereits ersetzt'):
+            entry.action_record_rejected_delivery()
+        next_entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        self.assertEqual(next_entry.line_ids.open_qty, 6)
+        next_entry.delivery_note = 'SYN-ACCEPTED'
+        next_entry.action_book_full()
+        self.assertEqual(line.qty_received, 6)
+        self.assertEqual(picking.sab_supplier_delivery_note_number, 'SYN-ACCEPTED')
+        self.assertFalse(picking.sab_supplier_delivery_note_file)
+        self.assertFalse(picking.sab_supplier_receipt_discrepancy)
+        self.assertFalse(order.invoice_ids)
+
     def test_receipt_entry_two_native_moves_one_requirement(self):
         _cabinet, _total, _package, requirement, order = self._confirm_standard_purchase_order()
         line = order.order_line

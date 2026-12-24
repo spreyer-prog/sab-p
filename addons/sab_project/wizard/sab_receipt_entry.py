@@ -18,7 +18,7 @@ from .sab_receipt_skip_history import normalize_skip_history, undo_skip_selectio
 from .sab_receipt_commercial_signature import receipt_commercial_signature
 from .sab_receipt_entry_guard import (create_reviewed_entry, assert_review_creation,
                                       assert_header_edit, assert_line_edit,
-                                      receipt_document_values)
+                                      receipt_document_values, receipt_rejection_values)
 
 
 def _checked_entry_quantities(rows, entries, *, confirmed_overdelivery_ids=()):
@@ -509,6 +509,42 @@ class SabReceiptEntry(models.TransientModel):
                 'views': [(self.env.ref('sab_project.view_sab_receipt_entry_form').id, 'form')],
                 'res_id': self.id, 'target': 'new'}
 
+    def _sab_log_rejected_delivery(self, picking):
+        # Called only from the locked, validated receipt snapshot below.
+        values = receipt_rejection_values(
+            self._sab_delivery_entries(), self.delivery_note, self.delivery_date,
+            self.with_context(bin_size=False).delivery_file,
+            self.delivery_filename, self.discrepancy_note,
+        )
+        picking.check_access('write')
+        picking._sab_check_receipt_booking_role()
+        attachments = []
+        if values.get('sab_supplier_delivery_note_file'):
+            attachment = picking.env['ir.attachment'].create({
+                'name': values['sab_supplier_delivery_note_filename'],
+                'type': 'binary', 'datas': values['sab_supplier_delivery_note_file'],
+                'res_model': 'stock.picking', 'res_id': picking.id,
+                'company_id': picking.company_id.id, 'public': False,
+            })
+            attachments.append(Command.link(attachment.id))
+        # Native private note logging does not notify recipients. It requires
+        # explicit document access above, and keeps the failed delivery's scan
+        # separate from the metadata of the next actual receipt.
+        picking._message_log(
+            subject='Lieferung vollständig abgelehnt',
+            body='Lieferung vollständig abgelehnt (keine Lagerbuchung). '
+                 f"Lieferschein: {values['sab_supplier_delivery_note_number']}; "
+                 f"Datum: {values['sab_supplier_delivery_note_date']}; "
+                 f"Grund: {values['sab_supplier_receipt_discrepancy']}. "
+                 'Alle offenen Bestellmengen bleiben bestehen.',
+            message_type='comment', attachment_ids=attachments,
+        )
+        self._sab_retire_entry()
+        return {'type': 'ir.actions.act_window_close'}
+
+    def action_record_rejected_delivery(self):
+        return self._sab_book(expected_kind='rejected')
+
     def action_book(self):
         return self._sab_book()
 
@@ -548,6 +584,8 @@ class SabReceiptEntry(models.TransientModel):
                 # Reconstruct the exact group membership from locked native rows.
                 # Never trust a client-supplied group, unit or allocation.
                 groups = self._sab_checked_groups(rows)
+                if expected_kind == 'rejected':
+                    return self._sab_log_rejected_delivery(current)
                 group_quantities, kind = _entry_quantities_and_kind(
                     [(group.leader.id, group.opened, group.uom.rounding) for group in groups],
                     self._sab_delivery_entries(),
