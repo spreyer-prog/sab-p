@@ -4320,13 +4320,58 @@ class TestMaterialControl(TransactionCase):
         replace.action_apply()
         self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [104, 60, 104])
         selected = (pa | pb).mapped('sab_material_group_ids').filtered('active')
-        remove = batch(selected, {'operation': 'remove'})
-        remove.action_apply()
-        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [0, 60, 0])
+        action = selected.action_sab_matrix_purchase_batch()
+        remove = self.env[action['res_model']].browse(action['res_id'])
+        remove.write({'operation': 'remove', 'reason': 'Letzte Position entfernen',
+                      'confirm_allocation': True})
+        self.assertFalse(remove.preview_valid)
+        self.assertIn('letzte Materialposition', str(remove.cost_preview))
+        with self.assertRaises(ValidationError):
+            remove.action_apply()
+        self.assertFalse(remove.applied)
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [104, 60, 104])
         self.assertEqual((ca | cb).mapped('sab_material_baseline'), base)
         self.assertEqual((ca[0] | cb).mapped('sab_material_release_rows'), tech)
-        self.assertEqual(len(pa.sab_material_change_ids), 3)
-        self.assertEqual(len(pb.sab_material_change_ids), 3)
+        self.assertEqual(len(pa.sab_material_change_ids), 2)
+        self.assertEqual(len(pb.sab_material_change_ids), 2)
+
+    def test_project_purchase_batch_removal_preserves_remaining_material(self):
+        self.receive(self.product, 20)
+        a, b = self.order(names=('UV1',)), self.order(names=('UV1',))
+        ca, cb = self.cabinets(a), self.cabinets(b)
+        for cabinet in ca | cb:
+            self.env['sab.project.bom.line'].create({
+                'bom_id': cabinet.id, 'product_id': self.replacement.id,
+                'quantity': 2, 'unit': 'pcs', 'unit_purchase_price': 17,
+            })
+        pa, pb = self.package(a, ca), self.package(b, cb)
+        pa.action_release_for_purchase(); pb.action_release_for_purchase()
+        base = deepcopy((ca | cb).mapped('sab_material_baseline'))
+        tech = deepcopy((ca | cb).mapped('sab_material_release_rows'))
+        groups = (pa | pb).mapped('sab_material_group_ids').filtered(
+            lambda g: g.active and g.odoo_product_id == self.product.odoo_product_id)
+        reqs = (pa | pb).purchase_requirement_ids.filtered(
+            lambda r: r.odoo_product_id == self.product.odoo_product_id)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(len(reqs), 2)
+        self.assertEqual(reqs.mapped('project_reserved_quantity'), [6, 6])
+        action = groups.action_sab_matrix_purchase_batch()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.write({'operation': 'remove', 'reason': 'Nicht mehr benötigter Artikel',
+                      'confirm_allocation': True})
+        self.assertTrue(wizard.preview_valid, wizard.cost_preview)
+        wizard.action_apply()
+        reqs.invalidate_recordset()
+        self.assertTrue(wizard.applied)
+        self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [34, 34])
+        self.assertEqual((ca | cb).mapped('sab_material_baseline'), base)
+        self.assertEqual((ca | cb).mapped('sab_material_release_rows'), tech)
+        self.assertEqual(reqs.mapped('state'), ['cancel', 'cancel'])
+        self.assertEqual(reqs.mapped('project_reserved_quantity'), [0, 0])
+        self.assertEqual(reqs.mapped('quantity_to_order'), [0, 0])
+        self.assertFalse(groups.filtered('active'))
+        self.assertEqual(len(pa.sab_material_change_ids), 1)
+        self.assertEqual(len(pb.sab_material_change_ids), 1)
 
     def test_project_purchase_batch_rejects_stale_and_forged_selection(self):
         a, b = self.order(names=('UV1',)), self.order(names=('UV1',))

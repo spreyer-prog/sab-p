@@ -10,6 +10,17 @@ from .sab_material_matrix_costs import render_cabinet_costs
 from .sab_sale_order_bom_navigation import _project_matrix_members
 
 
+def _assert_nonempty_after_removal(selected, projected, members):
+    affected = {row['cabinet_id'] for row in selected}
+    remaining = {row['cabinet_id'] for row in projected if not row['removed']}
+    empty = ['%s / %s' % (order.sab_offer_reference or order.name,
+                         cabinet.cabinet_line_id.description or cabinet.name)
+             for order, cabinet in members if cabinet.id in affected - remaining]
+    if empty:
+        raise ValidationError(_('Die letzte Materialposition kann nicht entfernt werden: %s. '
+                                'Bitte zuerst verbleibendes Material ergänzen.') % ', '.join(empty))
+
+
 class ProjectPurchaseGroup(models.Model):
     _inherit = 'sab.bom.material.group'
 
@@ -122,6 +133,8 @@ class ProjectPurchaseBatch(models.TransientModel):
         rows = [row for order, cabinet in members for row in cabinet._sab_material_rows()]
         projected = _matrix_project_change_rows(rows, snapshot['rows'], self.operation,
                                                 self.new_quantity, self.unit_purchase_price, self.product_id.id)
+        if self.operation == 'remove':
+            _assert_nonempty_after_removal(snapshot['rows'], projected, members)
         columns, refs = [], {}
         for order, cabinet in members:
             columns.append((cabinet.id, '%s / %s' % (order.sab_offer_reference or order.name,
