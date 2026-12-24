@@ -6,24 +6,29 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
     _inherit = "sab.purchase.requirement"
 
     def action_sab_matrix_review_supplier(self):
-        """Review a single released material requirement without creating an order."""
-        self.ensure_one()
+        """Review exactly the selected released material requirements, without ordering."""
         self._sab_check_standard_purchase_user()
-        self._sab_check_bom_source()
+        if not self or self != self.exists():
+            raise ValidationError(_('Bitte gültige Materialpositionen zur Lieferantenauswahl markieren.'))
         self._sab_check_native_purchase_company()
         self._sab_lock_material_ordering()
-        if (not self.bom_id.sab_cabinet_first or self.bom_id.bom_scope != 'procurement'
-                or self.bom_id.purchase_release_state != 'released'
-                or self.state != 'open' or self.optional or self.bom_line_id.sab_material_removed
-                or self.quantity_to_order <= 0 or self.odoo_purchase_line_id or self.purchase_order_line_id
-                or not self.odoo_product_id):
-            raise ValidationError(_('Diese Materialposition ist nicht mehr frei zur Lieferantenauswahl. Bitte Matrix neu laden.'))
-        company = self.bom_id._sab_purchase_workflow_order().company_id
         assignment = self.env['sab.supplier.assignment.wizard']
-        if not assignment._candidates(self.odoo_product_id, company, self._sab_expected_odoo_uom()):
-            return assignment._open(requirements=self, ask_confirmation=False, resume_order=True)
+        missing = False
+        for requirement in self:
+            requirement._sab_check_bom_source()
+            if (not requirement.bom_id.sab_cabinet_first or requirement.bom_id.bom_scope != 'procurement'
+                    or requirement.bom_id.purchase_release_state != 'released'
+                    or requirement.state != 'open' or requirement.optional or requirement.bom_line_id.sab_material_removed
+                    or requirement.quantity_to_order <= 0 or requirement.odoo_purchase_line_id or requirement.purchase_order_line_id
+                    or not requirement.odoo_product_id):
+                raise ValidationError(_('Diese Materialposition ist nicht mehr frei zur Lieferantenauswahl. Bitte Matrix neu laden.'))
+            company = requirement.bom_id._sab_purchase_workflow_order().company_id
+            if not assignment._candidates(requirement.odoo_product_id, company, requirement._sab_expected_odoo_uom()):
+                missing = True
+        if missing:
+            return assignment._open(requirements=self, ask_confirmation=False, resume_order=True, review_only=True)
         context = {'active_ids': self.ids, 'sab_requirement_ids': self.ids}
-        wizard = self.env['sab.supplier.choice.wizard'].with_context(**context).create({})
+        wizard = self.env['sab.supplier.choice.wizard'].with_context(**context).create({'review_only': True})
         return {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
                 'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
                 'target': 'new', 'context': context}

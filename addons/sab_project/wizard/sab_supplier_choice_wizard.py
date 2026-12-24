@@ -21,7 +21,7 @@ def _check_purchaser(env):
 
 
 def _check_protected_defaults(env):
-    if any('default_' + field in env.context for field in _SNAPSHOT_FIELDS | _REFERENCE_FIELDS):
+    if any('default_' + field in env.context for field in _SNAPSHOT_FIELDS | _REFERENCE_FIELDS | {'review_only'}):
         raise ValidationError(env._('Ursprungsdaten der Lieferantenauswahl dürfen nicht über Kontextvorgaben ersetzt werden.'))
 
 
@@ -40,6 +40,7 @@ class SabSupplierChoiceWizard(models.TransientModel):
 
     line_ids = fields.One2many('sab.supplier.choice.wizard.line', 'wizard_id', string='Lieferantenauswahl')
 
+    review_only = fields.Boolean(string='Nur EK-Prüfung', readonly=True, copy=False, default=False)
     can_apply_without_order = fields.Boolean(compute='_compute_can_apply_without_order')
 
     @api.depends('line_ids.requirement_id.bom_id.sab_cabinet_first', 'line_ids.requirement_id.bom_id.bom_scope')
@@ -83,9 +84,10 @@ class SabSupplierChoiceWizard(models.TransientModel):
         prepared = []
         requirement_ids = []
         for incoming in vals_list:
-            if set(incoming) - {'line_ids'}:
+            if set(incoming) - {'line_ids', 'review_only'}:
                 raise ValidationError(_('Unzulässige Daten in der Lieferantenauswahl.'))
             values = dict(incoming)
+            values['review_only'] = bool(values.get('review_only', False))
             if 'line_ids' not in values:
                 values['line_ids'] = self.default_get(['line_ids']).get('line_ids', [])
             if not values['line_ids']:
@@ -127,6 +129,8 @@ class SabSupplierChoiceWizard(models.TransientModel):
         self.ensure_one()
         _check_purchaser(self.env)
         self.check_access('write')
+        if create_order and self.review_only:
+            raise ValidationError(_('Diese Lieferantenauswahl dient nur der EK-Prüfung. Bitte Bestellvorschläge separat erzeugen.'))
         if not self.line_ids:
             raise ValidationError(_('Bitte mindestens eine Materialposition auswählen.'))
         requirements = self.line_ids.mapped('requirement_id')
@@ -161,6 +165,8 @@ class SabSupplierChoiceWizardLine(models.TransientModel):
 
     wizard_id = fields.Many2one('sab.supplier.choice.wizard', required=True, ondelete='cascade')
     requirement_id = fields.Many2one('sab.purchase.requirement', string='Bedarfsposition', required=True, readonly=True)
+    order_id = fields.Many2one(related='requirement_id.order_id', string='Kundenauftrag', readonly=True, compute_sudo=False)
+    source_cabinet_bom_id = fields.Many2one(related='requirement_id.source_cabinet_bom_id', string='Verteiler', readonly=True, compute_sudo=False)
     odoo_product_id = fields.Many2one('product.product', string='Produkt', required=True, readonly=True)
     supplier_product_id = fields.Many2one('sab.supplier.product', string='Lieferant / Lieferantenartikel',
         domain="[('active','=',True),('odoo_product_id','=',odoo_product_id),('supplier_id.partner_id','!=',False)]", required=True)

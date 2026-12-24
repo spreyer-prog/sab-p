@@ -19,7 +19,7 @@ _UNITS = {'pcs': 'uom.product_uom_unit', 'm': 'uom.product_uom_meter',
           'kg': 'uom.product_uom_kgm', 'set': 'uom.product_uom_unit',
           'pack': 'uom.product_uom_unit', 'other': 'uom.product_uom_unit'}
 _PROTECTED = {'state', 'requirement_ids', 'group_ids', 'company_id', 'currency_id',
-              'resume_order', 'can_review_material', 'expected_fingerprint', 'product_ids', 'product_summary',
+              'resume_order', 'review_only', 'can_review_material', 'expected_fingerprint', 'product_ids', 'product_summary',
               'review_group_scope', 'review_supplier_snapshot',
               'wizard_id', 'odoo_product_id', 'unit', 'sab_purchase_price_explicit'}
 
@@ -83,6 +83,7 @@ class SabSupplierAssignmentWizard(models.TransientModel):
     company_id = fields.Many2one('res.company', required=True, readonly=True)
     currency_id = fields.Many2one(related='company_id.currency_id', readonly=True)
     resume_order = fields.Boolean(readonly=True)
+    review_only = fields.Boolean(readonly=True, copy=False, default=False)
     can_review_material = fields.Boolean(compute='_compute_can_review_material')
     review_group_scope = fields.Json(readonly=True, copy=False)
     review_supplier_snapshot = fields.Json(readonly=True, copy=False)
@@ -303,9 +304,11 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                 for product_id, value in sorted(values.items())]}])
 
     @api.model
-    def _open(self, requirements=None, groups=None, ask_confirmation=True, resume_order=False):
+    def _open(self, requirements=None, groups=None, ask_confirmation=True, resume_order=False, review_only=False):
         _check_purchaser(self.env)
         _check_defaults(self.env)
+        if review_only and not resume_order:
+            raise ValidationError(_('Die separate EK-Prüfung benötigt die ursprüngliche Bedarfsauswahl.'))
         requirements = requirements if requirements is not None else self.env['sab.purchase.requirement']
         groups = groups if groups is not None else self.env['sab.bom.material.group']
         company, rows = self._sources(requirements, groups, resume_order)
@@ -320,7 +323,7 @@ class SabSupplierAssignmentWizard(models.TransientModel):
         token = _BUILD.set(True)
         try:
             wizard = self.create({'state': 'confirm' if ask_confirmation else 'assign',
-                'company_id': company.id, 'resume_order': resume_order,
+                'company_id': company.id, 'resume_order': resume_order, 'review_only': review_only,
                 'requirement_ids': [Command.set(requirements.ids)], 'group_ids': [Command.set(groups.ids)],
                 'product_ids': [Command.set(sorted(selected))], 'line_ids': commands,
                 'product_summary': '\n'.join(value['product'].display_name for _, value in sorted(selected.items())),
@@ -436,6 +439,7 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                     managed = requirement.bom_id.sab_cabinet_first and requirement.bom_id.bom_scope == 'procurement'
                     row['selected_unit_purchase_price'] = (requirement.unit_purchase_price
                         if managed and candidate == requirement.supplier_product_id else candidate.net_purchase_price)
+                choice_values['review_only'] = self.review_only
                 choice = Choice.create(choice_values)
                 action = {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
                     'res_model': choice._name, 'res_id': choice.id, 'view_mode': 'form',

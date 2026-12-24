@@ -4318,13 +4318,19 @@ class TestMaterialControl(TransactionCase):
         assignment = self.env[assignment_action['res_model']].browse(assignment_action['res_id'])
         self.assertEqual(assignment.state, 'assign')
         self.assertEqual(assignment.requirement_ids, requirement)
+        self.assertTrue(assignment.review_only)
         self.assertFalse(requirement.odoo_purchase_line_id)
         supplier = self.supplier_product(self.product)
         supplier.purchase_price = 13
-        action = requirement.action_sab_matrix_review_supplier()
+        assignment.line_ids.existing_supplier_product_id = supplier
+        action = assignment.action_apply()
         self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
         wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertTrue(wizard.review_only)
         self.assertTrue(wizard.can_apply_without_order)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_continue()
+        self.assertFalse(requirement.odoo_purchase_line_id)
         self.assertEqual(wizard.line_ids.requirement_id, requirement)
         self.assertEqual(wizard.line_ids.selected_total_ek, 78)
         self.assertEqual(wizard.action_apply_without_order()['type'], 'ir.actions.act_window_close')
@@ -4344,6 +4350,45 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(requirement.odoo_purchase_line_id.price_unit, 13)
         with self.assertRaises(ValidationError):
             requirement.action_sab_matrix_review_supplier()
+
+    def test_project_matrix_review_selected_suppliers_without_order(self):
+        orders = self.order(names=('UV1',)) | self.order(names=('UV2',)) | self.order(names=('UV3',))
+        cabinets = self.env['sab.project.bom']
+        packages = self.env['sab.project.bom']
+        for order in orders:
+            cabinet = self.cabinets(order)
+            cabinets |= cabinet
+            package = self.package(order, cabinet)
+            package.action_release_for_purchase()
+            packages |= package
+        selected = packages[:2].purchase_requirement_ids
+        unselected = packages[2:].purchase_requirement_ids
+        baseline = deepcopy(cabinets.mapped('sab_material_baseline'))
+        technical = deepcopy(cabinets.mapped('sab_material_release_rows'))
+        supplier = self.supplier_product(self.product)
+        supplier.purchase_price = 12
+        action = selected.action_sab_matrix_review_supplier()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertTrue(wizard.review_only)
+        self.assertEqual(wizard.line_ids.requirement_id, selected)
+        self.assertEqual(wizard.line_ids.order_id, selected.order_id)
+        self.assertEqual(wizard.line_ids.source_cabinet_bom_id, selected.source_cabinet_bom_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_continue()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.write({'review_only': False})
+        self.assertFalse((selected | unselected).odoo_purchase_line_id)
+        self.assertEqual(wizard.action_apply_without_order()['type'], 'ir.actions.act_window_close')
+        self.assertEqual(set(selected.mapped('unit_purchase_price')), {12})
+        self.assertEqual(unselected.unit_purchase_price, 10)
+        self.assertFalse((selected | unselected).odoo_purchase_line_id)
+        self.assertEqual(cabinets.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(cabinets.mapped('sab_material_release_rows'), technical)
+        order_action = selected.action_create_standard_purchase_orders_from_selection()
+        self.assertEqual(order_action['res_model'], 'purchase.order')
+        self.assertEqual(len(selected.odoo_purchase_line_id), 1)
+        self.assertEqual(selected.odoo_purchase_line_id.product_qty, 12)
+        self.assertFalse(unselected.odoo_purchase_line_id)
 
     def test_project_matrix_open_order_requirements(self):
         a, b = self.order(names=('UV1',)), self.order(names=('UV1',))
