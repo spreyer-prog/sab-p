@@ -512,6 +512,7 @@ class PurchaseOrderLineReceiptOverview(models.Model):
     )
     sab_receipt_line_recovery_needed = fields.Boolean(
         string="Fehlende offene Bewegungsmenge", compute="_compute_sab_receipt_line_recovery_needed",
+        search="_search_sab_receipt_line_recovery_needed",
     )
 
     @api.depends("sab_receipt_line_status", "sab_receipt_open_stock_qty",
@@ -524,6 +525,27 @@ class PurchaseOrderLineReceiptOverview(models.Model):
     def _compute_sab_receipt_line_recovery_needed(self):
         for line in self:
             line.sab_receipt_line_recovery_needed = _receipt_line_needs_recovery(line)
+
+    @api.model
+    def _search_sab_receipt_line_recovery_needed(self, operator, value):
+        if operator in ('=', '!=') and isinstance(value, bool):
+            selected = {value}
+        elif operator in ('in', 'not in') and isinstance(value, (list, tuple)) and all(
+                isinstance(item, bool) for item in value):
+            selected = set(value)
+        else:
+            return NotImplemented
+        if operator in ('!=', 'not in'):
+            selected = {False, True} - selected
+        if not selected:
+            return [('id', 'in', [])]
+        if selected == {False, True}:
+            return []
+        # The same live, non-stored receipt-gap evidence as the displayed flag.
+        # Restrict the expensive calculation to visible open purchase lines.
+        candidates = self.search([('sab_receipt_line_status', 'in', ('open', 'partial'))])
+        ids = candidates.filtered('sab_receipt_line_recovery_needed').ids
+        return [('id', 'in' if True in selected else 'not in', ids)]
 
     # Keep the older purchase-unit quantity for compatibility. The visible
     # overview uses the three consistent stock-unit quantities below.

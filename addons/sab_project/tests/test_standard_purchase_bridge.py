@@ -2881,6 +2881,12 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
 
         purchase_order.invalidate_recordset()
         self.assertTrue(purchase_order.sab_receipt_recovery_needed)
+        line = purchase_order.order_line
+        line.invalidate_recordset()
+        self.assertTrue(line.sab_receipt_line_recovery_needed)
+        scope = [('id', '=', line.id)]
+        self.assertEqual(line.search(scope + [('sab_receipt_line_recovery_needed', '=', True)]), line)
+        self.assertFalse(line.search(scope + [('sab_receipt_line_recovery_needed', '=', False)]))
         purchase_order.action_sab_recover_receipt()
 
         purchase_order.invalidate_recordset()
@@ -2893,6 +2899,10 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(repaired_moves.product_uom_qty, ordered_quantity)
         self.assertEqual(repaired_moves.quantity, 0.0)
         self.assertEqual(requirement.odoo_purchase_line_id, purchase_order.order_line)
+        line.invalidate_recordset()
+        self.assertFalse(line.sab_receipt_line_recovery_needed)
+        self.assertFalse(line.search(scope + [('sab_receipt_line_recovery_needed', '=', True)]))
+        self.assertEqual(line.search(scope + [('sab_receipt_line_recovery_needed', '=', False)]), line)
 
     def test_three_way_mismatch_requires_current_explicit_approval(self):
         _cabinet, _total, _package, _requirement, purchase_order = (
