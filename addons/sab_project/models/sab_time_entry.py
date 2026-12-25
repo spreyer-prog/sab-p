@@ -41,7 +41,7 @@ class SabTimeEntry(models.Model):
     def _check_values(self):
         for record in self:
             if record.hours <= 0: raise ValidationError(_("Eine Zeitbuchung benötigt eine Dauer größer 0 Stunden."))
-            if record.hourly_cost < 0: raise ValidationError(_("Der Kostensatz darf nicht negativ sein."))
+            if record.sudo().hourly_cost < 0: raise ValidationError(_("Der Kostensatz darf nicht negativ sein."))
 
     @api.constrains("production_step_id", "project_id", "user_id")
     def _check_production_step_context(self):
@@ -53,9 +53,20 @@ class SabTimeEntry(models.Model):
 
     @api.model
     def _sync_project_hours(self, projects):
-        for project in projects.exists():
-            entries = self.search([("project_id", "=", project.id), ("state", "=", "confirmed")])
-            project.sab_required_hours = sum(entries.mapped("hours"))
+        # Only the derived project total is privileged, never individual time records.
+        projects = projects.exists()
+        if not projects:
+            return
+        projects.check_access("read")
+        entries = self.sudo()
+        entries.flush_model(["project_id", "state", "hours"])
+        self.env.cr.execute(
+            "SELECT id FROM project_project WHERE id IN %s ORDER BY id FOR UPDATE",
+            [tuple(sorted(projects.ids))],
+        )
+        for project in projects:
+            confirmed = entries.search([("project_id", "=", project.id), ("state", "=", "confirmed")])
+            project.sudo().write({"sab_required_hours": sum(confirmed.mapped("hours"))})
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -75,21 +86,33 @@ class SabTimeEntry(models.Model):
             else:
                 vals.setdefault("user_id", self.env.user.id)
             prepared.append(vals)
-        records = super().create(prepared); self._sync_project_hours(records.mapped("project_id")); return records
+        records = super().create(prepared)
+        records.mapped("project_id").check_access("read")
+        confirmed = records.filtered(lambda record: record.state == "confirmed")
+        self._sync_project_hours(confirmed.mapped("project_id"))
+        return records
 
     def action_confirm(self):
-        for record in self:
-            if record.state == "draft": record.state = "confirmed"
-        self._sync_project_hours(self.mapped("project_id")); return True
+        drafts = self.filtered(lambda record: record.state == "draft")
+        if drafts:
+            drafts.write({"state": "confirmed"})
+        return True
 
     def write(self, vals):
-        projects_before = self.mapped("project_id")
         protected = {"project_id", "production_step_id", "user_id", "work_date", "activity_type", "hours", "hourly_cost"}
-        if any(record.state == "confirmed" for record in self) and protected.intersection(vals): raise ValidationError(_("Gebuchte Zeiten dürfen nicht nachträglich verändert werden."))
+        if any(record.state == "confirmed" for record in self) and (
+            protected.intersection(vals) or vals.get("state", "confirmed") != "confirmed"
+        ):
+            raise ValidationError(_("Gebuchte Zeiten dürfen nicht nachträglich verändert werden."))
         if not self.env.user.has_group("project.group_project_manager") and vals.get("user_id") and vals["user_id"] != self.env.user.id:
             raise AccessError(_("Mitarbeiter dürfen Zeitbuchungen nicht auf andere Benutzer übertragen."))
-        result = super().write(vals); self._sync_project_hours(projects_before | self.mapped("project_id")); return result
+        newly_confirmed = self.filtered(lambda record: record.state == "draft") if vals.get("state") == "confirmed" else self.browse()
+        result = super().write(vals)
+        self.mapped("project_id").check_access("read")
+        self._sync_project_hours(newly_confirmed.mapped("project_id"))
+        return result
 
     def unlink(self):
-        if any(record.state == "confirmed" for record in self): raise ValidationError(_("Gebuchte Zeiten dürfen nicht gelöscht werden."))
-        projects = self.mapped("project_id"); result = super().unlink(); self._sync_project_hours(projects); return result
+        if any(record.state == "confirmed" for record in self):
+            raise ValidationError(_("Gebuchte Zeiten dürfen nicht gelöscht werden."))
+        return super().unlink()

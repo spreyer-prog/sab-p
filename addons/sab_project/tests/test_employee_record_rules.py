@@ -1,3 +1,5 @@
+from lxml import etree
+from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -68,3 +70,47 @@ class TestSabEmployeeRecordRules(TransactionCase):
         fields = self.env["sab.time.entry"].with_user(self.employee_a).fields_get()
         self.assertNotIn("hourly_cost", fields)
         self.assertNotIn("cost_total", fields)
+
+    def test_mobile_actions_use_dedicated_employee_views(self):
+        for action_name, expected in (
+            ("my_steps", [("step_kanban", "kanban"), ("step_form", "form")]),
+            ("open_steps", [("step_kanban", "kanban"), ("step_form", "form")]),
+            ("my_time_entries", [("time_entry_list", "list"), ("time_entry_form", "form")]),
+        ):
+            action = self.env.ref("sab_project.action_sab_employee_" + action_name)
+            self.assertEqual(
+                [(view_id, mode) for view_id, mode in action.views],
+                [(self.env.ref("sab_project.view_sab_employee_" + view).id, mode)
+                 for view, mode in expected],
+            )
+        model = self.env["sab.time.entry"].with_user(self.employee_a)
+        for suffix, mode in (("list", "list"), ("form", "form")):
+            view = self.env.ref("sab_project.view_sab_employee_time_entry_" + suffix)
+            arch = etree.fromstring(model.get_view(view_id=view.id, view_type=mode)["arch"].encode())
+            self.assertFalse(arch.xpath("//field[@name='hourly_cost' or @name='cost_total']"))
+            if mode == "form":
+                self.assertEqual(arch.xpath("//field[@name='project_id']")[0].get("readonly"),
+                                 "production_step_id or state == 'confirmed'")
+
+    def test_mobile_time_booking_totals_include_other_employees(self):
+        model = self.env["sab.time.entry"].with_user(self.employee_a)
+        # A standalone service/travel entry from Meine Zeiten, not a production step.
+        entry = model.create({
+            "project_id": self.project.id, "name": "Fahrt zur Montage",
+            "activity_type": "travel", "hours": 2.5,
+        })
+        self.assertEqual(entry.user_id, self.employee_a)
+        self.assertFalse(entry.production_step_id)
+        self.assertEqual(self.project.sab_required_hours, 0.0)
+        entry.action_confirm()
+        self.project.invalidate_recordset(["sab_required_hours"])
+        self.assertAlmostEqual(self.project.sab_required_hours, 2.5)
+        self.time_b.with_user(self.employee_b).action_confirm()
+        self.project.invalidate_recordset(["sab_required_hours"])
+        self.assertAlmostEqual(self.project.sab_required_hours, 3.5)
+        self.assertNotIn(self.time_b, model.search([("project_id", "=", self.project.id)]))
+        entry.action_confirm()
+        with self.assertRaises(ValidationError):
+            entry.write({"state": "draft"})
+        self.assertEqual(entry.state, "confirmed")
+        self.assertAlmostEqual(self.project.sab_required_hours, 3.5)

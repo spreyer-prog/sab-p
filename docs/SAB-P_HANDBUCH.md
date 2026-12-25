@@ -177,7 +177,9 @@ Zeitbuchungen enthalten Projekt, Mitarbeiter, Datum, Tätigkeitsart, Stunden und
 
 Zeit kann direkt aus einem Fertigungsschritt vorbelegt werden. Gebuchte Zeiten dürfen nicht nachträglich in ihren wesentlichen Abrechnungsdaten verändert oder gelöscht werden.
 
-Die Summe gebuchter Zeiten aktualisiert die Ist-Stunden des Projekts.
+Unter **Mitarbeiter → Arbeitsbereich → Meine Zeiten** können eigene projektbezogene Service-, Montage- und Fahrtzeiten auch ohne Fertigungsschritt erfasst werden. Projekt und Tätigkeitsbezeichnung sind bei freien Entwürfen wählbar; beim Einstieg aus dem Arbeitsschritt bleiben sie vorbelegt. Kostensätze und Personalkosten erscheinen nicht in der Mitarbeiteransicht.
+
+Die Summe aller gebuchten Zeiten des Projekts (auch anderer Mitarbeiter) aktualisiert bei der Buchung die Ist-Stunden. Entwürfe zählen nicht; eine bereits gebuchte Zeit kann nicht wieder in einen Entwurf gesetzt werden.
 
 ## 15. Nachkalkulation, Deckungsbeitrag und Reporting
 

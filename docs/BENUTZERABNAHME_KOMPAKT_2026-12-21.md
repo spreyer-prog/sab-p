@@ -642,3 +642,8 @@ Ausgang .329: 479 native Tests ohne Fehler, alle Aggregationsproben und Communit
 ## 25.12.2026 – .331: Druckprofil-Einstellungen erhalten, echte PDF-Prüfung
 
 Ausgang .330: 479 native Tests, 0 Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS; die Druckauswahlklasse war nicht im tatsächlichen CI-Selektor. Konfigurierte Standardprofile werden nicht mehr bei Modulabgleich zurückgesetzt, inaktive Profile nicht neu angelegt. Dokumentierte alte Trägergrößen korrigiert. Gesamte Druckauswahlklasse in bestehende CI aufgenommen; acht echte Einzelblatt-PDFs werden dort erstmals auf Seitenanzahl und MediaBox geprüft. Neue native CI, tatsächliche optische/Hardware-/Enterprise-Abnahme offen. [Nachweis](NATIVE_PRINT_PROFILE_PERSISTENCE_19.0.5.178.331.md).
+
+
+## 25.12.2026 – .332: mobile Mitarbeiter-Zeitbuchung und korrekte Projekt-Iststunden
+
+Ausgang .331: beide Workflows erfolgreich, 498 native Tests ohne Fehler und acht echte Einzelblatt-PDFs mit korrekter Geometrie (Job 160055334683). Mobile Menüaktionen binden jetzt eigene Views, freie Service-/Fahrtzeit kann ohne Fertigungsschritt erfasst werden; neue bestätigte Zeiten summieren alle Mitarbeiter ohne fremde Buchungen offenzulegen oder allgemeine Projektschreibrechte zu erteilen. Bestehende Zeit-/Rollenklassen in gezielte native CI aufgenommen. Kandidaten-CI und Odoo.sh-Mobil-/Hardware-/Gesamtabnahme offen. [Nachweis](MOBILE_TIME_BOOKING_19.0.5.178.332.md).

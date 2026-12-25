@@ -18,6 +18,8 @@ TARGETS = {
     'test_production_report_upgrade.py': 'TestSabProductionReportUpgrade',
     'test_production_document_cabinet_quantity.py': 'TestSabProductionDocumentCabinetQuantity',
     'test_production_print_selection.py': 'TestSabProductionPrintSelection',
+    'test_employee_record_rules.py': 'TestSabEmployeeRecordRules',
+    'test_time_entry.py': 'TestSabTimeEntry',
     'test_cabinet_offer_rows.py': 'TestSabCabinetOfferRows',
     'test_bom_cabinet_first.py': 'TestCabinetFirstBom',
     'test_schematic_switchboard.py': 'TestSabSchematicSwitchboard',
