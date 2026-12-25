@@ -13,6 +13,7 @@ DOCUMENT_TYPES = [
     ("nameplate", "Typenschild"),
     ("info_sheet", "Infoschild"),
     ("folder_label", "Ordneretikett"),
+    ("commissioning", "Kommissionierung"),
 ]
 
 
@@ -93,6 +94,7 @@ class SabProductionPrintProfile(models.Model):
             "nameplate": dict(paper_kind="custom", orientation="portrait", width_mm=108.0, height_mm=150.0, sequence=80),
             "info_sheet": dict(paper_kind="custom", orientation="portrait", width_mm=108.0, height_mm=150.0, sequence=90),
             "folder_label": dict(paper_kind="custom", orientation="portrait", width_mm=38.0, height_mm=190.0, sequence=100),
+            "commissioning": dict(paper_kind="a4", orientation="portrait", width_mm=210.0, height_mm=297.0, sequence=110),
         }
 
     @api.model
@@ -232,6 +234,7 @@ class SabProductionPrintProfile(models.Model):
             "nameplate": "sab_project.report_sab_nameplate_studio",
             "info_sheet": "sab_project.report_sab_info_sheet_studio",
             "folder_label": "sab_project.report_sab_folder_label_studio",
+            "commissioning": "sab_project.report_sab_commissioning_studio",
         }.get(self.document_type, "sab_project.report_sab_production_document")
         profile_key = "SAB-P Druckprofil %s" % self.id
         Paperformat = self.env["report.paperformat"].sudo()

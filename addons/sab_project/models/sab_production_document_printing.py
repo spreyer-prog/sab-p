@@ -15,7 +15,6 @@ EXTRA_PRODUCTION_DOCUMENT_TYPES = [
 # Das ehemalige Prüfetikett ist fachlich identisch mit dem Infoschild.
 OBSOLETE_PRODUCTION_DOCUMENT_TYPES = {
     "conversion_sheet",
-    "commissioning",
     "inspection_label",
 }
 
@@ -103,6 +102,7 @@ class SabProductionDocumentPrinting(models.Model):
             "nameplate": "Typenschild",
             "info_sheet": "Infoschild",
             "folder_label": "Ordneretikett",
+            "commissioning": "Kommissionierung",
         }
         document_label = document_labels.get(
             first.document_type,

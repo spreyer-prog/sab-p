@@ -33,6 +33,7 @@
                             <field name="print_nameplate" string="Typenschild"/>
                             <field name="print_info_sheet" string="Infoschild / Prüfetikett"/>
                             <field name="print_folder_label" string="Ordneretikett"/>
+                            <field name="print_commissioning" string="Kommissionierung"/>
                             <field name="print_production_test" string="Prüfprotokoll Fertigung"/>
                         </list>
                     </field>

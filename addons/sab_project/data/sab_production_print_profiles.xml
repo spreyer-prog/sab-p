@@ -31,6 +31,10 @@
         <field name="document_type">folder_label</field><field name="sequence">100</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">38</field><field name="height_mm">190</field><field name="printer_name">DYMO</field><field name="margin_top_mm">2</field><field name="margin_bottom_mm">2</field><field name="margin_left_mm">2</field><field name="margin_right_mm">2</field>
     </record>
 
+    <record id="print_profile_commissioning" model="sab.production.print.profile">
+        <field name="document_type">commissioning</field><field name="sequence">110</field><field name="paper_kind">a4</field><field name="orientation">portrait</field><field name="width_mm">210</field><field name="height_mm">297</field>
+    </record>
+
     <record id="paperformat_sab_production_landscape" model="report.paperformat">
         <field name="name">SAB-P Fertigungsblatt A4 quer</field>
         <field name="default" eval="False"/>

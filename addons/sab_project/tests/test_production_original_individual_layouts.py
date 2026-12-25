@@ -72,6 +72,7 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             "nameplate": ("Portrait", 108.0, 150.0),
             "info_sheet": ("Portrait", 108.0, 150.0),
             "folder_label": ("Portrait", 38.0, 190.0),
+            "commissioning": ("Portrait", 210.0, 297.0),
         }
         for document_type, geometry in expected.items():
             action = self.env.ref(
@@ -95,7 +96,7 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
         Profile = self.env["sab.production.print.profile"].sudo()
         Profile._sab_apply_original_standard_profiles()
 
-        for document_type in ("conformity", "run_card", "production_test", "final_inspection"):
+        for document_type in ("conformity", "run_card", "production_test", "final_inspection", "commissioning"):
             profile = Profile.search(
                 [("user_id", "=", False), ("document_type", "=", document_type)],
                 limit=1,

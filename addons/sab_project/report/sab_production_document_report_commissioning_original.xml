@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Kommissionierungs-Arbeitsetiketten: zwei große und sechs kleine
+         Zuschnitte nach der Excel-Vorlage; keine Lagerbuchung. -->
+    <template id="report_sab_production_document_commissioning_original"
+              inherit_id="sab_project.report_sab_production_document" priority="2200">
+        <xpath expr="//t[@t-foreach='docs']/div/t[@t-else]" position="before">
+            <t t-elif="doc.document_type == 'commissioning'">
+                <t t-call="sab_project.report_sab_commissioning_studio_page"/>
+            </t>
+        </xpath>
+    </template>
+    <record id="paperformat_sab_commissioning_studio" model="report.paperformat">
+        <field name="name">SAB-P Kommissionierung 210 x 297 mm</field>
+        <field name="format">custom</field>
+        <field name="page_width">210</field><field name="page_height">297</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">0</field><field name="margin_bottom">0</field>
+        <field name="margin_left">0</field><field name="margin_right">0</field>
+        <field name="dpi">77</field>
+    </record>
+    <record id="action_report_sab_commissioning_studio" model="ir.actions.report">
+        <field name="name">SAB-P Kommissionierung (Studio)</field>
+        <field name="model">sab.production.document</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">sab_project.report_sab_commissioning_studio</field>
+        <field name="report_file">sab_project.report_sab_commissioning_studio</field>
+        <field name="paperformat_id" ref="paperformat_sab_commissioning_studio"/>
+        <field name="print_report_name">object._sab_pdf_filename()</field>
+    </record>
+    <template id="report_sab_commissioning_studio">
+        <t t-call="web.html_container">
+            <t t-call="sab_project.report_sab_studio_pdf_reset"/>
+            <t t-foreach="docs" t-as="doc">
+                <div class="page" t-if="doc.document_type == 'commissioning'" style="margin:0; padding:0;">
+                    <t t-call="sab_project.report_sab_commissioning_studio_page"/>
+                </div>
+            </t>
+        </t>
+    </template>
+    <template id="report_sab_commissioning_studio_page">
+<div name="sab_commissioning_labels" t-translation="off" style="width:196mm; margin:4mm auto 0; padding:0; color:#000; font-family:Arial,Helvetica,sans-serif; text-align:center; box-sizing:border-box;">
+    <t t-set="reference" t-value="doc.project_reference or ''"/>
+    <t t-set="project" t-value="doc.project_name or ''"/>
+    <t t-set="cabinet" t-value="doc.cabinet_instance_label or doc.cabinet_name or ''"/>
+    <table style="width:100%; table-layout:fixed; border-collapse:collapse; border:0.3mm solid black;">
+        <tr>
+            <t t-foreach="range(2)" t-as="label">
+                <td t-att-style="'width:50%; height:79mm; padding:2mm; vertical-align:middle; border:0.3mm solid black; word-wrap:break-word;' + ('border-right:1mm double black;' if label == 0 else '')">
+                    <div t-att-style="'font-weight:bold; margin-bottom:5mm; font-size:%spt;' % (34 if len(reference) &lt;= 14 else 19)"><span t-out="reference"/></div>
+                    <div t-att-style="'font-weight:bold; margin-bottom:5mm; font-size:%spt;' % (19 if len(project) &lt;= 55 else 13)"><span t-out="project"/></div>
+                    <div style="font-size:16pt; font-weight:bold;"><span t-out="cabinet"/></div>
+                </td>
+            </t>
+        </tr>
+    </table>
+    <div style="height:11mm;"></div>
+    <t t-foreach="range(6)" t-as="label">
+        <table style="width:100%; table-layout:fixed; border-collapse:collapse; border:0.3mm solid black; margin:0 0 1.2mm 0; page-break-inside:avoid;">
+            <tr>
+                <td style="width:50%; border:0.3mm solid black; height:14mm; padding:0 1mm; vertical-align:middle; word-wrap:break-word;"><span t-att-style="'font-weight:bold; font-size:%spt;' % (26 if len(reference) &lt;= 14 else 16)" t-out="reference"/></td>
+                <td style="width:50%; border:0.3mm solid black; height:14mm; padding:0 1mm; font-size:13pt; vertical-align:middle; word-wrap:break-word;"><span t-out="cabinet"/></td>
+            </tr>
+            <tr><td colspan="2" style="border:0.3mm solid black; height:14mm; padding:0 1mm; vertical-align:middle; word-wrap:break-word;"><span t-att-style="'font-weight:bold; font-size:%spt;' % (24 if len(project) &lt;= 40 else 14)" t-out="project"/></td></tr>
+        </table>
+    </t>
+</div>
+    </template>
+</odoo>

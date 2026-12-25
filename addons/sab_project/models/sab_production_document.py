@@ -15,6 +15,7 @@ PRODUCTION_DOCUMENT_TYPES = [
     ("nameplate", "Typenschild"),
     ("info_sheet", "Infoschild / Prüfhinweis"),
     ("add_pack", "Beipackzettel"),
+    ("commissioning", "Kommissionierung"),
 ]
 
 
@@ -85,7 +86,10 @@ def _sab_protocol_archive_payload(pdf, output_type):
 
 
 def _sab_cabinet_serial_for_set(nameplate_id, documents):
-    expected = {kind for kind, _label in PRODUCTION_DOCUMENT_TYPES} | {'shipping_sheet', 'folder_label'}
+    # Kommissionieretiketten sind Arbeitsblätter, keine Seriennummernnachweise.
+    # Neue Blätter dürfen bereits nummerierte Dokumentensätze nicht entwerten.
+    expected = ({kind for kind, _label in PRODUCTION_DOCUMENT_TYPES} | {'shipping_sheet', 'folder_label'}) - {'commissioning'}
+    documents = [doc for doc in documents if doc.document_type != 'commissioning']
     serial = 'SAB-P-%09d' % nameplate_id
     existing = [doc.sab_cabinet_serial for doc in documents]
     if existing and all(value == serial for value in existing):
@@ -717,6 +721,7 @@ class SabProductionDocument(models.Model):
             ("production_order_id", "=", self.production_order_id.id),
             ("cabinet_bom_id", "=", self.cabinet_bom_id.id),
             ("cabinet_instance_no", "=", self.cabinet_instance_no),
+            ("document_type", "!=", "commissioning"),
         ]
         documents = self.search(domain)
         documents._sab_lock_protocol_rows()

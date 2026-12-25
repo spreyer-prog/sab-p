@@ -627,3 +627,8 @@ Operative Korrektur von 61 × 192 auf 38 × 190 mm, tatsächlicher Code-39-Barco
 ## 25.12.2026 – .328: Zebra-Einzelblätter
 
 Typenschild/Infoschild nativ auf 108 × 150 mm hoch umgestellt, Standarddrucker Zebra CX430T, alte Trägermaße und beide Berichtspfade korrigiert. Ausgang .327: 477 native Tests sowie alle drei Aggregationsproben und Matrix-GUI erfolgreich. Lokale synthetische XML-/Layoutprobe je zwei Fälle einseitig; aktuelle Odoo.sh-/PDF-/Druckerabnahme und Kommissionierungs-PDF weiterhin offen. [Nachweis](NATIVE_ZEBRA_LABELS_19.0.5.178.328.md).
+
+
+## 25.12.2026 – .329: Kommissionierungs-Arbeitsblatt
+
+Nativer A4-Hochformatdruck je physischem Schrank mit zwei großen und sechs kleinen Zuschnitten, eigenem Druckprofil und Auswahl im bestehenden Fertigungsdruck. Ausgang .328: 478 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS. Lokale synthetische Layoutprobe zwei Fälle einseitig; neue native CI und tatsächlicher PDF-/Hardware-/Enterprise-Nachweis offen. [Nachweis](NATIVE_COMMISSIONING_SHEET_19.0.5.178.329.md).

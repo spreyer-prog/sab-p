@@ -702,7 +702,7 @@ class TestCabinetFirstBom(TransactionCase):
         wizard.line_ids.filtered(lambda line: line.cabinet_instance_no == 2).unlink()
         wizard.action_select_all()
         self.assertEqual(len(wizard.line_ids), 2)
-        self.assertEqual(len(wizard._selected_documents()), 18)
+        self.assertEqual(len(wizard._selected_documents()), 20)
         wizard.action_clear_all()
         row = wizard.line_ids.filtered(lambda line: line.cabinet_instance_no == 1)
         row.write({'print_run_card': True, 'print_nameplate': True})

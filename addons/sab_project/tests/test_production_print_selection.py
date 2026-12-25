@@ -14,6 +14,7 @@ PRINT_FIELDS = (
     "print_nameplate",
     "print_info_sheet",
     "print_folder_label",
+    "print_commissioning",
 )
 
 
@@ -223,6 +224,7 @@ class TestSabProductionPrintSelection(TransactionCase):
             "nameplate": ("portrait", 108.0, 150.0),
             "info_sheet": ("portrait", 108.0, 150.0),
             "folder_label": ("portrait", 38.0, 190.0),
+            "commissioning": ("portrait", 210.0, 297.0),
         }
         for document_type, geometry in expected.items():
             profile = profiles.search(
@@ -266,6 +268,7 @@ class TestSabProductionPrintSelection(TransactionCase):
             "nameplate": "Typenschild",
             "info_sheet": "Infoschild",
             "folder_label": "Ordneretikett",
+            "commissioning": "Kommissionierung",
         }
         for document_type, filename in expected.items():
             document = self.production.document_ids.filtered(
@@ -350,6 +353,7 @@ class TestSabProductionPrintSelection(TransactionCase):
             "nameplate": "sab_project.report_sab_nameplate_studio",
             "info_sheet": "sab_project.report_sab_info_sheet_studio",
             "folder_label": "sab_project.report_sab_folder_label_studio",
+            "commissioning": "sab_project.report_sab_commissioning_studio",
         }
         documents = self.production.document_ids
         self.assertTrue(set(expected).issubset(set(documents.mapped("document_type"))))

@@ -12,6 +12,7 @@ DOCUMENT_FIELD_MAP = {
     "nameplate": "print_nameplate",
     "info_sheet": "print_info_sheet",
     "folder_label": "print_folder_label",
+    "commissioning": "print_commissioning",
 }
 
 
@@ -245,3 +246,4 @@ class SabProductionPrintWizardLine(models.TransientModel):
     print_nameplate = fields.Boolean(string="Typenschild")
     print_info_sheet = fields.Boolean(string="Infoschild / Prüfetikett")
     print_folder_label = fields.Boolean(string="Ordneretikett")
+    print_commissioning = fields.Boolean(string="Kommissionierung")

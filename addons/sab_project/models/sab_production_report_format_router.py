@@ -103,9 +103,14 @@ class SabProductionDocumentFormatRouter(models.Model):
 
         # Rückfall für Datenbanken, in denen noch keine Druckprofile angelegt sind.
         report_xmlid = {
-            "run_card": "sab_project.action_report_sab_production_landscape",
-            "production_test": "sab_project.action_report_sab_production_landscape",
-            "final_inspection": "sab_project.action_report_sab_production_landscape",
+            "run_card": "sab_project.action_report_sab_run_card_studio",
+            "production_test": "sab_project.action_report_sab_production_test_studio",
+            "final_inspection": "sab_project.action_report_sab_final_inspection_studio",
+            "missing_parts": "sab_project.action_report_sab_missing_parts_studio",
+            "shipping_sheet": "sab_project.action_report_sab_shipping_sheet_studio",
+            "add_pack": "sab_project.action_report_sab_add_pack_studio",
+            "conformity": "sab_project.action_report_sab_conformity_studio",
+            "commissioning": "sab_project.action_report_sab_commissioning_studio",
             "nameplate": "sab_project.action_report_sab_nameplate_studio",
             "info_sheet": "sab_project.action_report_sab_info_sheet_studio",
             "folder_label": "sab_project.action_report_sab_folder_label_studio",

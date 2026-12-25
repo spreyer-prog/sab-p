@@ -167,7 +167,9 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
         self.assertFalse(third.sab_cabinet_serial)
         for plate in (first, second):
             group = docs.filtered(lambda d: d.cabinet_instance_no == plate.cabinet_instance_no)
-            self.assertEqual(set(group.mapped("sab_cabinet_serial")), {plate.sab_cabinet_serial})
+            evidence = group.filtered(lambda d: d.document_type != "commissioning")
+            self.assertEqual(set(evidence.mapped("sab_cabinet_serial")), {plate.sab_cabinet_serial})
+            self.assertFalse(group.filtered(lambda d: d.document_type == "commissioning").sab_cabinet_serial)
         original = first.sab_cabinet_serial
         first.action_assign_cabinet_serial()
         self.assertEqual(first.sab_cabinet_serial, original)
@@ -364,3 +366,54 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
                     self.assertIn("SAB-P UV 800", root.text_content())
                 else:
                     self.assertIn("during isolation tests.", root.text_content())
+
+    def test_commissioning_original_sheet_and_legacy_serial(self):
+        from lxml import html as lxml_html
+
+        self.production.action_prepare_production_documents()
+        first = self.production.document_ids.filtered(lambda d: d.cabinet_instance_no == 1)
+        plate = first.filtered(lambda d: d.document_type == "nameplate")
+        first.filtered(lambda d: d.document_type == "commissioning").unlink()
+        plate.action_assign_cabinet_serial()
+        serial = plate.sab_cabinet_serial
+        self.production.action_prepare_production_documents()
+        document = self.production.document_ids.filtered(
+            lambda d: d.document_type == "commissioning" and d.cabinet_instance_no == 1)
+        self.assertEqual(len(document), 1)
+        self.assertFalse(document.sab_cabinet_serial)
+        plate.action_assign_cabinet_serial()
+        self.assertEqual(plate.sab_cabinet_serial, serial)
+        self.assertEqual(document._sab_pdf_filename(), "Kommissionierung")
+
+        Profile = self.env["sab.production.print.profile"]
+        profile = Profile.create({"user_id": self.env.user.id, "document_type": "commissioning",
+                                  "printer_name": "SYN Drucker Kommissionierung",
+                                  "width_mm": 210, "height_mm": 297, "copies": 2})
+        Wizard = self.env["sab.production.print.wizard"].with_context(
+            default_production_order_id=self.production.id)
+        wizard = Wizard.create(Wizard.default_get(["production_order_id", "line_ids"]))
+        wizard.action_clear_all()
+        wizard.line_ids.filtered(lambda line: line.cabinet_instance_no == 1).print_commissioning = True
+        self.assertEqual(wizard._selected_documents(), document)
+        jobs = wizard.action_print_selected()["params"]["jobs"]
+        self.assertEqual(len(jobs), 2)
+        for job in jobs:
+            self.assertEqual(job["printer_name"], "SYN Drucker Kommissionierung")
+            self.assertEqual(job["action"]["report_name"], "sab_project.report_sab_commissioning_studio")
+            self.assertEqual(job["action"]["context"]["active_ids"], document.ids)
+        paper = self.env["ir.actions.report"].browse(jobs[0]["action"]["id"]).paperformat_id
+        self.assertEqual((paper.page_width, paper.page_height, paper.orientation), (210, 297, "Portrait"))
+        for xmlid in ("action_report_sab_commissioning_studio", "action_report_sab_production_documents"):
+            report = self.env.ref("sab_project." + xmlid)
+            rendered = report._render_qweb_html(report.report_name, document.ids)[0]
+            labels = lxml_html.fromstring(rendered).xpath("//*[@name='sab_commissioning_labels']")
+            self.assertEqual(len(labels), 1)
+            self.assertEqual(len(labels[0].xpath("./table")), 7)
+            content = labels[0].text_content()
+            self.assertEqual(content.count(document.cabinet_instance_label), 8)
+            self.assertIn(document.project_name, content)
+        # Missing profile must use the dedicated portrait report, not a generic mixed preview.
+        profile.active = False
+        Profile.search([("document_type", "=", "commissioning"), ("user_id", "=", False)]).write({"active": False})
+        fallback = document._sab_production_report_action()
+        self.assertEqual(fallback["report_name"], "sab_project.report_sab_commissioning_studio")
