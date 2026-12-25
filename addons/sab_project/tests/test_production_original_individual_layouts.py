@@ -50,8 +50,8 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             "sab_project.report_sab_production_document_shipping_original": ("shipping_sheet", "width:297mm"),
             "sab_project.report_sab_production_document_missing_parts_original": ("missing_parts", "Bestellung Fehlteile"),
             "sab_project.report_sab_production_document_add_pack_original": ("add_pack", "Beipackzettel"),
-            "sab_project.report_sab_production_document_nameplate_original": ("nameplate", "width:265mm"),
-            "sab_project.report_sab_production_document_info_sheet_original": ("info_sheet", "width:265mm"),
+            "sab_project.report_sab_production_document_nameplate_original": ("nameplate", "width:108mm"),
+            "sab_project.report_sab_production_document_info_sheet_original": ("info_sheet", "width:108mm"),
             "sab_project.report_sab_production_document_folder_label_original": ("folder_label", "width:38mm"),
             "sab_project.report_sab_production_document_conformity": ("conformity", "2014/35/EU"),
         }
@@ -69,8 +69,8 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             "missing_parts": ("Landscape", 210.0, 297.0),
             "shipping_sheet": ("Landscape", 210.0, 297.0),
             "add_pack": ("Landscape", 210.0, 297.0),
-            "nameplate": ("Landscape", 176.0, 265.0),
-            "info_sheet": ("Landscape", 176.0, 265.0),
+            "nameplate": ("Portrait", 108.0, 150.0),
+            "info_sheet": ("Portrait", 108.0, 150.0),
             "folder_label": ("Portrait", 38.0, 190.0),
         }
         for document_type, geometry in expected.items():
@@ -127,9 +127,10 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             [("user_id", "=", False), ("document_type", "=", "folder_label")],
             limit=1,
         )
-        self.assertEqual((nameplate.width_mm, nameplate.height_mm), (265.0, 176.0))
-        self.assertEqual(nameplate.orientation, "landscape")
-        self.assertEqual((info_sheet.width_mm, info_sheet.height_mm), (265.0, 176.0))
+        self.assertEqual((nameplate.width_mm, nameplate.height_mm), (108.0, 150.0))
+        self.assertEqual(nameplate.orientation, "portrait")
+        self.assertEqual(info_sheet.orientation, "portrait")
+        self.assertEqual((info_sheet.width_mm, info_sheet.height_mm), (108.0, 150.0))
         self.assertEqual((folder_label.width_mm, folder_label.height_mm), (38.0, 190.0))
 
     def test_folder_label_prints_actual_code39_without_fake_symbols(self):

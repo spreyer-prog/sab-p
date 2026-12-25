@@ -22,10 +22,10 @@
         <field name="document_type">add_pack</field><field name="sequence">70</field><field name="paper_kind">a4</field><field name="orientation">landscape</field><field name="width_mm">297</field><field name="height_mm">210</field>
     </record>
     <record id="print_profile_nameplate" model="sab.production.print.profile">
-        <field name="document_type">nameplate</field><field name="sequence">80</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">176</field><field name="height_mm">265</field>
+        <field name="document_type">nameplate</field><field name="sequence">80</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">108</field><field name="height_mm">150</field><field name="printer_name">Zebra CX430T</field>
     </record>
     <record id="print_profile_info_sheet" model="sab.production.print.profile">
-        <field name="document_type">info_sheet</field><field name="sequence">90</field><field name="paper_kind">custom</field><field name="orientation">landscape</field><field name="width_mm">265</field><field name="height_mm">176</field>
+        <field name="document_type">info_sheet</field><field name="sequence">90</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">108</field><field name="height_mm">150</field><field name="printer_name">Zebra CX430T</field>
     </record>
     <record id="print_profile_folder_label" model="sab.production.print.profile">
         <field name="document_type">folder_label</field><field name="sequence">100</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">38</field><field name="height_mm">190</field><field name="printer_name">DYMO</field><field name="margin_top_mm">2</field><field name="margin_bottom_mm">2</field><field name="margin_left_mm">2</field><field name="margin_right_mm">2</field>
@@ -40,9 +40,9 @@
         <field name="dpi">77</field>
     </record>
     <record id="paperformat_sab_info_sheet_native" model="report.paperformat">
-        <field name="name">SAB-P Infoschild 265 x 176 mm</field>
+        <field name="name">SAB-P Infoschild 108 x 150 mm</field>
         <field name="default" eval="False"/>
-        <field name="format">custom</field><field name="page_width">265</field><field name="page_height">176</field><field name="orientation">Portrait</field>
+        <field name="format">custom</field><field name="page_width">108</field><field name="page_height">150</field><field name="orientation">Portrait</field>
         <field name="margin_top">2</field><field name="margin_bottom">2</field><field name="margin_left">2</field><field name="margin_right">2</field><field name="dpi">77</field>
     </record>
     <record id="paperformat_sab_folder_label_native" model="report.paperformat">

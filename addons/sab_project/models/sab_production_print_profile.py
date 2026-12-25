@@ -90,8 +90,8 @@ class SabProductionPrintProfile(models.Model):
             "missing_parts": dict(paper_kind="a4", orientation="landscape", width_mm=297.0, height_mm=210.0, sequence=50),
             "shipping_sheet": dict(paper_kind="a4", orientation="landscape", width_mm=297.0, height_mm=210.0, sequence=60),
             "add_pack": dict(paper_kind="a4", orientation="landscape", width_mm=297.0, height_mm=210.0, sequence=70),
-            "nameplate": dict(paper_kind="custom", orientation="landscape", width_mm=265.0, height_mm=176.0, sequence=80),
-            "info_sheet": dict(paper_kind="custom", orientation="landscape", width_mm=265.0, height_mm=176.0, sequence=90),
+            "nameplate": dict(paper_kind="custom", orientation="portrait", width_mm=108.0, height_mm=150.0, sequence=80),
+            "info_sheet": dict(paper_kind="custom", orientation="portrait", width_mm=108.0, height_mm=150.0, sequence=90),
             "folder_label": dict(paper_kind="custom", orientation="portrait", width_mm=38.0, height_mm=190.0, sequence=100),
         }
 
@@ -99,7 +99,7 @@ class SabProductionPrintProfile(models.Model):
     def _sab_apply_original_standard_profiles(self):
         """Synchronise company defaults with the actual uploaded legacy PDFs.
 
-        Every document owns its page geometry. Personal profiles stay untouched.
+        Every document owns its page geometry. Only obsolete personal Zebra carrier dimensions are migrated.
         """
         defaults = self._sab_original_profile_values()
         for document_type, values in defaults.items():
@@ -117,8 +117,11 @@ class SabProductionPrintProfile(models.Model):
                 [("user_id", "=", False), ("document_type", "=", document_type)],
                 limit=1,
             )
-            if document_type == "folder_label" and not profile.printer_name:
-                values["printer_name"] = "DYMO"
+            if not profile.printer_name:
+                if document_type == "folder_label":
+                    values["printer_name"] = "DYMO"
+                elif document_type in ("nameplate", "info_sheet"):
+                    values["printer_name"] = "Zebra CX430T"
             if profile:
                 profile.write(values)
             else:
@@ -132,6 +135,28 @@ class SabProductionPrintProfile(models.Model):
                 "format": "custom", "page_width": 38, "page_height": 190,
                 "orientation": "Portrait", "margin_top": 0, "margin_bottom": 0,
                 "margin_left": 0, "margin_right": 0, "dpi": 90,
+            })
+        info_paper = self.env.ref("sab_project.paperformat_sab_info_sheet_native", raise_if_not_found=False)
+        if info_paper:
+            info_paper.sudo().write({
+                "name": "SAB-P Infoschild 108 x 150 mm",
+                "format": "custom", "page_width": 108, "page_height": 150,
+                "orientation": "Portrait", "margin_top": 0, "margin_bottom": 0,
+                "margin_left": 0, "margin_right": 0, "dpi": 77,
+            })
+        # Migrate the known obsolete personal carrier dimensions, retaining
+        # individual printer names, copy counts and other custom formats.
+        legacy = self.sudo().with_context(active_test=False).search([
+            ("user_id", "!=", False), ("document_type", "in", ["nameplate", "info_sheet"]),
+            "|", "&", ("width_mm", "=", 265), ("height_mm", "=", 176),
+            "&", ("width_mm", "=", 176), ("height_mm", "=", 265),
+        ])
+        if legacy:
+            legacy.write({
+                "paper_kind": "custom", "orientation": "portrait",
+                "width_mm": 108, "height_mm": 150,
+                "margin_top_mm": 0, "margin_bottom_mm": 0,
+                "margin_left_mm": 0, "margin_right_mm": 0,
             })
         return True
 

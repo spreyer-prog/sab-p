@@ -318,3 +318,49 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
         conformity.invalidate_recordset()
         self.assertEqual(len(conformity.sab_conformity_review_history), 2)
         self.assertEqual(conformity.sab_conformity_review_history[0], first[0])
+
+    def test_zebra_labels_have_native_portrait_geometry(self):
+        from lxml import html as lxml_html
+
+        self.production.action_prepare_production_documents()
+        Profile = self.env["sab.production.print.profile"]
+        legacy = Profile.create({
+            "user_id": self.env.user.id, "document_type": "info_sheet",
+            "paper_kind": "custom", "orientation": "landscape",
+            "width_mm": 265.0, "height_mm": 176.0,
+            "printer_name": "SYN-Zebra-Arbeitsplatz", "copies": 2,
+        })
+        Profile._sab_apply_original_standard_profiles()
+        self.assertEqual((legacy.orientation, legacy.width_mm, legacy.height_mm),
+                         ("portrait", 108.0, 150.0))
+        self.assertEqual(legacy.printer_name, "SYN-Zebra-Arbeitsplatz")
+        self.assertEqual(legacy.copies, 2)
+        for kind, marker in (("nameplate", "Bemessungs-"), ("info_sheet", "Überspannungschutz")):
+            document = self.production.document_ids.filtered(
+                lambda d: d.document_type == kind and d.cabinet_instance_no == 1
+            )
+            self.assertEqual(len(document), 1)
+            profile = Profile.search([("user_id", "=", False), ("document_type", "=", kind)], limit=1)
+            self.assertEqual((profile.orientation, profile.width_mm, profile.height_mm),
+                             ("portrait", 108.0, 150.0))
+            self.assertEqual(profile.printer_name, "Zebra CX430T")
+            report = self.env.ref("sab_project.action_report_sab_%s_studio" % kind)
+            paper = report.paperformat_id
+            self.assertEqual((paper.orientation, paper.page_width, paper.page_height),
+                             ("Portrait", 108.0, 150.0))
+            action = document.action_print_document()
+            self.assertEqual(action["context"]["sab_print_width_mm"], 108.0)
+            self.assertEqual(action["context"]["sab_print_height_mm"], 150.0)
+            self.assertEqual(action["context"]["sab_printer_name"],
+                             "Zebra CX430T" if kind == "nameplate" else "SYN-Zebra-Arbeitsplatz")
+            runtime = self.env["ir.actions.report"].browse(action["id"])
+            self.assertEqual(runtime.paperformat_id.orientation, "Portrait")
+            for target in (runtime, self.env.ref("sab_project.action_report_sab_production_documents")):
+                html = target.with_context(lang="en_US")._render_qweb_html(target.report_name, document.ids)[0]
+                root = lxml_html.fromstring(html)
+                self.assertTrue(root.xpath("//*[contains(@style, 'width:108mm')]"))
+                self.assertIn(marker, root.text_content())
+                if kind == "nameplate":
+                    self.assertIn("SAB-P UV 800", root.text_content())
+                else:
+                    self.assertIn("during isolation tests.", root.text_content())

@@ -622,3 +622,8 @@ Operative Korrektur: sechs Original-Druckblätter behalten ihre Formeln, erhalte
 ## 25.12.2026 – .327: Nativer Ordnerrücken
 
 Operative Korrektur von 61 × 192 auf 38 × 190 mm, tatsächlicher Code-39-Barcode statt Symbolen, DYMO-Vorgabe bei fehlendem Druckernamen; lokale Barcode-Erzeugung bestätigt, native Kandidaten-CI und PDF-/Druckerabnahme offen. [Nachweis](NATIVE_FOLDER_LABEL_19.0.5.178.327.md).
+
+
+## 25.12.2026 – .328: Zebra-Einzelblätter
+
+Typenschild/Infoschild nativ auf 108 × 150 mm hoch umgestellt, Standarddrucker Zebra CX430T, alte Trägermaße und beide Berichtspfade korrigiert. Ausgang .327: 477 native Tests sowie alle drei Aggregationsproben und Matrix-GUI erfolgreich. Lokale synthetische XML-/Layoutprobe je zwei Fälle einseitig; aktuelle Odoo.sh-/PDF-/Druckerabnahme und Kommissionierungs-PDF weiterhin offen. [Nachweis](NATIVE_ZEBRA_LABELS_19.0.5.178.328.md).
