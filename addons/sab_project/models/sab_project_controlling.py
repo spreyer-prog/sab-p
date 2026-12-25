@@ -1,4 +1,64 @@
+from math import isfinite
+
 from odoo import api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+
+def _contract_basis(project):
+    """Current confirmed net contract, plus only matching approved NTG deltas.
+
+    Resolve the complete scope, then check it under the caller's own rights.
+    A quotation, copied revision, down payment or currency mismatch must not
+    silently inflate the project contribution margin.
+    """
+    try:
+        project.check_access('read')
+        company = project.company_id
+        currency = company.currency_id
+        if not company or not currency or company != project.env.company:
+            return 0.0, 'review'
+        orders = project.sudo().sab_sale_order_ids.with_env(project.env)
+        orders.check_access('read')
+        originals = orders.filtered(lambda order: not order.sab_purchase_ntg_review
+                                    and order.state in ('sale', 'done'))
+        reviews = orders.filtered('sab_purchase_ntg_review')
+        linked = orders.filtered(lambda order: not order.sab_purchase_ntg_review).sudo().mapped('sab_purchase_ntg_review_ids')
+        if set(linked.ids) != set(reviews.ids):
+            return 0.0, 'review'
+        if not originals:
+            return (0.0, 'review') if reviews else (0.0, 'no_order')
+        if any(order.company_id != company or order.currency_id != currency
+               or order.sab_project_id != project for order in originals | reviews):
+            return 0.0, 'review'
+        total = 0.0
+        pending = False
+        for order in originals:
+            # Two confirmed members of a normal revision chain may contain
+            # the same contractual positions; do not guess which supersedes.
+            seen = {order.id}
+            ancestor = order.sab_revision_of_id
+            while ancestor:
+                if ancestor not in orders or ancestor.id in seen or ancestor in originals:
+                    return 0.0, 'review'
+                seen.add(ancestor.id)
+                ancestor = ancestor.sab_revision_of_id
+            rows = order.sudo().order_line.with_env(project.env)
+            rows.check_access('read')
+            base = sum(row.price_subtotal for row in rows if not row.display_type and not row.is_downpayment)
+            approved = order.sab_purchase_ntg_documented_current_net
+            if (not all(isfinite(value) and value >= 0 for value in (base, approved))
+                    or order.sab_purchase_ntg_stale_count):
+                return 0.0, 'review'
+            pending = pending or bool(order.sab_purchase_ntg_open_count)
+            total += currency.round(base + approved)
+        # A revision attached to an unconfirmed origin cannot contribute.
+        if any(review.sab_revision_of_id not in originals for review in reviews):
+            return 0.0, 'review'
+        if not isfinite(total):
+            return 0.0, 'review'
+        return currency.round(total), 'open' if pending else 'confirmed'
+    except (AccessError, ValidationError):
+        return 0.0, 'review'
 
 
 class SabProjectControlling(models.Model):
@@ -8,7 +68,7 @@ class SabProjectControlling(models.Model):
 
     project_id = fields.Many2one(comodel_name="project.project", string="Projekt", required=True, ondelete="cascade", index=True)
     currency_id = fields.Many2one(related="project_id.company_id.currency_id", string="Währung", readonly=True)
-    calculated_hours = fields.Float(string="Kalkulierte Stunden", compute="_compute_values")
+    calculated_hours = fields.Float(string="Kalkulierte Stunden (Angebote)", compute="_compute_values")
     actual_hours = fields.Float(string="Ist-Stunden", compute="_compute_values")
     hours_variance = fields.Float(string="Abweichung Stunden", compute="_compute_values")
     hours_variance_percent = fields.Float(string="Abweichung Stunden (%)", compute="_compute_values")
@@ -19,7 +79,12 @@ class SabProjectControlling(models.Model):
         compute="_compute_values",
         help="Historischer Bewegungswert der projektbezogenen Lagerentnahmen.",
     )
-    offer_amount = fields.Monetary(string="Angebotssumme", currency_field="currency_id", compute="_compute_values")
+    offer_amount = fields.Monetary(string="Verbindlicher Auftragswert netto", currency_field="currency_id", compute="_compute_values",
+        help="Bestätigte Vertragspositionen ohne Abschläge plus eindeutig dokumentierte Nachträge; kein Rechnungs- oder Zahlungssaldo.")
+    contract_basis_status = fields.Selection([
+        ("confirmed", "Bestätigte Vertragsbasis"), ("open", "Bestätigte Basis – Nachträge offen"),
+        ("no_order", "Noch kein bestätigter Auftrag"), ("review", "Vertragsbasis nicht eindeutig / nicht lesbar")],
+        string="Vertragsstand", compute="_compute_values")
     actual_direct_cost = fields.Monetary(string="Ist-Direktkosten", currency_field="currency_id", compute="_compute_values")
     contribution_margin = fields.Monetary(string="Deckungsbeitrag vor Gemeinkosten", currency_field="currency_id", compute="_compute_values")
     contribution_margin_percent = fields.Float(string="Deckungsbeitrag (%)", compute="_compute_values")
@@ -31,7 +96,15 @@ class SabProjectControlling(models.Model):
 
     _project_unique = models.Constraint("UNIQUE(project_id)", "Für dieses Projekt existiert bereits eine Nachkalkulation.")
 
-    @api.depends("project_id")
+    @api.depends("project_id", "project_id.company_id.currency_id", "project_id.sab_calculated_hours",
+        "project_id.sab_sale_order_ids.state", "project_id.sab_sale_order_ids.company_id",
+        "project_id.sab_sale_order_ids.currency_id", "project_id.sab_sale_order_ids.sab_revision_of_id",
+        "project_id.sab_sale_order_ids.sab_purchase_ntg_review", "project_id.sab_sale_order_ids.sab_purchase_ntg_review_ids",
+        "project_id.sab_sale_order_ids.sab_purchase_ntg_documented_current_net",
+        "project_id.sab_sale_order_ids.sab_purchase_ntg_open_count", "project_id.sab_sale_order_ids.sab_purchase_ntg_stale_count",
+        "project_id.sab_sale_order_ids.order_line.price_subtotal", "project_id.sab_sale_order_ids.order_line.display_type",
+        "project_id.sab_sale_order_ids.order_line.is_downpayment")
+    @api.depends_context('uid', 'company')
     def _compute_values(self):
         TimeEntry = self.env["sab.time.entry"]
         Movement = self.env["sab.stock.movement"]
@@ -45,6 +118,7 @@ class SabProjectControlling(models.Model):
                 record.actual_labor_cost = 0.0
                 record.material_issue_cost = 0.0
                 record.offer_amount = 0.0
+                record.contract_basis_status = "no_order"
                 record.actual_direct_cost = 0.0
                 record.contribution_margin = 0.0
                 record.contribution_margin_percent = 0.0
@@ -57,10 +131,11 @@ class SabProjectControlling(models.Model):
             labor_cost = sum(entries.mapped("cost_total"))
             issues = Movement.search([("project_id", "=", project.id), ("movement_type", "=", "issue")])
             issue_cost = sum(issues.mapped("total_value"))
-            offer_amount = project.sab_offer_amount or 0.0
+            offer_amount, basis_status = _contract_basis(project)
             direct_cost = labor_cost + issue_cost
-            contribution = offer_amount - direct_cost
-            contribution_percent = (contribution / offer_amount * 100.0) if offer_amount else 0.0
+            available = basis_status in ("confirmed", "open")
+            contribution = offer_amount - direct_cost if available else 0.0
+            contribution_percent = (contribution / offer_amount * 100.0) if available and offer_amount else 0.0
 
             record.calculated_hours = calculated_hours
             record.actual_hours = actual_hours
@@ -69,7 +144,9 @@ class SabProjectControlling(models.Model):
             record.actual_labor_cost = labor_cost
             record.material_issue_cost = issue_cost
             record.offer_amount = offer_amount
+            record.contract_basis_status = basis_status
             record.actual_direct_cost = direct_cost
             record.contribution_margin = contribution
             record.contribution_margin_percent = contribution_percent
-            record.result_status = "negative" if contribution < 0 else ("warning" if contribution_percent < 10.0 else "positive")
+            record.result_status = ("warning" if basis_status != "confirmed" else
+                                    "negative" if contribution < 0 else ("warning" if contribution_percent < 10.0 else "positive"))

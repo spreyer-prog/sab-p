@@ -1155,6 +1155,18 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual([(r.id, r.product_uom_qty, r.price_unit) for r in order.order_line], original_order_lines)
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids or next_review.invoice_ids)
 
+    def test_controlling_excludes_unconfirmed_offer_copy(self):
+        order = self.order(names=('UV1',))
+        draft = self.env['sale.order'].browse(order.action_create_sab_revision()['res_id'])
+        self.assertEqual(draft.state, 'draft')
+        self.assertGreater(draft.amount_untaxed, 0)
+        base = sum(row.price_subtotal for row in order.order_line
+                   if not row.display_type and not row.is_downpayment)
+        self.assertGreater(base, 0)
+        controlling = self.env['sab.project.controlling'].sudo().create({'project_id': order.sab_project_id.id})
+        self.assertEqual(controlling.contract_basis_status, 'confirmed')
+        self.assertAlmostEqual(controlling.offer_amount, base, places=2)
+
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
@@ -1224,9 +1236,18 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(line.is_ntg and line.sab_ntg_factor_v1)
         candidates[1].with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
         self.assertEqual(source.sab_purchase_ntg_calculation_ids, line)
+        controlling = self.env['sab.project.controlling'].sudo().create({'project_id': order.sab_project_id.id})
+        contractual_base = sum(row.price_subtotal for row in order.order_line
+                               if not row.display_type and not row.is_downpayment)
+        self.assertEqual(controlling.contract_basis_status, 'open')
+        self.assertAlmostEqual(controlling.offer_amount, contractual_base, places=2)
         revision.write({'sab_purchase_ntg_approval_reference': 'SYN documented customer order'})
         revision.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(controlling.contract_basis_status, 'confirmed')
+        self.assertAlmostEqual(controlling.offer_amount, contractual_base + line.recommended_net_price, places=2)
+        self.assertAlmostEqual(controlling.contribution_margin,
+                               controlling.offer_amount - controlling.actual_direct_cost, places=2)
         entry = revision.sab_purchase_ntg_approved_snapshot['lines'][0]
         self.assertEqual(entry['material_quantity'], 6)
         self.assertEqual(entry['component_quantities'], [[c.id, c.quantity_per_unit]
@@ -1303,6 +1324,7 @@ class TestMaterialControl(TransactionCase):
         advance._post(soft=False)
         self.assertEqual(advance.state, 'posted')
         self.assertGreater(advance.amount_untaxed, 0)
+        self.assertAlmostEqual(controlling.offer_amount, base_net + entry['net'], places=2)
         history_order = order.sudo()
         history_project = order.sab_project_id.sudo()
         project_orders = history_project.action_sab_open_project_ntg_billing()
