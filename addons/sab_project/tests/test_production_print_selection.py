@@ -135,7 +135,7 @@ class TestSabProductionPrintSelection(TransactionCase):
             set(documents.ids),
         )
         self.assertEqual(
-            {job["action"]["report_name"] for job in jobs},
+            {job["action"]["report_name"].split("__profile_")[0] for job in jobs},
             {
                 "sab_project.report_sab_run_card_studio",
                 "sab_project.report_sab_nameplate_studio",
@@ -245,7 +245,7 @@ class TestSabProductionPrintSelection(TransactionCase):
         self.assertEqual(action["type"], "ir.actions.report")
         self.assertEqual(
             action["report_name"],
-            "sab_project.report_sab_run_card_studio",
+            "sab_project.report_sab_run_card_studio__profile_%s" % action["context"]["sab_print_profile_id"],
         )
         self.assertEqual(action["name"], "Laufkarte")
         self.assertNotIn("Fertigungsblätter", action["name"])
@@ -323,7 +323,7 @@ class TestSabProductionPrintSelection(TransactionCase):
         runtime_report = self.env["ir.actions.report"].browse(action["id"])
         self.assertEqual(
             runtime_report.report_name,
-            "sab_project.report_sab_run_card_studio",
+            "sab_project.report_sab_run_card_studio__profile_%s" % profile.id,
         )
         self.assertEqual(
             runtime_report.print_report_name,
@@ -362,7 +362,8 @@ class TestSabProductionPrintSelection(TransactionCase):
                 lambda item, kind=document_type: item.document_type == kind
             )[:1]
             action = document.action_print_document()
-            self.assertEqual(action["report_name"], report_name)
+            self.assertEqual(action["report_name"],
+                             "%s__profile_%s" % (report_name, action["context"]["sab_print_profile_id"]))
 
     def test_pdf_logo_is_embedded_and_does_not_require_an_http_request(self):
         self.production.action_prepare_production_documents()
@@ -447,3 +448,42 @@ class TestSabProductionPrintSelection(TransactionCase):
         for xmlid, css_class in expectations.items():
             source = self.env.ref(xmlid).with_context(lang=None).arch_db
             self.assertIn(css_class, source)
+
+
+    def test_selected_profile_resolves_exact_web_report_and_preview(self):
+        self.production.action_prepare_production_documents()
+        document = self.production.document_ids.filtered(
+            lambda item: item.document_type == "run_card"
+        )[0]
+        Profile = self.env["sab.production.print.profile"]
+        standard = Profile.search([("user_id", "=", False),
+                                   ("document_type", "=", "run_card")], limit=1)
+        standard.copies = 3
+        personal = Profile.create({
+            "user_id": self.env.user.id, "document_type": "run_card",
+            "paper_kind": "custom", "orientation": "landscape",
+            "width_mm": 280, "height_mm": 200, "copies": 2,
+        })
+        action = document.action_print_document()
+        preview = standard.action_test_preview()
+        self.assertNotEqual(action["report_name"], preview["report_name"])
+        self.assertEqual(preview["context"]["sab_print_profile_id"], standard.id)
+        Report = self.env["ir.actions.report"]
+        for selected, profile in ((action, personal), (preview, standard)):
+            resolved = Report._get_report(selected["report_name"])
+            self.assertEqual(resolved.id, selected["id"])
+            self.assertEqual(Report._get_report_from_name(selected["report_name"]).id, selected["id"])
+            self.assertEqual(resolved.paperformat_id.page_width, min(profile.width_mm, profile.height_mm))
+            self.assertEqual(resolved.paperformat_id.page_height, max(profile.width_mm, profile.height_mm))
+            html, _kind = Report.with_context(selected["context"])._render_qweb_html(
+                selected["report_name"], selected["context"]["active_ids"])
+            self.assertTrue(html)
+        self.assertEqual(document.action_print_document()["id"], action["id"])
+        # Upgrade must migrate legacy names without losing configured copies.
+        legacy = Report.browse(action["id"])
+        legacy.write({"report_name": "sab_project.report_sab_run_card_studio",
+                      "report_file": "sab_project.report_sab_run_card_studio"})
+        Profile._sab_apply_original_standard_profiles()
+        self.assertEqual(standard.copies, 3)
+        self.assertEqual(personal.copies, 2)
+        self.assertEqual(legacy.report_name, action["report_name"])

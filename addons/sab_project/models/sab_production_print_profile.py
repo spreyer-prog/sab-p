@@ -125,6 +125,8 @@ class SabProductionPrintProfile(models.Model):
                 elif document_type in ("nameplate", "info_sheet"):
                     values["printer_name"] = "Zebra CX430T"
             if profile:
+                # A module update must not reset an explicitly chosen copy count.
+                values.pop("copies", None)
                 profile.write(values)
             else:
                 self.sudo().create({"document_type": document_type, **values})
@@ -160,6 +162,17 @@ class SabProductionPrintProfile(models.Model):
                 "margin_top_mm": 0, "margin_bottom_mm": 0,
                 "margin_left_mm": 0, "margin_right_mm": 0,
             })
+        # Migrate existing runtime actions out of the shared report_name
+        # namespace. Do not generate actions for profiles never used.
+        Report = self.env["ir.actions.report"].sudo()
+        for profile in self.sudo().with_context(active_test=False).search([]):
+            action_name = "SAB-P Druckprofil %s Report" % profile.id
+            if Report.search_count([
+                ("name", "=", action_name),
+                ("model", "=", "sab.production.document"),
+                ("report_name", "not like", "__profile_"),
+            ]):
+                profile._ensure_runtime_report_action()
         return True
 
     def action_reset_to_sab_original(self):
@@ -193,7 +206,7 @@ class SabProductionPrintProfile(models.Model):
             raise ValidationError(
                 _("Für diese Vorlage ist noch kein Fertigungsdokument für eine Vorschau vorhanden.")
             )
-        return document.with_context(sab_print_profile_id=self.id)._sab_production_report_action()
+        return document._sab_production_report_action_for_profile(self)
 
     @api.model
     def effective_profile(self, document_type, user=None):
@@ -223,6 +236,7 @@ class SabProductionPrintProfile(models.Model):
     def _ensure_runtime_report_action(self):
         """Return a private report action using exactly this profile's geometry."""
         self.ensure_one()
+        self.check_access("read")
         report_name = {
             "conformity": "sab_project.report_sab_conformity_studio",
             "run_card": "sab_project.report_sab_run_card_studio",
@@ -236,6 +250,19 @@ class SabProductionPrintProfile(models.Model):
             "folder_label": "sab_project.report_sab_folder_label_studio",
             "commissioning": "sab_project.report_sab_commissioning_studio",
         }.get(self.document_type, "sab_project.report_sab_production_document")
+        # Odoo's web report routes resolve by report_name, NOT by action ID.
+        # Give each runtime action a unique QWeb key, calling the same vetted
+        # original template rather than duplicating its layout.
+        runtime_key = "%s__profile_%s" % (report_name, self.id)
+        View = self.env["ir.ui.view"].sudo()
+        alias = View.search([("key", "=", runtime_key)], limit=1)
+        if not alias:
+            View.create({
+                "name": runtime_key,
+                "key": runtime_key,
+                "type": "qweb",
+                "arch_db": '<t t-name="%s"><t t-call="%s"/></t>' % (runtime_key, report_name),
+            })
         profile_key = "SAB-P Druckprofil %s" % self.id
         Paperformat = self.env["report.paperformat"].sudo()
         paperformat = Paperformat.search([("name", "=", profile_key)], limit=1)
@@ -280,8 +307,8 @@ class SabProductionPrintProfile(models.Model):
             "name": action_name,
             "model": "sab.production.document",
             "report_type": "qweb-pdf",
-            "report_name": report_name,
-            "report_file": report_name,
+            "report_name": runtime_key,
+            "report_file": runtime_key,
             "paperformat_id": paperformat.id,
             "print_report_name": "object._sab_pdf_filename()",
         }

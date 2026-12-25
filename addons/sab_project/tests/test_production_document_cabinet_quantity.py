@@ -399,7 +399,8 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
         self.assertEqual(len(jobs), 2)
         for job in jobs:
             self.assertEqual(job["printer_name"], "SYN Drucker Kommissionierung")
-            self.assertEqual(job["action"]["report_name"], "sab_project.report_sab_commissioning_studio")
+            self.assertEqual(job["action"]["report_name"],
+                             "sab_project.report_sab_commissioning_studio__profile_%s" % profile.id)
             self.assertEqual(job["action"]["context"]["active_ids"], document.ids)
         paper = self.env["ir.actions.report"].browse(jobs[0]["action"]["id"]).paperformat_id
         self.assertEqual((paper.page_width, paper.page_height, paper.orientation), (210, 297, "Portrait"))

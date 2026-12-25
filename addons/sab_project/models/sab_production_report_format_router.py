@@ -71,35 +71,7 @@ class SabProductionDocumentFormatRouter(models.Model):
             user=self.env.user,
         )
         if profile:
-            report = profile._ensure_runtime_report_action()
-            report_context = {
-                **dict(self.env.context),
-                "lang": "en_US",
-                "active_model": self._name,
-                "active_id": document.id,
-                "active_ids": [document.id],
-                "sab_multi_production_print": False,
-                "sab_native_sheet_format": True,
-                "sab_print_profile_id": profile.id,
-                "sab_printer_name": profile.resolved_printer_name(),
-                "sab_print_scale_percent": profile.scale_percent,
-                "sab_print_width_mm": profile.width_mm,
-                "sab_print_height_mm": profile.height_mm,
-                "sab_print_orientation": profile.orientation,
-            }
-            filename = document.with_context(report_context)._sab_pdf_filename()
-            action = report.read()[0]
-            action.update(
-                {
-                    "type": "ir.actions.report",
-                    "name": filename,
-                    "report_type": report.report_type,
-                    "report_name": report.report_name,
-                    "report_file": report.report_file,
-                    "context": report_context,
-                }
-            )
-            return action
+            return document._sab_production_report_action_for_profile(profile)
 
         # Rückfall für Datenbanken, in denen noch keine Druckprofile angelegt sind.
         report_xmlid = {
@@ -144,3 +116,44 @@ class SabProductionDocumentFormatRouter(models.Model):
             }
         )
         return action
+
+
+    def _sab_production_report_action_for_profile(self, profile):
+        """Use the exact selected profile; never trust a client context override."""
+        self.ensure_one()
+        self.check_access("read")
+        profile.ensure_one()
+        profile.check_access("read")
+        if profile.document_type != self.document_type:
+            raise ValidationError(_("Druckprofil und Dokumentart stimmen nicht überein."))
+        document = self
+        report = profile._ensure_runtime_report_action()
+        report_context = {
+            **dict(self.env.context),
+            "lang": "en_US",
+            "active_model": self._name,
+            "active_id": document.id,
+            "active_ids": [document.id],
+            "sab_multi_production_print": False,
+            "sab_native_sheet_format": True,
+            "sab_print_profile_id": profile.id,
+            "sab_printer_name": profile.resolved_printer_name(),
+            "sab_print_scale_percent": profile.scale_percent,
+            "sab_print_width_mm": profile.width_mm,
+            "sab_print_height_mm": profile.height_mm,
+            "sab_print_orientation": profile.orientation,
+        }
+        filename = self.with_context(report_context)._sab_pdf_filename()
+        action = report.read()[0]
+        action.update(
+            {
+                "type": "ir.actions.report",
+                "name": filename,
+                "report_type": report.report_type,
+                "report_name": report.report_name,
+                "report_file": report.report_file,
+                "context": report_context,
+            }
+        )
+        return action
+

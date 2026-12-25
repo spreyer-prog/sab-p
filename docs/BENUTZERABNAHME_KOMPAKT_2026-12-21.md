@@ -632,3 +632,8 @@ Typenschild/Infoschild nativ auf 108 × 150 mm hoch umgestellt, Standarddrucker 
 ## 25.12.2026 – .329: Kommissionierungs-Arbeitsblatt
 
 Nativer A4-Hochformatdruck je physischem Schrank mit zwei großen und sechs kleinen Zuschnitten, eigenem Druckprofil und Auswahl im bestehenden Fertigungsdruck. Ausgang .328: 478 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS. Lokale synthetische Layoutprobe zwei Fälle einseitig; neue native CI und tatsächlicher PDF-/Hardware-/Enterprise-Nachweis offen. [Nachweis](NATIVE_COMMISSIONING_SHEET_19.0.5.178.329.md).
+
+
+## 25.12.2026 – .330: eindeutiger Druckprofil-Report
+
+Ausgang .329: 479 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS. Kandidat behebt die anhand Odoo-19-Quellcode nachgewiesene mehrdeutige Reportnamensauflösung, expliziten Profil-Testdruck und Reset der Firmenstandard-Kopienzahl. Native Regression ergänzt; neue CI und tatsächlicher PDF-/Hardware-/Enterprise-Nachweis offen. [Nachweis](NATIVE_PRINT_PROFILE_ROUTING_19.0.5.178.330.md).
