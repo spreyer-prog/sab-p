@@ -637,3 +637,8 @@ Nativer A4-Hochformatdruck je physischem Schrank mit zwei großen und sechs klei
 ## 25.12.2026 – .330: eindeutiger Druckprofil-Report
 
 Ausgang .329: 479 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS. Kandidat behebt die anhand Odoo-19-Quellcode nachgewiesene mehrdeutige Reportnamensauflösung, expliziten Profil-Testdruck und Reset der Firmenstandard-Kopienzahl. Native Regression ergänzt; neue CI und tatsächlicher PDF-/Hardware-/Enterprise-Nachweis offen. [Nachweis](NATIVE_PRINT_PROFILE_ROUTING_19.0.5.178.330.md).
+
+
+## 25.12.2026 – .331: Druckprofil-Einstellungen erhalten, echte PDF-Prüfung
+
+Ausgang .330: 479 native Tests, 0 Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS; die Druckauswahlklasse war nicht im tatsächlichen CI-Selektor. Konfigurierte Standardprofile werden nicht mehr bei Modulabgleich zurückgesetzt, inaktive Profile nicht neu angelegt. Dokumentierte alte Trägergrößen korrigiert. Gesamte Druckauswahlklasse in bestehende CI aufgenommen; acht echte Einzelblatt-PDFs werden dort erstmals auf Seitenanzahl und MediaBox geprüft. Neue native CI, tatsächliche optische/Hardware-/Enterprise-Abnahme offen. [Nachweis](NATIVE_PRINT_PROFILE_PERSISTENCE_19.0.5.178.331.md).

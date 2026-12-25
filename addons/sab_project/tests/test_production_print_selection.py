@@ -1,7 +1,12 @@
 import base64
+import logging
+from io import BytesIO
 
 from odoo.fields import Command
 from odoo.tests.common import TransactionCase
+from odoo.tools.pdf import PdfReader
+
+_logger = logging.getLogger(__name__)
 
 
 PRINT_FIELDS = (
@@ -487,3 +492,62 @@ class TestSabProductionPrintSelection(TransactionCase):
         self.assertEqual(standard.copies, 3)
         self.assertEqual(personal.copies, 2)
         self.assertEqual(legacy.report_name, action["report_name"])
+
+
+    def test_standard_print_profile_settings_survive_module_sync(self):
+        Profile = self.env["sab.production.print.profile"].with_context(active_test=False)
+        active = Profile.search([("user_id", "=", False), ("document_type", "=", "run_card")], limit=1)
+        inactive = Profile.search([("user_id", "=", False), ("document_type", "=", "folder_label")], limit=1)
+        active.write({"width_mm": 205, "height_mm": 290, "paper_kind": "custom",
+                      "margin_top_mm": 4, "scale_percent": 92, "copies": 3,
+                      "sequence": 77, "printer_name": "SYNTH-DRUCKER"})
+        inactive.write({"active": False, "copies": 2})
+        watched = ["width_mm", "height_mm", "paper_kind", "orientation", "margin_top_mm",
+                   "margin_bottom_mm", "margin_left_mm", "margin_right_mm", "scale_percent",
+                   "copies", "sequence", "printer_name", "active"]
+        before = (active.read(watched), inactive.read(watched))
+        domain = [("user_id", "=", False), ("document_type", "=", "folder_label")]
+        count = Profile.search_count(domain)
+        legacy = Profile.create({"document_type": "nameplate", "user_id": self.env.user.id,
+                                 "paper_kind": "custom", "width_mm": 265, "height_mm": 176,
+                                 "orientation": "landscape", "printer_name": "SYNTH-ZEBRA",
+                                 "copies": 3, "active": False})
+        Profile._sab_apply_original_standard_profiles()
+        self.assertEqual((active.read(watched), inactive.read(watched)), before)
+        self.assertEqual(Profile.search_count(domain), count)
+        self.assertEqual((legacy.width_mm, legacy.height_mm, legacy.orientation), (108, 150, "portrait"))
+        self.assertEqual((legacy.printer_name, legacy.copies, legacy.active), ("SYNTH-ZEBRA", 3, False))
+
+    def test_original_single_sheet_pdf_geometry(self):
+        """Use actual wkhtmltopdf bytes, not the normal test-mode HTML shortcut."""
+        self.production.action_prepare_production_documents()
+        Report = self.env["ir.actions.report"]
+        self.assertNotIn(Report.get_wkhtmltopdf_state(), ("install", "broken"),
+                         "Native PDF evidence requires a working wkhtmltopdf binary")
+        expected = {
+            "production_test": (210, 297), "final_inspection": (210, 297),
+            "shipping_sheet": (297, 210), "add_pack": (297, 210),
+            "folder_label": (38, 190), "nameplate": (108, 150),
+            "info_sheet": (108, 150), "commissioning": (210, 297),
+        }
+        for kind, (width, height) in expected.items():
+            with self.subTest(document_type=kind):
+                document = self.production.document_ids.filtered(
+                    lambda item: item.document_type == kind and item.cabinet_instance_no == 1)
+                self.assertEqual(len(document), 1)
+                action = document.action_print_document()
+                pdf, result_type = Report.with_context(action["context"], force_report_rendering=True)._render_qweb_pdf(
+                    action["report_name"], res_ids=document.ids)
+                self.assertEqual(result_type, "pdf")
+                self.assertTrue(pdf.startswith(b"%PDF-"))
+                reader = PdfReader(BytesIO(pdf), strict=False)
+                self.assertEqual(len(reader.pages), 1, "%s contains extra or missing pages" % kind)
+                page = reader.pages[0]
+                box = page["/MediaBox"]
+                w, h = ((float(box[2]) - float(box[0])) * 25.4 / 72,
+                        (float(box[3]) - float(box[1])) * 25.4 / 72)
+                if int(page.get("/Rotate", 0)) % 180:
+                    w, h = h, w
+                self.assertAlmostEqual(w, width, delta=1.5)
+                self.assertAlmostEqual(h, height, delta=1.5)
+                _logger.info("SAB_NATIVE_PDF_PASS: %s 1 page %.2f x %.2f mm (%s bytes)", kind, w, h, len(pdf))

@@ -51,10 +51,10 @@ class SabProductionPrintProfile(models.Model):
     )
     width_mm = fields.Float(string="Breite (mm)", digits=(16, 1), default=210.0)
     height_mm = fields.Float(string="Höhe (mm)", digits=(16, 1), default=297.0)
-    margin_top_mm = fields.Float(string="Rand oben (mm)", digits=(16, 1), default=5.0)
-    margin_bottom_mm = fields.Float(string="Rand unten (mm)", digits=(16, 1), default=5.0)
-    margin_left_mm = fields.Float(string="Rand links (mm)", digits=(16, 1), default=5.0)
-    margin_right_mm = fields.Float(string="Rand rechts (mm)", digits=(16, 1), default=5.0)
+    margin_top_mm = fields.Float(string="Rand oben (mm)", digits=(16, 1), default=0.0)
+    margin_bottom_mm = fields.Float(string="Rand unten (mm)", digits=(16, 1), default=0.0)
+    margin_left_mm = fields.Float(string="Rand links (mm)", digits=(16, 1), default=0.0)
+    margin_right_mm = fields.Float(string="Rand rechts (mm)", digits=(16, 1), default=0.0)
     printer_name = fields.Char(
         string="Drucker",
         help=(
@@ -99,12 +99,21 @@ class SabProductionPrintProfile(models.Model):
 
     @api.model
     def _sab_apply_original_standard_profiles(self):
-        """Synchronise company defaults with the actual uploaded legacy PDFs.
+        """Create missing original profiles without resetting configured profiles.
 
-        Every document owns its page geometry. Only obsolete personal Zebra carrier dimensions are migrated.
+        Known obsolete carrier sizes alone are migrated; the explicit reset
+        action remains the way to restore all original settings.
         """
         defaults = self._sab_original_profile_values()
         for document_type, values in defaults.items():
+            profile = self.sudo().with_context(active_test=False).search(
+                [("user_id", "=", False), ("document_type", "=", document_type)],
+                limit=1,
+            )
+            if profile:
+                # Existing standard profiles are administrator configuration, not seed data.
+                # Inactive profiles also exist; never recreate or reactivate them on upgrade.
+                continue
             values = {
                 **values,
                 "margin_top_mm": 0.0,
@@ -115,21 +124,11 @@ class SabProductionPrintProfile(models.Model):
                 "copies": 1,
                 "active": True,
             }
-            profile = self.sudo().search(
-                [("user_id", "=", False), ("document_type", "=", document_type)],
-                limit=1,
-            )
-            if not profile.printer_name:
-                if document_type == "folder_label":
-                    values["printer_name"] = "DYMO"
-                elif document_type in ("nameplate", "info_sheet"):
-                    values["printer_name"] = "Zebra CX430T"
-            if profile:
-                # A module update must not reset an explicitly chosen copy count.
-                values.pop("copies", None)
-                profile.write(values)
-            else:
-                self.sudo().create({"document_type": document_type, **values})
+            if document_type == "folder_label":
+                values["printer_name"] = "DYMO"
+            elif document_type in ("nameplate", "info_sheet"):
+                values["printer_name"] = "Zebra CX430T"
+            self.sudo().create({"document_type": document_type, **values})
         # The old native fallback is also used in upgraded databases, whose
         # original XML data is noupdate. Synchronise only its label geometry.
         paper = self.env.ref("sab_project.paperformat_sab_folder_label_native", raise_if_not_found=False)
@@ -148,10 +147,10 @@ class SabProductionPrintProfile(models.Model):
                 "orientation": "Portrait", "margin_top": 0, "margin_bottom": 0,
                 "margin_left": 0, "margin_right": 0, "dpi": 77,
             })
-        # Migrate the known obsolete personal carrier dimensions, retaining
-        # individual printer names, copy counts and other custom formats.
+        # Migrate only the documented obsolete carrier sizes, for both standard
+        # and personal profiles. Keep device, copies, scale, sequence and active state.
         legacy = self.sudo().with_context(active_test=False).search([
-            ("user_id", "!=", False), ("document_type", "in", ["nameplate", "info_sheet"]),
+            ("document_type", "in", ["nameplate", "info_sheet"]),
             "|", "&", ("width_mm", "=", 265), ("height_mm", "=", 176),
             "&", ("width_mm", "=", 176), ("height_mm", "=", 265),
         ])
@@ -162,16 +161,31 @@ class SabProductionPrintProfile(models.Model):
                 "margin_top_mm": 0, "margin_bottom_mm": 0,
                 "margin_left_mm": 0, "margin_right_mm": 0,
             })
-        # Migrate existing runtime actions out of the shared report_name
-        # namespace. Do not generate actions for profiles never used.
+        legacy_folder = self.sudo().with_context(active_test=False).search([
+            ("document_type", "=", "folder_label"),
+            "|", "&", ("width_mm", "=", 61), ("height_mm", "=", 192),
+            "&", ("width_mm", "=", 192), ("height_mm", "=", 61),
+        ])
+        if legacy_folder:
+            legacy_folder.write({
+                "paper_kind": "custom", "orientation": "portrait",
+                "width_mm": 38, "height_mm": 190,
+                "margin_top_mm": 0, "margin_bottom_mm": 0,
+                "margin_left_mm": 0, "margin_right_mm": 0,
+            })
+        migrated = legacy | legacy_folder
+        # Migrate legacy shared report names and refresh existing actions for
+        # corrected carrier sizes. Do not create actions for unused profiles.
         Report = self.env["ir.actions.report"].sudo()
         for profile in self.sudo().with_context(active_test=False).search([]):
             action_name = "SAB-P Druckprofil %s Report" % profile.id
-            if Report.search_count([
+            domain = [
                 ("name", "=", action_name),
                 ("model", "=", "sab.production.document"),
-                ("report_name", "not like", "__profile_"),
-            ]):
+            ]
+            if profile not in migrated:
+                domain.append(("report_name", "not like", "__profile_"))
+            if Report.search_count(domain):
                 profile._ensure_runtime_report_action()
         return True
 

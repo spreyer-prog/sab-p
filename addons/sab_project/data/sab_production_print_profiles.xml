@@ -28,7 +28,7 @@
         <field name="document_type">info_sheet</field><field name="sequence">90</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">108</field><field name="height_mm">150</field><field name="printer_name">Zebra CX430T</field>
     </record>
     <record id="print_profile_folder_label" model="sab.production.print.profile">
-        <field name="document_type">folder_label</field><field name="sequence">100</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">38</field><field name="height_mm">190</field><field name="printer_name">DYMO</field><field name="margin_top_mm">2</field><field name="margin_bottom_mm">2</field><field name="margin_left_mm">2</field><field name="margin_right_mm">2</field>
+        <field name="document_type">folder_label</field><field name="sequence">100</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">38</field><field name="height_mm">190</field><field name="printer_name">DYMO</field><field name="margin_top_mm">0</field><field name="margin_bottom_mm">0</field><field name="margin_left_mm">0</field><field name="margin_right_mm">0</field>
     </record>
 
     <record id="print_profile_commissioning" model="sab.production.print.profile">
