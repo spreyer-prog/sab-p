@@ -18,6 +18,7 @@ class TestSabPortalHttp(HttpCase):
             partner = self.env["res.partner"].create({"name": "SAB HTTP Kunde " + suffix})
             user = self.env["res.users"].with_context(no_reset_password=True).create({
                 "name": partner.name, "login": "sab.portal.http." + suffix.lower() + "@test.local",
+                "lang": "de_DE" if suffix == "A" else "en_US",
                 "partner_id": partner.id, "group_ids": [(6, 0, [self.env.ref("base.group_portal").id])],
             })
             project = self.env["project.project"].create({
@@ -54,6 +55,13 @@ class TestSabPortalHttp(HttpCase):
         self.assertIn(docs[0].name, detail.text)
         self.assertIn('style="width: 0%"', detail.text)
         self.assertEqual(self.url_open("/my/sab-projects/%s" % statuses[1].id).status_code, 404)
+        for url in ("/de/my/sab-projects", "/de/my/sab-projects/%s" % statuses[0].id):
+            localized = self.url_open(url)
+            self.assertEqual(localized.status_code, 200)
+            self.assertIn(projects[0].name, localized.text)
+            self.assertNotIn(projects[1].name, localized.text)
+            self.assertIn("no-store", localized.headers["Cache-Control"])
+        self.assertEqual(self.url_open("/de/my/sab-projects/%s" % statuses[1].id).status_code, 404)
         own_url = "/my/sab-document/%s/download" % docs[0].id
         foreign_url = "/my/sab-document/%s/download" % docs[1].id
         download = self.url_open(own_url)

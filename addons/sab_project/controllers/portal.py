@@ -18,7 +18,7 @@ class SabCustomerPortal(http.Controller):
             raise NotFound()
         return status
 
-    @http.route("/my/sab-projects", type="http", auth="user", methods=["GET"])
+    @http.route("/my/sab-projects", type="http", auth="user", methods=["GET"], website=True)
     def sab_projects(self, **kwargs):
         partner = self._portal_partner()
         statuses = request.env["sab.customer.project.status"].sudo().search([
@@ -30,7 +30,7 @@ class SabCustomerPortal(http.Controller):
             "page_name": "sab_projects",
         }))
 
-    @http.route("/my/sab-projects/<int:status_id>", type="http", auth="user", methods=["GET"])
+    @http.route("/my/sab-projects/<int:status_id>", type="http", auth="user", methods=["GET"], website=True)
     def sab_project_detail(self, status_id, **kwargs):
         status = self._status_for_current_customer(status_id)
         project = status.project_id

@@ -657,3 +657,8 @@ Ausgang .332: 506 native Tests ohne Fehler, alle Aggregationsproben, Mindestbest
 ## 25.12.2026 – .334: tatsächlicher HTTP-Fehler im Kundenportal
 
 Ausgang .333: Schnelltests 51788773644 success, Community 51788773650 failure, Job 160105013420: 1 failed, 0 errors of 527 tests. /my/sab-projects HTTP 500 wegen QWeb-Prozentformatierung. Beide Fortschrittsanzeigen auf String-Verkettung umgestellt, native Zwei-Kunden-HTTP-Regression um 0/57/100 Prozent und erneute Freigabe erweitert. Lokale Ausdrucks-/Syntaxprüfungen erfolgreich, neue native CI und Enterprise-GUI offen. [Nachweis](PORTAL_PROGRESS_RENDER_19.0.5.178.334.md).
+
+
+## 25.12.2026 – .335: Frontend-Routing Kundenportal
+
+Ausgang .334: Schnelltests 51795134223 success; Community 51795134308 failure (1 failed, 0 errors of 527); tatsächlicher HTTP-500-Befund bei portal.language_selector, fehlender frontend_languages-Kontext. Beide HTML-Routen nativ als Frontend registriert, Binärrouten und Kundenrechte unverändert. Lokale Routen-/Syntaxprüfungen bestanden; native zweisprachige HTTP-Kandidatenabnahme und Enterprise-GUI offen. [Nachweis](PORTAL_FRONTEND_ROUTING_19.0.5.178.335.md).
