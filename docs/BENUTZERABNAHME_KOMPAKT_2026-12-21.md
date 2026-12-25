@@ -691,3 +691,8 @@ Ausgang .338: Schnelltests 51833072495 und Community 51833072610 erfolgreich, 52
 ## 25.12.2026 – .340: gebuchte Fremdleistungen
 
 Ausgang .339: 528 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-/Historien-GUI PASS. Nachkalkulation ergänzt projektbezogen anteilige gebuchte Fremdleistungen, Gutschriften und Belegnavigation; Materialrechnungen und Entwürfe nicht enthalten, keine vollständige Finanzbuchhaltungsabstimmung. 14 lokale Allokationsprüfungen erfolgreich; neue native Regression und Enterprise-GUI offen. [Nachweis](CONTROLLING_EXTERNAL_SERVICES_19.0.5.178.340.md).
+
+
+## 25.12.2026 – .341: separater FiBu-Kostenvergleich
+
+Ausgang .340: Schnelltests 51846220410 und Community 51846220406 success; 528 native Tests ohne Fehler, alle drei Aggregationsproben, beide Mindestbestandsfälle, vier ORM-Sessionszenarien und Community-Historien-/Matrix-GUI PASS. Nachkalkulation zeigt separat gebuchte analytisch zugeordnete Aufwandskonten inkl. produktloser Positionen und rechnerische Abweichung zur internen Bewertung; keine Addition auf Deckungsbeitrag oder Änderung von Buchungen. 13 isolierte Helferprüfungen, Syntax-/XML-Fragmente erfolgreich; native Kandidatenprüfung und Enterprise-GUI offen. [Nachweis](CONTROLLING_ACCOUNTING_COMPARISON_19.0.5.178.341.md).

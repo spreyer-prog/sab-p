@@ -266,6 +266,47 @@ def _project_external_service_costs(project, status):
         return None
 
 
+def _project_posted_expenses(project, status):
+    """Independent posted analytic expense-account view, not additive cost."""
+    if not project or status not in ('confirmed', 'open'):
+        return None
+    try:
+        project.check_access('read')
+        env = project.env
+        if not (env.is_superuser() or env.user.has_group('account.group_account_invoice')
+                or env.user.has_group('base.group_system')):
+            return None
+        company = env.company
+        account = project.account_id
+        if (project.company_id and project.company_id != company) or not account:
+            return None
+        account.check_access('read')
+        if account.company_id and account.company_id != company:
+            return None
+        if env['project.project'].sudo().with_context(active_test=False).search_count([
+                ('account_id', '=', account.id), ('id', '!=', project.id)]):
+            return None
+        rows = env['account.move.line'].sudo().with_context(account_report_analytic_groupby=False).search([
+            ('company_id', '=', company.id), ('parent_state', '=', 'posted'),
+            ('account_id.account_type', 'in', ('expense', 'expense_direct_cost', 'expense_other')),
+            ('analytic_distribution', 'in', [account.id]),
+        ]).with_env(env)
+        rows.check_access('read')
+        rows.sudo().move_id.with_env(env).check_access('read')
+        rows.sudo().account_id.with_env(env).check_access('read')
+        total = 0.0
+        for row in rows:
+            amount = _allocated_service_cost(row.analytic_distribution, account.id, row.balance)
+            if amount is None:
+                return None
+            total += amount
+        if not isfinite(total):
+            return None
+        return company.currency_id.round(total), rows
+    except (AccessError, ValidationError, TypeError, ValueError, OverflowError):
+        return None
+
+
 class SabProjectControlling(models.Model):
     _name = "sab.project.controlling"
     _description = "SAB-P Projektnachkalkulation"
@@ -374,6 +415,45 @@ class SabProjectControlling(models.Model):
         if result is None:
             raise AccessError('Die Fremdleistungsbelege sind nicht eindeutig zuordenbar oder lesbar.')
         return {'type': 'ir.actions.act_window', 'name': 'Projekt – gebuchte Fremdleistungspositionen',
+                'res_model': 'account.move.line', 'view_mode': 'list,form', 'target': 'current',
+                'domain': [('id', 'in', result[1].ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
+    accounting_expense_status = fields.Selection([
+        ('available', 'Gebuchte zugeordnete Sachkontenwerte'),
+        ('review', 'Kostenstellenzuordnung oder Leserechte prüfen')],
+        string='FiBu-Datenbasis', compute='_compute_accounting_expenses',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    accounting_expense_total = fields.Monetary(string='FiBu: zugeordnete gebuchte Aufwendungen',
+        currency_field='currency_id', compute='_compute_accounting_expenses',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    accounting_expense_delta_available = fields.Boolean(compute='_compute_accounting_expenses',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    accounting_expense_delta = fields.Monetary(string='FiBu minus Zeit/Material/Fremdleistungen',
+        currency_field='currency_id', compute='_compute_accounting_expenses',
+        compute_sudo=False, groups=_BILLING_GROUPS,
+        help='Rechnerische Abweichung zweier verschiedener Bewertungsgrundlagen; keine zusätzlichen Projektkosten.')
+
+    @api.depends('project_id.account_id', 'project_id.account_id.company_id',
+        'contract_basis_status', 'actual_direct_cost', 'external_service_cost', 'external_service_result_available')
+    @api.depends_context('uid', 'company')
+    def _compute_accounting_expenses(self):
+        for record in self:
+            result = _project_posted_expenses(record.project_id, record.contract_basis_status)
+            available = result is not None and record.external_service_result_available
+            record.accounting_expense_status = 'available' if result is not None else 'review'
+            record.accounting_expense_total = result[0] if result is not None else 0.0
+            record.accounting_expense_delta_available = available
+            record.accounting_expense_delta = (record.currency_id.round(
+                result[0] - record.actual_direct_cost - record.external_service_cost) if available else 0.0)
+
+    def action_open_accounting_expense_lines(self):
+        self.ensure_one()
+        self.check_access('read')
+        result = _project_posted_expenses(self.project_id, self.contract_basis_status)
+        if result is None:
+            raise AccessError('Die FiBu-Aufwendungen sind nicht eindeutig zuordenbar oder lesbar.')
+        return {'type': 'ir.actions.act_window', 'name': 'Projekt – gebuchte zugeordnete Aufwandspositionen',
                 'res_model': 'account.move.line', 'view_mode': 'list,form', 'target': 'current',
                 'domain': [('id', 'in', result[1].ids)],
                 'context': {'create': False, 'edit': False, 'delete': False}}

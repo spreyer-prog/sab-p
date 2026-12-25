@@ -66,6 +66,14 @@
                         <button name="action_open_external_service_lines" string="Gebuchte Fremdleistungspositionen öffnen" type="object" invisible="external_service_status != 'available'"/>
                         <div colspan="4" class="text-muted">Nur gebuchte Lieferanten-Dienstleistungen auf Aufwandskonten mit expliziter Projekt-Kostenstellenverteilung. Gutschriften mindern die Kosten; Materialrechnungen sind nicht enthalten. Nach Belegbuchung Ansicht neu laden. Keine vollständige Finanzbuchhaltungsabstimmung.</div>
                     </group>
+                    <group string="FiBu-Abgleich (separate Bewertungsbasis)" col="4" groups="account.group_account_invoice,base.group_system">
+                        <field name="accounting_expense_status" readonly="1"/>
+                        <field name="accounting_expense_total" readonly="1" invisible="accounting_expense_status != 'available'"/>
+                        <field name="accounting_expense_delta_available" invisible="1"/>
+                        <field name="accounting_expense_delta" readonly="1" invisible="not accounting_expense_delta_available"/>
+                        <button name="action_open_accounting_expense_lines" string="Zugeordnete Aufwandsbuchungen öffnen" type="object" invisible="accounting_expense_status != 'available'"/>
+                        <div colspan="4" class="text-muted">Gebuchte Aufwandskonten anteilig in Firmenwährung mit eindeutiger Projekt-Kostenstelle, auch ohne Artikel. Die Differenz zur internen Zeit-/Material-/Fremdleistungsbewertung ist ein Prüfwert, kein zusätzlicher Aufwand. Nicht zugeordnete Buchungen fehlen. Nach Belegbuchung Ansicht neu laden.</div>
+                    </group>
                     <group string="Verknüpfte Kundenabrechnung" col="4" groups="account.group_account_invoice,base.group_system">
                         <field name="billing_history_status" readonly="1"/>
                         <field name="billed_net" readonly="1" invisible="billing_history_status != 'available'"/>

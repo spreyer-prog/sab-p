@@ -1228,9 +1228,10 @@ class TestMaterialControl(TransactionCase):
                 'type': 'purchase', 'company_id': company.id, 'default_account_id': expense.id})
         service = self.env['product.product'].create({'name': 'SYN Externe Montage', 'type': 'service'})
         def bill(move_type, price, product, share, post):
-            row = {'name': product.name, 'product_id': product.id, 'quantity': 1,
+            row = {'name': product.name if product else 'SYN Aufwand ohne Artikel',
+                'product_id': product.id if product else False, 'quantity': 1,
                 'price_unit': price, 'account_id': expense.id, 'tax_ids': [Command.clear()],
-                'analytic_distribution': {str(analytic.id): share}}
+                'analytic_distribution': {str(analytic.id): share} if share is not None else {}}
             move = self.env['account.move'].sudo().with_company(company).create({
                 'move_type': move_type, 'partner_id': vendor.id, 'company_id': company.id,
                 'journal_id': journal.id, 'currency_id': company.currency_id.id,
@@ -1254,6 +1255,24 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(controlling.actual_direct_cost, 160 + issue.total_value, places=4)
         with self.assertRaises(AccessError):
             controlling.with_user(self.env.ref('base.public_user')).action_open_external_service_lines()
+
+        productless_bill = bill('in_invoice', 30, False, 100, True)
+        unallocated_bill = bill('in_invoice', 70, service, None, True)
+        controlling.invalidate_recordset()
+        self.assertEqual(controlling.accounting_expense_status, 'available')
+        self.assertAlmostEqual(controlling.accounting_expense_total, 270, places=2)
+        self.assertTrue(controlling.accounting_expense_delta_available)
+        self.assertAlmostEqual(controlling.accounting_expense_delta,
+            270 - controlling.actual_direct_cost - 40, places=2)
+        action = controlling.action_open_accounting_expense_lines()
+        self.assertEqual(set(action['domain'][0][2]),
+            set((invoice | credit | material_bill | productless_bill).invoice_line_ids.ids))
+        self.assertNotIn(unallocated_bill.invoice_line_ids.id, action['domain'][0][2])
+        self.assertNotIn(draft_bill.invoice_line_ids.id, action['domain'][0][2])
+        self.assertAlmostEqual(controlling.external_service_cost, 40, places=2)
+        self.assertAlmostEqual(controlling.actual_direct_cost, 160 + issue.total_value, places=4)
+        with self.assertRaises(AccessError):
+            controlling.with_user(self.env.ref('base.public_user')).action_open_accounting_expense_lines()
 
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
