@@ -652,3 +652,8 @@ Ausgang .331: beide Workflows erfolgreich, 498 native Tests ohne Fehler und acht
 ## 25.12.2026 – .333: Kundenportal und Mitarbeiterfoto-Freigabe (V1)
 
 Ausgang .332: 506 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestandsfälle und Community-Matrix-GUI PASS; mobile Rollenregression und acht PDF-Geometrien bestätigt (51781874342). Kundenportal direkt aus Standard-Kundenkonto erreichbar; neue oder geänderte freigegebene Inhalte bedürfen ausdrücklicher erneuter Freigabe, Fotoänderung interner Nachprüfung. Neue native Rollen- und echte Zwei-Kunden-HTTP-Regression in CI. Sieben isolierte Kandidatenprüfungen erfolgreich, neue CI und Odoo.sh-GUI offen. [Nachweis](PORTAL_CUSTOMER_RELEASE_19.0.5.178.333.md).
+
+
+## 25.12.2026 – .334: tatsächlicher HTTP-Fehler im Kundenportal
+
+Ausgang .333: Schnelltests 51788773644 success, Community 51788773650 failure, Job 160105013420: 1 failed, 0 errors of 527 tests. /my/sab-projects HTTP 500 wegen QWeb-Prozentformatierung. Beide Fortschrittsanzeigen auf String-Verkettung umgestellt, native Zwei-Kunden-HTTP-Regression um 0/57/100 Prozent und erneute Freigabe erweitert. Lokale Ausdrucks-/Syntaxprüfungen erfolgreich, neue native CI und Enterprise-GUI offen. [Nachweis](PORTAL_PROGRESS_RENDER_19.0.5.178.334.md).

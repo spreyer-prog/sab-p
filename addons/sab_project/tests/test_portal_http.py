@@ -23,7 +23,10 @@ class TestSabPortalHttp(HttpCase):
             project = self.env["project.project"].create({
                 "name": "SAB HTTP Projekt exklusiv " + suffix, "partner_id": partner.id,
             })
-            status = self.env["sab.customer.project.status"].create({"project_id": project.id})
+            status = self.env["sab.customer.project.status"].create({
+                "project_id": project.id,
+                "milestone": "order_received" if suffix == "A" else "delivered",
+            })
             status.action_release()
             document = self.env["sab.project.document"].create({
                 "name": "SAB Kundenplan " + suffix, "project_id": project.id,
@@ -43,11 +46,13 @@ class TestSabPortalHttp(HttpCase):
         listing = self.url_open("/my/sab-projects")
         self.assertEqual(listing.status_code, 200)
         self.assertIn(projects[0].name, listing.text)
+        self.assertIn('style="width: 0%"', listing.text)
         self.assertNotIn(projects[1].name, listing.text)
         self.assertIn("no-store", listing.headers["Cache-Control"])
         detail = self.url_open("/my/sab-projects/%s" % statuses[0].id)
         self.assertEqual(detail.status_code, 200)
         self.assertIn(docs[0].name, detail.text)
+        self.assertIn('style="width: 0%"', detail.text)
         self.assertEqual(self.url_open("/my/sab-projects/%s" % statuses[1].id).status_code, 404)
         own_url = "/my/sab-document/%s/download" % docs[0].id
         foreign_url = "/my/sab-document/%s/download" % docs[1].id
@@ -57,7 +62,21 @@ class TestSabPortalHttp(HttpCase):
         self.assertIn("no-store", download.headers["Cache-Control"])
         self.assertIn("attachment", download.headers["Content-Disposition"])
         self.assertEqual(self.url_open(foreign_url).status_code, 404)
+        statuses[0].write({"milestone": "wiring"})
+        self.env.flush_all()
+        detail_url = "/my/sab-projects/%s" % statuses[0].id
+        self.assertEqual(self.url_open(detail_url).status_code, 404)
+        statuses[0].action_release()
+        self.env.flush_all()
+        for url in ("/my/sab-projects", detail_url):
+            response = self.url_open(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('style="width: 57%"', response.text)
         self.authenticate(users[1].login, "synthetic")
+        for url in ("/my/sab-projects", "/my/sab-projects/%s" % statuses[1].id):
+            response = self.url_open(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('style="width: 100%"', response.text)
         self.assertEqual(self.url_open(own_url).status_code, 404)
         self.assertEqual(self.url_open(foreign_url).content, b"synthetic-plan-B")
         docs[1].action_withdraw_customer_release()

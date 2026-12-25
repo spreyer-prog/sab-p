@@ -35,7 +35,7 @@
                                     </div>
                                     <div class="mt-3">
                                         <div class="progress" role="progressbar" t-att-aria-valuenow="status.progress_percent" aria-valuemin="0" aria-valuemax="100">
-                                            <div class="progress-bar" t-att-style="'width: %s%%' % status.progress_percent">
+                                            <div class="progress-bar" t-att-style="'width: ' + str(status.progress_percent) + '%'">
                                                 <t t-esc="status.progress_percent"/>%
                                             </div>
                                         </div>
@@ -67,7 +67,7 @@
                             <span class="badge text-bg-primary text-wrap" t-esc="dict(status._fields['milestone'].selection).get(status.milestone)"/>
                         </div>
                         <div class="progress mb-3" role="progressbar" t-att-aria-valuenow="status.progress_percent" aria-valuemin="0" aria-valuemax="100">
-                            <div class="progress-bar" t-att-style="'width: %s%%' % status.progress_percent">
+                            <div class="progress-bar" t-att-style="'width: ' + str(status.progress_percent) + '%'">
                                 <t t-esc="status.progress_percent"/>%
                             </div>
                         </div>
