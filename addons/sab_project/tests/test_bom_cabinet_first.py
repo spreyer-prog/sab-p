@@ -737,6 +737,12 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(len(PRODUCTION_TEST_CHECK_CODES), 25)
         self.assertEqual(len(first), 1)
         self.assertEqual(len(second), 1)
+        plate = production.document_ids.filtered(
+            lambda d: d.document_type == 'nameplate' and d.cabinet_instance_no == 1)
+        plate.action_assign_cabinet_serial()
+        self.assertTrue(first.sab_cabinet_serial)
+        self.assertEqual(first.sab_cabinet_serial, plate.sab_cabinet_serial)
+        self.assertFalse(second.sab_cabinet_serial)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first.action_mark_completed()
         values = {'inspector_name': 'SYN-Pruefer-315',
@@ -780,6 +786,7 @@ class TestCabinetFirstBom(TransactionCase):
         tree = lxml_html.fromstring(html)
         body = tree.text_content()
         self.assertIn('SYN-Pruefer-315', body)
+        self.assertIn(first.sab_cabinet_serial, body)
         self.assertIn('SYN-Geraet-315', body)
         self.assertIn('SYN-Abweichung-315', body)
         self.assertIn('niO', body)
@@ -806,6 +813,7 @@ class TestCabinetFirstBom(TransactionCase):
             for page in pages:
                 self.assertIn('keine Konformitätsfreigabe', page.text_content(), report_id)
             self.assertIn('SYN-Pruefer-315', page_tree.text_content())
+            self.assertIn(first.sab_cabinet_serial, page_tree.text_content())
             row = page_tree.xpath("//tr[td[normalize-space(.)='1.0']]")[0]
             self.assertEqual(row.xpath('./td[3]')[0].text_content().strip(), 'niO')
             self.assertIn('SYN-Abweichung-315', row.xpath('./td[4]')[0].text_content())
@@ -849,6 +857,9 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(repeat.state, 'draft')
         self.assertFalse(repeat.inspector_name)
         self.assertFalse(repeat.sab_test_1_0_result)
+        self.assertEqual(repeat.sab_cabinet_serial, first.sab_cabinet_serial)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            repeat.unlink()
         self.assertFalse(repeat.sab_print_marked_at)
         self.assertEqual(first.action_start_reinspection()['res_id'], repeat.id)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():

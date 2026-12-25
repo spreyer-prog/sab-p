@@ -52,8 +52,23 @@ PROTOCOL_EVIDENCE_FIELDS = frozenset(PROTOCOL_HEADER_FIELDS + PRODUCTION_TEST_IN
     ))
 PROTOCOL_SYSTEM_FIELDS = frozenset((
     "sab_protocol_revision", "sab_previous_protocol_id", "sab_protocol_header_snapshot",
-    "sab_protocol_completed_at", "sab_protocol_completed_by_id",
+    "sab_protocol_completed_at", "sab_protocol_completed_by_id", "sab_cabinet_serial",
 ))
+
+
+def _sab_cabinet_serial_for_set(nameplate_id, documents):
+    expected = {kind for kind, _label in PRODUCTION_DOCUMENT_TYPES} | {'shipping_sheet', 'folder_label'}
+    serial = 'SAB-P-%09d' % nameplate_id
+    existing = [doc.sab_cabinet_serial for doc in documents]
+    if existing and all(value == serial for value in existing):
+        return serial, False
+    if any(existing):
+        raise ValidationError(_('Widersprüchliche Seriennummern – bitte Zuordnung prüfen.'))
+    if len(documents) != len(expected) or {doc.document_type for doc in documents} != expected:
+        raise ValidationError(_('Bitte zuerst den vollständigen Dokumentensatz dieses Schranks vorbereiten.'))
+    if any(doc.state != 'draft' or doc.sab_print_marked_at or doc.sab_previous_protocol_id for doc in documents):
+        raise ValidationError(_('Seriennummern können nur vor Abschluss oder Druckkennzeichnung vergeben werden. Historische Dokumente bleiben unverändert.'))
+    return serial, True
 
 
 class SabProductionDocument(models.Model):
@@ -293,6 +308,11 @@ class SabProductionDocument(models.Model):
     sab_final_3_7_initials = fields.Char(string="Prüferkürzel 3.7", copy=False)
     sab_final_3_7_note = fields.Char(string="Bemerkung 3.7", copy=False)
 
+    sab_cabinet_serial = fields.Char(
+        string="Seriennummer des physischen Schranks", readonly=True, copy=False, index=True,
+        help="Einmalige Nummer aus dem Typenschild-Datensatz; keine automatische Vergabe für historische Unterlagen.",
+    )
+
     sab_protocol_revision = fields.Integer(string="Prüfstand", default=1, required=True, readonly=True, copy=False)
     sab_previous_protocol_id = fields.Many2one(
         "sab.production.document", string="Vorheriges Prüfprotokoll", readonly=True,
@@ -509,6 +529,9 @@ class SabProductionDocument(models.Model):
             if record.state != "completed":
                 item["summary"] = label + ": " + _("nicht abgeschlossen")
                 continue
+            if record.sab_cabinet_serial != self.sab_cabinet_serial:
+                item["summary"] = label + ": " + _("Seriennummer abweichend – prüfen")
+                continue
             snapshot = record.sab_protocol_header_snapshot
             if not snapshot or not record.sab_protocol_completed_at:
                 item["summary"] = label + ": " + _("historisch, ohne Abschlussnachweis")
@@ -530,6 +553,34 @@ class SabProductionDocument(models.Model):
                 else _("abgeschlossen – Ergebnisse siehe Prüfprotokoll"))
         return evidence
 
+    def action_assign_cabinet_serial(self):
+        """Assign only an explicitly selected, complete and still unprinted physical set."""
+        self.ensure_one()
+        self.check_access("write")
+        if self.document_type != "nameplate":
+            raise ValidationError(_("Seriennummern werden am Typenschild vergeben."))
+        domain = [
+            ("production_order_id", "=", self.production_order_id.id),
+            ("cabinet_bom_id", "=", self.cabinet_bom_id.id),
+            ("cabinet_instance_no", "=", self.cabinet_instance_no),
+        ]
+        documents = self.search(domain)
+        documents._sab_lock_protocol_rows()
+        if self not in documents or set(self.search(domain).ids) != set(documents.ids) or self.document_type != "nameplate":
+            raise ValidationError(_("Dokumentenzuordnung wurde geändert. Bitte neu öffnen."))
+        production = self.production_order_id
+        production.check_access("read")
+        if (self.cabinet_bom_id not in production._sab_document_cabinets()
+                or not 1 <= self.cabinet_instance_no <= production._sab_physical_cabinet_count(self.cabinet_bom_id)):
+            raise ValidationError(_("Der physische Schrank gehört nicht zum aktuellen Fertigungsumfang."))
+        if any(doc.production_order_id != production or doc.cabinet_bom_id != self.cabinet_bom_id
+               or doc.cabinet_instance_no != self.cabinet_instance_no for doc in documents):
+            raise ValidationError(_("Dokumentenzuordnung wurde geändert. Bitte neu öffnen."))
+        serial, assign = _sab_cabinet_serial_for_set(self.id, documents)
+        if assign:
+            super(SabProductionDocument, documents).write({"sab_cabinet_serial": serial})
+        return True
+
     def action_mark_completed(self):
         self.write({"state": "completed"})
         return True
@@ -542,7 +593,7 @@ class SabProductionDocument(models.Model):
                 raise ValidationError(_("Prüfstand und Abschlussdaten werden ausschließlich vom System vergeben."))
             clean.append(dict(vals, sab_protocol_revision=1, sab_previous_protocol_id=False,
                               sab_protocol_header_snapshot=False, sab_protocol_completed_at=False,
-                              sab_protocol_completed_by_id=False))
+                              sab_protocol_completed_by_id=False, sab_cabinet_serial=False))
         records = super().create(clean)
         records.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")._sab_capture_protocol_header()
         return records
@@ -580,8 +631,8 @@ class SabProductionDocument(models.Model):
             self._sab_lock_protocol_rows()
             identity = {"production_order_id", "cabinet_bom_id", "cabinet_instance_no",
                         "cabinet_instance_count", "document_type"}
-            if identity.intersection(vals) and self.filtered(lambda d: d.sab_previous_protocol_id):
-                raise ValidationError(_("Die Schrankzuordnung einer Wiederholungsprüfung ist unveränderlich."))
+            if identity.intersection(vals) and self.filtered(lambda d: d.sab_previous_protocol_id or d.sab_cabinet_serial):
+                raise ValidationError(_("Die Schrankzuordnung einer Wiederholungsprüfung oder eines nummerierten Dokuments ist unveränderlich."))
             completed = self.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")
             if completed:
                 raise ValidationError(_("Ausgefüllte Prüfprotokolle sind gesperrt. Bitte eine Wiederholungsprüfung anlegen."))
@@ -593,8 +644,8 @@ class SabProductionDocument(models.Model):
     @api.ondelete(at_uninstall=False)
     def _sab_prevent_completed_protocol_deletion(self):
         self._sab_lock_protocol_rows()
-        if self.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed"):
-            raise ValidationError(_("Ausgefüllte Prüfprotokolle dürfen nicht gelöscht werden."))
+        if self.filtered(lambda d: d.sab_cabinet_serial or d.sab_previous_protocol_id or (d.document_type in PROTOCOL_TYPES and d.state == "completed")):
+            raise ValidationError(_("Nummerierte Dokumente, Wiederholungsprüfungen und ausgefüllte Prüfprotokolle dürfen nicht gelöscht werden."))
 
     def action_start_reinspection(self):
         self.ensure_one()
@@ -620,6 +671,7 @@ class SabProductionDocument(models.Model):
                 "state": "draft",
                 "sab_protocol_revision": self.sab_protocol_revision + 1,
                 "sab_previous_protocol_id": self.id,
+                "sab_cabinet_serial": self.sab_cabinet_serial or False,
                 "sab_protocol_header_snapshot": False,
                 "sab_protocol_completed_at": False,
                 "sab_protocol_completed_by_id": False,
@@ -670,8 +722,8 @@ class SabProductionOrderDocuments(models.Model):
     @api.ondelete(at_uninstall=False)
     def _sab_prevent_protocol_cascade(self):
         documents = self.mapped("document_ids")
-        if documents.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed"):
-            raise ValidationError(_("Fertigungsaufträge mit abgeschlossenen Prüfprotokollen dürfen nicht gelöscht werden."))
+        if documents.filtered(lambda d: d.sab_cabinet_serial or d.sab_previous_protocol_id or (d.document_type in PROTOCOL_TYPES and d.state == "completed")):
+            raise ValidationError(_("Fertigungsaufträge mit nummerierten Dokumenten oder Prüfstandhistorie dürfen nicht gelöscht werden."))
 
     @api.depends("document_ids")
     def _compute_document_count(self):

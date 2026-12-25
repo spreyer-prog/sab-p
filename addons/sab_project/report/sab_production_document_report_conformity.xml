@@ -30,7 +30,7 @@
                 <t t-set="sab_conf_production" t-value="sab_conf_proof['production_test']"/>
                 <!-- Seite 1: Deckblatt & Übersicht -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head">
                         <div class="sab-conf-title" style="padding-top:12mm;">Deckblatt &amp; Übersicht der Protokolle</div>
                         <img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/>
@@ -72,7 +72,7 @@
 
                 <!-- Seite 2: Prüfprotokoll -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">Prüfprotokoll</div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div>
                     <table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td><td style="width:28mm;">Monteur:</td><td><span t-out="doc.responsible_name or ''"/></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td><td>Prüfer:</td><td><span t-out="sab_conf_production['inspector']"/></td></tr><tr><td>Teil/Bezeichnung:</td><td><span t-out="doc.cabinet_instance_label or ''"/></td><td colspan="2"><span t-out="sab_conf_production['summary']"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or ''"/></td><td></td><td></td></tr></table>
@@ -92,7 +92,7 @@
 
                 <!-- Seite 3: Herstellererklärung -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">Erklärung des Herstellers gemäß EG-Richtlinien</div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div>
                     <table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
@@ -106,7 +106,7 @@
 
                 <!-- Seite 4: DGUV V3 -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">Bestätigung der DGUV V3 nach § 5 Absatz 4 der Unfallverhütungsvorschrift „Elektr. Anlagen und Betriebsmittel (DGUV V3)“</div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div><table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
                     <div class="sab-conf-rule" style="margin:6mm 0 4mm;"></div><div class="sab-conf-subtitle">Niederspannungs-Schaltgerätekombination und Verteiler</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Energie-Schaltgerätekombination (PSC) Bauartnachweis nach DIN EN 61439-2 / VDE 0660-600-2</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Installationsverteiler (DBO) Bauartnachweis nach DIN EN 61439-3 / VDE 0660-600-3</div>
@@ -117,7 +117,7 @@
 
                 <!-- Seite 5: EMV -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">EG-Konformitätserklärung <span style="font-size:9pt;">(EMV)</span></div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div><table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
                     <div class="sab-conf-rule" style="margin:6mm 0 4mm;"></div><div class="sab-conf-subtitle">Niederspannungs-Schaltgerätekombination und Verteiler</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Energie-Schaltgerätekombination (PSC) Bauartnachweis nach DIN EN 61439-2 / VDE 0660-600-2</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Installationsverteiler (DBO) Bauartnachweis nach DIN EN 61439-3 / VDE 0660-600-3</div>
@@ -130,7 +130,7 @@
 
                 <!-- Seite 6: Niederspannungsrichtlinie -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">EG-Konformitätserklärung <span style="font-size:9pt;">(Niederspannungsrichtlinie)</span></div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div><table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
                     <div class="sab-conf-rule" style="margin:6mm 0 4mm;"></div><div class="sab-conf-subtitle">Niederspannungs-Schaltgerätekombination und Verteiler</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Energie-Schaltgerätekombination (PSC) Bauartnachweis nach DIN EN 61439-2 / VDE 0660-600-2</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Installationsverteiler (DBO) Bauartnachweis nach DIN EN 61439-3 / VDE 0660-600-3</div>
@@ -204,7 +204,7 @@
                 <t t-set="sab_conf_production" t-value="sab_conf_proof['production_test']"/>
                 <!-- Seite 1: Deckblatt & Übersicht -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head">
                         <div class="sab-conf-title" style="padding-top:12mm;">Deckblatt &amp; Übersicht der Protokolle</div>
                         <img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/>
@@ -246,7 +246,7 @@
 
                 <!-- Seite 2: Prüfprotokoll -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">Prüfprotokoll</div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div>
                     <table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td><td style="width:28mm;">Monteur:</td><td><span t-out="doc.responsible_name or ''"/></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td><td>Prüfer:</td><td><span t-out="sab_conf_production['inspector']"/></td></tr><tr><td>Teil/Bezeichnung:</td><td><span t-out="doc.cabinet_instance_label or ''"/></td><td colspan="2"><span t-out="sab_conf_production['summary']"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or ''"/></td><td></td><td></td></tr></table>
@@ -266,7 +266,7 @@
 
                 <!-- Seite 3: Herstellererklärung -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">Erklärung des Herstellers gemäß EG-Richtlinien</div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div>
                     <table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
@@ -280,7 +280,7 @@
 
                 <!-- Seite 4: DGUV V3 -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">Bestätigung der DGUV V3 nach § 5 Absatz 4 der Unfallverhütungsvorschrift „Elektr. Anlagen und Betriebsmittel (DGUV V3)“</div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div><table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
                     <div class="sab-conf-rule" style="margin:6mm 0 4mm;"></div><div class="sab-conf-subtitle">Niederspannungs-Schaltgerätekombination und Verteiler</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Energie-Schaltgerätekombination (PSC) Bauartnachweis nach DIN EN 61439-2 / VDE 0660-600-2</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Installationsverteiler (DBO) Bauartnachweis nach DIN EN 61439-3 / VDE 0660-600-3</div>
@@ -291,7 +291,7 @@
 
                 <!-- Seite 5: EMV -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">EG-Konformitätserklärung <span style="font-size:9pt;">(EMV)</span></div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div><table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
                     <div class="sab-conf-rule" style="margin:6mm 0 4mm;"></div><div class="sab-conf-subtitle">Niederspannungs-Schaltgerätekombination und Verteiler</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Energie-Schaltgerätekombination (PSC) Bauartnachweis nach DIN EN 61439-2 / VDE 0660-600-2</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Installationsverteiler (DBO) Bauartnachweis nach DIN EN 61439-3 / VDE 0660-600-3</div>
@@ -304,7 +304,7 @@
 
                 <!-- Seite 6: Niederspannungsrichtlinie -->
                 <div class="sab-conf-page">
-                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift</div>
+                    <div style="position:absolute; top:0; left:0; right:0; font-size:8pt; font-weight:700; color:#900; text-align:center;">Vorlage – keine Konformitätsfreigabe / Unterschrift<t t-if="doc.sab_cabinet_serial"> · SN: <span t-out="doc.sab_cabinet_serial"/></t></div>
                     <div class="sab-conf-head"><div><div class="sab-conf-title">EG-Konformitätserklärung <span style="font-size:9pt;">(Niederspannungsrichtlinie)</span></div><b>Gültig nur in Verbindung mit: Deckblatt und Übersicht der Protokolle</b></div><img t-att-src="doc._sab_report_logo_src()" class="sab-conf-logo"/></div>
                     <div class="sab-conf-rule"></div><table class="sab-conf-meta"><tr><td style="width:30mm;">Kunde</td><td><b><span t-out="doc.customer_name or ''"/></b></td></tr><tr><td>Projekt:</td><td><span t-out="doc.project_name or ''"/></td></tr><tr><td>Typ:</td><td><span t-out="doc.type_designation or doc.cabinet_type or doc.cabinet_instance_label or ''"/></td></tr></table>
                     <div class="sab-conf-rule" style="margin:6mm 0 4mm;"></div><div class="sab-conf-subtitle">Niederspannungs-Schaltgerätekombination und Verteiler</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Energie-Schaltgerätekombination (PSC) Bauartnachweis nach DIN EN 61439-2 / VDE 0660-600-2</div><div style="margin:4mm 0;"><span class="sab-conf-check"></span>Installationsverteiler (DBO) Bauartnachweis nach DIN EN 61439-3 / VDE 0660-600-3</div>

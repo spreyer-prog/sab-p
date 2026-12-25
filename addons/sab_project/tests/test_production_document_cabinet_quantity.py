@@ -151,3 +151,39 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
         for nameplate in nameplates:
             self.assertEqual(nameplate.type_designation, "SAB-P UV 800")
             self.assertEqual(nameplate.rated_current, 250.0)
+
+    def test_explicit_cabinet_serial_assignment(self):
+        from odoo.exceptions import ValidationError
+        self.production.action_prepare_production_documents()
+        docs = self.production.document_ids
+        plates = docs.filtered(lambda d: d.document_type == "nameplate")
+        first = plates.filtered(lambda d: d.cabinet_instance_no == 1)
+        second = plates.filtered(lambda d: d.cabinet_instance_no == 2)
+        third = plates.filtered(lambda d: d.cabinet_instance_no == 3)
+        first.action_assign_cabinet_serial()
+        second.action_assign_cabinet_serial()
+        self.assertTrue(first.sab_cabinet_serial)
+        self.assertNotEqual(first.sab_cabinet_serial, second.sab_cabinet_serial)
+        self.assertFalse(third.sab_cabinet_serial)
+        for plate in (first, second):
+            group = docs.filtered(lambda d: d.cabinet_instance_no == plate.cabinet_instance_no)
+            self.assertEqual(set(group.mapped("sab_cabinet_serial")), {plate.sab_cabinet_serial})
+        original = first.sab_cabinet_serial
+        first.action_assign_cabinet_serial()
+        self.assertEqual(first.sab_cabinet_serial, original)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({"sab_cabinet_serial": "FORGED"})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.unlink()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({"cabinet_instance_no": 3})
+        third_test = docs.filtered(lambda d: d.document_type == "production_test" and d.cabinet_instance_no == 3)
+        third_test.action_mark_printed()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            third.action_assign_cabinet_serial()
+        self.assertFalse(third.sab_cabinet_serial)
+        for report_id in ("action_report_sab_nameplate_studio", "action_report_sab_production_documents"):
+            report = self.env.ref("sab_project." + report_id)
+            html = self.env["ir.actions.report"]._render_qweb_html(report.report_name, first.ids)[0]
+            from lxml import html as lxml_html
+            self.assertIn(original, lxml_html.fromstring(html).text_content())
