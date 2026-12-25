@@ -59,13 +59,17 @@ jobs:
           network="sab-ci-${suffix}"
           database="sab-ci-db-${suffix}"
           odoo="sab-ci-odoo-${suffix}"
+          filestore="sab-ci-filestore-${suffix}"
           cleanup() {
             docker logs "$odoo" > integration-evidence/matrix-gui-server.log 2>&1 || true
             docker rm -fv "$odoo" "$database" >/dev/null 2>&1 || true
+            docker volume rm "$filestore" >/dev/null 2>&1 || true
             docker network rm "$network" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
           docker network create --internal "$network"
+          # Same disposable DB requires the same Odoo data directory across containers.
+          docker volume create "$filestore"
           docker run --rm -d --name "$database" --network "$network" --network-alias db \
             -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=sab_test_only -e POSTGRES_DB=postgres "$POSTGRES_IMAGE"
           ready=0
@@ -77,6 +81,7 @@ jobs:
           tags=$(cat integration-evidence/tags.txt)
           docker run --rm --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci -i sab_project --without-demo=all --stop-after-init \
             --workers=0 --max-cron-threads=0 --test-tags "$tags" --log-level=info \
@@ -91,6 +96,7 @@ jobs:
           # Real production ORM create path using two warehouse-role sessions.
           docker run --rm -i --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             -e SAB_GATE_DISPOSABLE_CI=yes \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" odoo shell -d sab_ci --no-http --max-cron-threads=0 \
@@ -102,6 +108,7 @@ jobs:
           probe_status=0
           docker run --rm --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
             --workers=0 --max-cron-threads=0 \
@@ -114,6 +121,7 @@ jobs:
           aggregation_status=0
           docker run --rm --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
             --workers=0 --max-cron-threads=0 \
@@ -127,6 +135,7 @@ jobs:
           cross_project_status=0
           docker run --rm --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
             --workers=0 --max-cron-threads=0 \
@@ -140,6 +149,7 @@ jobs:
           mixed_status=0
           docker run --rm --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci -u sab_project --without-demo=all --stop-after-init \
             --workers=0 --max-cron-threads=0 \
@@ -154,6 +164,7 @@ jobs:
           export SAB_GUI_TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
           docker run --rm -i --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             -e SAB_GUI_DISPOSABLE_CI -e SAB_GUI_TEST_PASSWORD \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" odoo shell -d sab_ci --no-http --max-cron-threads=0 \
@@ -163,6 +174,7 @@ jobs:
           test -s integration-evidence/matrix-gui-fixture.json
           docker run --rm -d --name "$odoo" --network "$network" \
             -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
             "$ODOO_IMAGE" -- -d sab_ci --db-filter='^sab_ci$' --no-database-list \
             --workers=0 --max-cron-threads=0
