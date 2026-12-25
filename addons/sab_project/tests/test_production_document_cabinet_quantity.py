@@ -240,3 +240,81 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
             self.assertFalse(successor.sab_protocol_archive_pdf)
             self.assertEqual(base64.b64decode(record.sab_protocol_archive_pdf), pdf)
         self.assertNotEqual(test.sab_protocol_archive_filename, final.sab_protocol_archive_filename)
+
+    def test_internal_conformity_review_tracks_current_archived_proofs(self):
+        from unittest.mock import patch
+        from odoo import fields
+        from odoo.exceptions import AccessError, ValidationError
+        from odoo.tests.common import new_test_user
+        from odoo.addons.sab_project.models.sab_production_document import (
+            PRODUCTION_TEST_CHECK_CODES, FINAL_INSPECTION_CHECK_CODES,
+        )
+
+        self.production.action_prepare_production_documents()
+        docs = self.production.document_ids.filtered(lambda d: d.cabinet_instance_no == 1)
+        docs.filtered(lambda d: d.document_type == "nameplate").action_assign_cabinet_serial()
+        conformity = docs.filtered(lambda d: d.document_type == "conformity")
+        test = docs.filtered(lambda d: d.document_type == "production_test")
+        final = docs.filtered(lambda d: d.document_type == "final_inspection")
+        groups = "base.group_user,project.group_project_manager,sales_team.group_sale_manager"
+        manager = new_test_user(self.env, login="syn323_manager", groups=groups)
+        reviewer = new_test_user(self.env, login="syn323_reviewer",
+                                 groups=groups + ",sab_project.group_sab_conformity_review")
+        review = conformity.with_user(reviewer)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            conformity.with_user(manager).action_sab_review_conformity_evidence()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_review_conformity_evidence()
+        test_values = {
+            "inspector_name": "SYN-323", "inspection_date": fields.Date.today(),
+            "sab_test_measurement_status": "recorded", "sab_test_device_reference": "SYN-323",
+            "test_voltage": 500.0, "insulation_resistance": 100.0,
+            "protective_conductor_resistance": 0.1,
+            **{"sab_test_%s_result" % code: "iO" for code in PRODUCTION_TEST_CHECK_CODES},
+        }
+        test.write(dict(test_values, sab_test_1_0_result="niO", sab_test_1_0_note="synthetic defect"))
+        final.write({
+            "inspector_name": "SYN-323", "inspection_date": fields.Date.today(),
+            **{"sab_final_%s_result" % code: "iO" for code in FINAL_INSPECTION_CHECK_CODES},
+            **{"sab_final_%s_initials" % code: "SY" for code in FINAL_INSPECTION_CHECK_CODES},
+        })
+        pdf = b"%PDF-1.4\n%%EOF\n"  # synthetic renderer response, not real PDF rendering
+        def complete_and_archive(record):
+            record.action_mark_completed()
+            with patch.object(type(record), "_sab_render_protocol_archive_pdf", return_value=(pdf, "pdf")):
+                record.action_archive_protocol_pdf()
+        complete_and_archive(test)
+        complete_and_archive(final)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_review_conformity_evidence()
+        successor = self.env[test._name].browse(test.action_start_reinspection()["res_id"])
+        successor.write(test_values)
+        successor.action_mark_completed()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_review_conformity_evidence()
+        with patch.object(type(successor), "_sab_render_protocol_archive_pdf", return_value=(pdf, "pdf")):
+            successor.action_archive_protocol_pdf()
+        review.action_sab_review_conformity_evidence()
+        review.action_sab_review_conformity_evidence()
+        conformity.invalidate_recordset()
+        first = conformity.sab_conformity_review_history
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["reviewed_by_id"], reviewer.id)
+        self.assertEqual(first[0]["basis"]["proofs"]["production_test"]["id"], successor.id)
+        self.assertEqual(first[0]["basis"]["proofs"]["final_inspection"]["id"], final.id)
+        self.assertEqual(conformity.state, "draft")
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            conformity.write({"sab_conformity_review_history": []})
+        next_test = self.env[test._name].browse(successor.action_start_reinspection()["res_id"])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_review_conformity_evidence()
+        conformity.invalidate_recordset()
+        self.assertEqual(conformity.sab_conformity_review_history, first)
+        self.assertNotEqual(conformity._sab_conformity_protocol_evidence()["production_test"]["checks"],
+                            {code: {"result": "iO", "note": ""} for code in PRODUCTION_TEST_CHECK_CODES})
+        next_test.write(test_values)
+        complete_and_archive(next_test)
+        review.action_sab_review_conformity_evidence()
+        conformity.invalidate_recordset()
+        self.assertEqual(len(conformity.sab_conformity_review_history), 2)
+        self.assertEqual(conformity.sab_conformity_review_history[0], first[0])

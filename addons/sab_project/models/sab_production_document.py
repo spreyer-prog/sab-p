@@ -3,7 +3,7 @@ import hashlib
 import math
 
 from odoo import api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 
 PRODUCTION_DOCUMENT_TYPES = [
@@ -52,12 +52,29 @@ PROTOCOL_EVIDENCE_FIELDS = frozenset(PROTOCOL_HEADER_FIELDS + PRODUCTION_TEST_IN
         "next_maintenance_date", "note", "sab_test_measurement_status",
         "sab_test_device_reference", "sab_test_measurement_note",
     ))
+CONFORMITY_TECHNICAL_FIELDS = (
+    "cabinet_width_mm", "type_designation", "cabinet_type", "construction_year",
+    "standard_family", "standard_part", "rated_voltage", "rated_current", "frequency",
+    "busbar_current", "protection_class", "ip_rating",
+)
 PROTOCOL_SYSTEM_FIELDS = frozenset((
+    "sab_conformity_review_history",
     "sab_protocol_revision", "sab_previous_protocol_id", "sab_protocol_header_snapshot",
     "sab_protocol_completed_at", "sab_protocol_completed_by_id", "sab_cabinet_serial",
     "sab_protocol_archive_pdf", "sab_protocol_archive_sha256", "sab_protocol_archive_filename",
     "sab_protocol_archived_at", "sab_protocol_archived_by_id",
 ))
+
+
+def _sab_require_positive_protocol_checks(checks, codes):
+    if set(checks) != set(codes):
+        raise ValidationError(_("Der neueste Prüfstand ist nicht vollständig zugeordnet."))
+    if any(checks[code]['result'] not in ('iO', 'nr') for code in codes):
+        raise ValidationError(_("Nicht bestandene oder offene Prüfpositionen verhindern die interne Nachweisfreigabe."))
+    if not any(checks[code]['result'] == 'iO' for code in codes):
+        raise ValidationError(_("Ein ausschließlich als nicht relevant bewerteter Prüfstand genügt nicht."))
+    if any(checks[code]['result'] == 'nr' and not (checks[code]['note'] or '').strip() for code in codes):
+        raise ValidationError(_("Nicht relevante Prüfpositionen benötigen eine Begründung."))
 
 
 def _sab_protocol_archive_payload(pdf, output_type):
@@ -345,6 +362,20 @@ class SabProductionDocument(models.Model):
         "res.users", string="Archiviert durch", readonly=True, copy=False, ondelete="restrict",
     )
 
+    sab_conformity_review_history = fields.Json(readonly=True, copy=False, default=list)
+    sab_conformity_review_status = fields.Char(
+        string="Interne Nachweisfreigabe", compute="_compute_sab_conformity_review",
+    )
+    sab_conformity_review_summary = fields.Text(
+        string="Freigabehistorie (Fertigung / Endkontrolle)", compute="_compute_sab_conformity_review",
+    )
+    sab_conformity_review_production_id = fields.Many2one(
+        "sab.production.document", string="Zuletzt bestätigte Fertigungsprüfung", compute="_compute_sab_conformity_review",
+    )
+    sab_conformity_review_final_id = fields.Many2one(
+        "sab.production.document", string="Zuletzt bestätigte Endkontrolle", compute="_compute_sab_conformity_review",
+    )
+
     _document_per_cabinet = models.Constraint(
         "UNIQUE(production_order_id, cabinet_bom_id, cabinet_instance_no, document_type, sab_protocol_revision)",
         "Diese Dokumentart existiert für diesen physischen Schrank bereits.",
@@ -567,12 +598,114 @@ class SabProductionDocument(models.Model):
                        "note": record["%s_%s_note" % (prefix, code)] or ""}
                 for code in codes
             }
-            item.update(checks=checks, inspector=record.inspector_name or "",
+            item.update(checks=checks, record_id=record.id, inspector=record.inspector_name or "",
                         date=fields.Date.to_string(record.inspection_date) if record.inspection_date else "")
             item["summary"] = label + ": " + (_("abgeschlossen, niO vorhanden")
                 if any(check["result"] == "niO" for check in checks.values())
                 else _("abgeschlossen – Ergebnisse siehe Prüfprotokoll"))
         return evidence
+
+    def _sab_conformity_review_basis(self):
+        self.ensure_one()
+        self.check_access("read")
+        if self.document_type != "conformity" or not self.sab_cabinet_serial:
+            raise ValidationError(_("Konformitätsvorlage und vergebene Seriennummer erforderlich."))
+        production = self.production_order_id
+        production.check_access("read")
+        if (self.cabinet_bom_id not in production._sab_document_cabinets()
+                or not 1 <= self.cabinet_instance_no <= production._sab_physical_cabinet_count(self.cabinet_bom_id)):
+            raise ValidationError(_("Der physische Schrank gehört nicht zum aktuellen Fertigungsumfang."))
+        evidence = self._sab_conformity_protocol_evidence()
+        header = {name: self[name] or False for name in ("project_reference", "project_name", "customer_name", "cabinet_name")}
+        technical = {name: self[name] or False for name in CONFORMITY_TECHNICAL_FIELDS}
+        technical["cabinet_product_id"] = self.cabinet_product_id.id or False
+        proofs = {}
+        for kind, codes in (("production_test", PRODUCTION_TEST_CHECK_CODES),
+                            ("final_inspection", FINAL_INSPECTION_CHECK_CODES)):
+            item = evidence[kind]
+            _sab_require_positive_protocol_checks(item["checks"], codes)
+            record = self.browse(item["record_id"])
+            record.check_access("read")
+            record._sab_check_production_test_completion()
+            record._sab_check_final_inspection_completion()
+            if not (record.sab_protocol_completed_by_id and record.sab_protocol_archive_sha256
+                    and record.sab_protocol_archived_at and record.sab_protocol_archived_by_id
+                    and record.sab_protocol_archive_filename):
+                raise ValidationError(_("Beide aktuellen Prüfprotokolle müssen zuerst als Abschluss-PDF archiviert werden."))
+            if (record.cabinet_product_id.id or False) != technical["cabinet_product_id"] or any(
+                    (record[name] or False) != technical[name] for name in CONFORMITY_TECHNICAL_FIELDS):
+                raise ValidationError(_("Technische Schrankdaten der Prüfprotokolle und Konformitätsvorlage stimmen nicht überein."))
+            proofs[kind] = {"id": record.id, "revision": record.sab_protocol_revision,
+                            "sha256": record.sab_protocol_archive_sha256}
+        return {"serial": self.sab_cabinet_serial, "production_id": production.id,
+                "cabinet_bom_id": self.cabinet_bom_id.id, "instance": self.cabinet_instance_no,
+                "header": header, "technical": technical, "proofs": proofs}
+
+    @api.depends("sab_conformity_review_history", "sab_cabinet_serial", "document_type",
+                 "project_reference", "project_name", "customer_name", "cabinet_name", "cabinet_product_id",
+                 "production_order_id.document_ids", "production_order_id.document_ids.state",
+                 "production_order_id.document_ids.sab_protocol_revision",
+                 "production_order_id.document_ids.sab_protocol_archive_sha256",
+                 "production_order_id.document_ids.sab_protocol_archived_at", *CONFORMITY_TECHNICAL_FIELDS)
+    def _compute_sab_conformity_review(self):
+        for record in self:
+            record.sab_conformity_review_status = False
+            record.sab_conformity_review_summary = False
+            record.sab_conformity_review_production_id = False
+            record.sab_conformity_review_final_id = False
+            if record.document_type != "conformity":
+                continue
+            history = record.sab_conformity_review_history or []
+            if not history:
+                record.sab_conformity_review_status = _("Noch nicht intern freigegeben")
+                continue
+            last = history[-1]
+            record.sab_conformity_review_status = _("Historische Freigabe – erneut prüfen")
+            try:
+                basis = record._sab_conformity_review_basis()
+                if basis == last["basis"]:
+                    record.sab_conformity_review_status = _("Aktuelle Prüfnachweise intern freigegeben")
+            except (ValidationError, AccessError):
+                pass
+            record.sab_conformity_review_summary = "\n".join(
+                "%s – %s – R%s / R%s" % (entry["reviewed_at"], entry["reviewed_by"],
+                    entry["basis"]["proofs"]["production_test"]["revision"],
+                    entry["basis"]["proofs"]["final_inspection"]["revision"])
+                for entry in reversed(history))
+            for field, kind in (("sab_conformity_review_production_id", "production_test"),
+                                ("sab_conformity_review_final_id", "final_inspection")):
+                proof = record.browse(last["basis"]["proofs"][kind]["id"]).exists()
+                if proof and proof.has_access("read"):
+                    record[field] = proof
+
+    def action_sab_review_conformity_evidence(self):
+        """Explicit internal review, not a signed declaration or delivery release."""
+        self.ensure_one()
+        if not self.env.user.has_group("sab_project.group_sab_conformity_review"):
+            raise AccessError(_("Für die interne Nachweisfreigabe fehlt die besondere Berechtigung."))
+        self.check_access("write")
+        if self.document_type != "conformity":
+            raise ValidationError(_("Nur die Konformitätsvorlage kann intern geprüft werden."))
+        domain = [("production_order_id", "=", self.production_order_id.id),
+                  ("cabinet_bom_id", "=", self.cabinet_bom_id.id),
+                  ("cabinet_instance_no", "=", self.cabinet_instance_no),
+                  ("document_type", "in", ("conformity",) + PROTOCOL_TYPES)]
+        documents = self.search(domain)
+        documents._sab_lock_protocol_rows()
+        if self not in documents or set(self.search(domain).ids) != set(documents.ids):
+            raise ValidationError(_("Prüfstandzuordnung geändert. Bitte erneut öffnen."))
+        basis = self._sab_conformity_review_basis()
+        for proof in basis["proofs"].values():
+            record = self.browse(proof["id"]).with_context(bin_size=False, bin_size_sab_protocol_archive_pdf=False)
+            if not record.sab_protocol_archive_pdf:
+                raise ValidationError(_("Archivdatei fehlt. Keine Nachweisfreigabe möglich."))
+            record.action_archive_protocol_pdf()  # existing archive verification, no rendering
+        history = self.sab_conformity_review_history or []
+        if not history or history[-1]["basis"] != basis:
+            entry = {"basis": basis, "reviewed_at": fields.Datetime.to_string(fields.Datetime.now()),
+                     "reviewed_by_id": self.env.user.id, "reviewed_by": self.env.user.display_name}
+            super(SabProductionDocument, self).write({"sab_conformity_review_history": history + [entry]})
+        return {"type": "ir.actions.client", "tag": "reload"}
 
     def action_assign_cabinet_serial(self):
         """Assign only an explicitly selected, complete and still unprinted physical set."""
@@ -666,7 +799,7 @@ class SabProductionDocument(models.Model):
                               sab_protocol_completed_by_id=False, sab_cabinet_serial=False,
                               sab_protocol_archive_pdf=False, sab_protocol_archive_sha256=False,
                               sab_protocol_archive_filename=False, sab_protocol_archived_at=False,
-                              sab_protocol_archived_by_id=False))
+                              sab_protocol_archived_by_id=False, sab_conformity_review_history=[]))
         records = super().create(clean)
         records.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")._sab_capture_protocol_header()
         return records

@@ -61,6 +61,7 @@
                     <button name="action_mark_printed" type="object" string="Als gedruckt markieren" class="btn-primary" invisible="state == 'printed' and document_type not in ('production_test','final_inspection')"/>
                     <button name="action_assign_cabinet_serial" type="object" string="Seriennummer vergeben" class="btn-primary" invisible="document_type != 'nameplate' or sab_cabinet_serial or state != 'draft'" confirm="Für diesen einzelnen physischen Schrank jetzt eine dauerhafte Seriennummer vergeben? Bereits abgeschlossene oder als gedruckt gekennzeichnete Dokumente bleiben unverändert."/>
                     <button name="action_archive_protocol_pdf" type="object" string="Abschluss-PDF archivieren" invisible="document_type not in ('production_test','final_inspection') or state != 'completed' or not sab_protocol_completed_at or sab_protocol_archived_at" confirm="Den aktuellen abgeschlossenen Prüfstand einmalig als PDF archivieren? Dies ist keine Konformitätsfreigabe."/>
+                    <button name="action_sab_review_conformity_evidence" type="object" string="Prüfnachweise intern freigeben" groups="sab_project.group_sab_conformity_review" invisible="document_type != 'conformity'" confirm="Die aktuellen archivierten Prüfnachweise dieses physischen Schranks wurden fachlich geprüft. Dies ist weder eine unterschriebene Konformitätserklärung noch eine Auslieferungsfreigabe."/>
                     <button name="action_start_reinspection" type="object" string="Wiederholungsprüfung anlegen" class="btn-primary" invisible="state != 'completed' or document_type not in ('production_test','final_inspection')"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,completed,printed"/>
                 </header>
@@ -68,6 +69,13 @@
                     <h1><field name="name" readonly="1"/></h1>
                     <div class="alert alert-info" role="alert" invisible="document_type != 'conformity'">Konformitätsvorlage: Der Druck übernimmt nur den neuesten abgeschlossenen, zu diesem Schrank passenden Prüfstand. Er enthält keine Konformitätsfreigabe und keine Unterschrift.</div>
                     <div class="alert alert-warning" role="alert" invisible="document_type not in ('production_test','final_inspection') or state != 'completed' or sab_protocol_completed_at">Historisches Protokoll ohne eingefrorenen Abschlusskopf. Eine neue Wiederholungsprüfung erzeugt einen getrennten Prüfstand.</div>
+                    <group string="Interne Prüfung der Konformitätsnachweise" invisible="document_type != 'conformity'">
+                        <field name="sab_conformity_review_status" readonly="1"/>
+                        <field name="sab_conformity_review_production_id" readonly="1"/>
+                        <field name="sab_conformity_review_final_id" readonly="1"/>
+                        <field name="sab_conformity_review_summary" readonly="1"/>
+                        <div class="text-muted" colspan="2">Nur eine interne Bestätigung der konkret verknüpften Prüfstände. Bei einer Wiederholungsprüfung ist die alte Bestätigung historisch. Keine rechtliche Konformitätserklärung oder automatische Auslieferungsfreigabe.</div>
+                    </group>
                     <group string="Projekt- und Verteilerdaten" col="4">
                         <field name="production_order_id" readonly="1"/>
                         <field name="cabinet_bom_id" readonly="1"/>

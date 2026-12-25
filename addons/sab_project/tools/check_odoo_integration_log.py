@@ -16,6 +16,7 @@ TARGETS = {
     'test_minimum_stock_transaction_gate.py': 'TestMinimumStockTransactionGate',
     'test_purchase_dispatch_binding.py': 'TestPurchaseDispatchBinding',
     'test_production_report_upgrade.py': 'TestSabProductionReportUpgrade',
+    'test_production_document_cabinet_quantity.py': 'TestSabProductionDocumentCabinetQuantity',
     'test_cabinet_offer_rows.py': 'TestSabCabinetOfferRows',
     'test_bom_cabinet_first.py': 'TestCabinetFirstBom',
     'test_schematic_switchboard.py': 'TestSabSchematicSwitchboard',

@@ -32,4 +32,8 @@
         <field name="name">SAB-P Vertrauliche Personalakte</field>
         <field name="comment">Exklusiver Zugriff auf vertrauliche Personalnotizen, Fehlzeiten-/Verspätungsereignisse sowie Beurteilungs- und Gehaltsgesprächsnotizen. Diese Rolle ist ausschließlich der Geschäftsführung bzw. ausdrücklich autorisierten Personalverantwortlichen zuzuweisen.</field>
     </record>
+    <record id="group_sab_conformity_review" model="res.groups">
+        <field name="name">SAB-P Interne Konformitätsnachweisfreigabe</field>
+        <field name="comment">Ausschließlich ausdrücklich beauftragten fachlichen Prüfern zuweisen. Diese Rolle allein verleiht keine zusätzlichen Datensatzrechte und keine Vollmacht zur Unterzeichnung einer Konformitätserklärung.</field>
+    </record>
 </odoo>
