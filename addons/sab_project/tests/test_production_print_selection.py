@@ -222,7 +222,7 @@ class TestSabProductionPrintSelection(TransactionCase):
             "add_pack": ("landscape", 297.0, 210.0),
             "nameplate": ("landscape", 265.0, 176.0),
             "info_sheet": ("landscape", 265.0, 176.0),
-            "folder_label": ("portrait", 61.0, 192.0),
+            "folder_label": ("portrait", 38.0, 190.0),
         }
         for document_type, geometry in expected.items():
             profile = profiles.search(

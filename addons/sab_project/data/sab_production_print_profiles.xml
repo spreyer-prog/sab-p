@@ -28,7 +28,7 @@
         <field name="document_type">info_sheet</field><field name="sequence">90</field><field name="paper_kind">custom</field><field name="orientation">landscape</field><field name="width_mm">265</field><field name="height_mm">176</field>
     </record>
     <record id="print_profile_folder_label" model="sab.production.print.profile">
-        <field name="document_type">folder_label</field><field name="sequence">100</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">61</field><field name="height_mm">192</field><field name="margin_top_mm">2</field><field name="margin_bottom_mm">2</field><field name="margin_left_mm">2</field><field name="margin_right_mm">2</field>
+        <field name="document_type">folder_label</field><field name="sequence">100</field><field name="paper_kind">custom</field><field name="orientation">portrait</field><field name="width_mm">38</field><field name="height_mm">190</field><field name="printer_name">DYMO</field><field name="margin_top_mm">2</field><field name="margin_bottom_mm">2</field><field name="margin_left_mm">2</field><field name="margin_right_mm">2</field>
     </record>
 
     <record id="paperformat_sab_production_landscape" model="report.paperformat">
@@ -46,9 +46,9 @@
         <field name="margin_top">2</field><field name="margin_bottom">2</field><field name="margin_left">2</field><field name="margin_right">2</field><field name="dpi">77</field>
     </record>
     <record id="paperformat_sab_folder_label_native" model="report.paperformat">
-        <field name="name">SAB-P Ordneretikett 61 x 192 mm</field>
+        <field name="name">SAB-P Ordneretikett 38 x 190 mm</field>
         <field name="default" eval="False"/>
-        <field name="format">custom</field><field name="page_width">61</field><field name="page_height">192</field><field name="orientation">Portrait</field>
+        <field name="format">custom</field><field name="page_width">38</field><field name="page_height">190</field><field name="orientation">Portrait</field>
         <field name="margin_top">2</field><field name="margin_bottom">2</field><field name="margin_left">2</field><field name="margin_right">2</field><field name="dpi">90</field>
     </record>
 

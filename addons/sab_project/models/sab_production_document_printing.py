@@ -28,6 +28,29 @@ def _sab_logo_data_uri():
     return f"data:image/jpeg;base64,{encoded}"
 
 
+def _sab_code39_label_src(reference):
+    """Render the exact order reference, without silently normalizing it."""
+    if not reference or not re.fullmatch(r'[0-9A-Z .$/+%\-]+', reference):
+        return False
+    # A 38 mm label leaves 34 mm including the two quiet zones.
+    # Do not silently shrink below the chosen narrow-module width.
+    if len(reference) > 11:
+        return False
+    from reportlab.graphics.barcode import createBarcodeDrawing
+    from reportlab.graphics import renderPM
+    from reportlab.lib.units import mm
+
+    drawing = createBarcodeDrawing(
+        'Standard39', value=reference, checksum=0,
+        barWidth=.18*mm, ratio=2, barHeight=10*mm, quiet=True,
+        lquiet=1.8*mm, rquiet=1.8*mm, humanReadable=False,
+    )
+    if drawing.width > 34*mm:
+        return False
+    data = renderPM.drawToString(drawing, fmt='PNG', dpi=600)
+    return 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
+
+
 class SabProductionDocumentPrinting(models.Model):
     _inherit = "sab.production.document"
 
@@ -35,6 +58,10 @@ class SabProductionDocumentPrinting(models.Model):
         selection_add=EXTRA_PRODUCTION_DOCUMENT_TYPES,
         ondelete={key: "cascade" for key, _label in EXTRA_PRODUCTION_DOCUMENT_TYPES},
     )
+
+    def _sab_folder_barcode_src(self):
+        self.ensure_one()
+        return _sab_code39_label_src(self.project_reference)
 
     def _sab_report_logo_src(self):
         return _sab_logo_data_uri()

@@ -92,7 +92,7 @@ class SabProductionPrintProfile(models.Model):
             "add_pack": dict(paper_kind="a4", orientation="landscape", width_mm=297.0, height_mm=210.0, sequence=70),
             "nameplate": dict(paper_kind="custom", orientation="landscape", width_mm=265.0, height_mm=176.0, sequence=80),
             "info_sheet": dict(paper_kind="custom", orientation="landscape", width_mm=265.0, height_mm=176.0, sequence=90),
-            "folder_label": dict(paper_kind="custom", orientation="portrait", width_mm=61.0, height_mm=192.0, sequence=100),
+            "folder_label": dict(paper_kind="custom", orientation="portrait", width_mm=38.0, height_mm=190.0, sequence=100),
         }
 
     @api.model
@@ -117,10 +117,22 @@ class SabProductionPrintProfile(models.Model):
                 [("user_id", "=", False), ("document_type", "=", document_type)],
                 limit=1,
             )
+            if document_type == "folder_label" and not profile.printer_name:
+                values["printer_name"] = "DYMO"
             if profile:
                 profile.write(values)
             else:
                 self.sudo().create({"document_type": document_type, **values})
+        # The old native fallback is also used in upgraded databases, whose
+        # original XML data is noupdate. Synchronise only its label geometry.
+        paper = self.env.ref("sab_project.paperformat_sab_folder_label_native", raise_if_not_found=False)
+        if paper:
+            paper.sudo().write({
+                "name": "SAB-P Ordneretikett 38 x 190 mm",
+                "format": "custom", "page_width": 38, "page_height": 190,
+                "orientation": "Portrait", "margin_top": 0, "margin_bottom": 0,
+                "margin_left": 0, "margin_right": 0, "dpi": 90,
+            })
         return True
 
     def action_reset_to_sab_original(self):

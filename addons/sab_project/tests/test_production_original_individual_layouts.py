@@ -52,7 +52,7 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             "sab_project.report_sab_production_document_add_pack_original": ("add_pack", "Beipackzettel"),
             "sab_project.report_sab_production_document_nameplate_original": ("nameplate", "width:265mm"),
             "sab_project.report_sab_production_document_info_sheet_original": ("info_sheet", "width:265mm"),
-            "sab_project.report_sab_production_document_folder_label_original": ("folder_label", "width:61mm"),
+            "sab_project.report_sab_production_document_folder_label_original": ("folder_label", "width:38mm"),
             "sab_project.report_sab_production_document_conformity": ("conformity", "2014/35/EU"),
         }
         for xmlid, (document_type, marker) in expectations.items():
@@ -71,7 +71,7 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             "add_pack": ("Landscape", 210.0, 297.0),
             "nameplate": ("Landscape", 176.0, 265.0),
             "info_sheet": ("Landscape", 176.0, 265.0),
-            "folder_label": ("Portrait", 61.0, 192.0),
+            "folder_label": ("Portrait", 38.0, 190.0),
         }
         for document_type, geometry in expected.items():
             action = self.env.ref(
@@ -130,4 +130,25 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
         self.assertEqual((nameplate.width_mm, nameplate.height_mm), (265.0, 176.0))
         self.assertEqual(nameplate.orientation, "landscape")
         self.assertEqual((info_sheet.width_mm, info_sheet.height_mm), (265.0, 176.0))
-        self.assertEqual((folder_label.width_mm, folder_label.height_mm), (61.0, 192.0))
+        self.assertEqual((folder_label.width_mm, folder_label.height_mm), (38.0, 190.0))
+
+    def test_folder_label_prints_actual_code39_without_fake_symbols(self):
+        from ..models.sab_production_document_printing import _sab_code39_label_src
+        import base64
+        from io import BytesIO
+        from PIL import Image
+
+        src = _sab_code39_label_src("A26.0008-04")
+        self.assertTrue(src.startswith("data:image/png;base64,"))
+        image = Image.open(BytesIO(base64.b64decode(src.split(",", 1)[1])))
+        self.assertGreater(image.width, 400)
+        self.assertGreater(image.height, 200)
+        for invalid in ("", "a123", "*ABC*", "A26.0008-04-123"):
+            self.assertFalse(_sab_code39_label_src(invalid))
+        for xmlid in ("sab_project.report_sab_production_document_folder_label_original",
+                      "sab_project.report_sab_folder_label_studio_page"):
+            xml = self._xml(xmlid)
+            self.assertIn("width:38mm", xml)
+            self.assertIn("height:190mm", xml)
+            self.assertIn("_sab_folder_barcode_src()", xml)
+            self.assertNotIn("✌", xml)

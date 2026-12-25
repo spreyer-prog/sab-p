@@ -107,7 +107,7 @@ class SabProductionDocumentFormatRouter(models.Model):
             "production_test": "sab_project.action_report_sab_production_landscape",
             "final_inspection": "sab_project.action_report_sab_production_landscape",
             "info_sheet": "sab_project.action_report_sab_info_sheet_native",
-            "folder_label": "sab_project.action_report_sab_folder_label_native",
+            "folder_label": "sab_project.action_report_sab_folder_label_studio",
         }.get(document.document_type)
         if not report_xmlid:
             return super()._sab_production_report_action()
