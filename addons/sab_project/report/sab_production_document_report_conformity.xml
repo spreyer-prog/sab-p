@@ -3,7 +3,7 @@
     <template id="report_sab_production_document_conformity"
               inherit_id="sab_project.report_sab_production_document"
               priority="1020">
-        <xpath expr="//t[@t-else]" position="before">
+        <xpath expr="//t[@t-foreach='docs']/div/t[@t-else]" position="before">
             <t t-elif="doc.document_type == 'conformity'" t-translation="off">
                 <style>
                     .sab-conf-page { width:190mm; min-height:277mm; margin:0 auto; padding-top:10mm; font-family:Arial, Helvetica, sans-serif; color:#000; box-sizing:border-box; page-break-after:always; break-after:page; position:relative; font-size:9pt; line-height:1.25; }

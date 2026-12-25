@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <template id="report_sab_production_document_folder_label" inherit_id="sab_project.report_sab_production_document" priority="999">
-        <xpath expr="//t[@t-else]" position="before">
+        <xpath expr="//t[@t-foreach='docs']/div/t[@t-else]" position="before">
             <t t-elif="doc.document_type == 'folder_label'">
                 <t t-if="doc.env.context.get('sab_native_sheet_format')">
                     <div style="position:relative; width:61mm; height:192mm; margin:0; padding:0; font-family:'Arial Narrow','Liberation Sans Narrow',Arial,sans-serif; color:#000; overflow:hidden; box-sizing:border-box;">

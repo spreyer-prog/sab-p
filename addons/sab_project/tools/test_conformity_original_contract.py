@@ -53,6 +53,31 @@ class TestConformityOriginalContract(unittest.TestCase):
                         self.assertIn("doc.inspection_date", rendered)
                         self.assertIn("doc.inspector_name", rendered)
 
+    def test_document_dispatch_inheritance_does_not_target_nested_else(self):
+        # Odoo applies these sibling extensions in priority order (999, 1020).
+        # Reproduce the actual insertion selectors on the base architecture.
+        from copy import deepcopy
+        report_dir = REPORT.parent
+        base = etree.parse(str(report_dir / "sab_production_document_report_exact.xml"))
+        dispatch = base.xpath("//t[@t-foreach='docs']/div")[0]
+        fallback = dispatch.xpath("./t[@t-else]")[0]
+        for filename, kind in (
+            ("sab_production_document_report_folder_label.xml", "folder_label"),
+            (REPORT.name, "conformity"),
+        ):
+            extension = etree.parse(str(report_dir / filename))
+            insertion = extension.xpath("//template[@inherit_id]/xpath")[0]
+            self.assertEqual(insertion.get("position"), "before")
+            targets = base.xpath(insertion.get("expr"))
+            self.assertEqual(targets, [fallback], filename)
+            branch = deepcopy(insertion[0])
+            self.assertEqual(branch.get("t-elif"), "doc.document_type == '%s'" % kind)
+            fallback.addprevious(branch)
+            self.assertEqual(branch.getparent(), dispatch)
+        self.assertEqual(len(dispatch.xpath("./t[@t-elif=\"doc.document_type == 'conformity'\"]")), 1)
+        self.assertEqual(len(dispatch.xpath("./t[@t-elif=\"doc.document_type == 'folder_label'\"]")), 1)
+        self.assertEqual(dispatch[-1], fallback)
+
     def test_original_inspection_checklist_rows_are_not_lost(self):
         expected = (
             [f"1.{i}" for i in range(8)] +

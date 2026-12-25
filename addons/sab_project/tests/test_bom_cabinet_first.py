@@ -801,13 +801,27 @@ class TestCabinetFirstBom(TransactionCase):
             conformity_report = self.env.ref('sab_project.' + report_id)
             content = self.env['ir.actions.report']._render_qweb_html(conformity_report.report_name, conf_first.ids)[0]
             page_tree = lxml_html.fromstring(content)
-            self.assertIn('keine Konformitätsfreigabe', page_tree.text_content())
+            pages = page_tree.xpath("//div[@class='sab-conf-page']")
+            self.assertEqual(len(pages), 6, report_id)
+            for page in pages:
+                self.assertIn('keine Konformitätsfreigabe', page.text_content(), report_id)
             self.assertIn('SYN-Pruefer-315', page_tree.text_content())
             row = page_tree.xpath("//tr[td[normalize-space(.)='1.0']]")[0]
             self.assertEqual(row.xpath('./td[3]')[0].text_content().strip(), 'niO')
             self.assertIn('SYN-Abweichung-315', row.xpath('./td[4]')[0].text_content())
             other_content = self.env['ir.actions.report']._render_qweb_html(conformity_report.report_name, conf_second.ids)[0]
-            self.assertNotIn('SYN-Abweichung-315', lxml_html.fromstring(other_content).text_content())
+            other_tree = lxml_html.fromstring(other_content)
+            self.assertEqual(len(other_tree.xpath("//div[@class='sab-conf-page']")), 6, report_id)
+            self.assertNotIn('SYN-Abweichung-315', other_tree.text_content())
+        # Folder labels still dispatch to their own template, never conformity.
+        folder = production.document_ids.filtered(
+            lambda d: d.document_type == 'folder_label' and d.cabinet_instance_no == 1)[:1]
+        self.assertTrue(folder)
+        folder_report = self.env.ref('sab_project.action_report_sab_production_documents')
+        folder_content = self.env['ir.actions.report']._render_qweb_html(folder_report.report_name, folder.ids)[0]
+        folder_tree = lxml_html.fromstring(folder_content)
+        self.assertFalse(folder_tree.xpath("//div[@class='sab-conf-page']"))
+        self.assertNotIn('keine Konformitätsfreigabe', folder_tree.text_content())
         final_doc = production.document_ids.filtered(
             lambda d: d.document_type == 'final_inspection' and d.cabinet_instance_no == 1)
         final_doc.write({'inspector_name': 'SYN-Endpruefer-315',
