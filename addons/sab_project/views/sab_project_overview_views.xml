@@ -47,6 +47,7 @@
                 <field name="sab_inquiry_type_id" string="Art der Anfrage" optional="show"/>
                 <field name="sab_technology_id" string="Technik" optional="show"/>
                 <field name="sab_service_type_id" string="Leistungsart" optional="show"/>
+                <button name="action_open_sab_controlling" type="object" string="Nachkalkulation öffnen" groups="project.group_project_manager" icon="fa-calculator"/>
                 <button name="action_view_sab_dispatch_releases" type="object" string="Auslieferungsfreigaben" icon="fa-truck" groups="project.group_project_manager"/>
                 <field name="sab_can_create_cabinet_delivery" column_invisible="True"/>
                 <button name="action_sab_create_cabinet_delivery_draft" type="object" string="Lieferschein erstellen (Entwurf)" icon="fa-file-text-o" groups="project.group_project_manager" invisible="not sab_can_create_cabinet_delivery or sab_switchboard_count == 0"/>

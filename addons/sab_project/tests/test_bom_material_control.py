@@ -1166,7 +1166,30 @@ class TestMaterialControl(TransactionCase):
         base = sum(row.price_subtotal for row in order.order_line
                    if not row.display_type and not row.is_downpayment)
         self.assertGreater(base, 0)
-        controlling = self.env['sab.project.controlling'].sudo().create({'project_id': order.sab_project_id.id})
+        manager = self.env['res.users'].create({
+            'name': 'SYN Controlling manager', 'login': 'sab-controlling-project-manager',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('project.group_project_manager').id])]})
+        project = order.sab_project_id.with_user(manager)
+        model = self.env['sab.project.controlling'].sudo()
+        domain = [('project_id', '=', project.id)]
+        before = model.search_count(domain)
+        new_action = project.action_open_sab_controlling()
+        self.assertNotIn('res_id', new_action)
+        self.assertEqual(new_action['context']['default_project_id'], project.id)
+        self.assertEqual(new_action['domain'], domain)
+        self.assertEqual(model.search_count(domain), before)
+        controlling = model.create({'project_id': project.id})
+        action = project.action_open_sab_controlling()
+        self.assertEqual(action['res_id'], controlling.id)
+        self.assertEqual(action['res_model'], 'sab.project.controlling')
+        self.assertFalse(action['context']['edit'])
+        self.assertFalse(action['context']['delete'])
+        self.assertEqual(project.action_open_sab_controlling()['res_id'], controlling.id)
+        self.assertEqual(model.search_count(domain), before + 1)
+        with self.assertRaises(AccessError):
+            project.with_user(self.env.ref('base.public_user')).action_open_sab_controlling()
         self.assertEqual(controlling.contract_basis_status, 'confirmed')
         self.assertAlmostEqual(controlling.offer_amount, base, places=2)
         self.assertEqual(controlling.currency_id, order.company_id.currency_id)

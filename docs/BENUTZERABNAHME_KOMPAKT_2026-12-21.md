@@ -701,3 +701,7 @@ Ausgang .340: Schnelltests 51846220410 und Community 51846220406 success; 528 na
 ## 25.12.2026 – .342: Zeit- und Materialkostennachweis
 
 Ausgang .341: Schnelltests 51853421974 und Community 51853421923 success; 528 native Tests ohne Fehler, drei Aggregationsproben und Community-Matrix-/Historien-GUI PASS. Nachkalkulation öffnet lesend exakt die bewerteten Materialentnahmen und gebuchten Zeitkosten je Projekt, ohne Entwürfe und Lieferantenretouren; 10 lokale isolierte Prüfungen bestanden. Native Kandidatenprüfung und Enterprise-GUI offen. [Nachweis](CONTROLLING_COST_SOURCE_DRILLDOWN_19.0.5.178.342.md).
+
+## 26.12.2026 – .343: direkter Einstieg in die Projektnachkalkulation
+
+Ausgang .342: Schnelltests 51859767674 und Community 51859767683 completed/success; Job 160331762965 tatsächlich gelesen: 528/528 native Tests ohne Fehler, alle drei Aggregationsproben, beide Mindestbestandsfälle, vier ORM-Sessionszenarien und Historien-/Materialmatrix-GUI PASS. Projektmanager öffnen die vorhandene Nachkalkulation direkt aus Projektübersicht und Projektdetail; ohne bestehenden Datensatz neuer Formularentwurf mit Projektvorgabe, keine implizite Anlage. 10 isolierte Methodenprüfungen, zwei XML-Fragmentprüfungen und Syntax des erweiterten nativen Testfragments bestanden. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](CONTROLLING_PROJECT_ENTRY_19.0.5.178.343.md).

@@ -575,3 +575,25 @@ class SabProjectControllingSources(models.Model):
         groups="project.group_project_manager", readonly=True)
     sab_controlling_movement_ids = fields.One2many("sab.stock.movement", "project_id",
         groups="project.group_project_manager", readonly=True)
+
+    def action_open_sab_controlling(self):
+        """Open the exact project cost record without creating one implicitly."""
+        self.ensure_one()
+        if not isinstance(self.id, int) or self.id <= 0 or not self.exists():
+            raise ValidationError('Bitte zuerst das Projekt speichern.')
+        if not (self.env.is_superuser() or self.env.user.has_group('project.group_project_manager')):
+            raise AccessError('Die Nachkalkulation ist hier nur für Projektmanager verfügbar.')
+        self.check_access('read')
+        if self.company_id and self.company_id != self.env.company:
+            raise AccessError('Bitte zuerst in die Firma des Projekts wechseln.')
+        controlling = self.env['sab.project.controlling'].search([('project_id', '=', self.id)], limit=1)
+        context = {'default_project_id': self.id, 'delete': False, 'duplicate': False}
+        action = {'type': 'ir.actions.act_window', 'name': 'Projekt-Nachkalkulation',
+                  'res_model': 'sab.project.controlling', 'view_mode': 'form', 'target': 'current',
+                  'views': [(self.env.ref('sab_project.view_sab_project_controlling_form').id, 'form')],
+                  'domain': [('project_id', '=', self.id)], 'context': context}
+        if controlling:
+            controlling.check_access('read')
+            action['res_id'] = controlling.id
+            context.update({'create': False, 'edit': False})
+        return action
