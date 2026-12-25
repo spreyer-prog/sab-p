@@ -127,6 +127,70 @@ def _booked_costs(project, status):
         return None
 
 
+_BILLING_GROUPS = 'account.group_account_invoice,base.group_system'
+_BILLING_MOVE_PATHS = ('order_line.invoice_lines.move_id', 'sab_purchase_ntg_final_move_ids',
+    'sab_purchase_ntg_review_ids.sab_purchase_ntg_separate_move_ids',
+    'sab_purchase_ntg_review_ids.order_line.invoice_lines.move_id')
+_BILLING_MOVE_FIELDS = ('state', 'move_type', 'payment_state', 'company_id', 'currency_id',
+    'partner_id.commercial_partner_id', 'amount_untaxed', 'invoice_line_ids',
+    'invoice_line_ids.display_type', 'invoice_line_ids.price_subtotal', 'invoice_line_ids.sale_line_ids',
+    'invoice_line_ids.sale_line_ids.order_id', 'invoice_line_ids.sale_line_ids.sab_calculation_source_line_id')
+_BILLING_DEPENDS = tuple('project_id.sab_sale_order_ids.' + path + suffix + field
+    for path in _BILLING_MOVE_PATHS for suffix in ('.', '.reversal_move_ids.') for field in _BILLING_MOVE_FIELDS)
+
+
+def _project_billing_history(project, status):
+    """Sum uniquely linked posted net documents, never receivables or draft revenue."""
+    from .sab_purchase_ntg_final_draft import _ntg_history_net
+
+    if status not in ('confirmed', 'open') or not project:
+        return None
+    try:
+        project.check_access('read')
+        env = project.env
+        if not (env.is_superuser() or env.user.has_group('account.group_account_invoice')
+                or env.user.has_group('base.group_system')):
+            return None
+        orders = project.sudo().sab_sale_order_ids.with_env(env)
+        orders.check_access('read')
+        originals = orders.filtered(lambda order: not order.sab_purchase_ntg_review
+                                    and order.state in ('sale', 'done'))
+        if not originals:
+            return None
+        all_moves = env['account.move'].browse()
+        total = 0.0
+        for origin in originals:
+            if origin.sab_purchase_ntg_review_ids:
+                _origin, scope, moves = origin._sab_ntg_billing_history_scope()
+                if _origin != origin or any(order not in orders for order in scope):
+                    return None
+            else:
+                scope = origin
+                full = origin.sudo()
+                moves = full.invoice_ids | full.order_line.invoice_lines.move_id
+                frontier = moves
+                while frontier:
+                    related = (frontier.sab_purchase_ntg_correction_ids | env['account.move'].sudo().search([
+                        ('reversed_entry_id', 'in', frontier.ids)])) - moves
+                    moves |= related
+                    frontier = related
+                moves = moves.with_env(env)
+            moves.check_access('read')
+            if any(move.company_id != origin.company_id or move.move_type not in ('out_invoice', 'out_refund')
+                   for move in moves) or set(all_moves.ids).intersection(moves.ids):
+                return None
+            rows = moves.sudo().invoice_line_ids.with_env(env)
+            rows.check_access('read')
+            rows.sudo().sale_line_ids.with_env(env).check_access('read')
+            total += _ntg_history_net(origin, scope, moves)
+            all_moves |= moves
+        if not isfinite(total):
+            return None
+        return env.company.currency_id.round(total), all_moves.filtered(lambda move: move.state == 'posted')
+    except (AccessError, ValidationError):
+        return None
+
+
 class SabProjectControlling(models.Model):
     _name = "sab.project.controlling"
     _description = "SAB-P Projektnachkalkulation"
@@ -164,6 +228,40 @@ class SabProjectControlling(models.Model):
         string="Ergebnisstatus",
         compute="_compute_values",
     )
+
+    billing_history_status = fields.Selection([
+        ('available', 'Verknüpfte Buchungsbelege eindeutig'),
+        ('review', 'Belege oder Vertragsbasis prüfen')], string='Abrechnungsdatenbasis',
+        compute='_compute_billing_history', compute_sudo=False, groups=_BILLING_GROUPS)
+    billed_net = fields.Monetary(string='Gebucht netto (Rechnungen abzgl. Gutschriften)', currency_field='currency_id',
+        compute='_compute_billing_history', compute_sudo=False, groups=_BILLING_GROUPS)
+    billing_delta = fields.Monetary(string='Rechnerische Netto-Differenz zum Auftragswert', currency_field='currency_id',
+        compute='_compute_billing_history', compute_sudo=False, groups=_BILLING_GROUPS,
+        help='Verbindlicher Netto-Auftragswert minus verknüpfte gebuchte Nettorechnungen einschließlich Abschlägen und Gutschriften. '
+             'Kein Zahlungssaldo, keine Schlussrechnungsfreigabe. Nicht verknüpfte Belege sind nicht enthalten.')
+
+    @api.depends('contract_basis_status', 'offer_amount', 'project_id.sab_sale_order_ids.invoice_ids',
+        'project_id.sab_sale_order_ids.partner_invoice_id.commercial_partner_id', *_BILLING_DEPENDS)
+    @api.depends_context('uid', 'company')
+    def _compute_billing_history(self):
+        for record in self:
+            result = _project_billing_history(record.project_id, record.contract_basis_status)
+            record.billing_history_status = 'available' if result is not None else 'review'
+            record.billed_net = result[0] if result is not None else 0.0
+            record.billing_delta = (record.currency_id.round(record.offer_amount - result[0])
+                                    if result is not None else 0.0)
+
+    def action_open_billing_history(self):
+        self.ensure_one()
+        self.check_access('read')
+        result = _project_billing_history(self.project_id, self.contract_basis_status)
+        if result is None:
+            raise AccessError('Die Abrechnungshistorie ist nicht eindeutig lesbar oder die Vertragsbasis ist ungeklärt.')
+        return {'type': 'ir.actions.act_window', 'name': 'Projekt – gebuchte Kundenrechnungen und Gutschriften',
+                'res_model': 'account.move', 'view_mode': 'list,form', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_account_move_sab_ntg_billing_history_list').id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', result[1].ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
 
     _project_unique = models.Constraint("UNIQUE(project_id)", "Für dieses Projekt existiert bereits eine Nachkalkulation.")
 

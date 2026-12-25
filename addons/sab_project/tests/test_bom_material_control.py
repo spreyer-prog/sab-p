@@ -1180,6 +1180,12 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(controlling.calculated_hours, order.sab_calculated_hours, places=7)
         self.assertEqual(controlling.actual_cost_basis_status, 'booked')
         self.assertEqual(controlling.actual_direct_cost, 0)
+        self.assertEqual(controlling.billing_history_status, 'available')
+        self.assertEqual(controlling.billed_net, 0)
+        self.assertAlmostEqual(controlling.billing_delta, base, places=2)
+        self.assertEqual(controlling.action_open_billing_history()['domain'], [('id', 'in', [])])
+        with self.assertRaises(AccessError):
+            controlling.with_user(self.env.ref('base.public_user')).action_open_billing_history()
         entry = self.env['sab.time.entry'].sudo().create({
             'name': 'SYN controlling time', 'project_id': self.project.id,
             'hours': 2, 'hourly_cost': 80})
@@ -1320,6 +1326,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(move.invoice_line_ids.sale_line_ids, sale_row)
         self.assertEqual(len(move.invoice_line_ids), 1)
         self.assertEqual(move.amount_untaxed, entry['net'])
+        self.assertEqual(controlling.billing_history_status, 'available')
+        self.assertEqual(controlling.billed_net, 0)  # a draft is not booked revenue
         self.assertEqual(revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], move.id)
         self.assertEqual(order.sudo().action_sab_open_ntg_invoice_drafts()['domain'],
                          [('sab_purchase_ntg_draft_review_id', 'in', revision.ids)])
@@ -1376,6 +1384,10 @@ class TestMaterialControl(TransactionCase):
                                partial.amount_untaxed + advance.amount_untaxed, places=2)
         self.assertTrue(history_order.sab_purchase_ntg_history_delta_available)
         self.assertAlmostEqual(history_order.sab_purchase_ntg_history_basis, base_net + entry['net'], places=2)
+        self.assertEqual(controlling.billing_history_status, 'available')
+        self.assertAlmostEqual(controlling.billed_net, partial.amount_untaxed + advance.amount_untaxed, places=2)
+        self.assertAlmostEqual(controlling.billing_delta, base_net + entry['net'] - controlling.billed_net, places=2)
+        self.assertEqual(set(controlling.action_open_billing_history()['domain'][0][2]), {partial.id, advance.id})
         def correct_separate(source, review):
             original_net = source.amount_untaxed
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -1532,6 +1544,7 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(ntg_part.action_sab_book_ntg_partial()['res_id'], ntg_part.id)
             self.assertEqual(revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'], ntg_part.id)
             self.assertAlmostEqual(ntg_part.amount_untaxed, entry['unit_vk'], places=2)
+            self.assertAlmostEqual(controlling.billed_net, partial.amount_untaxed + advance.amount_untaxed + ntg_part.amount_untaxed, places=2)
             # A second native installment contains only the unbilled quantity;
             # a repeated preparation must reopen it, not create another draft.
             with self.assertRaisesRegex(ValidationError, 'SYN second installment rollback'), self.env.cr.savepoint():
@@ -1620,6 +1633,9 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(residual.action_sab_book_ntg_final()['res_id'], residual.id)
             self.assertEqual(residual.state, 'posted')
             self.env.invalidate_all()
+            self.assertEqual(controlling.billing_history_status, 'available')
+            self.assertAlmostEqual(controlling.billed_net, base_net + entry['net'], places=2)
+            self.assertAlmostEqual(controlling.billing_delta, 0, places=2)
             self.assertFalse(revision.sudo().sab_purchase_ntg_residual_note)
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 revision.sudo().action_sab_prepare_ntg_residual_final()
@@ -1635,6 +1651,9 @@ class TestMaterialControl(TransactionCase):
             residual_credit.action_post()
             self.assertEqual(residual_credit.state, 'posted')
             self.assertAlmostEqual(residual_credit.amount_untaxed, residual.amount_untaxed, places=2)
+            self.assertAlmostEqual(controlling.billed_net, base_net + entry['net'] - residual_credit.amount_untaxed, places=2)
+            self.assertAlmostEqual(controlling.billing_delta, residual_credit.amount_untaxed, places=2)
+            self.assertIn(residual_credit.id, controlling.action_open_billing_history()['domain'][0][2])
             self.assertEqual(ntg_part.state, 'posted')
             self.assertFalse(ntg_part.sab_purchase_ntg_correction_ids)
             self.assertEqual(partial.state, 'posted')
