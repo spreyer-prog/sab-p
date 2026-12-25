@@ -696,3 +696,8 @@ Ausgang .339: 528 native Tests ohne Fehler, alle Aggregationsproben und Communit
 ## 25.12.2026 – .341: separater FiBu-Kostenvergleich
 
 Ausgang .340: Schnelltests 51846220410 und Community 51846220406 success; 528 native Tests ohne Fehler, alle drei Aggregationsproben, beide Mindestbestandsfälle, vier ORM-Sessionszenarien und Community-Historien-/Matrix-GUI PASS. Nachkalkulation zeigt separat gebuchte analytisch zugeordnete Aufwandskonten inkl. produktloser Positionen und rechnerische Abweichung zur internen Bewertung; keine Addition auf Deckungsbeitrag oder Änderung von Buchungen. 13 isolierte Helferprüfungen, Syntax-/XML-Fragmente erfolgreich; native Kandidatenprüfung und Enterprise-GUI offen. [Nachweis](CONTROLLING_ACCOUNTING_COMPARISON_19.0.5.178.341.md).
+
+
+## 25.12.2026 – .342: Zeit- und Materialkostennachweis
+
+Ausgang .341: Schnelltests 51853421974 und Community 51853421923 success; 528 native Tests ohne Fehler, drei Aggregationsproben und Community-Matrix-/Historien-GUI PASS. Nachkalkulation öffnet lesend exakt die bewerteten Materialentnahmen und gebuchten Zeitkosten je Projekt, ohne Entwürfe und Lieferantenretouren; 10 lokale isolierte Prüfungen bestanden. Native Kandidatenprüfung und Enterprise-GUI offen. [Nachweis](CONTROLLING_COST_SOURCE_DRILLDOWN_19.0.5.178.342.md).

@@ -1204,6 +1204,30 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(controlling.hours_variance, 2 - order.sab_calculated_hours, places=7)
         self.assertAlmostEqual(controlling.contribution_margin, base - 160 - issue.total_value, places=4)
 
+        # The cost drill-down uses exactly the same scope as the totals.
+        draft_entry = self.env['sab.time.entry'].sudo().create({
+            'name': 'SYN not yet booked', 'project_id': self.project.id,
+            'hours': 7, 'hourly_cost': 80})
+        other_project = self.env['project.project'].sudo().create({'name': 'SYN other cost scope'})
+        other_entry = self.env['sab.time.entry'].sudo().create({
+            'name': 'SYN other project booked', 'project_id': other_project.id,
+            'hours': 3, 'hourly_cost': 80})
+        other_entry.action_confirm()
+        self.assertEqual(controlling.actual_hours, 2)
+        time_action = controlling.action_open_booked_time()
+        self.assertEqual(time_action['res_model'], 'sab.time.entry')
+        self.assertEqual(time_action['domain'], [('id', 'in', entry.ids)])
+        self.assertNotIn(draft_entry.id, time_action['domain'][0][2])
+        self.assertNotIn(other_entry.id, time_action['domain'][0][2])
+        material_action = controlling.action_open_booked_material()
+        self.assertEqual(material_action['res_model'], 'sab.stock.movement')
+        self.assertEqual(material_action['domain'], [('id', 'in', issue.ids)])
+        for action in (time_action, material_action):
+            self.assertEqual(action['context'], {'create': False, 'edit': False, 'delete': False})
+        for method in ('action_open_booked_time', 'action_open_booked_material'):
+            with self.assertRaises(AccessError):
+                getattr(controlling.with_user(self.env.ref('base.public_user')), method)()
+
         # Posted vendor service costs only: allocate the native journal
         # balance, not the full bill or a duplicate material invoice.
         company = self.env.company

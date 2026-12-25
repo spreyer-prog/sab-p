@@ -101,8 +101,10 @@ def _contract_hours(project, status):
         return None
 
 
-def _booked_costs(project, status):
-    """No partial totals from record rules and no supplier return as consumption."""
+def _booked_cost_sources(project, status):
+    """Return the complete readable source records and the exact valued totals."""
+    if not project or not isinstance(project.id, int) or not project.id:
+        return None
     try:
         project.check_access('read')
         if project.company_id and project.company_id != project.env.company:
@@ -122,9 +124,14 @@ def _booked_costs(project, status):
         if not all(isfinite(value) and value >= 0 for value in quantities + labor + material):
             return None
         totals = (sum(quantities), sum(labor), sum(material))
-        return totals if all(isfinite(value) for value in totals) else None
+        return (totals, entries, issues) if all(isfinite(value) for value in totals) else None
     except (AccessError, ValidationError):
         return None
+
+
+def _booked_costs(project, status):
+    sources = _booked_cost_sources(project, status)
+    return sources[0] if sources is not None else None
 
 
 _BILLING_GROUPS = 'account.group_account_invoice,base.group_system'
@@ -457,6 +464,37 @@ class SabProjectControlling(models.Model):
                 'res_model': 'account.move.line', 'view_mode': 'list,form', 'target': 'current',
                 'domain': [('id', 'in', result[1].ids)],
                 'context': {'create': False, 'edit': False, 'delete': False}}
+
+    def _action_open_booked_cost_source(self, source):
+        self.ensure_one()
+        self.check_access('read')
+        if not (self.env.is_superuser() or self.env.user.has_group('project.group_project_manager')):
+            raise AccessError('Die gebuchten Kostenquellen sind nur für Projektmanager verfügbar.')
+        sources = _booked_cost_sources(self.project_id, self.contract_basis_status)
+        if sources is None:
+            raise AccessError('Die Ist-Kostenbasis ist nicht eindeutig oder nicht vollständig lesbar.')
+        if source == 'time':
+            rows = sources[1]
+            name = 'Projekt – gebuchte Zeitkosten'
+            view = 'sab_project.view_sab_time_entry_list'
+        elif source == 'material':
+            rows = sources[2]
+            name = 'Projekt – bewertete Materialentnahmen'
+            view = 'sab_project.view_sab_project_controlling_stock_sources_list'
+        else:
+            raise ValidationError('Unbekannte Ist-Kostenquelle.')
+        return {'type': 'ir.actions.act_window', 'name': name,
+                'res_model': rows._name, 'view_mode': 'list,form', 'target': 'current',
+                'views': [(self.env.ref(view).id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', rows.ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
+    def action_open_booked_time(self):
+        return self._action_open_booked_cost_source('time')
+
+    def action_open_booked_material(self):
+        return self._action_open_booked_cost_source('material')
+
 
     _project_unique = models.Constraint("UNIQUE(project_id)", "Für dieses Projekt existiert bereits eine Nachkalkulation.")
 
