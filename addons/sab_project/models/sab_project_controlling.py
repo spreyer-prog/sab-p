@@ -13,12 +13,16 @@ def _contract_basis(project):
     """
     try:
         project.check_access('read')
-        company = project.company_id
+        company = project.company_id or project.env.company
         currency = company.currency_id
-        if not company or not currency or company != project.env.company:
+        if not currency or company != project.env.company:
             return 0.0, 'review'
         orders = project.sudo().sab_sale_order_ids.with_env(project.env)
         orders.check_access('read')
+        # Shared native projects can have no company. Never combine contracts
+        # from different companies in one project total.
+        if not project.company_id and any(order.company_id != company for order in orders):
+            return 0.0, 'review'
         originals = orders.filtered(lambda order: not order.sab_purchase_ntg_review
                                     and order.state in ('sale', 'done'))
         reviews = orders.filtered('sab_purchase_ntg_review')
@@ -67,7 +71,7 @@ class SabProjectControlling(models.Model):
     _rec_name = "project_id"
 
     project_id = fields.Many2one(comodel_name="project.project", string="Projekt", required=True, ondelete="cascade", index=True)
-    currency_id = fields.Many2one(related="project_id.company_id.currency_id", string="Währung", readonly=True)
+    currency_id = fields.Many2one("res.currency", string="Währung", compute="_compute_currency_id", readonly=True)
     calculated_hours = fields.Float(string="Kalkulierte Stunden (Angebote)", compute="_compute_values")
     actual_hours = fields.Float(string="Ist-Stunden", compute="_compute_values")
     hours_variance = fields.Float(string="Abweichung Stunden", compute="_compute_values")
@@ -96,7 +100,13 @@ class SabProjectControlling(models.Model):
 
     _project_unique = models.Constraint("UNIQUE(project_id)", "Für dieses Projekt existiert bereits eine Nachkalkulation.")
 
-    @api.depends("project_id", "project_id.company_id.currency_id", "project_id.sab_calculated_hours",
+    @api.depends("project_id.company_id", "project_id.company_id.currency_id")
+    @api.depends_context("company")
+    def _compute_currency_id(self):
+        for record in self:
+            record.currency_id = (record.project_id.company_id or record.env.company).currency_id
+
+    @api.depends("project_id", "project_id.company_id", "project_id.company_id.currency_id", "project_id.sab_calculated_hours",
         "project_id.sab_sale_order_ids.state", "project_id.sab_sale_order_ids.company_id",
         "project_id.sab_sale_order_ids.currency_id", "project_id.sab_sale_order_ids.sab_revision_of_id",
         "project_id.sab_sale_order_ids.sab_purchase_ntg_review", "project_id.sab_sale_order_ids.sab_purchase_ntg_review_ids",

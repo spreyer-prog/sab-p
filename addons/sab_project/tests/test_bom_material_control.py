@@ -1156,6 +1156,8 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids or next_review.invoice_ids)
 
     def test_controlling_excludes_unconfirmed_offer_copy(self):
+        self.project.write({'company_id': False})
+        self.assertFalse(self.project.company_id)
         order = self.order(names=('UV1',))
         draft = self.env['sale.order'].browse(order.action_create_sab_revision()['res_id'])
         self.assertEqual(draft.state, 'draft')
@@ -1166,6 +1168,11 @@ class TestMaterialControl(TransactionCase):
         controlling = self.env['sab.project.controlling'].sudo().create({'project_id': order.sab_project_id.id})
         self.assertEqual(controlling.contract_basis_status, 'confirmed')
         self.assertAlmostEqual(controlling.offer_amount, base, places=2)
+        self.assertEqual(controlling.currency_id, order.company_id.currency_id)
+        self.project.write({'company_id': order.company_id.id})
+        self.assertEqual(controlling.contract_basis_status, 'confirmed')
+        self.assertAlmostEqual(controlling.offer_amount, base, places=2)
+        self.assertEqual(controlling.currency_id, order.company_id.currency_id)
 
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)

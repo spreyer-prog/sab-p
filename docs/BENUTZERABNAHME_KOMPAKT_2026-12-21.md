@@ -672,3 +672,7 @@ Ausgang `5920ff6287b2fb967cdf0c88da08ab507f6ec93b`. Schnelltests [51802031481](h
 ## 25.12.2026 – .336: Nachkalkulation auf bestätigter Netto-Vertragsbasis
 
 Ausgang .335/CI-Filestore: Community 51809468910 success; 527 native Tests ohne Fehler, alle Aggregationsproben und echte Community-Matrix-/Historien-GUI PASS. Nachkalkulation zeigt bestätigten Netto-Auftragswert einschließlich übereinstimmender dokumentierter NTG, ohne unbestellte Angebote oder Abschläge; unklare Basis gekennzeichnet. Zehn lokale synthetische Funktionsprüfungen, Syntaxprüfung bestanden; Kandidaten-CI, Enterprise-GUI und verbleibende kaufmännische Gesamtprüfung offen. [Nachweis](CONTROLLING_CONTRACT_NET_19.0.5.178.336.md).
+
+## 25.12.2026 – .337: Nachkalkulation firmenloser nativer Projekte
+
+Ausgang .336 Schnelltests success; Community 51817982279: 2 failed, 0 errors of 528 (Nachkalkulation zeigt review statt confirmed/open). Firmenlose Projekte mit eindeutigem Auftragsumfang der aktiven Firma erhalten jetzt korrekte Vertragsbasis und Währung; gemischte Firmen bleiben gesperrt. Neun lokale synthetische Prüfungen und Syntaxprüfung erfolgreich; native Kandidaten-CI und Enterprise-GUI offen. [Nachweis](CONTROLLING_SHARED_PROJECT_19.0.5.178.337.md).
