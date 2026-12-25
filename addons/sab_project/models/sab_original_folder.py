@@ -5,7 +5,7 @@ from odoo import api, fields, http, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.http import request
 
-from .sab_original_excel import package, templates
+from .sab_original_excel import package, templates, protocol_matches_print_identity
 from .sab_production_document import PRODUCTION_TEST_CHECK_CODES, FINAL_INSPECTION_CHECK_CODES
 
 
@@ -60,7 +60,7 @@ class ProductionDocument(models.Model):
         if not self.env.user.has_group('base.group_user') or company not in self.env.companies:
             raise UserError('Keine Berechtigung für diese Fertigungsmappe.')
         # Only read the fixed, validated template set with elevated rights.
-        data = company.sudo().sab_original_folder
+        data = company.sudo().with_context(bin_size=False, bin_size_sab_original_folder=False).sab_original_folder
         if not data:
             raise UserError('Zuerst die Originalvorlagen unter Einstellungen → Unternehmen hinterlegen.')
         docs = self.search([
@@ -68,6 +68,8 @@ class ProductionDocument(models.Model):
             ('cabinet_bom_id', '=', self.cabinet_bom_id.id),
             ('cabinet_instance_no', '=', self.cabinet_instance_no),
         ], order='sab_protocol_revision desc, id desc')
+        identity = {name: self[name] for name in
+                    ('project_reference', 'project_name', 'customer_name', 'cabinet_name')}
         checks = {}
         for kind, prefix, codes, rows, end in [
             ('production_test', 'sab_test', PRODUCTION_TEST_CHECK_CODES,
@@ -78,6 +80,14 @@ class ProductionDocument(models.Model):
             doc = docs.filtered(lambda d: d.document_type == kind)[:1]
             if not doc or doc.state != 'completed':
                 continue
+            if (not doc.sab_protocol_completed_at or not doc.sab_protocol_completed_by_id
+                    or not protocol_matches_print_identity(doc.sab_protocol_header_snapshot,
+                                                           identity, doc.sab_cabinet_serial,
+                                                           self.sab_cabinet_serial)):
+                raise UserError('Der abgeschlossene Prüfstand gehört nicht eindeutig zum aktuellen Dokumentkopf. '
+                                'Bitte Prüfstand und Schrankzuordnung prüfen; keine fremden Prüfergebnisse exportieren.')
+            doc._sab_check_production_test_completion()
+            doc._sab_check_final_inspection_completion()
             for code, row in zip(codes, rows):
                 key = prefix+'_'+code
                 result = doc[key+'_result']

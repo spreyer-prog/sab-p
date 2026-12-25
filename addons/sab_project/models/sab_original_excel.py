@@ -59,6 +59,59 @@ def put(root, ref, value):
         ET.SubElement(ET.SubElement(cell, NS+'is'), NS+'t').text = str(value)
 
 
+def refresh_print_formula_caches(root, title, values):
+    """Keep the original formulas, but also populate their visible print caches."""
+    reference, project, cabinet, customer, _responsible, delivery = (
+        str(value) if value is not False and value is not None else '' for value in values)
+    commission = (reference + ' - ' if reference else '') + project
+    barcode = '*' + reference + '*' if reference else ''
+    caches = {
+        'Endprüfung': dict(I3=customer, I4=commission, I5=cabinet,
+                           I67=customer, I68=commission, I69=cabinet),
+        'Versand': dict(A2=reference, A3=customer, A4=project, A5=cabinet),
+        'Ordner': dict(A4=reference, A7=project, A10=customer, A15=delivery,
+                       A22=barcode, A23=barcode, A24=barcode, A25=reference),
+        'Typenschild': dict(F5=reference, B6=cabinet),
+        'Beipack': dict(A4=customer, A5=reference, A6=project),
+        'Kommissionierung': dict(A2=reference, F2=reference, A4=project, F4=project,
+                                F6=cabinet, A9=reference, A10=project,
+                                **{f'A{r}': reference for r in (12,15,18,21,24)},
+                                **{f'F{r}': cabinet for r in (12,15,18,21,24)},
+                                **{f'A{r}': project for r in (13,16,19,22,25)}),
+    }.get(title, {})
+    for addr, value in caches.items():
+        cell = root.find(f".//{NS}c[@r='{addr}']")
+        if cell is None or cell.find(NS+'f') is None:
+            raise ValueError(f'Originalformel fehlt: {title}/{addr}')
+        formula = cell.find(NS+'f')
+        # Do not let an empty order produce a misleading Code 39 *0*.
+        if title == 'Ordner' and addr in ('A22','A23','A24'):
+            formula.text = 'IF(A25="","","*"&A25&"*")'
+        elif title == 'Ordner' and addr in ('A4','A7','A10','A15'):
+            target = {'A4':'B6','A7':'B7','A10':'B9','A15':'B11'}[addr]
+            formula.text = f'IF(Allgemein!{target}="","",Allgemein!{target})'
+        elif title == 'Ordner' and addr == 'A25':
+            formula.text = 'IF(A4="","",A4)'
+        cell.set('t', 'str')
+        cached = cell.find(NS+'v')
+        if cached is None:
+            cached = ET.SubElement(cell, NS+'v')
+        cached.text = value
+
+
+def original_cover_fields(values, plate):
+    """G17 is the type, not the distribution; G15 is a two-row merged cell."""
+    project = ' / '.join(str(v) for v in (values[1], values[2]) if v)
+    return dict(G13=values[3], G14=values[0], G15=project, G17=plate.get('B5') or False)
+
+
+def protocol_matches_print_identity(snapshot, identity, serial, expected_serial):
+    names = ('project_reference', 'project_name', 'customer_name', 'cabinet_name')
+    return bool(snapshot and serial == expected_serial and all(
+        name in snapshot and (snapshot[name] or False) == (identity[name] or False)
+        for name in names))
+
+
 def workbook(raw, name, values, checks, plate, materials):
     buf = BytesIO()
     with ZipFile(BytesIO(raw)) as src, ZipFile(buf, 'w', ZIP_DEFLATED) as out:
@@ -90,10 +143,8 @@ def workbook(raw, name, values, checks, plate, materials):
                     fields = plate
                 elif title == 'Kommissionierung':
                     fields = {'A6':values[2], 'F9':values[2]}
-                elif title == 'Ordner':
-                    for addr, target in [('A4','B6'),('A7','B7'),('A10','B9'),('A15','B11')]:
-                        root.find(f".//{NS}c[@r='{addr}']/{NS}f").text = 'Allgemein!'+target
                 if title in MEDIA:
+                    refresh_print_formula_caches(root, title, values)
                     w, h, device = MEDIA[title]
                     setup = root.find(NS+'pageSetup')
                     setup.set('orientation', 'landscape' if w > h else 'portrait')
@@ -112,7 +163,7 @@ def workbook(raw, name, values, checks, plate, materials):
                             fit = ET.SubElement(props, NS+'pageSetUpPr')
                         fit.set('fitToPage','1')
             elif i == 1 and name.endswith('.xlsm'):
-                fields = dict(zip(('G13','G14','G15','G17'), (values[3],values[0],values[1],values[2])))
+                fields = original_cover_fields(values, plate)
             elif title == '(Verteiler)':
                 fields = {'B1':values[3],'B2':values[1],'B3':values[2]}
                 for pos, items in enumerate(materials, 8):
