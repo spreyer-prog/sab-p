@@ -412,6 +412,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         # The role-specific read cache must not erase the buyer's own order list.
         self.assertIn(purchase.id, project.sab_standard_purchase_order_ids.ids)
         self.assertEqual(purchase.state, "purchase")
+        # An onchange pseudo-record for a saved project still uses its real origin.
+        draft = project.new({"name": project.name}, origin=project)
+        self.assertIn(purchase.id, draft.sab_standard_purchase_order_ids.ids)
+        restricted_draft = restricted.with_user(manager).new({"name": project.name}, origin=restricted)
+        self.assertFalse(restricted_draft.sab_standard_purchase_order_ids)
+        self.assertEqual(restricted_draft.sab_standard_purchase_order_count, 0)
+
+    def test_unsaved_project_procurement_overview_does_not_query_newid(self):
+        project = self.env["project.project"].new({"name": "SYN neues Projekt"})
+        self.assertFalse(project._origin.id)
+        self.assertFalse(project.sab_standard_purchase_order_ids)
+        self.assertEqual(project.sab_standard_purchase_order_count, 0)
+        self.assertEqual(project.sab_purchase_order_count, 0)
+        self.assertEqual(project.sab_material_requirement_count, 0)
 
     def test_empty_project_overview_does_not_report_missing_material(self):
         project = self.env["project.project"].sudo().create({

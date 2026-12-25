@@ -544,11 +544,19 @@ class ProjectProjectSabStandardPurchase(models.Model):
     def _compute_sab_standard_purchase_orders(self):
         PurchaseOrder = self.env["purchase.order"]
         for project in self:
+            # Onchange operates on pseudo-records. Only a persisted origin can
+            # have existing purchase orders; never send a NewId to PostgreSQL.
+            project_id = project._origin.id
+            if not project_id:
+                # Even an empty relational assignment checks the comodel ACL.
+                project._fields["sab_standard_purchase_order_ids"]._update_cache(project, ())
+                project.sab_standard_purchase_order_count = 0
+                continue
             try:
                 PurchaseOrder.check_access("read")
                 orders = PurchaseOrder.search([
                     ("sab_is_suite_order", "=", True),
-                    ("sab_project_ids", "in", [project.id]),
+                    ("sab_project_ids", "in", [project_id]),
                     ("state", "!=", "cancel"),
                 ])
                 project.sab_standard_purchase_order_ids = orders
