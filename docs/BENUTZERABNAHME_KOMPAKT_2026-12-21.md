@@ -686,3 +686,8 @@ Ausgang .337: Schnelltests 51825145483 und Community 51825145536 success; 528 na
 ## 25.12.2026 – .339: verknüpfter Netto-Rechnungsstand in der Nachkalkulation
 
 Ausgang .338: Schnelltests 51833072495 und Community 51833072610 erfolgreich, 528 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-/Historien-GUI PASS. Nachkalkulation ergänzt eindeutige gebuchte Netto-Kundenabrechnung einschließlich NTG, Abschlägen und Gutschriften mit direkter Belegnavigation und getrenntem Datenbasisstatus; keine Rechnungserstellung oder Schlussrechnungsfreigabe. Lokal 12 synthetische Helferprüfungen, Python-Fragmente kompiliert; neue native Assertions und Enterprise-GUI offen. [Nachweis](CONTROLLING_LINKED_BILLING_19.0.5.178.339.md).
+
+
+## 25.12.2026 – .340: gebuchte Fremdleistungen
+
+Ausgang .339: 528 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-/Historien-GUI PASS. Nachkalkulation ergänzt projektbezogen anteilige gebuchte Fremdleistungen, Gutschriften und Belegnavigation; Materialrechnungen und Entwürfe nicht enthalten, keine vollständige Finanzbuchhaltungsabstimmung. 14 lokale Allokationsprüfungen erfolgreich; neue native Regression und Enterprise-GUI offen. [Nachweis](CONTROLLING_EXTERNAL_SERVICES_19.0.5.178.340.md).

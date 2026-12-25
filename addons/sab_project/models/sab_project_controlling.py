@@ -191,6 +191,81 @@ def _project_billing_history(project, status):
         return None
 
 
+def _allocated_service_cost(distribution, account_id, balance):
+    """Company-currency journal balance allocated to the exact project account."""
+    if not isinstance(distribution, dict) or not isfinite(balance):
+        return None
+    share = 0.0
+    for key, percentage in distribution.items():
+        if not isinstance(key, str):
+            return None
+        ids = key.split(',')
+        if (not all(part.isascii() and part.isdecimal() for part in ids)
+                or len(set(ids)) != len(ids)
+                or isinstance(percentage, bool) or not isinstance(percentage, (int, float))
+                or not isfinite(percentage) or percentage < 0 or percentage > 100):
+            return None
+        if str(account_id) in ids:
+            share += percentage
+    if not 0 < share <= 100.000001:
+        return None
+    result = balance * min(share, 100.0) / 100.0
+    return result if isfinite(result) else None
+
+
+def _project_external_service_costs(project, status):
+    """Read posted, analytically allocated vendor service expenses only."""
+    if not project or status not in ('confirmed', 'open'):
+        return None
+    try:
+        project.check_access('read')
+        env = project.env
+        if not (env.is_superuser() or env.user.has_group('account.group_account_invoice')
+                or env.user.has_group('base.group_system')):
+            return None
+        company = env.company
+        account = project.account_id
+        if (project.company_id and project.company_id != company) or not account:
+            return None
+        account.check_access('read')
+        if account.company_id and account.company_id != company:
+            return None
+        # An analytic account shared by two projects is not an allocation key.
+        if env['project.project'].sudo().with_context(active_test=False).search_count([
+                ('account_id', '=', account.id), ('id', '!=', project.id)]):
+            return None
+        rows = env['account.move.line'].sudo().with_context(account_report_analytic_groupby=False).search([
+            ('company_id', '=', company.id), ('parent_state', '=', 'posted'),
+            ('move_id.move_type', 'in', ('in_invoice', 'in_refund')),
+            ('display_type', '=', 'product'), ('product_id.type', '=', 'service'),
+            ('account_id.account_type', 'in', ('expense', 'expense_direct_cost', 'expense_other')),
+            ('analytic_distribution', 'in', [account.id]),
+        ]).with_env(env)
+        rows.check_access('read')
+        moves = rows.sudo().move_id.with_env(env)
+        moves.check_access('read')
+        rows.sudo().product_id.with_env(env).check_access('read')
+        rows.sudo().account_id.with_env(env).check_access('read')
+        # Never add a service invoice to an existing issue-cost position for
+        # the same product. The overlap requires an explicit reconciliation.
+        issues = env['sab.stock.movement'].sudo().search([
+            ('project_id', '=', project.id), ('movement_type', '=', 'issue')])
+        issued_products = issues.mapped('odoo_product_id') | issues.mapped('product_id.odoo_product_id')
+        if set(issued_products.ids).intersection(rows.mapped('product_id').ids):
+            return None
+        total = 0.0
+        for row in rows:
+            amount = _allocated_service_cost(row.analytic_distribution, account.id, row.balance)
+            if amount is None:
+                return None
+            total += amount
+        if not isfinite(total):
+            return None
+        return company.currency_id.round(total), rows
+    except (AccessError, ValidationError, TypeError, ValueError, OverflowError):
+        return None
+
+
 class SabProjectControlling(models.Model):
     _name = "sab.project.controlling"
     _description = "SAB-P Projektnachkalkulation"
@@ -221,8 +296,8 @@ class SabProjectControlling(models.Model):
         ("no_order", "Noch kein bestätigter Auftrag"), ("review", "Vertragsbasis nicht eindeutig / nicht lesbar")],
         string="Vertragsstand", compute="_compute_values")
     actual_direct_cost = fields.Monetary(string="Gebuchte Direktkosten", currency_field="currency_id", compute="_compute_values")
-    contribution_margin = fields.Monetary(string="Deckungsbeitrag vor Gemeinkosten", currency_field="currency_id", compute="_compute_values")
-    contribution_margin_percent = fields.Float(string="Deckungsbeitrag (%)", compute="_compute_values")
+    contribution_margin = fields.Monetary(string="Teil-Deckungsbeitrag Zeit / Material", currency_field="currency_id", compute="_compute_values")
+    contribution_margin_percent = fields.Float(string="Teil-Deckungsbeitrag Zeit / Material (%)", compute="_compute_values")
     result_status = fields.Selection(
         selection=[("positive", "Positiv"), ("warning", "Kritisch"), ("negative", "Negativ")],
         string="Ergebnisstatus",
@@ -260,6 +335,46 @@ class SabProjectControlling(models.Model):
         return {'type': 'ir.actions.act_window', 'name': 'Projekt – gebuchte Kundenrechnungen und Gutschriften',
                 'res_model': 'account.move', 'view_mode': 'list,form', 'target': 'current',
                 'views': [(self.env.ref('sab_project.view_account_move_sab_ntg_billing_history_list').id, 'list'), (False, 'form')],
+                'domain': [('id', 'in', result[1].ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
+
+    external_service_status = fields.Selection([
+        ('available', 'Zugeordnete gebuchte Fremdleistungen'),
+        ('review', 'Kostenstellenzuordnung oder Leserechte prüfen')],
+        string='Fremdleistungsdatenbasis', compute='_compute_external_services',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    external_service_cost = fields.Monetary(string='Gebuchte Fremdleistungen (Sachkonto)',
+        currency_field='currency_id', compute='_compute_external_services',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    external_service_result = fields.Monetary(string='Teil-Deckungsbeitrag inkl. Fremdleistungen',
+        currency_field='currency_id', compute='_compute_external_services',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    external_service_result_available = fields.Boolean(compute='_compute_external_services',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+
+    @api.depends('project_id.account_id', 'project_id.account_id.company_id',
+        'contract_basis_status', 'actual_cost_basis_status', 'contribution_margin',
+        'project_id.sab_controlling_movement_ids.odoo_product_id')
+    @api.depends_context('uid', 'company')
+    def _compute_external_services(self):
+        for record in self:
+            result = _project_external_service_costs(record.project_id, record.contract_basis_status)
+            available = result is not None and record.actual_cost_basis_status == 'booked'
+            record.external_service_status = 'available' if result is not None else 'review'
+            record.external_service_cost = result[0] if result is not None else 0.0
+            record.external_service_result_available = available
+            record.external_service_result = (record.currency_id.round(record.contribution_margin - result[0])
+                                              if available else 0.0)
+
+    def action_open_external_service_lines(self):
+        self.ensure_one()
+        self.check_access('read')
+        result = _project_external_service_costs(self.project_id, self.contract_basis_status)
+        if result is None:
+            raise AccessError('Die Fremdleistungsbelege sind nicht eindeutig zuordenbar oder lesbar.')
+        return {'type': 'ir.actions.act_window', 'name': 'Projekt – gebuchte Fremdleistungspositionen',
+                'res_model': 'account.move.line', 'view_mode': 'list,form', 'target': 'current',
                 'domain': [('id', 'in', result[1].ids)],
                 'context': {'create': False, 'edit': False, 'delete': False}}
 

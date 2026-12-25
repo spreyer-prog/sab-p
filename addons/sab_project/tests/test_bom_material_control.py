@@ -1204,6 +1204,57 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(controlling.hours_variance, 2 - order.sab_calculated_hours, places=7)
         self.assertAlmostEqual(controlling.contribution_margin, base - 160 - issue.total_value, places=4)
 
+        # Posted vendor service costs only: allocate the native journal
+        # balance, not the full bill or a duplicate material invoice.
+        company = self.env.company
+        if not self.project.account_id:
+            self.project._create_analytic_account()
+        analytic = self.project.account_id
+        Account = self.env['account.account'].sudo().with_company(company)
+        expense = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'expense')], limit=1)
+        if not expense:
+            expense = Account.create({'name': 'SYN Fremdleistungen', 'code': 'SBP3410',
+                'account_type': 'expense', 'company_ids': [Command.set(company.ids)]})
+        payable = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'liability_payable')], limit=1)
+        if not payable:
+            payable = Account.create({'name': 'SYN Verbindlichkeiten', 'code': 'SBP1601',
+                'account_type': 'liability_payable', 'reconcile': True, 'company_ids': [Command.set(company.ids)]})
+        vendor = self.env['res.partner'].create({'name': 'SYN Fremdleistung Lieferant'})
+        vendor.sudo().with_company(company).property_account_payable_id = payable
+        Journal = self.env['account.journal'].sudo().with_company(company)
+        journal = Journal.search([('company_id', '=', company.id), ('type', '=', 'purchase')], limit=1)
+        if not journal:
+            journal = Journal.create({'name': 'SYN Fremdleistungsrechnungen', 'code': 'SBFRE',
+                'type': 'purchase', 'company_id': company.id, 'default_account_id': expense.id})
+        service = self.env['product.product'].create({'name': 'SYN Externe Montage', 'type': 'service'})
+        def bill(move_type, price, product, share, post):
+            row = {'name': product.name, 'product_id': product.id, 'quantity': 1,
+                'price_unit': price, 'account_id': expense.id, 'tax_ids': [Command.clear()],
+                'analytic_distribution': {str(analytic.id): share}}
+            move = self.env['account.move'].sudo().with_company(company).create({
+                'move_type': move_type, 'partner_id': vendor.id, 'company_id': company.id,
+                'journal_id': journal.id, 'currency_id': company.currency_id.id,
+                'invoice_date': order.date_order.date(), 'invoice_line_ids': [Command.create(row)]})
+            if post:
+                move.action_post()
+            return move
+        invoice = bill('in_invoice', 100, service, 50, True)
+        credit = bill('in_refund', 20, service, 50, True)
+        material_bill = bill('in_invoice', 200, self.product.odoo_product_id, 100, True)
+        draft_bill = bill('in_invoice', 999, service, 100, False)
+        controlling.invalidate_recordset()
+        self.assertEqual(controlling.external_service_status, 'available')
+        self.assertAlmostEqual(controlling.external_service_cost, 40, places=2)
+        self.assertTrue(controlling.external_service_result_available)
+        self.assertAlmostEqual(controlling.external_service_result, controlling.contribution_margin - 40, places=2)
+        action = controlling.action_open_external_service_lines()
+        self.assertEqual(set(action['domain'][0][2]), set((invoice | credit).invoice_line_ids.ids))
+        self.assertNotIn(material_bill.invoice_line_ids.id, action['domain'][0][2])
+        self.assertNotIn(draft_bill.invoice_line_ids.id, action['domain'][0][2])
+        self.assertAlmostEqual(controlling.actual_direct_cost, 160 + issue.total_value, places=4)
+        with self.assertRaises(AccessError):
+            controlling.with_user(self.env.ref('base.public_user')).action_open_external_service_lines()
+
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)
