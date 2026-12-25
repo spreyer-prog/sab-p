@@ -187,3 +187,56 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
             html = self.env["ir.actions.report"]._render_qweb_html(report.report_name, first.ids)[0]
             from lxml import html as lxml_html
             self.assertIn(original, lxml_html.fromstring(html).text_content())
+
+    def test_completed_protocol_pdf_archive_is_single_and_protected(self):
+        import base64
+        import hashlib
+        from unittest.mock import patch
+        from odoo import fields
+        from odoo.exceptions import ValidationError
+        from odoo.addons.sab_project.models.sab_production_document import (
+            PRODUCTION_TEST_CHECK_CODES, FINAL_INSPECTION_CHECK_CODES,
+        )
+
+        self.production.action_prepare_production_documents()
+        docs = self.production.document_ids.filtered(lambda d: d.cabinet_instance_no == 1)
+        docs.filtered(lambda d: d.document_type == "nameplate").action_assign_cabinet_serial()
+        test = docs.filtered(lambda d: d.document_type == "production_test")
+        final = docs.filtered(lambda d: d.document_type == "final_inspection")
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            test.action_archive_protocol_pdf()
+        test.write({
+            "inspector_name": "SYN-322", "inspection_date": fields.Date.today(),
+            "sab_test_measurement_status": "recorded", "sab_test_device_reference": "SYN-322",
+            "test_voltage": 500.0, "insulation_resistance": 100.0,
+            "protective_conductor_resistance": 0.1,
+            **{"sab_test_%s_result" % code: "iO" for code in PRODUCTION_TEST_CHECK_CODES},
+        })
+        final.write({
+            "inspector_name": "SYN-322", "inspection_date": fields.Date.today(),
+            **{"sab_final_%s_result" % code: "iO" for code in FINAL_INSPECTION_CHECK_CODES},
+            **{"sab_final_%s_initials" % code: "SY" for code in FINAL_INSPECTION_CHECK_CODES},
+        })
+        pdf = b"%PDF-1.4\n%%EOF\n"  # synthetic renderer response, not a PDF rendering test
+        for record in (test, final):
+            record.action_mark_completed()
+            with patch.object(type(record), "_sab_render_protocol_archive_pdf", return_value=(b"<html/>", "html")):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    record.action_archive_protocol_pdf()
+            self.assertFalse(record.sab_protocol_archived_at)
+            with patch.object(type(record), "_sab_render_protocol_archive_pdf", return_value=(pdf, "pdf")) as renderer:
+                record.action_archive_protocol_pdf()
+                record.action_archive_protocol_pdf()
+                self.assertEqual(renderer.call_count, 1)
+            self.assertEqual(base64.b64decode(record.sab_protocol_archive_pdf), pdf)
+            self.assertEqual(record.sab_protocol_archive_sha256, hashlib.sha256(pdf).hexdigest())
+            self.assertEqual(record.sab_protocol_archived_by_id, self.env.user)
+            self.assertIn(record.sab_cabinet_serial, record.sab_protocol_archive_filename)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                record.write({"sab_protocol_archive_pdf": False})
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                record.write({"sab_protocol_archive_sha256": "forged"})
+            successor = self.env[record._name].browse(record.action_start_reinspection()["res_id"])
+            self.assertFalse(successor.sab_protocol_archive_pdf)
+            self.assertEqual(base64.b64decode(record.sab_protocol_archive_pdf), pdf)
+        self.assertNotEqual(test.sab_protocol_archive_filename, final.sab_protocol_archive_filename)

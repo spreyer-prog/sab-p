@@ -60,6 +60,7 @@
                     <button name="action_mark_completed" type="object" string="Als ausgefüllt markieren" class="btn-primary" invisible="state == 'completed' or (state != 'draft' and document_type not in ('production_test','final_inspection'))"/>
                     <button name="action_mark_printed" type="object" string="Als gedruckt markieren" class="btn-primary" invisible="state == 'printed' and document_type not in ('production_test','final_inspection')"/>
                     <button name="action_assign_cabinet_serial" type="object" string="Seriennummer vergeben" class="btn-primary" invisible="document_type != 'nameplate' or sab_cabinet_serial or state != 'draft'" confirm="Für diesen einzelnen physischen Schrank jetzt eine dauerhafte Seriennummer vergeben? Bereits abgeschlossene oder als gedruckt gekennzeichnete Dokumente bleiben unverändert."/>
+                    <button name="action_archive_protocol_pdf" type="object" string="Abschluss-PDF archivieren" invisible="document_type not in ('production_test','final_inspection') or state != 'completed' or not sab_protocol_completed_at or sab_protocol_archived_at" confirm="Den aktuellen abgeschlossenen Prüfstand einmalig als PDF archivieren? Dies ist keine Konformitätsfreigabe."/>
                     <button name="action_start_reinspection" type="object" string="Wiederholungsprüfung anlegen" class="btn-primary" invisible="state != 'completed' or document_type not in ('production_test','final_inspection')"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,completed,printed"/>
                 </header>
@@ -90,6 +91,14 @@
                         <field name="sab_previous_protocol_id" readonly="1" invisible="not sab_previous_protocol_id"/>
                         <field name="sab_protocol_completed_at" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
                         <field name="sab_protocol_completed_by_id" readonly="1" invisible="document_type not in ('production_test','final_inspection')"/>
+                    </group>
+                    <group string="Abschluss-PDF (gespeicherte Datei)" invisible="document_type not in ('production_test','final_inspection') or state != 'completed'">
+                        <field name="sab_protocol_archive_filename" invisible="1"/>
+                        <field name="sab_protocol_archive_pdf" filename="sab_protocol_archive_filename" readonly="1" invisible="not sab_protocol_archived_at"/>
+                        <field name="sab_protocol_archived_at" readonly="1"/>
+                        <field name="sab_protocol_archived_by_id" readonly="1" invisible="not sab_protocol_archived_at"/>
+                        <field name="sab_protocol_archive_sha256" readonly="1" invisible="not sab_protocol_archived_at"/>
+                        <div class="text-muted" colspan="2">Archivdatei und normaler Vorlagendruck sind getrennt. Das Archiv enthält die tatsächlich zum Archivierungszeitpunkt erzeugte PDF-Datei, keine nachträgliche Freigabe.</div>
                     </group>
                     <group string="Typenschild / technische Daten" col="4" invisible="document_type not in ('nameplate','production_test','final_inspection','conformity')">
                         <field name="cabinet_width_mm" readonly="state == 'completed' and document_type in ('production_test','final_inspection')"/>

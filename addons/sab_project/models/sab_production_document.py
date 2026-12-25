@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import math
 
 from odoo import api, fields, models, _
@@ -53,7 +55,16 @@ PROTOCOL_EVIDENCE_FIELDS = frozenset(PROTOCOL_HEADER_FIELDS + PRODUCTION_TEST_IN
 PROTOCOL_SYSTEM_FIELDS = frozenset((
     "sab_protocol_revision", "sab_previous_protocol_id", "sab_protocol_header_snapshot",
     "sab_protocol_completed_at", "sab_protocol_completed_by_id", "sab_cabinet_serial",
+    "sab_protocol_archive_pdf", "sab_protocol_archive_sha256", "sab_protocol_archive_filename",
+    "sab_protocol_archived_at", "sab_protocol_archived_by_id",
 ))
+
+
+def _sab_protocol_archive_payload(pdf, output_type):
+    if (output_type != "pdf" or not isinstance(pdf, bytes)
+            or not pdf.startswith(b"%PDF-") or not pdf.rstrip().endswith(b"%%EOF")):
+        raise ValidationError(_("Kein vollständiges PDF erzeugt. Das Archiv bleibt unverändert."))
+    return base64.b64encode(pdf), hashlib.sha256(pdf).hexdigest()
 
 
 def _sab_cabinet_serial_for_set(nameplate_id, documents):
@@ -324,6 +335,16 @@ class SabProductionDocument(models.Model):
         "res.users", string="Abgeschlossen durch", readonly=True, copy=False, ondelete="restrict",
     )
 
+    sab_protocol_archive_pdf = fields.Binary(
+        string="Archiviertes Prüfprotokoll (PDF)", readonly=True, copy=False, attachment=False,
+    )
+    sab_protocol_archive_filename = fields.Char(readonly=True, copy=False)
+    sab_protocol_archive_sha256 = fields.Char(string="SHA-256", readonly=True, copy=False)
+    sab_protocol_archived_at = fields.Datetime(string="Archiviert am", readonly=True, copy=False)
+    sab_protocol_archived_by_id = fields.Many2one(
+        "res.users", string="Archiviert durch", readonly=True, copy=False, ondelete="restrict",
+    )
+
     _document_per_cabinet = models.Constraint(
         "UNIQUE(production_order_id, cabinet_bom_id, cabinet_instance_no, document_type, sab_protocol_revision)",
         "Diese Dokumentart existiert für diesen physischen Schrank bereits.",
@@ -581,6 +602,55 @@ class SabProductionDocument(models.Model):
             super(SabProductionDocument, documents).write({"sab_cabinet_serial": serial})
         return True
 
+    def _sab_render_protocol_archive_pdf(self):
+        self.ensure_one()
+        report_id = {
+            "production_test": "action_report_sab_production_test_studio",
+            "final_inspection": "action_report_sab_final_inspection_studio",
+        }[self.document_type]
+        report = self.env.ref("sab_project." + report_id).with_context(
+            lang="en_US", active_model=self._name, active_id=self.id,
+            active_ids=self.ids, sab_multi_production_print=False,
+            force_report_rendering=True,
+        )
+        return report._render_qweb_pdf(report.report_name, res_ids=self.ids)
+
+    def action_archive_protocol_pdf(self):
+        """Store the actual rendered bytes once; never silently replace a PDF."""
+        self.ensure_one()
+        self._sab_lock_protocol_rows()
+        if (self.document_type not in PROTOCOL_TYPES or self.state != "completed"
+                or not self.sab_protocol_header_snapshot or not self.sab_protocol_completed_at
+                or not self.sab_protocol_completed_by_id):
+            raise ValidationError(_("Nur abgeschlossene Prüfstände mit Abschlussnachweis können archiviert werden."))
+        archive = self.with_context(bin_size=False, bin_size_sab_protocol_archive_pdf=False)
+        if archive.sab_protocol_archive_pdf or self.sab_protocol_archive_sha256 or self.sab_protocol_archived_at:
+            if not (archive.sab_protocol_archive_pdf and self.sab_protocol_archive_sha256
+                    and self.sab_protocol_archived_at and self.sab_protocol_archived_by_id
+                    and self.sab_protocol_archive_filename):
+                raise ValidationError(_("Unvollständiges PDF-Archiv. Bitte die Zuordnung prüfen."))
+            pdf = base64.b64decode(archive.sab_protocol_archive_pdf, validate=True)
+            _encoded, digest = _sab_protocol_archive_payload(pdf, "pdf")
+            if digest != self.sab_protocol_archive_sha256:
+                raise ValidationError(_("Die archivierte PDF-Datei stimmt nicht mit ihrer Prüfsumme überein."))
+            return True
+        self._sab_check_production_test_completion()
+        self._sab_check_final_inspection_completion()
+        pdf, output_type = self._sab_render_protocol_archive_pdf()
+        encoded, digest = _sab_protocol_archive_payload(pdf, output_type)
+        filename = "%s_%s_%s_R%s.pdf" % (
+            self.document_type, self.sab_cabinet_serial or "Dokument", self.id,
+            self.sab_protocol_revision,
+        )
+        super(SabProductionDocument, self).write({
+            "sab_protocol_archive_pdf": encoded,
+            "sab_protocol_archive_sha256": digest,
+            "sab_protocol_archive_filename": filename,
+            "sab_protocol_archived_at": fields.Datetime.now(),
+            "sab_protocol_archived_by_id": self.env.user.id,
+        })
+        return True
+
     def action_mark_completed(self):
         self.write({"state": "completed"})
         return True
@@ -593,7 +663,10 @@ class SabProductionDocument(models.Model):
                 raise ValidationError(_("Prüfstand und Abschlussdaten werden ausschließlich vom System vergeben."))
             clean.append(dict(vals, sab_protocol_revision=1, sab_previous_protocol_id=False,
                               sab_protocol_header_snapshot=False, sab_protocol_completed_at=False,
-                              sab_protocol_completed_by_id=False, sab_cabinet_serial=False))
+                              sab_protocol_completed_by_id=False, sab_cabinet_serial=False,
+                              sab_protocol_archive_pdf=False, sab_protocol_archive_sha256=False,
+                              sab_protocol_archive_filename=False, sab_protocol_archived_at=False,
+                              sab_protocol_archived_by_id=False))
         records = super().create(clean)
         records.filtered(lambda d: d.document_type in PROTOCOL_TYPES and d.state == "completed")._sab_capture_protocol_header()
         return records
