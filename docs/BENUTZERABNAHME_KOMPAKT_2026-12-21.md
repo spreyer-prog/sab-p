@@ -676,3 +676,8 @@ Ausgang .335/CI-Filestore: Community 51809468910 success; 527 native Tests ohne 
 ## 25.12.2026 – .337: Nachkalkulation firmenloser nativer Projekte
 
 Ausgang .336 Schnelltests success; Community 51817982279: 2 failed, 0 errors of 528 (Nachkalkulation zeigt review statt confirmed/open). Firmenlose Projekte mit eindeutigem Auftragsumfang der aktiven Firma erhalten jetzt korrekte Vertragsbasis und Währung; gemischte Firmen bleiben gesperrt. Neun lokale synthetische Prüfungen und Syntaxprüfung erfolgreich; native Kandidaten-CI und Enterprise-GUI offen. [Nachweis](CONTROLLING_SHARED_PROJECT_19.0.5.178.337.md).
+
+
+## 25.12.2026 – .338: beauftragte Stunden und gebuchte Direktkosten
+
+Ausgang .337: Schnelltests 51825145483 und Community 51825145536 success; 528 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestandsproben sowie Community-Matrix- und Historien-GUI PASS. Nachkalkulation verwendet beauftragte Sollstunden einschließlich ausschließlich dokumentierter zusätzlicher NTG-Minuten, gebuchte Zeitkosten und tatsächliche Materialentnahmen ohne Lieferantenretouren. Unklare/unvollständig lesbare Werte und Abweichungen werden gekennzeichnet; Aktualisierung aus Zeit- und Materialbuchung. 12 lokale synthetische Prüfungen, Python-/XML-Syntax erfolgreich; native Kandidaten-CI und Enterprise-GUI offen. Keine vollständige Finanzbuchhaltungsabstimmung. [Nachweis](CONTROLLING_BOOKED_HOURS_COSTS_19.0.5.178.338.md).

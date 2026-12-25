@@ -1156,6 +1156,7 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(purchase.picking_ids or purchase.invoice_ids or order.invoice_ids or next_review.invoice_ids)
 
     def test_controlling_excludes_unconfirmed_offer_copy(self):
+        self.item.additional_time_minutes = 20
         self.project.write({'company_id': False})
         self.assertFalse(self.project.company_id)
         order = self.order(names=('UV1',))
@@ -1173,6 +1174,29 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(controlling.contract_basis_status, 'confirmed')
         self.assertAlmostEqual(controlling.offer_amount, base, places=2)
         self.assertEqual(controlling.currency_id, order.company_id.currency_id)
+        self.assertGreater(order.sab_calculated_hours, 0)
+        self.assertGreater(draft.sab_calculated_hours, 0)
+        self.assertTrue(controlling.hours_basis_available)
+        self.assertAlmostEqual(controlling.calculated_hours, order.sab_calculated_hours, places=7)
+        self.assertEqual(controlling.actual_cost_basis_status, 'booked')
+        self.assertEqual(controlling.actual_direct_cost, 0)
+        entry = self.env['sab.time.entry'].sudo().create({
+            'name': 'SYN controlling time', 'project_id': self.project.id,
+            'hours': 2, 'hourly_cost': 80})
+        self.assertEqual(controlling.actual_hours, 0)
+        entry.action_confirm()
+        self.assertEqual(controlling.actual_hours, 2)
+        self.assertEqual(controlling.actual_labor_cost, 160)
+        self.receive(self.product, 3)
+        self.assertEqual(controlling.material_issue_cost, 0)
+        issue = self.env['sab.stock.movement'].sudo().create({
+            'product_id': self.product.id, 'odoo_product_id': self.product.odoo_product_id.id,
+            'project_id': self.project.id, 'movement_type': 'issue', 'quantity': 1, 'unit': 'pcs'})
+        self.assertGreater(issue.total_value, 0)
+        self.assertAlmostEqual(controlling.material_issue_cost, issue.total_value, places=4)
+        self.assertAlmostEqual(controlling.actual_direct_cost, 160 + issue.total_value, places=4)
+        self.assertAlmostEqual(controlling.hours_variance, 2 - order.sab_calculated_hours, places=7)
+        self.assertAlmostEqual(controlling.contribution_margin, base - 160 - issue.total_value, places=4)
 
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
@@ -2122,6 +2146,9 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(line.material_purchase_total, 38)
         self.assertEqual(line.unit_total_minutes, 18.5)
         self.assertEqual(line.total_time_minutes, 37)
+        controlling = self.env['sab.project.controlling'].sudo().create({'project_id': order.sab_project_id.id})
+        self.assertTrue(controlling.hours_basis_available)
+        self.assertAlmostEqual(controlling.calculated_hours, order.sab_calculated_hours, places=7)
         self.assertGreater(revision.sab_calculated_hours, 0)
         self.env.flush_all()
         self.project.invalidate_recordset(['sab_offer_amount', 'sab_calculated_hours'])
@@ -2214,6 +2241,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(order.sab_purchase_ntg_documented_current_net, line.recommended_net_price)
         self.assertEqual(revision.sab_purchase_ntg_approved_by_id, manager)
         self.assertEqual(revision.sab_purchase_ntg_approved_net, line.recommended_net_price)
+        self.assertTrue(controlling.hours_basis_available)
+        self.assertAlmostEqual(controlling.calculated_hours, order.sab_calculated_hours + 37 / 60.0, places=7)
         snapshot = revision.sab_purchase_ntg_approved_snapshot
         self.assertEqual(snapshot['origin_id'], order.id)
         self.assertEqual(len(snapshot['lines']), 1)

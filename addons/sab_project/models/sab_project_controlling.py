@@ -65,6 +65,68 @@ def _contract_basis(project):
         return 0.0, 'review'
 
 
+def _contract_hours(project, status):
+    """Use confirmed base hours and only documented additive NTG minutes."""
+    if status not in ('confirmed', 'open'):
+        return None
+    try:
+        orders = project.sudo().sab_sale_order_ids.with_env(project.env)
+        orders.check_access('read')
+        originals = orders.filtered(lambda order: not order.sab_purchase_ntg_review
+                                    and order.state in ('sale', 'done'))
+        if not originals:
+            return None
+        hours = 0.0
+        for order in originals:
+            base = order.sab_calculated_hours
+            if not isfinite(base) or base < 0:
+                return None
+            hours += base
+        for review in orders.filtered('sab_purchase_ntg_review'):
+            if review.sab_purchase_ntg_overview_status != 'documented':
+                continue
+            snapshot = review.sab_purchase_ntg_approved_snapshot
+            if review.sab_revision_of_id not in originals or not isinstance(snapshot, dict):
+                return None
+            rows = snapshot.get('lines')
+            if not isinstance(rows, list) or not rows:
+                return None
+            for row in rows:
+                minutes, quantity = row['minutes_per_unit'], row['quantity']
+                if not isfinite(minutes) or minutes < 0 or not isfinite(quantity) or quantity <= 0:
+                    return None
+                hours += minutes * quantity / 60.0
+        return hours if isfinite(hours) else None
+    except (AccessError, ValidationError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _booked_costs(project, status):
+    """No partial totals from record rules and no supplier return as consumption."""
+    try:
+        project.check_access('read')
+        if project.company_id and project.company_id != project.env.company:
+            return None
+        if not project.company_id and status not in ('confirmed', 'open'):
+            return None
+        entries = project.env['sab.time.entry'].sudo().search([
+            ('project_id', '=', project.id), ('state', '=', 'confirmed')]).with_env(project.env)
+        issues = project.env['sab.stock.movement'].sudo().search([
+            ('project_id', '=', project.id), ('movement_type', '=', 'issue')]).with_env(project.env)
+        entries.check_access('read')
+        issues.check_access('read')
+        issues = issues.filtered(lambda row: row.odoo_bridge_event != 'return_issue')
+        quantities = entries.mapped('hours')
+        labor = entries.mapped('cost_total')
+        material = issues.mapped('total_value')
+        if not all(isfinite(value) and value >= 0 for value in quantities + labor + material):
+            return None
+        totals = (sum(quantities), sum(labor), sum(material))
+        return totals if all(isfinite(value) for value in totals) else None
+    except (AccessError, ValidationError):
+        return None
+
+
 class SabProjectControlling(models.Model):
     _name = "sab.project.controlling"
     _description = "SAB-P Projektnachkalkulation"
@@ -72,16 +134,21 @@ class SabProjectControlling(models.Model):
 
     project_id = fields.Many2one(comodel_name="project.project", string="Projekt", required=True, ondelete="cascade", index=True)
     currency_id = fields.Many2one("res.currency", string="Währung", compute="_compute_currency_id", readonly=True)
-    calculated_hours = fields.Float(string="Kalkulierte Stunden (Angebote)", compute="_compute_values")
-    actual_hours = fields.Float(string="Ist-Stunden", compute="_compute_values")
+    calculated_hours = fields.Float(string="Beauftragte Sollstunden", compute="_compute_values",
+        help="Bestätigte Kalkulationsstunden plus dokumentierte zusätzliche NTG-Minuten; keine kopierten Angebotsstunden.")
+    hours_basis_available = fields.Boolean(string="Sollstundenbasis verfügbar", compute="_compute_values")
+    actual_cost_basis_status = fields.Selection([
+        ("booked", "Gebuchte Zeit- und Lagerjournalwerte"), ("review", "Ist-Daten nicht eindeutig oder nicht vollständig lesbar")],
+        string="Ist-Datenbasis", compute="_compute_values")
+    actual_hours = fields.Float(string="Gebuchte Ist-Stunden", compute="_compute_values")
     hours_variance = fields.Float(string="Abweichung Stunden", compute="_compute_values")
     hours_variance_percent = fields.Float(string="Abweichung Stunden (%)", compute="_compute_values")
-    actual_labor_cost = fields.Monetary(string="Ist-Lohnkosten", currency_field="currency_id", compute="_compute_values")
+    actual_labor_cost = fields.Monetary(string="Lohnkosten lt. Zeitbuchung", currency_field="currency_id", compute="_compute_values")
     material_issue_cost = fields.Monetary(
         string="Materialentnahmen",
         currency_field="currency_id",
         compute="_compute_values",
-        help="Historischer Bewegungswert der projektbezogenen Lagerentnahmen.",
+        help="Historischer Bewegungswert der projektbezogenen Lagerentnahmen ohne Lieferantenretouren; keine vollständige Finanzbuchhaltung.",
     )
     offer_amount = fields.Monetary(string="Verbindlicher Auftragswert netto", currency_field="currency_id", compute="_compute_values",
         help="Bestätigte Vertragspositionen ohne Abschläge plus eindeutig dokumentierte Nachträge; kein Rechnungs- oder Zahlungssaldo.")
@@ -89,7 +156,7 @@ class SabProjectControlling(models.Model):
         ("confirmed", "Bestätigte Vertragsbasis"), ("open", "Bestätigte Basis – Nachträge offen"),
         ("no_order", "Noch kein bestätigter Auftrag"), ("review", "Vertragsbasis nicht eindeutig / nicht lesbar")],
         string="Vertragsstand", compute="_compute_values")
-    actual_direct_cost = fields.Monetary(string="Ist-Direktkosten", currency_field="currency_id", compute="_compute_values")
+    actual_direct_cost = fields.Monetary(string="Gebuchte Direktkosten", currency_field="currency_id", compute="_compute_values")
     contribution_margin = fields.Monetary(string="Deckungsbeitrag vor Gemeinkosten", currency_field="currency_id", compute="_compute_values")
     contribution_margin_percent = fields.Float(string="Deckungsbeitrag (%)", compute="_compute_values")
     result_status = fields.Selection(
@@ -113,14 +180,20 @@ class SabProjectControlling(models.Model):
         "project_id.sab_sale_order_ids.sab_purchase_ntg_documented_current_net",
         "project_id.sab_sale_order_ids.sab_purchase_ntg_open_count", "project_id.sab_sale_order_ids.sab_purchase_ntg_stale_count",
         "project_id.sab_sale_order_ids.order_line.price_subtotal", "project_id.sab_sale_order_ids.order_line.display_type",
-        "project_id.sab_sale_order_ids.order_line.is_downpayment")
+        "project_id.sab_sale_order_ids.order_line.is_downpayment",
+        "project_id.sab_sale_order_ids.sab_calculated_hours",
+        "project_id.sab_sale_order_ids.sab_purchase_ntg_overview_status",
+        "project_id.sab_sale_order_ids.sab_purchase_ntg_approved_snapshot",
+        "project_id.sab_controlling_time_ids.state", "project_id.sab_controlling_time_ids.hours",
+        "project_id.sab_controlling_time_ids.cost_total", "project_id.sab_controlling_movement_ids.total_value",
+        "project_id.sab_controlling_movement_ids.movement_type", "project_id.sab_controlling_movement_ids.odoo_bridge_event")
     @api.depends_context('uid', 'company')
     def _compute_values(self):
-        TimeEntry = self.env["sab.time.entry"]
-        Movement = self.env["sab.stock.movement"]
         for record in self:
             project = record.project_id
             if not project:
+                record.hours_basis_available = False
+                record.actual_cost_basis_status = "review"
                 record.calculated_hours = 0.0
                 record.actual_hours = 0.0
                 record.hours_variance = 0.0
@@ -135,22 +208,24 @@ class SabProjectControlling(models.Model):
                 record.result_status = "warning"
                 continue
 
-            entries = TimeEntry.search([("project_id", "=", project.id), ("state", "=", "confirmed")])
-            calculated_hours = project.sab_calculated_hours or 0.0
-            actual_hours = sum(entries.mapped("hours"))
-            labor_cost = sum(entries.mapped("cost_total"))
-            issues = Movement.search([("project_id", "=", project.id), ("movement_type", "=", "issue")])
-            issue_cost = sum(issues.mapped("total_value"))
             offer_amount, basis_status = _contract_basis(project)
+            planned = _contract_hours(project, basis_status)
+            booked = _booked_costs(project, basis_status)
+            calculated_hours = planned if planned is not None else 0.0
+            actual_hours, labor_cost, issue_cost = booked if booked is not None else (0.0, 0.0, 0.0)
             direct_cost = labor_cost + issue_cost
-            available = basis_status in ("confirmed", "open")
+            available = basis_status in ("confirmed", "open") and booked is not None
             contribution = offer_amount - direct_cost if available else 0.0
             contribution_percent = (contribution / offer_amount * 100.0) if available and offer_amount else 0.0
+            variance_available = planned is not None and booked is not None
 
+            record.hours_basis_available = planned is not None
+            record.actual_cost_basis_status = "booked" if booked is not None else "review"
             record.calculated_hours = calculated_hours
             record.actual_hours = actual_hours
-            record.hours_variance = actual_hours - calculated_hours
-            record.hours_variance_percent = (((actual_hours - calculated_hours) / calculated_hours) * 100.0 if calculated_hours else 0.0)
+            record.hours_variance = actual_hours - calculated_hours if variance_available else 0.0
+            record.hours_variance_percent = ((actual_hours - calculated_hours) / calculated_hours * 100.0
+                                             if variance_available and calculated_hours else 0.0)
             record.actual_labor_cost = labor_cost
             record.material_issue_cost = issue_cost
             record.offer_amount = offer_amount
@@ -158,5 +233,14 @@ class SabProjectControlling(models.Model):
             record.actual_direct_cost = direct_cost
             record.contribution_margin = contribution
             record.contribution_margin_percent = contribution_percent
-            record.result_status = ("warning" if basis_status != "confirmed" else
+            record.result_status = ("warning" if basis_status != "confirmed" or booked is None or planned is None else
                                     "negative" if contribution < 0 else ("warning" if contribution_percent < 10.0 else "positive"))
+
+
+class SabProjectControllingSources(models.Model):
+    _inherit = "project.project"
+
+    sab_controlling_time_ids = fields.One2many("sab.time.entry", "project_id",
+        groups="project.group_project_manager", readonly=True)
+    sab_controlling_movement_ids = fields.One2many("sab.stock.movement", "project_id",
+        groups="project.group_project_manager", readonly=True)
