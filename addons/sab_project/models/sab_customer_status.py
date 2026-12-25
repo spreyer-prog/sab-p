@@ -106,9 +106,26 @@ class SabCustomerProjectStatus(models.Model):
         self.write({"released": False})
         return True
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        prepared = []
+        for incoming in vals_list:
+            vals = dict(incoming)
+            if vals.get("released"):
+                raise ValidationError(_("Bitte den Kundenstatus zuerst speichern und anschließend ausdrücklich freigeben."))
+            vals.update(released=False, released_at=False, released_by_id=False)
+            prepared.append(vals)
+        return super().create(prepared)
+
     def write(self, vals):
+        vals = dict(vals)
+        if {"project_id", "milestone", "note_customer"}.intersection(vals):
+            if vals.get("released"):
+                raise ValidationError(_("Bitte die Änderung zuerst speichern und den Kundenstatus anschließend erneut freigeben."))
+            vals["released"] = False
         if vals.get("released"):
             self._check_release_permission()
-        if "milestone" in vals and "released" not in vals:
-            vals = dict(vals, released=False)
+            if any(not record.project_id.partner_id for record in self):
+                raise ValidationError(_("Vor der Kundenfreigabe muss dem Projekt ein Kunde zugeordnet sein."))
+            vals.update(released_at=fields.Datetime.now(), released_by_id=self.env.user.id)
         return super().write(vals)

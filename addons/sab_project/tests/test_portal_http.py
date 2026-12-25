@@ -1,0 +1,65 @@
+import base64
+
+from odoo.tests import HttpCase, tagged
+
+
+@tagged("post_install", "-at_install")
+class TestSabPortalHttp(HttpCase):
+
+    def test_customer_home_project_and_document_http_visibility(self):
+        self.env.ref("sab_project.group_sab_customer_release").write({
+            "user_ids": [(4, self.env.user.id)],
+        })
+        users = []
+        projects = []
+        statuses = []
+        docs = []
+        for suffix in ("A", "B"):
+            partner = self.env["res.partner"].create({"name": "SAB HTTP Kunde " + suffix})
+            user = self.env["res.users"].with_context(no_reset_password=True).create({
+                "name": partner.name, "login": "sab.portal.http." + suffix.lower() + "@test.local",
+                "partner_id": partner.id, "group_ids": [(6, 0, [self.env.ref("base.group_portal").id])],
+            })
+            project = self.env["project.project"].create({
+                "name": "SAB HTTP Projekt exklusiv " + suffix, "partner_id": partner.id,
+            })
+            status = self.env["sab.customer.project.status"].create({"project_id": project.id})
+            status.action_release()
+            document = self.env["sab.project.document"].create({
+                "name": "SAB Kundenplan " + suffix, "project_id": project.id,
+                "document_type": "drawing", "file_name": "Prüfplan.pdf",
+                "file_data": base64.b64encode(("synthetic-plan-" + suffix).encode()),
+            })
+            document.action_release()
+            document.action_release_to_customer()
+            users.append(user)
+            projects.append(project)
+            statuses.append(status)
+            docs.append(document)
+        self.authenticate(users[0].login, "synthetic")
+        home = self.url_open("/my/home")
+        self.assertEqual(home.status_code, 200)
+        self.assertIn("/my/sab-projects", home.text)
+        listing = self.url_open("/my/sab-projects")
+        self.assertEqual(listing.status_code, 200)
+        self.assertIn(projects[0].name, listing.text)
+        self.assertNotIn(projects[1].name, listing.text)
+        self.assertIn("no-store", listing.headers["Cache-Control"])
+        detail = self.url_open("/my/sab-projects/%s" % statuses[0].id)
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn(docs[0].name, detail.text)
+        self.assertEqual(self.url_open("/my/sab-projects/%s" % statuses[1].id).status_code, 404)
+        own_url = "/my/sab-document/%s/download" % docs[0].id
+        foreign_url = "/my/sab-document/%s/download" % docs[1].id
+        download = self.url_open(own_url)
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(download.content, b"synthetic-plan-A")
+        self.assertIn("no-store", download.headers["Cache-Control"])
+        self.assertIn("attachment", download.headers["Content-Disposition"])
+        self.assertEqual(self.url_open(foreign_url).status_code, 404)
+        self.authenticate(users[1].login, "synthetic")
+        self.assertEqual(self.url_open(own_url).status_code, 404)
+        self.assertEqual(self.url_open(foreign_url).content, b"synthetic-plan-B")
+        docs[1].action_withdraw_customer_release()
+        self.env.flush_all()
+        self.assertEqual(self.url_open(foreign_url).status_code, 404)

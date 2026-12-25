@@ -41,7 +41,17 @@ class SabEmployeeFeedback(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         is_manager = self.env.user.has_group("project.group_project_manager")
-        for vals in vals_list:
+        prepared = []
+        for incoming in vals_list:
+            vals = dict(incoming)
+            if vals.get("customer_visible"):
+                raise ValidationError(_("Bitte das Foto zuerst speichern und anschließend ausdrücklich für den Kunden freigeben."))
+            vals.update(customer_visible=False, customer_released_at=False, customer_released_by_id=False)
+            if not is_manager:
+                if vals.get("state") == "processed":
+                    raise AccessError(_("Nur die Projektleitung darf Mitarbeiter-Rückmeldungen als bearbeitet markieren."))
+                vals.update(state="open", processed_by_id=False, processed_at=False)
+            prepared.append(vals)
             step = self.env["sab.production.step"].browse(vals.get("production_step_id")).exists()
             if not step: raise ValidationError(_("Eine Rückmeldung benötigt einen gültigen Fertigungsschritt."))
             if not is_manager and vals.get("user_id") and vals["user_id"] != self.env.user.id:
@@ -50,7 +60,7 @@ class SabEmployeeFeedback(models.Model):
                 raise ValidationError(_("Rückmeldungen dürfen nur zur eigenen Arbeit erfasst werden."))
             if not is_manager: vals["user_id"] = self.env.user.id
             else: vals.setdefault("user_id", self.env.user.id)
-        return super().create(vals_list)
+        return super().create(prepared)
 
     def action_mark_processed(self):
         if not self.env.user.has_group("project.group_project_manager"):
@@ -71,11 +81,22 @@ class SabEmployeeFeedback(models.Model):
 
     def write(self, vals):
         vals = dict(vals)
-        if not self.env.user.has_group("project.group_project_manager") and vals.get("user_id") and vals["user_id"] != self.env.user.id:
+        is_manager = self.env.user.has_group("project.group_project_manager")
+        if not is_manager and vals.get("user_id") and vals["user_id"] != self.env.user.id:
             raise AccessError(_("Mitarbeiter dürfen Rückmeldungen nicht auf andere Benutzer übertragen."))
+        if vals.get("state") == "processed" and not is_manager:
+            raise AccessError(_("Nur die Projektleitung darf Mitarbeiter-Rückmeldungen als bearbeitet markieren."))
+        photo_content = {"production_step_id", "feedback_type", "photo", "photo_filename"}
+        if photo_content.intersection(vals) or {"customer_caption", "state"}.intersection(vals):
+            if vals.get("customer_visible"):
+                raise ValidationError(_("Bitte die Änderung zuerst speichern und anschließend erneut für den Kunden freigeben."))
+            vals["customer_visible"] = False
+        if photo_content.intersection(vals) and (vals.get("feedback_type") == "photo" or any(record.feedback_type == "photo" for record in self)):
+            vals.update(state="open", processed_by_id=False, processed_at=False)
         if vals.get("customer_visible"):
             self._check_customer_release_permission()
             for record in self:
-                if record.feedback_type != "photo" or not record.photo or record.state != "processed": raise ValidationError(_("Nur intern bearbeitete Foto-Rückmeldungen dürfen im Kundenportal sichtbar sein."))
-        if "customer_caption" in vals and "customer_visible" not in vals: vals["customer_visible"] = False
+                if record.feedback_type != "photo" or not record.photo or record.state != "processed" or not record.project_id.partner_id:
+                    raise ValidationError(_("Nur intern bearbeitete Foto-Rückmeldungen mit zugeordnetem Kunden dürfen im Kundenportal sichtbar sein."))
+            vals.update(customer_released_at=fields.Datetime.now(), customer_released_by_id=self.env.user.id)
         return super().write(vals)

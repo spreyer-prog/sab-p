@@ -221,7 +221,7 @@ Mitarbeiter sehen über Record Rules nur die für sie vorgesehenen eigenen bzw. 
 
 ## 17. Kundenportal / Kunden-App und Kundenstatus
 
-Das Kundenportal ist eine responsive Web-/Portalansicht unter `/my/sab-projects`.
+Das Kundenportal ist eine responsive Web-/Portalansicht. Im normalen Odoo-Kundenkonto unter **Mein Konto → Meine SAB-P Projekte** befindet sich der direkte Einstieg (`/my/sab-projects`). Kundentexte, geänderte Kundendokumentbezeichnungen und Fotos müssen nach Änderungen ausdrücklich erneut freigegeben werden. Ein ersetztes Foto muss zuvor erneut intern bearbeitet werden. Kundendownloads werden als private, nicht zwischenspeicherbare Antworten ausgeliefert; nur erkannte JPEG-, PNG-, GIF- und WebP-Bilder werden direkt angezeigt.
 
 Kunden sehen ausschließlich freigegebene eigene Projekte mit Projektnummer, Projektbezeichnung, freigegebenem Kundenstatus, Fortschritt, ggf. Liefertermin, Kundentext, freigegebenen Dokumenten und freigegebenen Fotos.
 

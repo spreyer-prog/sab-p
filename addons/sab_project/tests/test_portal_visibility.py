@@ -1,5 +1,6 @@
 import base64
 
+from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -71,3 +72,43 @@ class TestSabPortalVisibility(TransactionCase):
         self.assertFalse(photo_a.is_portal_visible_to(self.partner_b))
         photo_a.action_withdraw_customer_release()
         self.assertFalse(photo_a.is_portal_visible_to(self.partner_a))
+
+    def test_customer_content_changes_require_new_release(self):
+        status = self._released_status(self.project_a)
+        status.write({"note_customer": "Geänderter Kundenhinweis"})
+        self.assertFalse(status.is_portal_visible_to(self.partner_a))
+        status.action_release()
+        with self.assertRaises(ValidationError):
+            status.write({"note_customer": "Nicht geprüft", "released": True})
+        document = self._released_document(self.project_a)
+        document.write({"name": "Neue Kundenbezeichnung"})
+        self.assertFalse(document.is_portal_visible_to(self.partner_a))
+        document.action_release_to_customer()
+        with self.assertRaises(ValidationError):
+            document.write({"customer_note": "Nicht geprüft", "customer_visible": True})
+        photo = self._released_photo(self.project_a)
+        photo.write({"photo": base64.b64encode(b"new-image")})
+        self.assertEqual(photo.state, "open")
+        self.assertFalse(photo.customer_visible)
+        with self.assertRaises(ValidationError):
+            photo.action_release_to_customer()
+        photo.action_mark_processed()
+        photo.action_release_to_customer()
+        self.assertTrue(photo.is_portal_visible_to(self.partner_a))
+
+    def test_new_records_cannot_inherit_portal_release_defaults(self):
+        status = self.env["sab.customer.project.status"].with_context(default_released=True).create({
+            "project_id": self.project_b.id,
+        })
+        self.assertFalse(status.released)
+        document = self.env["sab.project.document"].with_context(default_customer_visible=True).create({
+            "name": "Neuer Plan", "project_id": self.project_b.id, "file_name": "plan.pdf",
+            "file_data": base64.b64encode(b"plan"),
+        })
+        self.assertFalse(document.customer_visible)
+        with self.assertRaises(ValidationError):
+            self.env["sab.project.document"].create({
+                "name": "Nicht freigegeben", "project_id": self.project_b.id,
+                "file_name": "plan.pdf", "file_data": base64.b64encode(b"plan"),
+                "customer_visible": True,
+            })

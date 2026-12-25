@@ -73,17 +73,31 @@ class SabProjectDocument(models.Model):
         self.write({"state": "obsolete", "customer_visible": False})
         return {"type": "ir.actions.act_window", "name": _("Dokumentrevision"), "res_model": "sab.project.document", "res_id": revision.id, "view_mode": "form", "target": "current"}
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        prepared = []
+        for incoming in vals_list:
+            vals = dict(incoming)
+            if vals.get("customer_visible"):
+                raise ValidationError(_("Bitte das Dokument zuerst speichern und anschließend ausdrücklich für den Kunden freigeben."))
+            vals.update(customer_visible=False, customer_released_at=False, customer_released_by_id=False)
+            prepared.append(vals)
+        return super().create(prepared)
+
     def write(self, vals):
         vals = dict(vals)
         protected = {"project_id", "document_type", "version", "file_data", "file_name"}
         if any(record.state in ("released", "obsolete") for record in self) and protected.intersection(vals):
             raise ValidationError(_("Freigegebene oder überholte Dokumentstände dürfen nicht verändert werden. Erstellen Sie eine Revision."))
+        if (protected | {"name", "customer_title", "customer_note", "state"}).intersection(vals):
+            if vals.get("customer_visible"):
+                raise ValidationError(_("Bitte die Dokumentänderung zuerst speichern und anschließend erneut für den Kunden freigeben."))
+            vals["customer_visible"] = False
         if vals.get("customer_visible"):
             self._check_customer_release_permission()
-            if any(record.state != "released" for record in self):
-                raise ValidationError(_("Nur intern freigegebene Dokumente dürfen im Kundenportal sichtbar sein."))
-        if {"customer_title", "customer_note"}.intersection(vals) and "customer_visible" not in vals:
-            vals["customer_visible"] = False
+            if any(record.state != "released" or not record.project_id.partner_id for record in self):
+                raise ValidationError(_("Nur intern freigegebene Dokumente mit zugeordnetem Kunden dürfen im Kundenportal sichtbar sein."))
+            vals.update(customer_released_at=fields.Datetime.now(), customer_released_by_id=self.env.user.id)
         return super().write(vals)
 
     def unlink(self):

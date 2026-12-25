@@ -647,3 +647,8 @@ Ausgang .330: 479 native Tests, 0 Fehler, alle Aggregationsproben und Community-
 ## 25.12.2026 – .332: mobile Mitarbeiter-Zeitbuchung und korrekte Projekt-Iststunden
 
 Ausgang .331: beide Workflows erfolgreich, 498 native Tests ohne Fehler und acht echte Einzelblatt-PDFs mit korrekter Geometrie (Job 160055334683). Mobile Menüaktionen binden jetzt eigene Views, freie Service-/Fahrtzeit kann ohne Fertigungsschritt erfasst werden; neue bestätigte Zeiten summieren alle Mitarbeiter ohne fremde Buchungen offenzulegen oder allgemeine Projektschreibrechte zu erteilen. Bestehende Zeit-/Rollenklassen in gezielte native CI aufgenommen. Kandidaten-CI und Odoo.sh-Mobil-/Hardware-/Gesamtabnahme offen. [Nachweis](MOBILE_TIME_BOOKING_19.0.5.178.332.md).
+
+
+## 25.12.2026 – .333: Kundenportal und Mitarbeiterfoto-Freigabe (V1)
+
+Ausgang .332: 506 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestandsfälle und Community-Matrix-GUI PASS; mobile Rollenregression und acht PDF-Geometrien bestätigt (51781874342). Kundenportal direkt aus Standard-Kundenkonto erreichbar; neue oder geänderte freigegebene Inhalte bedürfen ausdrücklicher erneuter Freigabe, Fotoänderung interner Nachprüfung. Neue native Rollen- und echte Zwei-Kunden-HTTP-Regression in CI. Sieben isolierte Kandidatenprüfungen erfolgreich, neue CI und Odoo.sh-GUI offen. [Nachweis](PORTAL_CUSTOMER_RELEASE_19.0.5.178.333.md).

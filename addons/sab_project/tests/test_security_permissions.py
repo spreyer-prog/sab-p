@@ -62,3 +62,18 @@ class TestSabSecurityPermissions(TransactionCase):
 
     def test_employee_cannot_read_other_employee_step_directly(self):
         self.assertFalse(self.other_step.with_user(self.normal_user).has_access("read"))
+
+    def test_employee_cannot_mark_own_photo_processed_or_create_customer_release(self):
+        Feedback = self.env["sab.employee.feedback"].with_user(self.normal_user)
+        values = {
+            "name": "Eigenes Foto", "production_step_id": self.own_step.id,
+            "feedback_type": "photo", "description": "Interne Prüfung",
+            "photo_filename": "foto.jpg", "photo": base64.b64encode(b"test-image"),
+        }
+        feedback = Feedback.with_context(default_state="processed", default_customer_visible=True).create(values)
+        self.assertEqual(feedback.state, "open")
+        self.assertFalse(feedback.customer_visible)
+        with self.assertRaises(AccessError):
+            feedback.write({"state": "processed"})
+        with self.assertRaises(AccessError):
+            Feedback.create(dict(values, state="processed"))
