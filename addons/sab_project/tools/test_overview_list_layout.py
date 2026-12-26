@@ -31,7 +31,14 @@ class TestOverviewActions(unittest.TestCase):
         self.assertEqual(dashboard.xpath('.//field[@name="project_id"][@position="attributes"]/attribute[@name="optional"]/text()'),
                          ['hide'])
         self.assertTrue(dashboard.xpath('.//field[@name="source_cabinet_count"]'))
-        self.assertTrue(dashboard.xpath('.//field[@name="procurement_reference"]'))
+        # Both views are composed by Odoo. The base list already displays
+        # these columns. A second injection would duplicate them on screen.
+        base = tree.xpath('//record[@id="view_sab_procurement_dashboard_list"]//list')[0]
+        for tag, name in (('field', 'procurement_reference'), ('field', 'sab_order_overview'),
+                          ('field', 'sab_has_orders'), ('button', 'action_sab_open_linked_orders')):
+            xpath = f'{tag}[@name="{name}"]'
+            self.assertEqual(len(base.xpath('./' + xpath)), 1, name)
+            self.assertFalse(dashboard.xpath('.//' + xpath + '[not(@position)]'), name)
 
     def test_project_identity_and_action_group(self):
         tree = etree.parse(str(MODULE / 'views/sab_project_overview_views.xml'))
