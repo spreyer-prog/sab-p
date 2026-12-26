@@ -94,11 +94,11 @@ export class SabProcurementWorklist extends Component {
     previousPage() { return this.refresh(Math.max(0, this.state.offset - this.state.page_size)); }
     nextPage() { return this.refresh(this.state.offset + this.state.page_size); }
 
-    async openAction(id, method, context = {}) {
+    async openAction(id, method, context = {}, args = []) {
         if (this.state.opening) return;
         this.state.opening = true;
         try {
-            const action = await this.orm.call("sab.project.bom", method, [[id]],
+            const action = await this.orm.call("sab.project.bom", method, [[id], ...args],
                 { context: { ...this.props.context, ...context } });
             if (this.active) await this.action.doAction(action);
         } finally {
@@ -113,6 +113,10 @@ export class SabProcurementWorklist extends Component {
         return this.openAction(id, "action_sab_open_buyer_matrix");
     }
     openOrders(id) { return this.openAction(id, "action_sab_open_linked_orders"); }
+    openOrder(id, orderId) {
+        return this.openAction(id, "action_sab_open_linked_orders", {}, [orderId]);
+    }
+    openUncovered(id) { return this.openAction(id, "action_sab_open_uncovered_worklist"); }
 }
 
 class SabOrderDashboardController extends ListController {

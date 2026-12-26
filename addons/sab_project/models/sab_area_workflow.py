@@ -107,12 +107,41 @@ class MaterialHandover(models.Model):
                 '%s · %s' % (o.name, o.sab_dashboard_order_status) for o in orders
             ) or (_('Durch Bestand gedeckt') if bom.sab_buy_done else _('Keine Bestellung verknüpft'))
 
-    def action_sab_open_linked_orders(self):
+    def action_sab_open_linked_orders(self, order_id=None):
         orders = self._sab_visible_orders()
         if not orders:
             raise ValidationError(_('Keine einsehbare Bestellung verknüpft.'))
         action = self.env['ir.actions.actions']._for_xml_id('sab_project.action_sab_order_dashboard')
         action.update(domain=[('id', 'in', orders.ids)], context={'create': False, 'sab_order_dashboard': True})
+        if order_id is not None:
+            if type(order_id) is not int or order_id not in orders.ids:
+                raise ValidationError(_('Die Bestellung gehört nicht zu dieser einsehbaren Gesamtstückliste.'))
+            action.update(domain=[('id', '=', order_id)], view_id=False,
+                          views=[(False, 'form')], view_mode='form', res_id=order_id, target='current')
+        return action
+
+    def _sab_worklist_uncovered(self):
+        self.ensure_one()
+        self.check_access('read')
+        if (self.bom_scope != 'procurement' or self.state != 'released'
+                or self.purchase_release_state != 'released'
+                or self._sab_purchase_workflow_order().company_id not in self.env.companies):
+            raise ValidationError(_('Bitte eine freigegebene Gesamtstückliste auswählen.'))
+        demands = self.purchase_requirement_ids.filtered(lambda req: not req.optional and req.state != 'cancel')
+        demands.check_access('read')
+        return demands, demands.filtered(lambda req: not self._sab_demand_covered(req))
+
+    def action_sab_open_uncovered_worklist(self):
+        self.env['purchase.order']._sab_check_procurement_worklist_access()
+        self._sab_worklist_uncovered()
+        action = self.action_open_procurement_workspace()
+        if action.get('res_model') != 'sab.purchase.requirement':
+            raise ValidationError(_('Der Einkaufsarbeitsbereich ist nicht eindeutig.'))
+        demands, uncovered = self._sab_worklist_uncovered()
+        action['domain'] = [*action['domain'], ('id', 'in', uncovered.ids)]
+        action['context'] = dict(action.get('context', {}))
+        action['context'].pop('search_default_open', None)
+        action['name'] = _('Ungedeckter Einkaufsbedarf – %s') % self.procurement_reference
         return action
 
 

@@ -162,13 +162,17 @@ class PurchaseOrderDashboard(models.Model):
         return action
 
     @api.model
-    def sab_procurement_worklist(self, offset=0):
-        """Independent, read-only work queue above the native order list."""
+    def _sab_check_procurement_worklist_access(self):
         if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                 or self.env.user.has_group('sab_project.group_sab_purchasing')
                 or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
             raise AccessError(_("Kein Zugriff auf den Einkaufsarbeitsvorrat."))
         self.check_access('read')
+
+    @api.model
+    def sab_procurement_worklist(self, offset=0):
+        """Independent, read-only work queue above the native order list."""
+        self._sab_check_procurement_worklist_access()
         packages = self.env['sab.project.bom']
         domain = [('state', '=', 'released'), ('bom_scope', '=', 'procurement'),
                   ('purchase_release_state', '=', 'released'), ('sab_buy_done', '=', False),
@@ -187,11 +191,15 @@ class PurchaseOrderDashboard(models.Model):
             # Count material positions, not quantities in incompatible units.
             # Use the same disposition rule as the existing worklist filter.
             try:
-                demands = package.purchase_requirement_ids.filtered(
-                    lambda req: not req.optional and req.state != 'cancel')
-                row['uncovered_lines'] = (sum(not package._sab_demand_covered(req) for req in demands)
-                                          if demands else None)
-            except AccessError:
+                demands, uncovered = package._sab_worklist_uncovered()
+                row['uncovered_lines'] = len(uncovered) if demands else None
+            except (AccessError, ValidationError):
                 row['uncovered_lines'] = None
+            # IDs and status come from the same access-checked relation as the
+            # existing group navigation; never resolve names as record IDs.
+            row['linked_orders'] = [
+                {'id': order.id, 'name': order.name, 'status': order.sab_dashboard_order_status}
+                for order in sorted(package._sab_visible_orders(),
+                                    key=lambda order: (order.name or '', order.id), reverse=True)]
             rows.append(row)
         return {'rows': rows, 'total': total, 'offset': offset, 'page_size': page_size}

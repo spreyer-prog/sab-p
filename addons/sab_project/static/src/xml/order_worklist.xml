@@ -34,11 +34,26 @@
                             <td class="text-nowrap" t-esc="dateLabel(row.purchase_released_at)"/>
                             <td t-esc="row.source_cabinet_count"/>
                             <td t-esc="row.procurement_acknowledged ? 'In Bearbeitung' : 'Neu im Einkauf'"/>
-                            <td t-esc="row.uncovered_lines === null ? 'Prüfen' : row.uncovered_lines"/>
-                            <td><button t-if="row.sab_has_orders" class="btn btn-sm btn-link text-start p-0"
-                                        t-att-disabled="state.opening" t-on-click="() => this.openOrders(row.id)"
-                                        t-esc="row.sab_order_overview"/>
-                                <span t-else="" t-esc="row.sab_order_overview or '–'"/></td>
+                            <td>
+                                <button t-if="row.uncovered_lines > 0" class="btn btn-sm btn-link p-0"
+                                        title="Tatsächlich ungedeckte Pflichtpositionen öffnen"
+                                        t-att-disabled="state.opening" t-on-click="() => this.openUncovered(row.id)"
+                                        t-esc="row.uncovered_lines"/>
+                                <span t-else="" t-esc="row.uncovered_lines === null ? 'Prüfen' : row.uncovered_lines"/>
+                            </td>
+                            <td>
+                                <t t-if="row.linked_orders and row.linked_orders.length">
+                                    <div t-foreach="row.linked_orders" t-as="order" t-key="order.id" class="d-flex flex-wrap gap-1">
+                                        <button class="btn btn-sm btn-link text-start p-0" type="button"
+                                                t-att-disabled="state.opening" t-on-click="() => this.openOrder(row.id, order.id)"
+                                                t-esc="order.name"/>
+                                        <span class="text-muted small" t-esc="order.status"/>
+                                    </div>
+                                    <button t-if="row.linked_orders.length > 1" class="btn btn-sm btn-link p-0" type="button"
+                                            t-att-disabled="state.opening" t-on-click="() => this.openOrders(row.id)">Alle öffnen</button>
+                                </t>
+                                <span t-else="" t-esc="row.sab_order_overview or '–'"/>
+                            </td>
                             <td><button class="btn btn-sm btn-primary" t-att-disabled="state.opening"
                                         t-on-click="() => this.openPackage(row.id)">Bearbeiten</button></td>
                         </tr>

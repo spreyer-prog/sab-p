@@ -1,7 +1,7 @@
 from lxml import etree
 
 from odoo.fields import Command
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -255,6 +255,19 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         self.assertEqual(queue_row["uncovered_lines"], 1)
         self.assertIn(purchase_orders.name, queue_row["sab_order_overview"])
         self.assertTrue(queue_row["sab_has_orders"])
+        self.assertEqual(queue_row["linked_orders"], [{
+            "id": purchase_orders.id, "name": purchase_orders.name,
+            "status": purchase_orders.sab_dashboard_order_status,
+        }])
+        direct = package.action_sab_open_linked_orders(purchase_orders.id)
+        self.assertEqual(direct["res_id"], purchase_orders.id)
+        self.assertEqual(direct["views"], [(False, "form")])
+        self.assertEqual(package.action_sab_open_linked_orders()["domain"], [("id", "in", purchase_orders.ids)])
+        with self.assertRaises(ValidationError):
+            package.action_sab_open_linked_orders(purchase_orders.id + 1000000)
+        uncovered = package.action_sab_open_uncovered_worklist()
+        self.assertEqual(requirement.search(uncovered["domain"]), requirement)
+        self.assertNotIn("search_default_open", uncovered["context"])
         self.assertFalse(package.sab_buy_done)
 
         # A warehouse user may read the package without being invited into a
@@ -271,6 +284,8 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         })
         with self.assertRaises(AccessError):
             order_queue.with_user(viewer).sab_procurement_worklist()
+        with self.assertRaises(AccessError):
+            package.with_user(viewer).action_sab_open_uncovered_worklist()
         columns = ["sab_dashboard_project_reference", "sab_dashboard_project_name"]
         self.project.write({"privacy_visibility": "employees"})
         visible = package.with_user(viewer).read(columns)[0]

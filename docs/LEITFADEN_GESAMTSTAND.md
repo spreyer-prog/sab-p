@@ -493,3 +493,8 @@ Projektmaterial, freier Lagerbedarf und gemischte Bestellungen sind aus den real
 ### 26.12.2026 – Ist-Kosten je Verteiler (19.0.5.178.382)
 
 Im Fertigungsauftrag stehen tatsächlicher nativer Materialwert und SAB-P-Journalwert getrennt, Umfang der Kommissionierung, gebuchte Zeit und Lohnkosten sowie offene Zeitbuchungen. Direkt zu den zugeordneten Zeitbuchungen navigieren. Keine vollständige Herstellkostenfreigabe, keine Einlagerung oder Finanzbuchung. Siehe kompakte Benutzerabnahme.
+
+
+### Einkaufsarbeitsvorrat – direkter Einstieg (.383)
+
+Jede sichtbare Bestellnummer ist direkt anklickbar; mehrere Bestellungen lassen sich gemeinsam öffnen. Klick auf die Zahl ungedeckter Pflichtpositionen öffnet den bestehenden Einkaufsarbeitsbereich auf den tatsächlich ungedeckten Bedarf eingeschränkt. Bestehende Matrix, Disposition und Buchung bleiben unverändert. [Nachweis](ORDER_WORKLIST_DRILLDOWN_19.0.5.178.383.md).
