@@ -169,3 +169,21 @@ class TestSabOrderDashboard(TransactionCase):
             failed._postprocess_sent_message([], [], failure_type="mail_smtp")
             self.assertFalse(bad.sab_order_sent_at)
             self.assertEqual(bad.sab_order_dispatch_state, "failed")
+
+    def test_dashboard_status_is_stored_searchable_and_sortable(self):
+        draft = self._order()
+        cancelled = self._order()
+        self.assertEqual(draft.sab_dashboard_status_code, "draft")
+        cancelled.button_cancel()
+        self.assertEqual(cancelled.sab_dashboard_status_code, "cancelled")
+        orders = self.env["purchase.order"].search(
+            [("id", "in", (draft | cancelled).ids)],
+            order="sab_dashboard_status_code asc,id asc",
+        )
+        self.assertEqual(orders.ids, [cancelled.id, draft.id])
+        self.assertEqual(self.env["purchase.order"].search([
+            ("id", "in", orders.ids), ("sab_dashboard_status_code", "=", "draft"),
+        ]), draft)
+        for order in orders:
+            self.assertEqual(order.sab_dashboard_status_code, order._sab_dashboard_status_key())
+            self.assertEqual(order.sab_dashboard_order_status, order._sab_dashboard_status())

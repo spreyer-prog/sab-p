@@ -72,3 +72,4 @@ jobs:
           node addons/sab_project/tools/test_calculation_lines.mjs
           node addons/sab_project/tools/test_supplier_assignment_form.mjs
           node addons/sab_project/tools/test_material_matrix_field.mjs
+          node addons/sab_project/tools/test_order_worklist.mjs

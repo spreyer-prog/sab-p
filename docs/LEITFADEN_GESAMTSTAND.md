@@ -456,3 +456,7 @@ Der Einkauf sieht zusätzlich den kalkulierten und den aktuellen Netto-EK je Ein
 3. Über „Zeile hinzufügen“ nach Artikel oder Nummer suchen. Für Zusatzmaterial Menge und Verwendung wählen. Interne Mehrkosten bleiben im Projekt. Ein Nachtrag durchläuft die gesonderte Nachtragsprüfung.
 4. Über „Änderungen und Kosten prüfen“ die Änderungen und Abweichungen prüfen, begründen und mit „Kosten freigeben“ bestätigen. Damit werden die Einzelstückliste des gewählten Verteilers, die Gesamtstückliste und der zugehörige Bedarf gemeinsam aktualisiert. Angebot, erster Technikstand und andere Verteiler bleiben unverändert.
 5. Die Matrix sperrt sich wieder. Bereits gebundene Positionen bleiben geschützt. „Bestellung vorbereiten“ startet die gesonderte Bestellprüfung. Die Kostenfreigabe selbst legt keine Bestellung an und versendet keine E-Mail.
+
+
+### Bestellübersicht – Statusreiter (.371)
+Unter Einkauf → Beschaffungs-Dashboard: Über die Reiter Alle Bestellungen, Offene Vorgänge, Bestellvorschläge, Noch nicht geliefert, Teillieferungen, Vollständig geliefert und Storniert zwischen den Bestellzuständen wechseln. Der obere Arbeitsvorrat ist davon unabhängig. Weitere Suchfilter bleiben bestehen; „Alle“ entfernt nur die Bestellstatusfilter. Die Spalte Bestell- und Lieferstatus ist sortier-, such- und gruppierbar; das Bestelldatum ist standardmäßig sichtbar. Keine Änderung der Bestellfreigabe oder Lagerbuchung.

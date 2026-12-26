@@ -2,10 +2,23 @@
 
 import { Component, onMounted, onWillUnmount, useState } from "@odoo/owl";
 import { registry } from "@web/core/registry";
-import { useService } from "@web/core/utils/hooks";
+import { useBus, useService } from "@web/core/utils/hooks";
+import { _t } from "@web/core/l10n/translation";
 import { deserializeDateTime, formatDateTime } from "@web/core/l10n/dates";
 import { ListController } from "@web/views/list/list_controller";
 import { listView } from "@web/views/list/list_view";
+
+const STATUS_FILTERS = ["active_work","drafts","prepared","pending","failed","open_orders","not_delivered","partial","completed","cancelled"];
+
+export function selectOrderStatus(searchModel,target) {
+    const items = searchModel.getSearchItems(item =>
+        item.type === "filter" && STATUS_FILTERS.includes(item.name));
+    if (target !== "all" && !items.some(item => item.name === target)) return;
+    for (const item of items) {
+        const wanted = item.name === target;
+        if (Boolean(item.isActive) !== wanted) searchModel.toggleSearchItem(item.id);
+    }
+}
 
 export class SabProcurementWorklist extends Component {
     static template = "sab_project.ProcurementWorklist";
@@ -15,7 +28,8 @@ export class SabProcurementWorklist extends Component {
         this.orm = useService("orm");
         this.action = useService("action");
         this.state = useState({ rows: [], total: 0, offset: 0, page_size: 20,
-            loading: true, error: false, opening: false });
+            loading: true, error: false, opening: false, statusRevision: 0 });
+        useBus(this.env.searchModel, "update", () => { this.state.statusRevision++; });
         this.generation = 0;
         this.active = false;
         onMounted(() => {
@@ -50,6 +64,27 @@ export class SabProcurementWorklist extends Component {
         } finally {
             if (this.active && generation === this.generation) this.state.loading = false;
         }
+    }
+
+    get statusTabs() {
+        // React to the native search bar, favorites and the shortcut buttons.
+        void this.state.statusRevision;
+        const items = this.env.searchModel.getSearchItems(item =>
+            item.type === "filter" && STATUS_FILTERS.includes(item.name));
+        if (!items.length) return [];
+        const active = items.filter(item => item.isActive);
+        const tabs = [{ name: "all", description: _t("Alle Bestellungen"), active: !active.length }];
+        for (const name of ["active_work", "drafts", "not_delivered", "partial", "completed", "cancelled"]) {
+            const item = items.find(row => row.name === name);
+            if (item) tabs.push({ name, description: item.description,
+                active: active.length === 1 && item.isActive });
+        }
+        return tabs;
+    }
+
+    selectStatus(name) {
+        selectOrderStatus(this.env.searchModel, name);
+        this.state.statusRevision++;
     }
 
     dateLabel(value) {

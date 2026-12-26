@@ -103,7 +103,7 @@
                         groups="sab_project.group_sab_purchasing,base.group_system"
                         invisible="state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
                 <field name="sab_dashboard_material_refs"/>
-                <field name="sab_dashboard_order_status"/>
+                <field name="sab_dashboard_status_code"/>
                 <field name="sab_order_dispatch_state" column_invisible="True"/>
                 <field name="sab_order_sent_at" optional="show" decoration-success="sab_order_dispatch_state == 'sent'"/>
                 <button name="action_sab_choose_order" type="object" string="Bestellen"
@@ -120,7 +120,7 @@
                 <field name="sab_receipt_recovery_needed" string="Rest-WE fehlt" optional="hide"/>
                 <field name="sab_project_ids" widget="many2many_tags" string="Projekte" optional="show"/>
                 <field name="sab_supplier_confirmation_state" string="AB-Status" widget="badge" optional="hide"/>
-                <field name="date_order" string="Bestelldatum" optional="hide"/>
+                <field name="date_order" string="Bestelldatum" optional="show"/>
                 <field name="amount_untaxed" string="Netto" optional="hide"/>
                 <field name="currency_id" column_invisible="True"/>
                 <field name="user_id" string="Einkäufer" optional="hide"/>
@@ -139,6 +139,7 @@
                 <field name="sab_dashboard_material_refs" string="MA-Nr."
                        filter_domain="[('sab_procurement_bom_ids','any',[('state','=','released'),('purchase_release_state','=','released'),('procurement_reference','ilike',self)])]"/>
                 <field name="sab_project_ids"/>
+                <field name="sab_dashboard_status_code"/>
                 <separator/>
                 <filter name="active_work" string="Offene Vorgänge" domain="[('sab_dashboard_closed','=',False)]"/>
                 <separator/>
@@ -147,6 +148,7 @@
                 <filter name="pending" string="In der Versandwarteschlange" domain="[('sab_order_dispatch_state','=','pending')]"/>
                 <filter name="failed" string="Versand fehlgeschlagen" domain="[('sab_order_dispatch_state','=','failed')]"/>
                 <filter name="open_orders" string="Offene Bestellungen" domain="[('state','=','purchase'),('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),('sab_dashboard_closed','=',False)]"/>
+                <filter name="not_delivered" string="Noch nicht geliefert" domain="[('state','=','purchase'),('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),('sab_dashboard_closed','=',False),('sab_dashboard_partial','=',False),('sab_receipt_has_quantity_issue','=',False),('sab_dashboard_open_lines','&gt;',0)]"/>
                 <filter name="partial" string="Teillieferungen" domain="[('sab_dashboard_partial','=',True)]"/>
                 <filter name="completed" string="Vollständig geliefert" domain="[('state','=','purchase'),('sab_dashboard_closed','=',True)]"/>
                 <filter name="cancelled" string="Storniert" domain="[('state','=','cancel')]"/>
@@ -155,6 +157,7 @@
                 <filter name="missing" string="Restwareneingang fehlt" domain="[('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),('sab_receipt_recovery_needed','=',True)]"/>
                 <group>
                     <filter name="group_supplier" string="Lieferant" context="{'group_by':'partner_id'}"/>
+                    <filter name="group_delivery_status" string="Bestell- und Lieferstatus" context="{'group_by':'sab_dashboard_status_code'}"/>
                     <filter name="group_project" string="Projekt" context="{'group_by':'sab_project_ids'}"/>
                 </group>
             </search>

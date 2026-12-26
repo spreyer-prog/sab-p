@@ -15,6 +15,20 @@ class PurchaseOrderDashboard(models.Model):
     sab_dashboard_partial = fields.Boolean(
         string="Teillieferung erfolgt", compute="_compute_sab_order_dashboard", store=True,
     )
+    sab_dashboard_status_code = fields.Selection([
+        ("cancelled", "Storniert"),
+        ("draft", "Entwurf"),
+        ("inquiry", "Anfrage – keine Bestellung"),
+        ("approval", "Freigabe offen"),
+        ("quantity_issue", "Liefermengen prüfen"),
+        ("completed", "Vollständig geliefert"),
+        ("partial", "Teillieferung erfolgt"),
+        ("pending", "Versand ausstehend"),
+        ("failed", "Versand fehlgeschlagen"),
+        ("ordered", "Bestellt, noch nicht geliefert"),
+        ("approved", "Freigegeben – Versand nicht bestätigt"),
+    ], string="Bestell- und Lieferstatus", compute="_compute_sab_dashboard_status_code",
+        store=True, index=True, readonly=True, copy=False)
     sab_dashboard_order_status = fields.Char(
         string="Bestell- und Lieferstatus", compute="_compute_sab_dashboard_order_status",
     )
@@ -40,32 +54,45 @@ class PurchaseOrderDashboard(models.Model):
                 and "issue" not in statuses
             )
 
-    def _sab_dashboard_status(self):
+    def _sab_dashboard_status_key(self):
         self.ensure_one()
         if self.state == "cancel":
-            return _("Storniert")
+            return "cancelled"
         if self.state == "draft":
-            return _("Entwurf")
+            return "draft"
         if self.state == "sent":
-            return _("Anfrage – keine Bestellung")
+            return "inquiry"
         if self.state != "purchase":
-            return _("Freigabe offen")
+            return "approval"
         if self.sab_receipt_has_quantity_issue:
-            return _("Liefermengen prüfen")
+            return "quantity_issue"
         if self.sab_dashboard_closed:
-            return _("Vollständig geliefert")
+            return "completed"
         if self.sab_dashboard_partial:
-            return _("Teillieferung erfolgt")
+            return "partial"
         if self.sab_order_dispatch_state == "pending":
-            return _("Versand ausstehend")
+            return "pending"
         if self.sab_order_dispatch_state == "failed":
-            return _("Versand fehlgeschlagen")
+            return "failed"
         if self.sab_order_dispatch_state == "sent" and self.sab_order_sent_at:
-            return _("Bestellt, noch nicht geliefert")
-        return _("Freigegeben – Versand nicht bestätigt")
+            return "ordered"
+        return "approved"
+
+    def _sab_dashboard_status(self):
+        self.ensure_one()
+        return dict(self._fields["sab_dashboard_status_code"]._description_selection(self.env))[
+            self._sab_dashboard_status_key()
+        ]
 
     @api.depends("state", "sab_order_sent_at", "sab_order_dispatch_state",
                  "sab_receipt_has_quantity_issue", "sab_dashboard_partial", "sab_dashboard_closed")
+    def _compute_sab_dashboard_status_code(self):
+        for order in self:
+            order.sab_dashboard_status_code = order._sab_dashboard_status_key()
+
+    @api.depends("state", "sab_order_sent_at", "sab_order_dispatch_state",
+                 "sab_receipt_has_quantity_issue", "sab_dashboard_partial", "sab_dashboard_closed")
+    @api.depends_context("lang")
     def _compute_sab_dashboard_order_status(self):
         for order in self:
             order.sab_dashboard_order_status = order._sab_dashboard_status()
