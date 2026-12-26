@@ -223,6 +223,35 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(self.env['stock.move'].search(commission_action['domain']), commission_pickings.move_ids)
         self.assertEqual(self.env['stock.move'].search(commission_action['domain']).mapped('quantity'), [6.0])
 
+        before = production._sab_production_cost_review()
+        self.assertFalse(before['review'])
+        self.assertEqual((before['required'], before['open'], before['moves']), (1, 0, 1))
+        self.assertAlmostEqual(before['ledger'], sum(bridge_events.filtered(
+            lambda row: row.odoo_bridge_event == 'commission_issue').mapped('total_value')))
+        self.assertEqual(before['confirmed'], 0)
+        if 'value' in commission_pickings.move_ids._fields and commission_pickings.move_ids.is_out:
+            self.assertAlmostEqual(before['native'], commission_pickings.move_ids.value)
+        else:
+            self.assertIsNone(before['native'])
+        Entry = self.env['sab.time.entry']
+        base = {'project_id': self.project.id, 'production_step_id': production.step_ids[0].id,
+                'name': 'Synthetische Fertigungszeit', 'hours': 2.0, 'hourly_cost': 80.0}
+        confirmed = Entry.create(dict(base, state='confirmed'))
+        draft = Entry.create(dict(base, state='draft', hours=1.0))
+        unassigned = Entry.create({'project_id': self.project.id, 'name': 'Nicht zugeordnet',
+                                   'hours': 3.0, 'hourly_cost': 80.0, 'state': 'confirmed'})
+        after = production._sab_production_cost_review()
+        self.assertEqual((after['confirmed'], after['draft'], after['hours'], after['labor']),
+                         (1, 1, 2.0, 160.0))
+        self.assertEqual(after['native'], before['native'])
+        self.assertEqual(after['ledger'], before['ledger'])
+        time_action = production.action_sab_view_dispatch_time_entries()
+        self.assertEqual(Entry.search(time_action['domain']), confirmed | draft)
+        self.assertNotIn(unassigned, Entry.search(time_action['domain']))
+        self.assertFalse(time_action['context']['create'])
+        self.assertFalse(time_action['context']['edit'])
+        self.assertIn('160', production.sab_production_cost_overview)
+
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (
             self._prepare_received_package()

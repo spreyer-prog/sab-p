@@ -488,3 +488,8 @@ Im Bestellentwurf über **Artikel ergänzen** kann jetzt der gewünschte Liefert
 ### 26.12.2026 – Bestelldashboard: Verwendung und Positionsfortschritt (19.0.5.178.381)
 
 Projektmaterial, freier Lagerbedarf und gemischte Bestellungen sind aus den realen Materialzuordnungen filter- und sortierbar. Fehlende/unklare Zuordnungen bleiben als Prüfstatus sichtbar. Anzahl der Artikelpositionen, exakt vollständig gelieferte und offene Positionen getrennt; keine Mengenaddition über verschiedene Einheiten. Bestell- und Liefertermin sind als Datumsfilter verfügbar. Der obere Arbeitsvorrat und alle bestehenden Buchungs-/Rechtepfade bleiben unverändert. Kein Nachweis der Enterprise-GUI; siehe aktuelle kompakte Benutzerabnahme.
+
+
+### 26.12.2026 – Ist-Kosten je Verteiler (19.0.5.178.382)
+
+Im Fertigungsauftrag stehen tatsächlicher nativer Materialwert und SAB-P-Journalwert getrennt, Umfang der Kommissionierung, gebuchte Zeit und Lohnkosten sowie offene Zeitbuchungen. Direkt zu den zugeordneten Zeitbuchungen navigieren. Keine vollständige Herstellkostenfreigabe, keine Einlagerung oder Finanzbuchung. Siehe kompakte Benutzerabnahme.
