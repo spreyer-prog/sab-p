@@ -65,6 +65,7 @@ class Env(dict):
         return NS(id=5)
 
 class Wizard:
+    production_fixed_id = False
     _eligible_finished_products = _eligible_finished_products
     def ensure_one(self): pass
 
@@ -104,6 +105,15 @@ class FinishedProductSelection(unittest.TestCase):
             self.product(18, **{'product_tmpl_id.sab_is_finished_switchboard': False})])
         self.assertEqual(self.wizard._eligible_finished_products(self.production).ids, [6, 7])
         self.assertIn(('state', '!=', 'cancel'), self.moves.domains[-1])
+    def test_fixed_production_accepts_own_cabinet(self):
+        self.wizard.production_fixed_id = self.production
+        self.assertEqual(self.wizard._eligible_finished_products(self.production).ids, [6, 7])
+    def test_fixed_production_rejects_other_cabinet_before_history(self):
+        self.wizard.production_fixed_id = self.production
+        other = Record(**(vars(self.production) | {'id': 42}))
+        self.assertFalse(self.wizard._eligible_finished_products(other))
+        self.assertFalse(self.moves.domains)
+        self.assertFalse(self.products.domains)
     def test_fixed_identity(self):
         self.moves.fixed = Records([self.good])
         self.assertEqual(self.wizard._eligible_finished_products(self.production).ids, [6])
