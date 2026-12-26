@@ -54,6 +54,42 @@
         <field name="perm_create" eval="True"/>
         <field name="perm_unlink" eval="True"/>
     </record>
+    <record id="access_sab_receipt_entry_warehouse" model="ir.model.access">
+        <field name="name">sab_receipt_entry warehouse</field>
+        <field name="model_id" ref="model_sab_receipt_entry"/>
+        <field name="group_id" ref="sab_project.group_sab_warehouse"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_receipt_entry_line_warehouse" model="ir.model.access">
+        <field name="name">sab_receipt_entry_line warehouse</field>
+        <field name="model_id" ref="model_sab_receipt_entry_line"/>
+        <field name="group_id" ref="sab_project.group_sab_warehouse"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_receipt_entry_system" model="ir.model.access">
+        <field name="name">sab_receipt_entry system</field>
+        <field name="model_id" ref="model_sab_receipt_entry"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_receipt_entry_line_system" model="ir.model.access">
+        <field name="name">sab_receipt_entry_line system</field>
+        <field name="model_id" ref="model_sab_receipt_entry_line"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
     <record id="access_sab_native_stock_extra_purchasing" model="ir.model.access">
         <field name="name">sab.native.stock.extra purchasing</field>
         <field name="model_id" ref="model_sab_native_stock_extra"/>
@@ -93,6 +129,33 @@
     <record id="access_sab_matrix_technical_add_system" model="ir.model.access">
         <field name="name">sab.matrix.technical.add system</field>
         <field name="model_id" ref="model_sab_matrix_technical_add"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_vendor_contact_group_sab_purchasing" model="ir.model.access">
+        <field name="name">sab_vendor_contact_group_sab_purchasing</field>
+        <field name="model_id" ref="model_sab_vendor_contact"/>
+        <field name="group_id" ref="sab_project.group_sab_purchasing"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_vendor_contact_group_system" model="ir.model.access">
+        <field name="name">sab_vendor_contact_group_system</field>
+        <field name="model_id" ref="model_sab_vendor_contact"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_vendor_test_address_group_system" model="ir.model.access">
+        <field name="name">sab_vendor_test_address_group_system</field>
+        <field name="model_id" ref="model_sab_vendor_test_address"/>
         <field name="group_id" ref="base.group_system"/>
         <field name="perm_read" eval="True"/>
         <field name="perm_write" eval="True"/>

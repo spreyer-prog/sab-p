@@ -374,7 +374,7 @@ Erst nach der Mengenbearbeitung prüft der Techniker die Abweichungen zur unver�
 
 ## 26.12.2026 – Einkauf und Lager
 
-**Technik → Stücklistenübersicht** zeigt offene Stücklisten oben. Nach der technischen Kostenprüfung fasst das System die ausgewählten Verteiler zusammen. „Kosten prüfen und übergeben“ führt die berechtigte Person zur ausdrücklichen Einkaufsfreigabe. Erst danach erhält der Einkauf Zugriff. Die MA-Nummer bezeichnet eine Materialanforderung. Der bisherige Einstieg „Materialmatrix als Excel“ entfällt in den Stücklisten.
+**Technik → Stücklistenübersicht** zeigt offene Stücklisten oben. Nach der technischen Kostenprüfung fasst das System die ausgewählten Verteiler zusammen. „Kosten prüfen und übergeben“ führt die berechtigte Person zur ausdrücklichen Einkaufsfreigabe. Erst danach erhält der Einkauf Zugriff. Die MA-Nummer bezeichnet eine Materialanforderung. „Materialmatrix als Excel“ steht bei aktiven Gesamtstücklisten zur Verfügung.
 
 **Einkauf → Freigegebene Materiallisten** zeigt zu jeder MA die verknüpften Bestellungen. Der Einkauf prüft Artikel, Mengen, Lieferanten und die Abweichung vom Angebots- und Technik-EK. Es gibt zwei Wege.
 
@@ -386,3 +386,14 @@ Im Kostenvergleich kann der Einkauf die Auffüllung des Mindestbestands je Artik
 **Lager → Lagerartikel** zeigt dieselben Produkte und Bestände wie die Kalkulationsdatenbank. „Bestand zählen“ erfasst die gezählte Gesamtmenge am ausgewählten Lagerort für einfache lagergeführte Einzelartikel in Stück, Meter oder Kilogramm ohne Chargen oder Seriennummern. Die Kalkulationszeiten bleiben in der Kalkulationsdatenbank.
 
 **Lager → Wareneingang** erfasst die gelieferten Mengen und den Lieferschein. Der Projektanteil bleibt Projekt und Verteiler zugeordnet. Lagerzusätze und Auffüllmengen erhöhen den freien Bestand. Offene Mengen bleiben für Folgelieferungen erhalten. Bei einem abgebrochenen Restvorgang kann das Lager unter „Fehlende Restwareneingänge“ die verbleibenden Positionen wieder bereitstellen. Die Bestellmenge ändert sich dadurch nicht. „Kommissionierung“ bucht bei der tatsächlichen Entnahme die zugehörige Reservierung und den Bestand gemeinsam aus.
+
+
+### Lieferantendaten und Wareneingang ab Version 19.0.5.178.362
+
+Unter **Einkauf → Lieferanten** oder über **Lieferantendaten** an der Bestellung pflegt der Einkauf Anschrift, Telefon, Bestell-E-Mail und Zahlungsbedingung am verknüpften Odoo-Kontakt. Für Kontakte mit weiteren Rollen und für Bankdaten gelten die Odoo-Kontaktrechte. Der Kontakt ist über den Kontakt-/Adressstamm am Lieferanten erreichbar. Neue Bestellungen übernehmen das Zahlungsziel. Bei einem offenen Entwurf kann es ausdrücklich übernommen werden. Freigegebene Bestellungen bleiben unverändert.
+
+Vor „Bestellen“ prüft die Suite Name, Straße, PLZ, Ort, Land, Zahlungsbedingung und eine eindeutige Empfängeradresse. Bei fehlenden Angaben öffnet sich die Korrektur. Die gesamte Auswahl bleibt unversendet. Nach dem Speichern erneut prüfen und „Bestellen“ wählen.
+
+Auf dem Entwicklungszweig verwendet der Bestellversand ausschließlich den unter **Einstellungen → Testadresse für Bestellungen** eingetragenen Empfänger. Die Adresse gehört in die Entwicklungsdatenbank. Nach Neuaufbau mit leerer Datenbank muss die Einstellung neu gesetzt werden. Bei fehlender Testadresse ist der Versand gesperrt. Die Umleitung gilt ausschließlich für die SAB-P-Bestellaktion.
+
+**Lager → Wareneingang** öffnet per Zeilenklick die Sammelerfassung. Gleiche Artikel einer Bestellung mit gleicher Einheit und gleichen Konditionen erscheinen zusammen. Die Zeile zeigt die Verteilung der eingegebenen Menge. Für eine andere Verteilung zwischen Bestellzeilen „Einzelpositionen anzeigen“ wählen. „Details“ zeigt die einzelnen Bewegungen. Seriennummern, komplexe Lagerwege oder bereits erfasste Belege erfordern die Detailansicht.

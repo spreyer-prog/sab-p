@@ -12,6 +12,9 @@ class TestSabOrderDashboard(TransactionCase):
         super().setUpClass()
         cls.vendor = cls.env["res.partner"].create({
             "name": "Bestellung Test", "email": "vendor@example.invalid", "supplier_rank": 1,
+            "street": "Testweg 1", "zip": "12345", "city": "Teststadt",
+            "country_id": cls.env.ref("base.de").id,
+            "property_supplier_payment_term_id": cls.env.ref("account.account_payment_term_immediate").id,
         })
         cls.product = cls.env["product.product"].create({
             "name": "Prüfdienst", "type": "service", "purchase_ok": True,
@@ -30,6 +33,60 @@ class TestSabOrderDashboard(TransactionCase):
                 "price_unit": 100.0, "date_planned": fields.Datetime.now(),
             })],
         })
+
+    def test_vendor_missing_opens_editor_before_approval_and_never_queues(self):
+        vendor = self.env["sab.supplier"].create({"name": "SYN Lieferant ohne Kontaktdaten"})
+        action = vendor.with_user(self.buyer).action_sab_create_free_purchase_order()
+        order = self.env["purchase.order"].browse(action["res_id"])
+        buyer = order.with_user(self.buyer).with_context(sab_order_dashboard=True)
+        other = self._order()
+        with patch.object(type(self.env["mail.mail"]), "send_after_commit") as outbox:
+            result = (buyer | other.with_env(buyer.env)).action_sab_order_and_send()
+            outbox.assert_not_called()
+        self.assertEqual(result["res_model"], "sab.vendor.contact")
+        self.assertEqual(order.state, "draft")
+        self.assertEqual(other.state, "draft")
+        self.assertFalse(order.sab_order_mail_id or other.sab_order_mail_id)
+        editor = self.env[result["res_model"]].with_user(self.buyer).browse(result["res_id"])
+        self.assertIn("PLZ", editor.missing)
+        self.assertEqual(editor.partner_id, vendor.partner_id)
+        with self.assertRaises(AccessError):
+            editor.write({"partner_id": self.vendor.id})
+        with self.assertRaises(AccessError):
+            vendor.with_user(self.warehouse).action_sab_vendor_contact()
+        term = self.env.ref("account.account_payment_term_immediate")
+        editor.write({"email": "syn@example.invalid", "country_id": self.env.ref("base.de").id,
+                      "street": "Testweg 7", "zip": "12345", "city": "Teststadt",
+                      "payment_term_id": term.id, "use_for_draft": True})
+        editor.action_save()
+        self.assertEqual(order.payment_term_id, term)
+        self.assertEqual(vendor.partner_id.email, "syn@example.invalid")
+        self.assertEqual(buyer._sab_dispatch_recipient(), "syn@example.invalid")
+        self.assertFalse(buyer.sab_vendor_missing)
+        next_id = vendor.with_user(self.buyer).action_sab_create_free_purchase_order()["res_id"]
+        self.assertEqual(order.browse(next_id).payment_term_id, term)
+        self.assertEqual(order.state, "draft")
+
+    def test_development_never_falls_back_to_real_vendor(self):
+        order = self._order()
+        params = self.env["ir.config_parameter"].sudo()
+        key = "sab_project.development_order_recipient"
+        params.set_param(key, False)
+        with patch.dict("os.environ", ODOO_STAGE="development"):
+            with self.assertRaises(ValidationError):
+                order._sab_dispatch_recipient()
+            self.env["sab.vendor.test.address"].create({"email": "dev@example.invalid"}).action_save()
+            self.assertEqual(order._sab_dispatch_recipient(), "dev@example.invalid")
+            self.vendor.email = False
+            self.assertEqual(order._sab_dispatch_recipient(), "dev@example.invalid")
+            self.assertFalse(self.vendor.email)
+        with patch.dict("os.environ", ODOO_STAGE="production"):
+            with self.assertRaises(ValidationError):
+                order._sab_dispatch_recipient()
+            self.vendor.email = "vendor@example.invalid"
+            self.assertEqual(order._sab_dispatch_recipient(), self.vendor.email)
+            with self.assertRaises(AccessError):
+                self.env["sab.vendor.test.address"].create({"email": "dev@example.invalid"}).action_save()
 
     def test_only_dashboard_buyer_and_real_approval(self):
         order = self._order()

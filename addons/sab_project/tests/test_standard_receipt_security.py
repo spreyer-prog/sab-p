@@ -66,6 +66,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
 
     def _create_receipt(self, items=None, *, dispatched=True):
         items = items if items is not None else [(self.product, 2.0, 20.0)]
+        planned = fields.Datetime.now()
         order = self.env["purchase.order"].create(
             {
                 "partner_id": self.vendor.id,
@@ -80,7 +81,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
                             "product_qty": qty,
                             "product_uom_id": product.uom_id.id,
                             "price_unit": price,
-                            "date_planned": fields.Datetime.now(),
+                            "date_planned": planned,
                         },
                     )
                     for product, qty, price in items
@@ -111,7 +112,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         for state in ("pending", "failed", "sent"):
             order._sab_dispatch_write({"sab_order_dispatch_state": state, "sab_order_sent_at": False})
             self.assertFalse(receipt.sab_receipt_dispatch_ready)
-            for method in ("button_validate", "_action_done"):
+            for method in ("button_validate", "_action_done", "action_sab_open_grouped_receipt"):
                 with self.assertRaises(ValidationError), self.env.cr.savepoint():
                     getattr(receipt.with_user(self.warehouse_user), method)()
             self.assertNotEqual(receipt.state, "done")
@@ -126,6 +127,33 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             receipt.with_user(buyer).button_validate()
         receipt.with_user(self.warehouse_user).button_validate()
         self.assertEqual(receipt.state, "done")
+
+    def test_warehouse_groups_identical_articles_on_open_and_remainder(self):
+        self.product.default_code = "SYN-ART-361"
+        receipt = self._create_receipt([(self.product, 4, 20), (self.product, 6, 20)])
+        order = receipt.move_ids.purchase_line_id.order_id
+        self.assertFalse(self.warehouse_user.has_group("sab_project.group_sab_purchasing"))
+        def open_entry(picking):
+            action = picking.with_user(self.warehouse_user).action_sab_open_grouped_receipt()
+            self.assertEqual(action["res_model"], "sab.receipt.entry")
+            wizard = self.env["sab.receipt.entry"].with_user(self.warehouse_user).browse(action["res_id"])
+            self.assertEqual(wizard.picking_id, picking)
+            self.assertEqual(len(wizard.line_ids), 1)
+            return wizard
+        wizard = open_entry(receipt)
+        self.assertEqual(wizard.line_ids.open_qty, 10)
+        wizard.delivery_note = "SYN-ART-PART"
+        wizard.line_ids.delivery_qty = 7
+        wizard.action_book_partial()
+        self.assertEqual(receipt.state, "done")
+        self.assertEqual(order.order_line.sorted("id").mapped("qty_received"), [4, 3])
+        self.assertEqual(receipt.with_user(self.warehouse_user).action_sab_open_grouped_receipt()["res_model"], "stock.picking")
+        rest = open_entry(order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel")))
+        self.assertEqual((rest.line_ids.ordered_qty, rest.line_ids.received_qty, rest.line_ids.open_qty), (10, 7, 3))
+        rest.delivery_note = "SYN-ART-REST"
+        rest.action_book_full()
+        self.assertEqual(order.order_line.sorted("id").mapped("qty_received"), [4, 6])
+        self.assertFalse(order.invoice_ids)
 
     def test_receipt_entry_mixed_partial_rest_and_duplicate(self):
         other, last = [self.env["product.product"].create(

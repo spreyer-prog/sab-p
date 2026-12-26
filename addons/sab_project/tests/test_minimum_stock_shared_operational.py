@@ -804,7 +804,18 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         self.assertEqual(order.sab_requirement_count, 2)
         self.assertFalse(order.invoice_ids)
 
-        entry = self.env["sab.receipt.entry"].browse(order.action_sab_receipt_entry()["res_id"])
+        from odoo.tests.common import new_test_user
+        warehouse = new_test_user(self.env, login="syn_cross_warehouse", groups="sab_project.group_sab_warehouse")
+
+        def warehouse_entry():
+            active = order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel"))
+            action = active.with_user(warehouse).action_sab_open_grouped_receipt()
+            self.assertEqual(action["res_model"], "sab.receipt.entry")
+            wizard = self.env["sab.receipt.entry"].with_user(warehouse).browse(action["res_id"])
+            self.assertEqual(len(wizard.line_ids), 1)
+            return wizard
+
+        entry = warehouse_entry()
         entry.delivery_note = "SYN-CROSS-PROJECT-PARTIAL"
         remaining = 6.0
         for row in entry.line_ids.sorted(lambda row: row.purchase_line_id.id):
@@ -822,7 +833,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         self.assertAlmostEqual(sum(requirements.mapped("project_reserved_quantity")), 6.0)
         self.assertFalse(order.invoice_ids)
 
-        rest = self.env["sab.receipt.entry"].browse(order.action_sab_receipt_entry()["res_id"])
+        rest = warehouse_entry()
         self.assertAlmostEqual(sum(rest.line_ids.mapped("open_qty")), 9.0)
         self.assertTrue(all(row.open_qty > 0 and row.delivery_qty == row.open_qty for row in rest.line_ids))
         rest.delivery_note = "SYN-CROSS-PROJECT-REST"

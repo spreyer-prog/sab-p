@@ -72,18 +72,55 @@ def _entry_overdelivery_quantity(raw, open_qty, rounding):
         return 0.0
 
 
+class _DetailedReceiptRequired(ValidationError):
+    """Only these cases can safely switch to Odoo's detailed transfer view."""
+
+
+class StockPickingReceiptEntry(models.Model):
+    _inherit = 'stock.picking'
+
+    def action_sab_receipt_details(self):
+        self.ensure_one()
+        self.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': 'Wareneingang · Details',
+                'res_model': self._name, 'view_mode': 'form', 'res_id': self.id,
+                'views': [(self.env.ref('stock.view_picking_form').id, 'form')],
+                'target': 'current', 'context': {'create': False}}
+
+    def action_sab_open_grouped_receipt(self):
+        """Open the exact receipt selected in Lager, never another PO or backorder."""
+        self.ensure_one()
+        self.check_access('read')
+        if (self.state in ('done', 'cancel') or not self.sab_is_suite_receipt
+                or self.picking_type_id.code != 'incoming' or self.return_id):
+            return self.action_sab_receipt_details()
+        self.check_access('write')
+        if self.company_id != self.env.company:
+            raise ValidationError('Bitte zuerst die Firma des Wareneingangs auswählen.')
+        self._sab_check_receipt_booking_role()
+        moves = self.move_ids.filtered(lambda m: m.state not in ('done', 'cancel'))
+        orders = moves.purchase_line_id.order_id
+        if (len(orders) != 1 or not orders.sab_is_suite_order
+                or any(not move.purchase_line_id for move in moves)):
+            return self.action_sab_receipt_details()
+        orders._sab_check_receipt_access()
+        try:
+            return orders._sab_open_receipt_entry(True, expected_picking=self)
+        except _DetailedReceiptRequired:
+            return self.action_sab_receipt_details()
+
+
 class PurchaseOrderReceiptEntry(models.Model):
     _inherit = 'purchase.order'
 
     def _sab_receipt_entry_data(self):
         self.ensure_one()
         self.check_access('read')
-        self._sab_check_purchase_action_user()
         if not self.sab_is_suite_order or self.state != 'purchase' or self.company_id != self.env.company:
             raise ValidationError('Nur bestätigte SAB-P-Bestellungen der aktiven Firma sind zulässig.')
         pickings = self.picking_ids.filtered(lambda p: p.state not in ('done', 'cancel'))
         if len(pickings) != 1:
-            raise ValidationError('Genau ein offener Wareneingang erforderlich. Fehlende Eingänge zuerst wiederherstellen oder native Eingänge separat bearbeiten.')
+            raise _DetailedReceiptRequired('Genau ein offener Wareneingang erforderlich. Fehlende Eingänge zuerst wiederherstellen oder native Eingänge separat bearbeiten.')
         picking = pickings
         picking.check_access('write')
         picking._sab_check_receipt_booking_role()
@@ -97,7 +134,7 @@ class PurchaseOrderReceiptEntry(models.Model):
                 or picking.with_context(bin_size=True).sab_supplier_delivery_note_file
                 or picking.sab_supplier_receipt_discrepancy or source.usage != 'supplier'
                 or dest != warehouse.lot_stock_id):
-            raise ValidationError('Nur ein noch nicht erfasster direkter Lieferanteneingang ist für die Sammelerfassung geeignet. Bitte sonst den nativen Wareneingang öffnen.')
+            raise _DetailedReceiptRequired('Nur ein noch nicht erfasster direkter Lieferanteneingang ist für die Sammelerfassung geeignet. Bitte sonst den nativen Wareneingang öffnen.')
         rows = []
         snapshot = []
         active_moves = self.env['stock.move']
@@ -132,7 +169,7 @@ class PurchaseOrderReceiptEntry(models.Model):
                             or move.picked or move.product_id.tracking != 'none'
                             or any(ml.picked or ml.lot_id or ml.lot_name or ml.package_id
                                    or ml.result_package_id or ml.owner_id for ml in move.move_line_ids)):
-                        raise ValidationError('Abweichende Einheit, erfasste Mengen, Seriennummern oder komplexer Lagerweg: bitte nativen Wareneingang verwenden.')
+                        raise _DetailedReceiptRequired('Abweichende Einheit, erfasste Mengen, Seriennummern oder komplexer Lagerweg: bitte nativen Wareneingang verwenden.')
                     move.check_access('write')
                     # The same rule applies to one move and to every split.
                     # A missing allocation must never become free stock.
@@ -174,8 +211,10 @@ class PurchaseOrderReceiptEntry(models.Model):
     def action_sab_receipt_entry(self):
         return self._sab_open_receipt_entry(True)
 
-    def _sab_open_receipt_entry(self, combine, *, source_entry=None):
+    def _sab_open_receipt_entry(self, combine, *, source_entry=None, expected_picking=None):
         picking, rows, snapshot = self._sab_receipt_entry_data()
+        if expected_picking is not None and picking != expected_picking:
+            raise ValidationError('Wareneingang hat sich geändert. Bitte die Liste neu laden.')
         carried = {}
         document = {}
         try:
@@ -568,7 +607,7 @@ class SabReceiptEntry(models.TransientModel):
                 if not (self.delivery_note or '').strip() or not self.delivery_date:
                     raise ValidationError('Bitte Lieferscheinnummer und Datum angeben.')
                 order.check_access('read')
-                order._sab_check_purchase_action_user()
+                order._sab_check_receipt_access()
                 lock_rows(env.cr, 'purchase_order', order.ids)
                 env.invalidate_all(flush=False)
                 lock_rows(env.cr, 'purchase_order_line', order.order_line.ids)
@@ -596,7 +635,8 @@ class SabReceiptEntry(models.TransientModel):
                 if expected_kind and kind != expected_kind:
                     raise ValidationError('Die Liefermengen passen nicht zur gewählten Voll-/Teilbuchung.')
                 old_received = {line.id: received_qty for line, move, open_qty, uom, ordered_qty, received_qty in rows}
-                old_invoices = order.invoice_ids.ids
+                # Compare only the immutable ids, never expose accounting data to warehouse users.
+                old_invoices = set(order.sudo().invoice_ids.ids)
                 old_ordered = {line.id: line.product_qty for line in order.order_line}
                 excess = [(line, quantities[line.id], open_qty, uom)
                           for line, move, open_qty, uom, ordered_qty, received_qty in rows
@@ -629,7 +669,7 @@ class SabReceiptEntry(models.TransientModel):
                 current.button_validate()
                 env.flush_all()
                 env.invalidate_all(flush=False)
-                if current.state != 'done' or order.invoice_ids.ids != old_invoices:
+                if current.state != 'done' or set(order.sudo().invoice_ids.ids) != old_invoices:
                     raise ValidationError('Native Buchung benötigt weitere Eingaben oder erzeugte eine Rechnung. Keine Änderung gespeichert; bitte nativen Eingang verwenden.')
                 if {line.id: line.product_qty for line in order.order_line} != old_ordered:
                     raise ValidationError('Die Wareneingangsbuchung darf die bestellten Mengen nicht ändern.')

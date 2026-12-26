@@ -2,6 +2,7 @@
 from odoo import _, api, fields, models, tools, Command
 from odoo.exceptions import AccessError, ValidationError
 from .sab_purchase_dispatch_envelope import dispatch_prepared_digest
+from .sab_vendor_contact import _missing, _recipient
 from .sab_native_purchase_material_validation import _assert_bound_supplier_line
 
 
@@ -50,9 +51,12 @@ class PurchaseOrderDispatch(models.Model):
     def _sab_dispatch_recipient(self):
         self.ensure_one()
         partner = self.partner_id
-        email = tools.email_normalize(partner.email or "")
-        if not partner.active or not email or len(tools.mail.email_normalize_all(partner.email)) != 1:
-            raise ValidationError(_("%s benötigt eine eindeutige Lieferanten-E-Mail-Adresse.") % self.name)
+        partner = partner.with_company(self.company_id)
+        missing = _missing(partner)
+        if not partner.active or missing:
+            raise ValidationError(_("%s – Lieferantendaten ergänzen: %s") % (
+                self.name, ", ".join(missing) or _("Kontakt nicht aktiv")))
+        email = _recipient(self.env, partner)
         if self.sab_supplier_id and (not self.sab_supplier_id.active or self.sab_supplier_id.partner_id != partner):
             raise ValidationError(_("Lieferant und Rechnungspartner stimmen nicht überein."))
         return email
@@ -94,6 +98,12 @@ class PurchaseOrderDispatch(models.Model):
             if any(o.acknowledged or o.sab_supplier_confirmation_state in ("matched", "accepted", "deviation")
                    or o.receipt_status in ("partial", "full") or o.sab_dashboard_partial for o in orders):
                 raise ValidationError(_("Bereits bestätigte oder belieferte Bestellungen dürfen nicht erneut verschickt werden."))
+            # Validate the entire selection before approval, PDF creation or queuing.
+            # Opening the first incomplete supplier must never partially send a batch.
+            for order in orders:
+                if _missing(order.partner_id.with_company(order.company_id)):
+                    return order.action_sab_vendor_contact()
+                order._sab_dispatch_recipient()
             pending = orders.filtered(lambda o: o.state != "purchase")
             if pending:
                 pending.button_approve()  # native, separate approval role required

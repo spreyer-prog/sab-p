@@ -402,6 +402,7 @@ class SabPurchaseRequirementOdooBridge(models.Model):
             order = self.env["purchase.order"].create(
                 {
                     "company_id": self.env.company.id,
+                    "payment_term_id": partner.with_company(self.env.company).commercial_partner_id.property_supplier_payment_term_id.id,
                     "partner_id": partner.id,
                     "origin": ", ".join(project_refs),
                     "sab_is_suite_order": True,

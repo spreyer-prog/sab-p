@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 LOGIN = 'sab_gui_ci_engineer'
 BUYER_LOGIN = 'sab_gui_ci_buyer'
+APPROVER_LOGIN = 'sab_gui_ci_approver'
 SUPPLIER_NAME = 'SAB GUI synthetic supplier'
 REPLACEMENT_NAME = 'SAB GUI replacement B'
 ADDITION_NAME = 'SAB GUI additional C'
@@ -55,6 +56,15 @@ def seed(env):
     assert not buyer.has_group('project.group_project_manager')
     assert not buyer.has_group('sab_project.group_sab_employee')
     assert not buyer.has_group('sab_project.group_sab_purchase_approver')
+    approver = env['res.users'].create({
+        'name': 'SAB GUI synthetic approver', 'login': APPROVER_LOGIN,
+        'password': os.environ['SAB_GUI_TEST_PASSWORD'], 'lang': 'en_US',
+        'group_ids': [Command.set([env.ref(x).id for x in (
+            'base.group_user', 'sab_project.group_sab_purchase_approver')])],
+    })
+    assert not approver.has_group('base.group_system')
+    assert not approver.has_group('project.group_project_manager')
+    assert not approver.has_group('sab_project.group_sab_purchasing')
     # Deliberately create a supplier but no supplier article for the new material.
     # This guarantees a real selectable record without any preassigned vendor.
     vendor_contact = env['res.partner'].create({'name': SUPPLIER_NAME})
@@ -106,6 +116,7 @@ def seed(env):
             body=marker, message_type='comment', subtype_xmlid='mail.mt_note', partner_ids=[])
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
+        'approver_uid': approver.id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
         'addition': addition.id, 'addition_key': addition_key}), flush=True)
 
@@ -124,6 +135,45 @@ def read(request, model, ids, fields):
     result = rpc(request, f'/web/dataset/call_kw/{model}/read', {
         'model': model, 'method': 'read', 'args': [ids, fields], 'kwargs': {}})
     return {row['id']: row for row in result}
+
+
+def approve_handover(browser, base, fixture, buyer_request, package_id, expect, evidence):
+    """The technical package is private until a separate approver releases it."""
+    def visible_to_buyer():
+        return rpc(buyer_request, '/web/dataset/call_kw/sab.project.bom/search_read', {
+            'model': 'sab.project.bom', 'method': 'search_read',
+            'args': [[['id', '=', package_id]], ['id']], 'kwargs': {}})
+
+    assert visible_to_buyer() == []
+    context = browser.new_context(base_url=base, viewport={'width': 1440, 'height': 1000})
+    page = context.new_page()
+    try:
+        approver = rpc(context.request, '/web/session/authenticate', {
+            'db': 'sab_ci', 'login': APPROVER_LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
+        assert approver['uid'] == fixture['approver_uid']
+        page.goto(f'/odoo/sab.project.bom/{package_id}')
+        page.locator('button[name="action_review_purchase_costs"]:visible').click()
+        review = page.locator('.modal:visible').last
+        for field, amount in [('calculated_ek', 60), ('current_ek', 90), ('delta', 30)]:
+            expect(review.locator(f'.o_field_widget[name="{field}"]:visible')).to_contain_text(
+                re.compile(rf'{amount}[.,]00'))
+        page.screenshot(path=str(evidence / 'matrix-gui-purchase-review.png'), full_page=True)
+        review.locator('button[name="action_confirm"]:visible').click()
+        expect(review).to_have_count(0)
+        released = read(context.request, 'sab.project.bom', [package_id], [
+            'purchase_release_state', 'purchase_released_by_id', 'sab_handed_over',
+            'purchase_requirement_ids', 'sab_material_handover_ek'])[package_id]
+        assert released['purchase_release_state'] == 'released' and released['sab_handed_over']
+        assert released['purchase_released_by_id'][0] == fixture['approver_uid']
+        assert len(released['purchase_requirement_ids']) == 1
+        assert released['sab_material_handover_ek'] == 90
+        assert visible_to_buyer() == [{'id': package_id}]
+        return released
+    except Exception:
+        page.screenshot(path=str(evidence / 'matrix-gui-purchase-review-failure.png'), full_page=True)
+        raise
+    finally:
+        context.close()
 
 
 def exercise_supplier_picker(page, expect, evidence, *, discard=True):
@@ -546,6 +596,7 @@ def run_browser(base, fixture_path, evidence):
                 'source_cabinet_bom_ids', 'line_ids', 'state', 'purchase_release_state'])[package_id]
             assert package['source_cabinet_bom_ids'] == [rows[2]['bom']]
             assert package['state'] == 'released'
+            assert package['purchase_release_state'] == 'not_released'
             assert len(package['line_ids']) == 1
             assert after[rows[2]['bom']]['sab_material_release_ek'] == 90
             # The normal order and the matrix share model and record ID.
@@ -585,6 +636,8 @@ def run_browser(base, fixture_path, evidence):
                     'db': 'sab_ci', 'login': BUYER_LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
                 assert buyer['uid'] == fixture['buyer_uid']
                 buyer_page.set_default_timeout(30000)
+                package.update(approve_handover(
+                    browser, base, fixture, buyer_context.request, package_id, expect, evidence))
                 buyer_page.goto(f'/odoo/sab.project.bom/{package_id}')
                 # The actual purchasing form must expose the same live widget,
                 # not just compute hidden HTML in web_read.
@@ -694,14 +747,15 @@ def run_browser(base, fixture_path, evidence):
                 current = read(buyer_context.request, 'sab.project.bom', [package_id],
                     ['purchase_release_state', 'purchase_requirement_ids'])[package_id]
                 assert current['purchase_release_state'] == package['purchase_release_state']
-                if current['purchase_requirement_ids']:
-                    demands = read(buyer_context.request, 'sab.purchase.requirement',
-                        current['purchase_requirement_ids'],
-                        ['supplier_product_id', 'unit_purchase_price', 'odoo_purchase_line_id'])
-                    assert len(demands) == 1
-                    for demand in demands.values():
-                        assert demand['supplier_product_id'][0] == assigned[0]
-                        assert demand['unit_purchase_price'] == 8 and not demand['odoo_purchase_line_id']
+                assert current['purchase_requirement_ids'] == package['purchase_requirement_ids']
+                demands = read(buyer_context.request, 'sab.purchase.requirement',
+                    current['purchase_requirement_ids'],
+                    ['supplier_product_id', 'quantity', 'unit_purchase_price', 'odoo_purchase_line_id'])
+                assert len(demands) == 1
+                for demand in demands.values():
+                    assert demand['supplier_product_id'][0] == assigned[0]
+                    assert demand['quantity'] == 10
+                    assert demand['unit_purchase_price'] == 8 and not demand['odoo_purchase_line_id']
                 buyer_page.reload()
                 expect(supplier_link).to_contain_text(SUPPLIER_NAME)
                 expect(supplier_link).not_to_contain_text('Lieferant zuordnen')

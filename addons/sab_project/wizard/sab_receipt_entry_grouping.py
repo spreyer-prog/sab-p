@@ -25,13 +25,16 @@ class ReceiptGroup(NamedTuple):
 
 def _group_key(row, combine):
     line, moves, opened, uom, ordered, received = row
-    # Group only explicitly classified uses of the same supplier article.
-    # Native PO/move identities still carry each project or free-stock share.
-    # Unknown or conflicting classifications and prior surpluses stay separate.
+    # Same commercial terms and stock identity. A manually ordered product
+    # with a real article code may match other manual lines, never an
+    # unverified project or free-stock allocation.
     source = line.sab_purchase_requirement_id
     stock = line.sab_free_stock_article_id
     article = source.supplier_product_id if source else stock
-    if (not combine or bool(source) == bool(stock) or not article or not line.date_planned
+    manual = (not source and not stock and not getattr(line, 'sab_material_allocation_tracked', False)
+              and not getattr(line, 'sab_material_allocation_grouped', False)
+              and (getattr(line.product_id, 'default_code', '') or '').strip())
+    if (not combine or (source and stock) or not (article or manual) or not line.date_planned
             or not all(isfinite(x) for x in (line.price_unit, line.discount))
             or _entry_grid_quantity(received, uom.rounding) > _entry_grid_quantity(ordered, uom.rounding)
             or any(getattr(line, key) for key in ('analytic_distribution', 'move_dest_ids',
@@ -40,7 +43,8 @@ def _group_key(row, combine):
         return ('single', line.id)
     terms = tuple((key, tuple(sorted(getattr(line, key).ids)))
                   for key in ('tax_ids', 'taxes_id') if key in line._fields)
-    return ('compatible', line.order_id.id, article.id,
+    identity = ('supplier', article.id) if article else ('manual', manual)
+    return ('compatible', line.order_id.id, identity,
             line.product_id.id, line.product_uom_id.id, uom.id, line.name,
             line.price_unit, line.discount, line.date_planned, terms)
 

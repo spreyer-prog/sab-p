@@ -7,8 +7,8 @@
             <form string="Wareneingang buchen">
                 <group>
                     <group>
-                        <field name="order_id" readonly="1"/>
-                        <field name="picking_id" readonly="1"/>
+                        <field name="order_id" options="{'no_open': True}" readonly="1"/>
+                        <field name="picking_id" options="{'no_open': True}" readonly="1"/>
                     </group>
                     <group>
                         <field name="delivery_note" placeholder="Bei Buchung erforderlich"/>
@@ -18,33 +18,39 @@
                         <field name="discrepancy_note" readonly="superseded" placeholder="Artikelnummer, beschädigte/falsche Menge und Grund; nur tatsächlich angenommene Ware buchen."/>
                     </group>
                 </group>
-                <div class="alert alert-info" role="alert">
-                    Nur offene Artikel sind aufgeführt. Die Restmenge ist vorbelegt – vor der Buchung mit dem Lieferschein abgleichen. Bei wenigen gelieferten Artikeln können alle Eingabemengen auf 0 gesetzt und nur die tatsächlich gelieferten Mengen eingetragen werden. Nicht gelieferte Artikel mit „Nicht geliefert“ zurückstellen (Menge 0) oder direkt auf 0 setzen; sie bleiben für die nächste Lieferung offen. Zurückgestellte Zeilen können einzeln wiederhergestellt werden.
-                    Alle Mengen sind in der Lager-/Produkteinheit angegeben (z. B. Stück statt Lieferantenpackung). Übermengen werden rot angezeigt und müssen für jede betroffene offene Position bestätigt werden. Nicht eindeutig umrechenbare Einheiten oder komplexe Lagerwege separat im nativen Wareneingang prüfen.
+                <div class="alert alert-info py-2" role="alert">
+                    Bitte „Jetzt geliefert“ mit dem Lieferschein abgleichen. Die offene Menge ist vorbelegt.
+                    Bei Teillieferung bleibt der Rest offen. Mengen gelten in der Lagereinheit.
                 </div>
                 <field name="superseded" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="not superseded">
                     Dieser Dialog wurde bereits ersetzt oder gebucht. Bitte schließen und den aktuellen Wareneingang öffnen.
                 </div>
                 <field name="group_compatible" invisible="1"/>
-                <div class="alert alert-info" role="alert" invisible="not group_compatible">
-                    Gleiche Lieferantenartikel mit identischen Konditionen sind zusammengefasst, auch bei Projekt- und freien Lagermengen. Die Spalte „Interne Zuordnung / offen“ zeigt jede offene Verwendung mit ihrer Restmenge. Teilmengen werden in genau dieser Reihenfolge verteilt. Für eine andere Projekt- oder Lagerzuordnung „Einzelpositionen anzeigen“ wählen. Bereits erhaltene Mengen bleiben in den kumulierten Artikelsummen enthalten, sind aber nicht erneut buchbar. Eine mehrdeutige Übermenge vor dem Wechsel zunächst auf die offene Menge korrigieren und danach gezielt der Einzelposition zuordnen. Die internen Zuordnungen bleiben getrennt. „Jetzt zugeordnet / Rest danach“ zeigt vor der Buchung die erwarteten Projekt- und freien Lagermengen aus genau dieser Eingabe. Die Vorschau ist keine Lagerbuchung und wird beim Buchen gegen den aktuellen Stand geprüft.
+                <div class="mb-2" invisible="not group_compatible">
+                    Gleiche Artikel mit gleichen Bestellkonditionen sind zusammengefasst.
+                    Teilmengen werden in der angezeigten Reihenfolge auf Projekte und Lager verteilt.
                 </div>
-                <div class="text-muted mb-2">
-                    Beim Ansichtswechsel bleiben Lieferscheindaten, Liefermengen und eindeutige Rückstellungen erhalten. Die Reihenfolge der Rückstellungen bleibt erhalten. Falls eine Sammelposition aus mehreren einzeln zurückgestellten Artikeln besteht, öffnet Rückgängig automatisch die Einzelansicht. Eine individuelle Mengenverteilung wird nicht automatisch geändert. Lieferscheinscan und interne Lieferabweichung bleiben ebenfalls erhalten. Überlieferungen nach dem Wechsel erneut bestätigen.
-                </div>
+                <details class="mb-2">
+                    <summary>Zuordnung, Rückstellungen und Übermengen</summary>
+                    „Einzelpositionen anzeigen“ trennt mehrere Bestellzeilen. „Details“ in der Eingangsliste
+                    öffnet einzelne Lagerbewegungen, etwa bei Seriennummern oder abweichender Verteilung.
+                    Zurückgestellte Artikel bleiben offen. Beim Ansichtswechsel bleiben Mengen und
+                    Lieferscheindaten erhalten. Übermengen bitte einer eindeutigen Position zuordnen
+                    und erneut bestätigen.
+                </details>
                 <field name="line_ids" nolabel="1">
                     <list editable="bottom" create="0" delete="0" decoration-muted="not is_open or is_skipped" decoration-danger="overdelivery_qty &gt; 0">
                         <field name="purchase_line_id" column_invisible="True"/>
                         <field name="is_open" column_invisible="True"/>
                         <field name="is_skipped" column_invisible="True"/>
-                        <field name="product_id" readonly="1"/>
-                        <field name="open_member_count" readonly="1" optional="show"/>
-                        <field name="allocation_label" readonly="1" optional="show"/>
+                        <field name="product_id" string="Artikel" options="{'no_open': True}" readonly="1"/>
+                        <field name="open_member_count" readonly="1" optional="hide"/>
+                        <field name="allocation_label" readonly="1" optional="hide"/>
                         <field name="uom_id" string="Lagereinheit" readonly="1"/>
                         <field name="ordered_qty" readonly="1"/>
-                        <field name="received_qty" readonly="1"/>
-                        <field name="open_qty" readonly="1"/>
+                        <field name="received_qty" string="Erhalten" readonly="1"/>
+                        <field name="open_qty" string="Offen" readonly="1"/>
                         <field name="delivery_qty" readonly="parent.superseded or not is_open or is_skipped"/>
                         <field name="allocation_preview" readonly="1" optional="show"/>
                         <field name="overdelivery_qty" readonly="1"/>

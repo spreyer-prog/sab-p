@@ -54,6 +54,7 @@ class SabSupplier(models.Model):
             order = Purchase.create({
                 'company_id': company.id,
                 'partner_id': partner.id,
+                'payment_term_id': partner.with_company(company).commercial_partner_id.property_supplier_payment_term_id.id,
                 'currency_id': company.currency_id.id,
                 'sab_is_suite_order': True,
                 'sab_supplier_id': self.id,

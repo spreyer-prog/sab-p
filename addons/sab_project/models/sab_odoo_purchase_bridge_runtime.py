@@ -359,6 +359,7 @@ class SabPurchaseRequirementOdooPurchaseRuntime(models.Model):
                         "currency_id": self.env.company.currency_id.id,
                         **({"picking_type_id": picking_type_id, "dest_address_id": False}
                            if picking_type_id else {}),
+                        "payment_term_id": partner.with_company(self.env.company).commercial_partner_id.property_supplier_payment_term_id.id,
                         "partner_id": partner.id,
                         "origin": ", ".join(project_refs),
                         "user_id": self.env.user.id,
