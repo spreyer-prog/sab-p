@@ -3,9 +3,10 @@
     <t t-name="sab_project.SabMaterialMatrixField">
         <t t-set="matrix" t-value="matrixDisplay"/>
         <div t-if="matrix.hasMatrix" class="sab_matrix_filters d-flex flex-wrap align-items-center gap-2 mb-2">
-            <input type="search" class="form-control" placeholder="Artikel, Artikelnummer, BMK, LV, Lieferant, Bestellung …"
+            <input type="search" class="form-control"
+                   t-att-placeholder="matrix.technical ? 'Artikel oder Artikelnummer suchen …' : 'Artikel, Artikelnummer, BMK, LV, Lieferant, Bestellung …'"
                    aria-label="Materialmatrix durchsuchen" t-model="filter.query" t-on-keydown="onFilterKeydown"/>
-            <select class="form-select" aria-label="Materialmatrix filtern" t-model="filter.mode">
+            <select t-if="!matrix.technical" class="form-select" aria-label="Materialmatrix filtern" t-model="filter.mode">
                 <option value="all">Alle Positionen</option>
                 <option value="active">Nur aktueller Materialbedarf</option>
                 <option value="cost">Aktueller EK unbekannt</option>
@@ -16,7 +17,7 @@
                     <option value="signal">Artikel-Ampel Rot / Gelb / unklar</option>
                 </t>
             </select>
-            <button type="button" class="btn btn-secondary" t-on-click="clearFilters">Filter zurücksetzen</button>
+            <button type="button" t-if="!matrix.technical || filter.query" class="btn btn-secondary" t-on-click="clearFilters">Filter zurücksetzen</button>
             <span class="text-muted" role="status" aria-live="polite">
                 <t t-esc="matrix.visible"/> von <t t-esc="matrix.total"/> Materialzeilen
             </span>
@@ -24,6 +25,11 @@
                 Nur Anzeige gefiltert – Gesamtwerte, Stücklisten und Export bleiben vollständig.
             </div>
         </div>
+        <button type="button" t-if="matrix.purchasing" class="btn btn-outline-secondary mb-2"
+                t-att-aria-expanded="filter.details" t-on-click="() => this.filter.details = !this.filter.details">
+            <t t-if="filter.details">Kompakte Matrix</t>
+            <t t-else="">Alle Spalten und Kostenvergleiche</t>
+        </button>
         <div class="o_field_html" t-on-click="onClick">
             <t t-out="matrix.content"/>
         </div>

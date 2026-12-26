@@ -196,6 +196,12 @@
                 <attribute name="invisible">bom_scope != 'procurement'</attribute>
                 <attribute name="col">1</attribute>
             </xpath>
+            <xpath expr="//header/button[@name='action_sab_print_material_matrix']" position="after">
+                <xpath expr="//group/button[@name='action_sab_export_material_matrix']" position="move"/>
+            </xpath>
+            <xpath expr="//header/button[@name='action_sab_export_material_matrix']" position="attributes">
+                <attribute name="invisible" add="bom_scope != 'procurement'" separator=" or "/>
+            </xpath>
             <!-- The cabinet-first purchasing package uses the actual editable matrix.
                  Keep one widget, in front of the metadata and supplementary lists. -->
             <xpath expr="//sheet/group[field[@name='name'] and field[@name='project_id']]" position="before">

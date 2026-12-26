@@ -24,12 +24,12 @@
         <field name="arch" type="xml">
             <xpath expr="//list" position="inside">
                 <header>
-                    <button name="action_sab_direct_order"
+                    <button name="action_sab_choose_order"
                             type="object"
-                            string="Bestellung freigeben"
+                            string="Bestellen"
                             icon="fa-check"
-                            groups="sab_project.group_sab_purchase_approver,base.group_system"
-                            confirm="Ausgewählte Bestellungen verbindlich freigeben? Die Belege bleiben getrennt. Es wird keine E-Mail versendet."/>
+                            invisible="not context.get('sab_order_dashboard') or context.get('sab_supplier_inquiry_mode')"
+                            groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
                     <button name="action_sab_merge_selected_orders"
                             type="object"
                             string="Nach Lieferant zusammenfassen"
@@ -47,7 +47,7 @@
         </field>
     </record>
 
-    <!-- Im Beleg bewusst zwischen Lieferantenanfrage und echter Bestellung wählen. -->
+    <!-- Nur der ausdrücklich geöffnete Anfragebereich bietet Angebotsanfragen an. -->
     <record id="view_sab_standard_purchase_order_form_choice" model="ir.ui.view">
         <field name="name">purchase.order.sab.p.form.choice</field>
         <field name="model">purchase.order</field>
@@ -59,7 +59,7 @@
                         type="object"
                         string="Angebotsanfrage an Lieferanten"
                         icon="fa-envelope"
-                        invisible="not sab_is_suite_order or state not in ('draft','sent')"
+                        invisible="not sab_is_suite_order or not context.get('sab_supplier_inquiry_mode') or state not in ('draft','sent')"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
             </xpath>
         </field>

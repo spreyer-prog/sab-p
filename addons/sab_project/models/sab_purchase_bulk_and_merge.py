@@ -188,15 +188,11 @@ class PurchaseOrderSabBulkAndMerge(models.Model):
 
     def action_sab_merge_selected_orders(self):
         targets = self._sab_merge_by_supplier()
-        return {
-            "type": "ir.actions.act_window",
-            "name": _("Bestellvorschläge nach Lieferant"),
-            "res_model": "purchase.order",
-            "view_mode": "list,form",
-            "domain": [("id", "in", targets.ids)],
-            "context": {"create": False},
-            "target": "current",
-        }
+        action = self.env["ir.actions.actions"]._for_xml_id("sab_project.action_sab_order_dashboard")
+        action.update(name=_("Bestellvorschläge nach Lieferant"),
+                      domain=[("id", "in", targets.ids)],
+                      context={"create": False, "sab_order_dashboard": True})
+        return action
 
     def action_sab_direct_order(self):
         """Approve selected orders, never merge or submit them first.

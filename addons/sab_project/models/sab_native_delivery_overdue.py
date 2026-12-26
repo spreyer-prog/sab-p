@@ -4,6 +4,7 @@ from markupsafe import Markup
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import email_normalize, email_split
+from .sab_vendor_contact import _development, _recipient
 
 
 class PurchaseOrderLineSabDeliveryOverdue(models.Model):
@@ -14,15 +15,19 @@ class PurchaseOrderLineSabDeliveryOverdue(models.Model):
         search='_search_sab_delivery_overdue_days',
     )
 
-    @api.depends('date_planned', 'sab_receipt_line_status')
+    @api.depends('date_planned', 'sab_receipt_line_status', 'order_id.sab_is_suite_order',
+                 'order_id.sab_order_sent_at', 'order_id.sab_order_dispatch_state')
     @api.depends_context('tz')
     def _compute_sab_delivery_overdue_days(self):
         today = fields.Date.context_today(self)
         for line in self:
             date = fields.Date.to_date(line.date_planned)
+            order = line.order_id
+            dispatched = not order.sab_is_suite_order or (
+                order.sab_order_dispatch_state == 'sent' and order.sab_order_sent_at)
             line.sab_delivery_overdue_days = (
                 max((today - date).days, 0)
-                if date and line.sab_receipt_line_status in ('open', 'partial') else 0
+                if dispatched and date and line.sab_receipt_line_status in ('open', 'partial') else 0
             )
 
 
@@ -31,6 +36,8 @@ class PurchaseOrderLineSabDeliveryOverdue(models.Model):
         return [
             ('order_id.sab_is_suite_order', '=', True),
             ('order_id.state', '=', 'purchase'),
+            ('order_id.sab_order_dispatch_state', '=', 'sent'),
+            ('order_id.sab_order_sent_at', '!=', False),
             ('sab_receipt_line_status', 'in', ('open', 'partial')),
             ('date_planned', '<', fields.Datetime.to_datetime(fields.Date.context_today(self))),
         ]
@@ -65,7 +72,8 @@ class PurchaseOrderLineSabDeliveryOverdue(models.Model):
                 raise ValidationError('Die Auswahl enthält nicht mehr überfällige Artikel. Bitte aktualisieren.')
             for order in orders:
                 lines = current.filtered(lambda line: line.order_id == order)
-                address = order.partner_id.email or ''
+                address = (_recipient(self.env, order.partner_id) if _development(self.env)
+                           else order.partner_id.email) or ''
                 sender = self.env.user.email or order.company_id.email or ''
                 if any('\n' in value or '\r' in value or len(email_split(value)) != 1
                        for value in (address, sender)):

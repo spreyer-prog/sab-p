@@ -317,7 +317,7 @@
         <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
         <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
         <field name="domain">[('sab_is_suite_order','=',True),('state','in',('draft','sent','to approve'))]</field>
-        <field name="context">{'create': False}</field>
+        <field name="context">{'create': False, 'sab_order_dashboard': True}</field>
     </record>
 
     <record id="action_sab_standard_purchase_order_open" model="ir.actions.act_window">
@@ -337,7 +337,7 @@
         <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
         <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
         <field name="domain">[('sab_is_suite_order','=',True)]</field>
-        <field name="context">{'create': False}</field>
+        <field name="context">{'create': False, 'sab_order_dashboard': True}</field>
     </record>
 
     <!-- Bestehende SAB-P-Menüpunkte bleiben erhalten, zeigen aber die echten Odoo-Dokumente. -->

@@ -410,3 +410,21 @@ Auf dem Entwicklungszweig verwendet der Bestellversand ausschließlich den unter
 **Einkauf → Freigegebene Materiallisten → Direkt bestellen** funktioniert auch ohne reservierbaren Bestand. In der Auftragsmatrix öffnet „Offene Bestellpositionen → Bestellung vorbereiten“ die markierten Positionen oder ohne Markierung alle offenen Positionen der gefilterten Auftragsliste. Fehlende Lieferanten zuerst zuordnen und „Übernehmen und Kosten prüfen“ wählen. Der Kostenvergleich umfasst die ursprüngliche Auswahl. Beim erstmaligen Zuordnen eines Lieferanten zu einem unveränderten Artikel darf bereits ein Fertigungsauftrag bestehen. Die Sperre für technische Änderungen bleibt bestehen.
 
 „Bestellen“ im Kostenvergleich erstellt Entwürfe je Lieferant. „Bestellungen zum Auftrag“ zeigt verknüpfte Bestellungen. Freigabe und Versand erfolgen gesondert unter **Einkauf → Bestellungen**. Ein Fertigungsauftrag löst keine Lieferantenbestellung aus.
+
+### Artikelzeilen in der technischen Matrix ab Version 19.0.5.178.365
+
+Unter **Einzelstücklisten – technisch bearbeiten** entfernt der Papierkorb links am Artikel alle Zuordnungen dieser Zeile in den angezeigten Verteilern. Der gebogene Pfeil stellt die Mengen vor dem Entfernen wieder her. Eine einzelne Menge lässt sich mit 0 oder einem leeren Feld entfernen. Solange noch eine Menge übrig ist, bleibt die Zeile sichtbar.
+
+„Entwurf speichern“ oder „Änderungen und Kosten prüfen“ übernimmt die Änderungen nach Bestätigung. Neue Zeilen ohne Menge entfallen automatisch. Bei einem Schloss ist mindestens eine Zuordnung geschützt. Dann lassen sich nur einzelne Mengen in den offenen Entwürfen ändern. Artikelstamm und ursprüngliches Angebot bleiben erhalten.
+
+### Technik und Einkauf ab Version 19.0.5.178.365
+
+**Technik → Stücklistenübersicht** und **Auftrag → Stücklisten öffnen** führen bei den neuen Einzel- und Gesamtstücklisten zur Materialmatrix. Sie zeigt Artikel, Artikelnummer, Einheit, Gesamtmenge und die Mengen je Verteiler. Entfallene Angebotspositionen bleiben in der Kostenhistorie. Die aktuelle Materialliste zeigt nur tatsächlichen Bedarf. „Details“ öffnet die vollständige Ansicht. Die Kostenprüfung zur Freigabe und die vollständigen Druck- und Excel-Ausgaben bleiben erhalten.
+
+**Einkauf → Freigegebene Materiallisten → Bearbeiten** öffnet die kompakte Matrix mit Angebots-EK, aktuellem EK, Abweichung und Lieferant. „Alle Spalten und Kostenvergleiche“ zeigt zusätzliche Angaben und den Technikvergleich.
+
+**Einkauf → Bestellungen → Bestellen** öffnet für eine oder mehrere Bestellungen eine Auswahl. Das Öffnen und Abbrechen lösen keine Freigabe und keinen Versand aus.
+
+- „Manuell freigeben“ gibt die ausgewählten Entwürfe intern frei. Es gibt keinen Versandnachweis. Die Bestellung ist unter „Freigegeben, Versand offen“ zu finden. Wareneingang und automatische Liefererinnerungen bleiben bis zum bestätigten Versand gesperrt.
+- „Per E-Mail bestellen“ zeigt die Empfänger und erfordert eine Bestätigung. Für offene Entwürfe sind zusätzlich Freigaberechte erforderlich. Jede Bestellung geht mit ihrem PDF einzeln in die Warteschlange. Im Entwicklungsbetrieb gilt die konfigurierte Testadresse. Erst der erfolgreiche Versand setzt das Versanddatum.
+- Wer ausschließlich Einkaufsrechte hat, kann bereits intern freigegebene Bestellungen versenden. Wer ausschließlich freigeben darf, erhält keine Versandfunktion.

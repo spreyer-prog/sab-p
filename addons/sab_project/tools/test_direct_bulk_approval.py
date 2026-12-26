@@ -113,12 +113,21 @@ class TestDirectBulkApproval(unittest.TestCase):
         self.assertRaises(AccessError, load_action(), orders)
         self.assertEqual(orders.events[-1], ("approve", [1]))
 
-    def test_list_action_requires_selection_and_approval_group(self):
-        buttons = ElementTree.parse(VIEW).findall(".//header/button[@name='action_sab_direct_order']")
+    def test_list_action_requires_selection_and_separate_approval_or_dispatch(self):
+        arch = ElementTree.parse(VIEW)
+        self.assertFalse(arch.findall(".//header/button[@name='action_sab_direct_order']"))
+        buttons = arch.findall(".//header/button[@name='action_sab_choose_order']")
         self.assertEqual(len(buttons), 1)
         self.assertEqual(buttons[0].get("type"), "object")
-        self.assertEqual(buttons[0].get("string"), "Bestellung freigeben")
+        self.assertEqual(buttons[0].get("string"), "Bestellen")
         self.assertEqual(buttons[0].get("groups"),
-                         "sab_project.group_sab_purchase_approver,base.group_system")
+                         "sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system")
         self.assertNotEqual(buttons[0].get("display"), "always")
-        self.assertTrue(buttons[0].get("confirm"))
+        dashboard = ElementTree.parse(ROOT / "views" / "sab_order_dashboard_views.xml")
+        manual, = dashboard.findall(".//footer/button[@name='action_manual']")
+        self.assertEqual(manual.get("groups"), "sab_project.group_sab_purchase_approver,base.group_system")
+        self.assertEqual(manual.get("invisible"), "not can_manual")
+        mail, = dashboard.findall(".//footer/button[@name='action_mail']")
+        self.assertEqual(mail.get("groups"), "sab_project.group_sab_purchasing,base.group_system")
+        self.assertEqual(mail.get("invisible"), "not can_mail")
+        self.assertTrue(mail.get("confirm"))

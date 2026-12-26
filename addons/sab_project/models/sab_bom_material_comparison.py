@@ -52,6 +52,7 @@ class MaterialComparisonBom(models.Model):
     sab_material_comparison_html = fields.Html(string='Materialkosten je Schrank und Position',
         compute='_compute_material_comparison_html', sanitize=True)
 
+    @api.depends_context('uid', 'company', 'lang')
     @api.depends('line_ids', 'line_ids.quantity', 'line_ids.unit_purchase_price',
         'line_ids.product_id', 'line_ids.odoo_product_id', 'line_ids.optional',
         'line_ids.sab_material_removed', 'line_ids.sab_lv_position',
@@ -136,32 +137,36 @@ class MaterialComparisonBom(models.Model):
                     _difference(offer_change['delta'], offer_change['percent'], currency),
                     _difference(tech_change['delta'], tech_change['percent'], currency)))
 
-        # Restrict project totals to this company and actual generated cabinets.
-        company = self._sab_purchase_workflow_order().company_id
-        project_cabinets = self.env['sab.project.bom'].search([
-            ('project_id', '=', self.project_id.id), ('order_id.company_id', '=', company.id),
-            ('bom_scope', '=', 'cabinet'), ('sab_cabinet_first', '=', True)])
-        projected_ids = {c._origin.id or c.id for c in cabinets}
-        project_rows = [r for c in project_cabinets if c.id not in projected_ids for r in c._sab_material_rows()]
-        project_rows += current_rows
-        project_offer = [r for c in project_cabinets for r in (c.sab_material_baseline or [])]
-        project_offer_known = bool(project_cabinets) and all(c.sab_material_baseline_known for c in project_cabinets)
-        project_tech_known = bool(project_cabinets) and all(c.sab_material_release_known for c in project_cabinets)
-        project_offer_cost = known_amount(project_offer if project_offer_known else None, False)
-        project_tech_cost = sum(project_cabinets.mapped('sab_material_release_ek')) if project_tech_known else None
-        if any(c.sab_material_release_rows_known
-               and known_amount(c.sab_material_release_rows or [], False) is None
-               for c in project_cabinets):
-            project_tech_cost = None
-        project_current_cost = known_amount(project_rows, False)
-        project_offer_delta = visible_delta(project_current_cost, project_offer_cost)
-        project_tech_delta = visible_delta(project_current_cost, project_tech_cost)
-        summary_rows.append((Markup('<strong>%s</strong>') % _('Projekt: alle erzeugten Schrankstücklisten'),
-            _money(project_offer_cost, currency), _money(project_tech_cost, currency),
-            _money(project_current_cost, currency),
-            _difference(project_offer_delta['delta'], project_offer_delta['percent'], currency),
-            _difference(project_tech_delta['delta'], project_tech_delta['percent'], currency),
-            _money(known_amount(project_rows, True), currency)))
+        # Pure approvers can inspect this package, but cannot traverse sale.order.
+        # Avoid displaying partial totals or granting any extra sales permissions.
+        project_access = self.env['sale.order'].has_access('read')
+        if project_access:
+            # Restrict project totals to this company and actual generated cabinets.
+            company = self._sab_purchase_workflow_order().company_id
+            project_cabinets = self.env['sab.project.bom'].search([
+                ('project_id', '=', self.project_id.id), ('order_id.company_id', '=', company.id),
+                ('bom_scope', '=', 'cabinet'), ('sab_cabinet_first', '=', True)])
+            projected_ids = {c._origin.id or c.id for c in cabinets}
+            project_rows = [r for c in project_cabinets if c.id not in projected_ids for r in c._sab_material_rows()]
+            project_rows += current_rows
+            project_offer = [r for c in project_cabinets for r in (c.sab_material_baseline or [])]
+            project_offer_known = bool(project_cabinets) and all(c.sab_material_baseline_known for c in project_cabinets)
+            project_tech_known = bool(project_cabinets) and all(c.sab_material_release_known for c in project_cabinets)
+            project_offer_cost = known_amount(project_offer if project_offer_known else None, False)
+            project_tech_cost = sum(project_cabinets.mapped('sab_material_release_ek')) if project_tech_known else None
+            if any(c.sab_material_release_rows_known
+                   and known_amount(c.sab_material_release_rows or [], False) is None
+                   for c in project_cabinets):
+                project_tech_cost = None
+            project_current_cost = known_amount(project_rows, False)
+            project_offer_delta = visible_delta(project_current_cost, project_offer_cost)
+            project_tech_delta = visible_delta(project_current_cost, project_tech_cost)
+            summary_rows.append((Markup('<strong>%s</strong>') % _('Projekt: alle erzeugten Schrankstücklisten'),
+                _money(project_offer_cost, currency), _money(project_tech_cost, currency),
+                _money(project_current_cost, currency),
+                _difference(project_offer_delta['delta'], project_offer_delta['percent'], currency),
+                _difference(project_tech_delta['delta'], project_tech_delta['percent'], currency),
+                _money(known_amount(project_rows, True), currency)))
         summary = _table([_('Schrank / Projekt'), _('Angebot'), _('Technikfreigabe'), _('Aktuell'),
             _('Abweichung Angebot'), _('Abweichung Technik'), _('Optional aktuell')], summary_rows)
         detail = _table([_('Schrank / LV'), _('Angebot: Artikel, Menge, EK'),
@@ -171,6 +176,9 @@ class MaterialComparisonBom(models.Model):
             'Netto-Materialkosten. Optionale Positionen sind separat bewertet und nicht in den '
             'Abweichungen enthalten. Nicht erfasst bedeutet unbekannte Vergleichsbasis oder fehlender EK, nicht null Euro. '
             'Projektkosten zählen jede erzeugte Schrankstückliste einmal; Beschaffungspakete werden nicht addiert.')
+        if not project_access:
+            note = Markup('<p class="text-muted">%s</p>') % _(
+                'Netto-Materialkosten der ausgewählten Verteiler. Für die Projektsumme fehlt die Leseberechtigung.')
         return summary + note + detail
 
 

@@ -34,6 +34,36 @@ class TestSabOrderDashboard(TransactionCase):
             })],
         })
 
+    def test_order_choice_manual_approval_is_not_a_dispatch(self):
+        order = self._order().with_context(sab_order_dashboard=True)
+        with patch.object(type(self.env["mail.mail"]), "send_after_commit") as outbox:
+            action = order.action_sab_choose_order()
+            wizard = self.env[action["res_model"]].browse(action["res_id"])
+            self.assertTrue(wizard.can_manual and wizard.can_mail)
+            self.assertEqual(order.state, "draft")
+            with self.assertRaises(AccessError):
+                order.with_user(self.warehouse).action_sab_choose_order()
+            wizard.action_manual()
+            self.assertEqual(order.state, "purchase")
+            self.assertFalse(order.sab_order_sent_at or order.sab_order_mail_id or order.sab_order_dispatch_state)
+            with self.assertRaises(ValidationError):
+                wizard.action_mail()
+            outbox.assert_not_called()
+        buyer = order.with_user(self.buyer)
+        action = buyer.action_sab_choose_order()
+        wizard = buyer.env[action["res_model"]].browse(action["res_id"])
+        self.assertFalse(wizard.can_manual)
+        self.assertTrue(wizard.can_mail)
+        with (
+            patch.object(type(self.env["ir.actions.report"]), "_render_qweb_pdf",
+                         return_value=(b"%PDF-1.4 test", "pdf")),
+            patch.object(type(self.env["mail.mail"]), "send_after_commit") as outbox,
+        ):
+            wizard.action_mail()
+            outbox.assert_called_once()
+            self.assertEqual(order.sab_order_dispatch_state, "pending")
+            self.assertFalse(order.sab_order_sent_at)
+
     def test_vendor_missing_opens_editor_before_approval_and_never_queues(self):
         vendor = self.env["sab.supplier"].create({"name": "SYN Lieferant ohne Kontaktdaten"})
         action = vendor.with_user(self.buyer).action_sab_create_free_purchase_order()

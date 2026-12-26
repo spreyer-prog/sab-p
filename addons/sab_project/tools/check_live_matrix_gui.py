@@ -117,6 +117,7 @@ def seed(env):
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
         'approver_uid': approver.id,
+        'technical_queue': env.ref('sab_project.action_sab_technical_queue').id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
         'addition': addition.id, 'addition_key': addition_key}), flush=True)
 
@@ -151,7 +152,24 @@ def approve_handover(browser, base, fixture, buyer_request, package_id, expect, 
         approver = rpc(context.request, '/web/session/authenticate', {
             'db': 'sab_ci', 'login': APPROVER_LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
         assert approver['uid'] == fixture['approver_uid']
-        page.goto(f'/odoo/sab.project.bom/{package_id}')
+        # Approvers work in Technik > Stücklistenübersicht. Select the exact
+        # material request even if other packages are waiting for approval.
+        pending = read(context.request, 'sab.project.bom', [package_id], [
+            'procurement_reference', 'sab_handed_over', 'purchase_release_state'])[package_id]
+        reference = pending['procurement_reference']
+        assert reference and not pending['sab_handed_over']
+        assert pending['purchase_release_state'] == 'not_released'
+        page.goto(f'/odoo/action-{fixture["technical_queue"]}')
+        reference_cell = page.locator('td[name="procurement_reference"]').filter(
+            has_text=re.compile(r'^\s*' + re.escape(reference) + r'\s*$'))
+        package_row = page.locator('tr.o_data_row').filter(has=reference_cell)
+        expect(package_row).to_have_count(1, timeout=30000)
+        reference_cell.click()
+        summary = page.locator('.o_field_widget[name="sab_technical_summary"]')
+        expect(summary.locator('.sab_technical_summary')).to_be_visible()
+        expect(summary).to_contain_text('UV3')
+        expect(summary).not_to_contain_text('Angebots-EK')
+        expect(summary).not_to_contain_text('Aktueller EK')
         page.locator('button[name="action_review_purchase_costs"]:visible').click()
         review = page.locator('.modal:visible').last
         for field, amount in [('calculated_ek', 60), ('current_ek', 90), ('delta', 30)]:

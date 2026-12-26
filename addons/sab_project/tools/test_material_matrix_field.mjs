@@ -251,3 +251,49 @@ test("project matrix routes article-level purchase actions but not technical-wid
     }
     assert.deepEqual(calls, []);
 });
+
+test("technical row removal and undo preserve allocations, draft edits and locked rows", () => {
+    const js = readFileSync(new URL("../static/src/js/technical_matrix.js", import.meta.url), "utf8")
+        .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+    const Matrix = vm.runInNewContext(js + "\nTechnicalMatrix", { ...scope, clearTimeout });
+    const matrix = new Matrix();
+    matrix.state = {};
+    matrix.setGrid({
+        columns: [{ id: 1, editable: true }, { id: 2, editable: true }, { id: 3, editable: false }],
+        rows: [
+            { key: "A", cells: { 1: [{ id: 11, qty: 2 }, { id: 12, qty: 3 }], 2: [{ id: 21, qty: 4 }] } },
+            { key: "B", cells: { 1: [{ id: 13, qty: 5 }], 3: [{ id: 31, qty: 6 }] } },
+        ],
+    });
+    const [row, locked] = matrix.state.rows;
+    const edits = () => Object.values(matrix.state.edits).map(e => [e.bom_id, e.line_id, e.qty])
+        .sort((a, b) => a[1] - b[1]);
+    const widget = new Matrix.components.TechnicalRow();
+    widget.props = { row, onEdit: matrix.onEdit.bind(matrix) };
+    const cell = row.cells[0];
+    widget.input(cell, cell.lines[1], { target: { value: "7,50" } });
+    matrix.removeRow(row);
+    assert.equal(widget.removing, true);
+    assert.deepEqual(edits(), [[1, 11, 0], [1, 12, 0], [2, 21, 0]]);
+    matrix.removeRow(row);
+    assert.equal(widget.removing, false);
+    assert.equal(cell.lines[1].text, "7,50");
+    assert.deepEqual(edits(), [[1, 12, 7.5]]);
+    matrix.removeRow(locked);
+    assert.equal(locked.locked, true);
+    assert.deepEqual(edits(), [[1, 12, 7.5]]);
+
+    matrix.add({ key: "new" });
+    const fresh = matrix.state.rows.at(-1);
+    matrix.removeRow(fresh);
+    assert.equal(matrix.state.rows.includes(fresh), false);
+    assert.deepEqual(edits(), [[1, 12, 7.5]]);
+    matrix.add({ key: "new" });
+    widget.props.row = matrix.state.rows.at(-1);
+    const added = widget.props.row.cells[1];
+    widget.input(added, added.lines[0], { target: { value: "9" } });
+    matrix.removeRow(widget.props.row);
+    assert.deepEqual(edits(), [[1, 12, 7.5]]);
+    matrix.removeRow(widget.props.row);
+    assert.deepEqual(edits(), [[2, 0, 9], [1, 12, 7.5]]);
+});

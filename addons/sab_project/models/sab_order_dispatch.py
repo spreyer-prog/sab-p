@@ -1,8 +1,9 @@
 """One checked, order-specific PDF per native outbox entry. No SMTP in the RPC."""
 from odoo import _, api, fields, models, tools, Command
 from odoo.exceptions import AccessError, ValidationError
+from .sab_material_logic import fingerprint
 from .sab_purchase_dispatch_envelope import dispatch_prepared_digest
-from .sab_vendor_contact import _missing, _recipient
+from .sab_vendor_contact import _development, _missing, _recipient
 from .sab_native_purchase_material_validation import _assert_bound_supplier_line
 
 
@@ -79,6 +80,19 @@ class PurchaseOrderDispatch(models.Model):
             packages = order.sab_procurement_bom_ids | order.order_line._sab_material_requirements().mapped("bom_id")
             if any(bom.state != "released" or bom.purchase_release_state != "released" for bom in packages):
                 raise ValidationError(_("Materialanforderung noch nicht für den Einkauf freigegeben."))
+
+    def action_sab_choose_order(self):
+        return self.env["sab.order.choice"]._open(self)
+
+    @api.model
+    def _get_orders_to_remind(self):
+        # Core reminders target the vendor directly and cannot use our test address.
+        development = _development(self.env)
+        return super()._get_orders_to_remind().filtered(
+            lambda o: not o.sab_is_suite_order or (
+                not development and o.sab_order_dispatch_state == "sent" and o.sab_order_sent_at
+            )
+        )
 
     def action_sab_order_and_send(self):
         if not self or not self.env.context.get("sab_order_dashboard"):
@@ -158,6 +172,93 @@ class PurchaseOrderDispatch(models.Model):
             mail_id=mail.id, message_record_id=mail.mail_message_id.id,
             build_sender=mail.email_from, variants=variants,
         )
+
+
+class SabOrderChoice(models.TransientModel):
+    """Keep the selected orders fixed while the buyer chooses how to proceed."""
+    _name = "sab.order.choice"
+    _description = "SAB-P Bestellung freigeben oder versenden"
+
+    order_ids = fields.Many2many("purchase.order", string="Bestellungen", readonly=True)
+    snapshot = fields.Char(required=True, readonly=True)
+    can_manual = fields.Boolean(readonly=True)
+    can_mail = fields.Boolean(readonly=True)
+    needs_approval = fields.Boolean(readonly=True)
+    test_mode = fields.Boolean(readonly=True)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_("Bitte die Auswahl über „Bestellen“ öffnen."))
+
+    def write(self, vals):
+        raise AccessError(_("Die Bestellauswahl darf nicht verändert werden."))
+
+    @api.model
+    def _checked_orders(self, orders):
+        orders = orders.with_context({"allowed_company_ids": self.env.companies.ids, "lang": self.env.lang})
+        if not orders or orders != orders.exists():
+            raise ValidationError(_("Bitte aktuelle Bestellungen auswählen."))
+        orders.check_access("write")
+        orders._sab_lock_membership_heads()
+        orders.invalidate_recordset()
+        if any(not o.sab_is_suite_order or o.company_id not in self.env.companies
+               or o.state not in ("draft", "sent", "to approve", "purchase")
+               or o.sab_order_sent_at or o.sab_order_dispatch_state in ("pending", "sent") for o in orders):
+            raise ValidationError(_("Bitte nur offene, noch nicht zum Versand angemeldete SAB-P-Bestellungen auswählen."))
+        return orders
+
+    @api.model
+    def _snapshot(self, orders, mail):
+        return fingerprint([{
+            "id": order.id, "company": order.company_id.id, "vendor": order.partner_id.id,
+            "state": order.state, "updated": order.write_date, "total": order.amount_total,
+            "lines": [(line.id, line.write_date, line.product_id.id, line.product_qty, line.price_unit)
+                      for line in order.order_line.sorted("id")],
+            "recipient": _recipient(order.env, order.partner_id) if mail else False,
+            "test": order.sab_vendor_test if mail else False,
+        } for order in orders])
+
+    @api.model
+    def _open(self, orders):
+        admin = self.env.is_superuser() or self.env.user.has_group("base.group_system")
+        buyer = admin or self.env.user.has_group("sab_project.group_sab_purchasing")
+        approver = admin or self.env.user.has_group("sab_project.group_sab_purchase_approver")
+        if not (buyer or approver):
+            raise AccessError(_("Diese Auswahl ist Einkauf und Bestellfreigabe vorbehalten."))
+        orders = self._checked_orders(orders)
+        pending = any(o.state != "purchase" for o in orders)
+        mail = buyer and bool(self.env.context.get("sab_order_dashboard")) and (not pending or approver)
+        wizard = super(SabOrderChoice, self.with_env(orders.env)).create({
+            "order_ids": [Command.set(orders.ids)], "snapshot": self._snapshot(orders, mail),
+            "needs_approval": pending, "can_manual": pending and approver, "can_mail": mail,
+            "test_mode": mail and any(orders.mapped("sab_vendor_test")),
+        })
+        return {"type": "ir.actions.act_window", "name": _("Bestellen"),
+                "res_model": self._name, "res_id": wizard.id, "view_mode": "form", "target": "new",
+                "views": [(self.env.ref("sab_project.view_sab_order_choice").id, "form")]}
+
+    def _selection(self, mail):
+        self.ensure_one()
+        self.check_access("read")
+        if not (self.can_mail if mail else self.can_manual):
+            raise AccessError(_("Diese Aktion ist für Ihre Bestellauswahl nicht verfügbar."))
+        orders = self._checked_orders(self.order_ids)
+        if self._snapshot(orders, self.can_mail) != self.snapshot:
+            raise ValidationError(_("Bestellung oder Empfänger geändert. Bitte „Bestellen“ erneut öffnen."))
+        return orders
+
+    def action_mail(self):
+        # The dispatch service rechecks the buyer, native approval rights,
+        # supplier, signals and actual recipient before queuing any email.
+        return self._selection(True).with_context(sab_order_dashboard=True).action_sab_order_and_send()
+
+    def action_manual(self):
+        with self.env.cr.savepoint():
+            orders = self._selection(False).filtered(lambda o: o.state != "purchase")
+            orders.action_sab_direct_order()
+            if any(o.state != "purchase" for o in orders):
+                raise ValidationError(_("Nicht alle Bestellungen konnten freigegeben werden."))
+        return {"type": "ir.actions.client", "tag": "reload"}
 
 
 class MailOrderDispatch(models.Model):

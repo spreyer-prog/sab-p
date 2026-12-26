@@ -40,7 +40,8 @@
     position: sticky;
     left: 0;
     z-index: 2;
-    background-color: var(--bs-body-bg, white);
+    background-color: var(--body-bg, var(--bs-body-bg, #fff));
+    color: var(--body-color, var(--bs-body-color, #212529));
 }
 .o_list_table:has(> thead th[data-name="sab_project_reference"]):has(> thead th[data-name="name"]):has(> thead th[data-name="partner_id"]) th[data-name="sab_project_reference"] {
     z-index: 3;
@@ -77,7 +78,8 @@
     position: sticky;
     left: 0;
     z-index: 2;
-    background-color: var(--bs-body-bg, white);
+    background-color: var(--body-bg, var(--bs-body-bg, #fff));
+    color: var(--body-color, var(--bs-body-color, #212529));
 }
 .sab_material_matrix_table :is(th, td):nth-child(2) {
     box-sizing: border-box;
@@ -129,6 +131,19 @@
     width: auto;
     max-width: 100%;
 }
-.sab_material_matrix_table > tbody > tr[hidden] {
+.sab_material_matrix_table > tbody > tr[hidden],
+.sab_material_matrix_table :is(td, th)[hidden] {
     display: none !important;
+}
+.sab_technical_summary :is(th, td):nth-child(n+5) {
+    text-align: right;
+}
+.sab_technical_summary :is(th, td):nth-child(5) {
+    font-weight: 700;
+    background-color: var(--tertiary-bg, rgba(128, 128, 128, .09));
+}
+.sab_technical_summary td {
+    padding-block: 9px;
+    font-variant-numeric: tabular-nums;
+    vertical-align: middle;
 }

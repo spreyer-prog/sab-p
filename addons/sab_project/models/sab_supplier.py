@@ -72,4 +72,4 @@ class SabSupplier(models.Model):
         return {'type': 'ir.actions.act_window', 'name': _('Neue Bestellung'),
                 'res_model': 'purchase.order', 'res_id': order.id,
                 'views': [(self.env.ref('purchase.purchase_order_form').id, 'form')],
-                'view_mode': 'form', 'target': 'current', 'context': {'create': False}}
+                'view_mode': 'form', 'target': 'current', 'context': {'create': False, 'sab_order_dashboard': True}}

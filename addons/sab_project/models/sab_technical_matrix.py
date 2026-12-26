@@ -2,13 +2,15 @@
 from collections import Counter, defaultdict
 import re
 
-from odoo import fields, models, _
+from markupsafe import Markup
+from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
 
 from .sab_bom_material_control import _engineer
 from .sab_bom_material_technical_audit import _technical_edit
 from .sab_material_logic import fingerprint, material_key
+from .sab_material_matrix import matrix_data
 from .sab_material_matrix_add import _matrix_add_unit, _matrix_add_suggested_price
 from .sab_sale_order_bom_navigation import _order_matrix_cabinets
 from .sab_technical_matrix_diff import allocation_label, cabinet_review, valid_ids, validate_edits
@@ -53,6 +55,84 @@ class TechnicalOrderMatrix(models.Model):
 
 class TechnicalMatrix(models.Model):
     _inherit = 'sab.project.bom'
+
+    sab_technical_summary = fields.Html(
+        string='Materialmatrix', compute='_compute_technical_summary', compute_sudo=False, sanitize=True)
+
+    @api.model
+    def _sab_technical_views(self):
+        return [(self.env.ref('sab_project.view_sab_technical_queue').id, 'list'),
+                (self.env.ref('sab_project.view_sab_technical_bom_form').id, 'form')]
+
+    def action_sab_technical_lists(self):
+        self._sab_grid_scope()
+        return {'type': 'ir.actions.act_window', 'name': _('Einzelstücklisten'),
+                'res_model': self._name, 'view_mode': 'list,form', 'views': self._sab_technical_views(),
+                'domain': [('id', 'in', self.ids)], 'context': {'create': False}, 'target': 'current'}
+
+    @api.depends_context('uid', 'company', 'lang')
+    @api.depends('bom_scope', 'name', 'cabinet_line_id.description', 'source_cabinet_bom_ids.name',
+                 'source_cabinet_bom_ids.cabinet_line_id.description', 'line_ids.source_cabinet_bom_id',
+                 'line_ids.quantity', 'line_ids.unit', 'line_ids.optional', 'line_ids.sab_material_removed',
+                 'line_ids.odoo_product_id', 'line_ids.product_id', 'line_ids.product_id.odoo_product_id',
+                 'line_ids.odoo_product_id.default_code', 'line_ids.sequence')
+    def _compute_technical_summary(self):
+        for bom in self:
+            try:
+                bom.sab_technical_summary = bom._sab_render_technical_summary()
+            except ValueError as exc:
+                bom.sab_technical_summary = Markup('<p class="text-warning">%s</p>') % str(exc)
+
+    def _sab_render_technical_summary(self):
+        """Only live quantities for this BOM. Never pull reference-only articles into the shop list."""
+        self.ensure_one()
+        self.check_access('read')
+        cabinets = self if self.bom_scope == 'cabinet' else self.source_cabinet_bom_ids.sorted('id')
+        cabinets.check_access('read')
+        self.line_ids.check_access('read')
+        columns = [(b.id, b.cabinet_line_id.description or b.name) for b in cabinets]
+        names = Counter(label for _, label in columns)
+        materials, articles = [], {}
+        for line in self.line_ids.sorted(lambda item: (item.sequence, item.id)):
+            if line.sab_material_removed or not line.quantity:
+                continue
+            product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
+            if not product:
+                continue
+            entry = {'id': line.id, 'product_id': line.product_id.id,
+                     'odoo_product_id': product.id if product._name == 'product.product' else False,
+                     'quantity': line.quantity, 'unit': line.unit, 'optional': line.optional,
+                     'cabinet_id': self.id if self.bom_scope == 'cabinet' else line.source_cabinet_bom_id.id}
+            articles[material_key(entry)] = product
+            materials.append(entry)
+        rows = matrix_data(columns, materials)
+        if not rows:
+            return Markup('<p class="text-muted">%s</p>') % _('Noch kein Material zugeordnet.')
+        headers = ['Pos.', 'Artikel', 'Artikelnummer', 'Einheit', 'Gesamtmenge']
+        headers.extend(label if names[label] == 1 else '%s (#%s)' % (label, cid) for cid, label in columns)
+        unassigned = any(row['unassigned'] for row in rows) and bool(columns)
+        if unassigned:
+            headers.append('Nicht zugeordnet')
+        units = {'pcs': 'Stk.', 'flat': 'pauschal'}
+
+        def qty(value):
+            return format(value.normalize(), 'f').replace('.', ',') if value else '–'
+
+        body = []
+        for pos, row in enumerate(rows, 1):
+            product = articles[row['key']]
+            label = product.with_context(display_default_code=False).display_name
+            if row['optional']:
+                label += ' (optional)'
+            cells = [pos, label, _number(product) or '–', units.get(row['unit'], row['unit']), qty(row['quantity'])]
+            cells.extend(qty(row['quantities'][cid]) for cid, _ in columns)
+            if unassigned:
+                cells.append(qty(row['unassigned']))
+            body.append(Markup('<tr>%s</tr>') % Markup('').join(Markup('<td>%s</td>') % v for v in cells))
+        return Markup('<div class="table-responsive sab_material_matrix_scroll">'
+                      '<table class="table table-sm sab_material_matrix_table sab_technical_summary">'
+                      '<thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>') % (
+                          Markup('').join(Markup('<th>%s</th>') % h for h in headers), Markup('').join(body))
 
     def _sab_grid_scope(self, lock=False):
         _engineer(self.env)

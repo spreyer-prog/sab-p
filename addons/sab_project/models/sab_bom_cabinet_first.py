@@ -536,6 +536,7 @@ class CabinetFirstPackageWizard(models.TransientModel):
             package.action_release()
         return {'type': 'ir.actions.act_window', 'name': _('Gesamtstückliste für Einkauf'),
                 'res_model': 'sab.project.bom', 'res_id': package.id,
+                'views': [(self.env.ref('sab_project.view_sab_technical_bom_form').id, 'form')],
                 'view_mode': 'form', 'target': 'current'}
 
 

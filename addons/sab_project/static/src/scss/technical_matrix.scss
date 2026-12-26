@@ -64,6 +64,26 @@
         tbody tr:hover, tbody tr:hover th {
             background: var(--tm-shade);
         }
+        .sab_tm_remove {
+            flex: 0 0 34px;
+            height: 34px;
+            padding: 0;
+            font-size: 17px;
+            color: inherit;
+            border: 1px solid var(--tm-line);
+            &:hover, &:focus-visible {
+                background: var(--danger-bg-subtle, #ffe1e1);
+                color: var(--danger-text-emphasis, #9e1515);
+            }
+        }
+        .sab_tm_removing {
+            th, .sab_tm_quantity input.sab_tm_changed {
+                background: var(--danger-bg-subtle, #ffe1e1);
+                color: var(--danger-text-emphasis, #9e1515);
+            }
+            .sab_tm_name { text-decoration: line-through; }
+            .sab_tm_remove { border-color: currentColor; }
+        }
         td:nth-child(3), td:nth-child(4) {
             min-width: 115px;
             max-width: 160px;

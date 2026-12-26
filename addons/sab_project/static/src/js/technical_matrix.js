@@ -42,14 +42,34 @@ function prepareRow(row, columns) {
         }));
         return { column, editable, lines };
     });
-    return { ...row, cells };
+    const assigned = cells.filter((cell) => cell.lines.some((line) => line.id));
+    return { ...row, cells, persisted: assigned.length > 0,
+        locked: assigned.some((cell) => !cell.editable), previous: null };
+}
+
+function isEmpty(row) {
+    return row.cells.every((cell) => cell.lines.every((line) => line.value === 0));
 }
 
 // Keep keystrokes local to the row, even on a large order with many cabinets.
 class TechnicalRow extends Component {
     static template = "sab_project.TechnicalRow";
-    static props = ["row", "onEdit", "busy"];
+    static props = ["row", "onEdit", "onRemove", "busy"];
     units = units;
+
+    get removing() {
+        const row = this.props.row;
+        return !row.locked && (row.persisted || Boolean(row.previous)) && isEmpty(row);
+    }
+
+    get removalLabel() {
+        const article = this.props.row.number || this.props.row.name;
+        if (this.props.row.locked) {
+            return _t("%s ist einem gesperrten Verteiler zugeordnet. Einzelne Entwurfsmengen bleiben bearbeitbar.", article);
+        }
+        return this.removing ? _t("Entfernen rückgängig machen für %s", article)
+            : _t("Zeile entfernen für %s in allen angezeigten Verteilern", article);
+    }
 
     sum(cells) {
         let total = 0;
@@ -65,6 +85,7 @@ class TechnicalRow extends Component {
     }
 
     input(cell, line, ev) {
+        this.props.row.previous = null;
         line.text = ev.target.value;
         line.value = parseTechnicalQuantity(line.text);
         this.props.onEdit(this.props.row.key, cell.column.id, line);
@@ -147,7 +168,7 @@ export class TechnicalMatrix extends Component {
     }
 
     get dirty() {
-        return Object.keys(this.state.edits).length > 0;
+        return Object.keys(this.state.edits).length > 0 || this.state.rows.some((row) => !row.persisted);
     }
 
     onEdit(key, bomId, line) {
@@ -157,6 +178,31 @@ export class TechnicalMatrix extends Component {
         } else {
             this.state.edits[id] = { key, bom_id: bomId, line_id: line.id, qty: line.value };
         }
+    }
+
+    removeRow(row) {
+        if (this.state.busy || row.locked) {
+            return;
+        }
+        const undo = isEmpty(row);
+        if (undo && !row.persisted && !row.previous) {
+            this.state.rows = this.state.rows.filter((item) => item.key !== row.key);
+            return;
+        }
+        // Keep individual LV/BMK allocations and any unsaved edits for undo.
+        const previous = row.previous;
+        row.previous = undo ? null : row.cells.map((cell) => cell.lines.map((line) => line.text));
+        row.cells.forEach((cell, i) => {
+            if (!cell.editable) {
+                return;
+            }
+            cell.lines.forEach((line, j) => {
+                const original = line.id ? displayQty.format(line.qty) : "";
+                line.text = undo ? (previous?.[i][j] ?? original) : "";
+                line.value = parseTechnicalQuantity(line.text);
+                this.onEdit(row.key, cell.column.id, line);
+            });
+        });
     }
 
     search(text) {
@@ -195,8 +241,11 @@ export class TechnicalMatrix extends Component {
     }
 
     add(row) {
-        if (!this.state.rows.some((item) => item.key === row.key)) {
+        const existing = this.state.rows.find((item) => item.key === row.key);
+        if (!existing) {
             this.state.rows.push(prepareRow(row, this.state.columns));
+        } else if ((existing.persisted || existing.previous) && isEmpty(existing)) {
+            this.removeRow(existing);
         } else {
             this.notification.add(_t("Artikel bereits vorhanden. Mengen in der vorhandenen Zeile bearbeiten."), { type: "info" });
         }
@@ -214,16 +263,27 @@ export class TechnicalMatrix extends Component {
             return;
         }
         const removed = changes.filter((change) => change.line_id && change.qty === 0);
-        if (removed.length && !window.confirm(_t(
-            "%s Zuordnungen mit Menge 0 oder leerem Feld aus den Einzelstücklisten entfernen?", removed.length
-        ))) {
-            return;
+        if (removed.length) {
+            const keys = new Set(removed.map((item) => item.key));
+            const rows = this.state.rows.filter((row) => keys.has(row.key) && isEmpty(row));
+            let message = _t("Zuordnungen mit Menge 0 oder leerem Feld entfernen? Anzahl: %s", removed.length);
+            if (rows.length) {
+                const names = rows.slice(0, 5).map((row) => row.number || row.name);
+                message += "\n" + _t("Ganze Zeilen aus der Auswahl entfernen: %s", names.join(", ") + (rows.length > 5 ? " …" : ""));
+            }
+            if (!window.confirm(message)) {
+                return;
+            }
         }
         this.state.busy = true;
         try {
             if (changes.length) {
                 this.setGrid(await this.rpc("save", this.version, changes));
                 this.notification.add(_t("Einzelstücklisten als Entwurf gespeichert."), { type: "success" });
+            } else if (this.dirty) {
+                // Empty search additions never had a server-side allocation.
+                this.state.rows = this.state.rows.filter((row) => row.persisted);
+                this.notification.add(_t("Zeilen ohne Menge entfernt."), { type: "info" });
             }
             if (review) {
                 const data = await this.rpc("review", this.version);
@@ -279,15 +339,8 @@ export class TechnicalMatrix extends Component {
         }
     }
 
-    openLists() {
-        return this.action.doAction({
-            type: "ir.actions.act_window",
-            name: _t("Einzelstücklisten"),
-            res_model: "sab.project.bom",
-            views: [[false, "list"], [false, "form"]],
-            domain: [["id", "in", this.ids]],
-            target: "current",
-        });
+    async openLists() {
+        return this.action.doAction(await this.rpc("lists"));
     }
 }
 

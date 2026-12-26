@@ -290,6 +290,47 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(len(order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'procurement')), 2)
         self.assertFalse((package | second.sab_handover_package_id).purchase_requirement_ids)
 
+    def test_technical_grid_removes_last_article_from_two_drafts_only(self):
+        boms = self.cabinets(self.order())
+        baseline = boms.mapped('sab_material_baseline')
+        product = self.product.odoo_product_id
+        grid = boms.action_sab_technical_grid()
+        row, = grid['rows']
+        self.assertEqual(len(row['cells']), 2)
+        saved = boms.action_sab_technical_save(grid['version'], [
+            {'bom_id': int(cid), 'key': row['key'], 'line_id': cell['id'], 'qty': 0}
+            for cid, cells in row['cells'].items() for cell in cells
+        ])
+        self.assertFalse(saved['rows'])
+        self.assertFalse(boms.line_ids)
+        self.assertEqual([col['state'] for col in saved['columns']], ['draft', 'draft'])
+        self.assertEqual(boms.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(self.product.exists().odoo_product_id, product)
+        self.assertTrue(product.exists().active)
+
+    def test_technical_views_show_only_live_quantities_and_keep_purchase_costs(self):
+        order = self.order()
+        boms = self.cabinets(order)
+        views = boms._sab_technical_views()
+        self.assertEqual(self.env.ref('sab_project.action_sab_technical_queue').views, views)
+        self.assertEqual(order.action_view_sab_boms()['views'], views)
+        self.assertEqual(boms.action_sab_technical_lists()['views'], views)
+        single = etree.HTML(str(boms[0].sab_technical_summary))
+        self.assertEqual(single.xpath('//tbody/tr/td[5]/text()'), ['6'])
+        boms[1].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        boms[0].line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id})
+        boms.action_release()
+        action = self.wizard(order, boms).action_create_procurement_package()
+        self.assertEqual(action['views'], views[1:])
+        package = boms.browse(action['res_id'])
+        summary = etree.HTML(str(package.sab_technical_summary))
+        self.assertEqual(summary.xpath('//thead/tr/th/text()')[-2:], ['UV1', 'UV2'])
+        self.assertEqual(summary.xpath('//tbody/tr/td[position() >= 5]/text()'), ['12', '6', '6'])
+        self.assertNotIn('Original material', package.sab_technical_summary)
+        self.assertNotIn('EK', package.sab_technical_summary)
+        self.assertIn('Angebots-EK', package.sab_material_summary)
+        self.assertIn('Aktueller EK', package.sab_material_summary)
+
     def test_technical_grid_rejects_misdirected_lines_and_stale_changes(self):
         boms = self.cabinets(self.order())
         first, second = boms

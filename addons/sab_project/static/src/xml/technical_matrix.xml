@@ -43,7 +43,7 @@
                         </thead>
                         <tbody>
                             <TechnicalRow t-foreach="state.rows" t-as="row" t-key="row.key"
-                                          row="row" onEdit.bind="onEdit" busy="state.busy"/>
+                                          row="row" onEdit.bind="onEdit" onRemove.bind="removeRow" busy="state.busy"/>
                         </tbody>
                     </table>
                     <div t-if="!state.rows.length" class="p-3 text-muted">Noch kein Material zugeordnet.</div>
@@ -65,7 +65,7 @@
                            placeholder="Artikel oder Artikelnummer suchen …" autocomplete="off"
                            t-att-value="state.query" t-on-input="(ev) => this.search(ev.target.value)"
                            t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>
-                    <small class="text-muted">0 oder leeres Feld entfernt die Zuordnung beim Speichern.</small>
+                    <small class="text-muted">Papierkorb entfernt die ganze Zeile. Bei 0 oder leerem Feld in allen Verteilern entfällt die Zeile beim Speichern.</small>
                 </footer>
             </t>
             <t t-else="">
@@ -135,11 +135,21 @@
     </t>
 
     <t t-name="sab_project.TechnicalRow">
-        <tr t-att-data-row-key="props.row.key">
+        <tr t-att-data-row-key="props.row.key" t-att-class="{'sab_tm_removing': removing}">
             <th scope="row" t-att-title="props.row.name">
-                <span t-esc="props.row.name"/>
-                <small t-if="props.row.unit !== 'pcs'" class="ms-1" t-esc="units[props.row.unit] || props.row.unit"/>
-                <small t-if="props.row.optional" class="ms-1">optional</small>
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn sab_tm_remove" t-att-title="removalLabel"
+                            t-att-aria-label="removalLabel" t-att-disabled="props.busy || props.row.locked"
+                            t-on-click="() => props.onRemove(props.row)">
+                        <i class="fa" t-att-class="props.row.locked ? 'fa-lock' : (removing ? 'fa-undo' : 'fa-trash-o')" aria-hidden="true"/>
+                    </button>
+                    <div class="text-truncate">
+                        <span class="sab_tm_name" t-esc="props.row.name"/>
+                        <small t-if="props.row.unit !== 'pcs'" class="ms-1" t-esc="units[props.row.unit] || props.row.unit"/>
+                        <small t-if="props.row.optional" class="ms-1">optional</small>
+                        <small t-if="removing" class="d-block fw-bold">Wird entfernt · Rückgängig</small>
+                    </div>
+                </div>
             </th>
             <td class="sab_tm_sum" t-esc="sum(props.row.cells)"/>
             <td t-att-title="props.row.number" t-esc="props.row.number || '–'"/>

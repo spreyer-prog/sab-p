@@ -39,6 +39,7 @@ class SaleOrderSabBomNavigation(models.Model):
             "name": _("SAB-P Stücklisten – %s") % (self.sab_offer_reference or self.name),
             "res_model": "sab.project.bom",
             "view_mode": "list,form",
+            "views": boms._sab_technical_views() if self.sab_bom_cabinet_first else [(False, "list"), (False, "form")],
             "domain": [("id", "in", boms.ids)],
             "context": {"create": False},
             "target": "current",

@@ -98,7 +98,8 @@ export function filterMatrixTables(root, query, mode) {
         const hasProcurement = headers[12] === "Artikelnummer" && headers[13] === "Lieferant"
             && headers[15] === "Fehlmenge" && headers[16] === "Bestellung" && headers[17] === "Artikel-Ampel";
         procurement ||= hasProcurement;
-        const fixedHeaders = headers.slice(0, hasProcurement ? 26 : 15);
+        const technical = table.classList?.contains("sab_technical_summary");
+        const fixedHeaders = headers.slice(0, technical ? 5 : (hasProcurement ? 26 : 15));
         for (const row of table.querySelectorAll(":scope > tbody > tr")) {
             // Cabinet labels are user-defined and may equal a fixed heading.
             // Only the first occurrence of each header is used for filtering.
@@ -127,7 +128,7 @@ export class SabMaterialMatrixField extends Component {
         this.action = useService("action");
         this.notification = useService("notification");
         this.pending = false;
-        this.filter = useState({ query: "", mode: "all" });
+        this.filter = useState({ query: "", mode: "all", details: false });
     }
 
     get content() {
@@ -142,7 +143,32 @@ export class SabMaterialMatrixField extends Component {
         const template = document.createElement("template");
         template.innerHTML = raw;
         const stats = filterMatrixTables(template.content, this.filter.query, this.filter.mode);
-        return { ...stats, content: markup(template.innerHTML) };
+        const technical = this.props.name === "sab_technical_summary";
+        const purchasing = this.props.name === "sab_material_summary" && stats.procurement;
+        if (purchasing && !this.filter.details) {
+            // Only project the visible package. Searches still see all fields,
+            // the stored comparison, links and exports remain untouched.
+            const table = template.content.querySelector(".sab_material_matrix_table");
+            const headers = Array.from(table.tHead.rows[0].cells, (th) => th.textContent.trim());
+            const show = new Set(["Pos.", "Artikel", "Einheit", "Gesamtmenge", "Angebots-EK",
+                "Aktueller EK", "Δ Angebot", "Lieferant"]);
+            if (Array.from(table.tBodies[0].rows).some((row) => row.cells[3].textContent.trim())) {
+                show.add("Optional");
+            }
+            // Cabinet labels after BMK may deliberately repeat a fixed heading.
+            const fixed = headers.indexOf("BMK") + 1;
+            if (fixed === 26) {
+                const hidden = headers.slice(0, fixed).map((label) => !show.has(label));
+                for (const row of table.rows) {
+                    hidden.forEach((hide, i) => { row.cells[i].hidden = hide; });
+                }
+                const wrapper = table.closest(".sab_material_matrix_scroll");
+                if (wrapper) {
+                    template.content.replaceChildren(wrapper);
+                }
+            }
+        }
+        return { ...stats, technical, purchasing, content: markup(template.innerHTML) };
     }
 
     onFilterKeydown(event) {
