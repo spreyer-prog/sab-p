@@ -273,7 +273,7 @@ export class TechnicalMatrix extends Component {
             const grid = await this.rpc("release", this.version, this.state.selected,
                 this.state.acknowledge, this.state.review.review_ids);
             this.setGrid(grid);
-            this.notification.add(_t("Ausgewählte Einzelstücklisten technisch freigegeben."), { type: "success" });
+            this.notification.add(_t("Auswahl technisch freigegeben und als Gesamtstückliste im Einkauf bereitgestellt."), { type: "success" });
         } finally {
             this.state.busy = false;
         }

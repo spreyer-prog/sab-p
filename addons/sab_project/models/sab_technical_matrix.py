@@ -4,6 +4,7 @@ import re
 
 from odoo import fields, models, _
 from odoo.exceptions import ValidationError
+from odoo.fields import Command
 
 from .sab_bom_material_control import _engineer
 from .sab_bom_material_technical_audit import _technical_edit
@@ -112,7 +113,10 @@ class TechnicalMatrix(models.Model):
 
     def action_sab_technical_grid(self):
         company, boms, editable, names, snapshots, version = self._sab_grid_state()
-        columns = [{'id': b.id, 'name': names[b.id], 'editable': b in editable} for b in boms]
+        columns = [{'id': b.id, 'name': names[b.id], 'editable': b in editable,
+                    'state': b.state,
+                    'packageReference': b.sab_handover_package_id.procurement_reference or ''}
+                   for b in boms]
         rows = {}
         suppliers = defaultdict(set)
         lines = {line.id: line for line in boms.line_ids}
@@ -258,4 +262,13 @@ class TechnicalMatrix(models.Model):
             chosen.write({'acknowledge_unknown': acknowledge_unknown})
             for review in chosen.sorted(lambda r: r.bom_id.id):
                 review.action_confirm()
+            # The checked selection is already the explicit technical handover.
+            # Reuse the locked, permission-checked package workflow; never
+            # create an order or grant the commercial purchase authorization.
+            wizard = self.env['sab.procurement.package.wizard'].with_context({
+                k: v for k, v in self.env.context.items() if not k.startswith('default_')
+            }).create({'order_id': selected.order_id.id, 'sab_cabinet_first': True,
+                       'require_individual_cabinet_release': True,
+                       'cabinet_bom_ids': [Command.set(selected.ids)]})
+            wizard.action_create_procurement_package()
         return self.action_sab_technical_grid()

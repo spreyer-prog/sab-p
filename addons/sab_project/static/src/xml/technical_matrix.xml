@@ -31,6 +31,10 @@
                                         <i t-if="!col.editable" class="fa fa-lock ms-1" title="Schreibgeschützt" aria-label="Schreibgeschützt"/>
                                     </small>
                                     <span t-esc="col.name"/>
+                                    <small t-if="col.state === 'released'" class="text-success">
+                                        Technisch freigegeben
+                                        <t t-if="col.packageReference"> · <t t-esc="col.packageReference"/></t>
+                                    </small>
                                 </th>
                             </tr>
                         </thead>

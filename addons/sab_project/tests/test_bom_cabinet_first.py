@@ -267,6 +267,28 @@ class TestCabinetFirstBom(TransactionCase):
                          {first.id: False, second.id: True})
         self.assertEqual(first.sab_material_release_ek, 80)
         self.assertFalse(boms.mapped('purchase_requirement_ids'))
+        package = first.sab_handover_package_id
+        self.assertTrue(package)
+        self.assertEqual(package.source_cabinet_bom_ids, first)
+        self.assertEqual(package.state, 'released')
+        self.assertEqual(package.purchase_release_state, 'not_released')
+        self.assertFalse(package.purchase_requirement_ids)
+        self.assertFalse(second.sab_handover_package_id)
+        self.assertEqual(package.line_ids.source_cabinet_line_id, first.line_ids)
+        self.assertEqual(package.line_ids.quantity, 8)
+        self.assertEqual(boms.mapped('sab_material_baseline'), baseline)
+        self.assertEqual(released['columns'][0]['packageReference'], package.procurement_reference)
+        self.assertEqual(released['columns'][0]['state'], 'released')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'])
+        next_review = boms.action_sab_technical_review(released['version'])
+        boms.action_sab_technical_release(released['version'], second.ids, False,
+                                         next_review['review_ids'])
+        self.assertEqual(first.sab_handover_package_id, package)
+        self.assertNotEqual(second.sab_handover_package_id, package)
+        self.assertEqual(second.sab_handover_package_id.source_cabinet_bom_ids, second)
+        self.assertEqual(len(order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'procurement')), 2)
+        self.assertFalse((package | second.sab_handover_package_id).purchase_requirement_ids)
 
     def test_technical_grid_rejects_misdirected_lines_and_stale_changes(self):
         boms = self.cabinets(self.order())
@@ -578,8 +600,11 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(package.purchase_requirement_ids)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             package.action_open_procurement_workspace()
-        with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        direct = package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        self.assertEqual(direct['res_model'], 'sab.project.bom')
+        self.assertEqual(direct['res_id'], package.id)
+        self.assertEqual(package.purchase_release_state, 'not_released')
+        self.assertFalse(package.procurement_acknowledged)
         self.assertFalse(package.purchase_requirement_ids)
 
     def test_explicit_handover_creates_requirements_once_without_supplier_order(self):
