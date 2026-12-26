@@ -36,4 +36,8 @@
         <field name="name">SAB-P Interne Konformitätsnachweisfreigabe</field>
         <field name="comment">Ausschließlich ausdrücklich beauftragten fachlichen Prüfern zuweisen. Diese Rolle allein verleiht keine zusätzlichen Datensatzrechte und keine Vollmacht zur Unterzeichnung einer Konformitätserklärung.</field>
     </record>
+    <record id="group_sab_production_wallboard" model="res.groups">
+        <field name="name">SAB-P Fertigungsmonitor (nur Anzeige)</field>
+        <field name="comment">Explizit berechtigte interne Anzeige der beauftragten Verteiler, Projekt-Liefertermine, Fertigungsfortschritte und verknüpften Netto-Auslieferungsmengen der aktiven Firma. Keine zusätzlichen Modellrechte, keine Preise oder Personalinformationen. Nur für autorisierte interne Anzeigen vergeben.</field>
+    </record>
 </odoo>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.ProductionWallboard">
+        <div class="h-100 overflow-auto p-3 p-lg-4 bg-body o_sab_production_wallboard">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
+                <div><h1 class="display-6 fw-bold mb-1">Fertigungsmonitor</h1>
+                    <div class="fs-5 text-muted"><t t-esc="state.company"/> · Projekt-Liefertermine bis <t t-esc="dateLabel(state.until)"/> (inkl. Rückstände und ohne Termin)</div>
+                </div>
+                <div class="text-end"><button class="btn btn-outline-primary btn-lg" t-on-click="refresh">Jetzt aktualisieren</button>
+                    <div class="mt-1">Stand: <t t-esc="state.updated || '–'"/> · Aktualisierung jede Minute</div>
+                </div>
+            </div>
+            <div t-if="state.error" class="alert alert-danger fs-4">Keine aktuellen Daten verfügbar. Anmeldung, Berechtigung oder Verbindung prüfen. Es werden keine veralteten Daten angezeigt.</div>
+            <div t-elif="state.loading" class="fs-4">Fertigungsdaten werden geladen …</div>
+            <t t-else="">
+                <div class="d-flex justify-content-between align-items-center mb-3 fs-5">
+                    <strong><t t-esc="state.rows.length"/> offene oder zu prüfende Verteiler</strong>
+                    <div class="d-flex align-items-center gap-2">
+                        <button class="btn btn-outline-secondary" t-on-click="previousPage" t-att-disabled="pageCount === 1">Zurück</button>
+                        <span>Seite <t t-esc="state.page + 1"/> / <t t-esc="pageCount"/></span>
+                        <button class="btn btn-outline-secondary" t-on-click="nextPage" t-att-disabled="pageCount === 1">Weiter</button>
+                    </div>
+                </div>
+                <div t-if="!state.rows.length" class="alert alert-info fs-4">Keine offenen Verteiler im angezeigten Terminbereich.</div>
+                <div t-else="" class="table-responsive">
+                    <table class="table table-lg align-middle fs-5 text-wrap">
+                        <thead><tr><th>Termin</th><th>Projekt / Auftrag</th><th>Verteiler</th><th>Fertigung</th><th class="text-end">Soll</th><th class="text-end">Geliefert</th><th class="text-end">Entwurf / reserviert</th><th class="text-end">Offen</th><th>Lieferstatus</th></tr></thead>
+                        <tbody><tr t-foreach="visibleRows" t-as="row" t-key="row.key" t-att-class="row.review || row.due === 'late' ? 'table-danger' : row.due === 'today' ? 'table-warning' : ''">
+                            <td class="fw-bold text-nowrap"><t t-esc="dateLabel(row.deadline)"/></td>
+                            <td><strong t-esc="row.project"/> <t t-esc="row.name"/><div class="small" t-esc="row.order"/></td>
+                            <td class="fw-bold" t-esc="row.cabinet"/>
+                            <td><div t-esc="row.production"/><div class="small"><t t-esc="row.progress"/> %</div></td>
+                            <td class="text-end" t-esc="quantity(row.ordered)"/><td class="text-end" t-esc="quantity(row.delivered)"/>
+                            <td class="text-end" t-esc="quantity(row.bound)"/><td class="text-end fw-bold" t-esc="quantity(row.open)"/>
+                            <td t-esc="row.status"/>
+                        </tr></tbody>
+                    </table>
+                </div>
+                <div class="text-muted mt-3">Nur aktive Projekte und beauftragte Verteiler der aktiven Firma. Offene Menge = beauftragt minus bestätigte Netto-Auslieferung. Ein Entwurf, eine Freigabe oder eine Fertigmeldung ist keine Lieferung. Bestandsverfügbarkeit wird hier nicht zugesagt. Seiten wechseln alle 20 Sekunden.</div>
+            </t>
+        </div>
+    </t>
+</templates>

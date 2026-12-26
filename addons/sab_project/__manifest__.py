@@ -1,7 +1,7 @@
 {
     "name": "SAB-P Suite",
     "summary": "SAB-P Suite für Projekt, Kalkulation, Fertigung, Einkauf, Lager, Dokumente, Zeiterfassung, Nachkalkulation, Mitarbeiter-Mobile und Kundenportal",
-    "version": "19.0.5.178.348",
+    "version": "19.0.5.178.349",
     "category": "Services/Project",
     "author": "SAB-P GmbH",
     "license": "LGPL-3",
@@ -17,7 +17,7 @@
         "views/sab_manufacturer_views.xml", "views/sab_product_views.xml", "views/sab_cabinet_product_views.xml",
         "wizard/sab_supplier_import_views.xml", "wizard/sab_supplier_price_import_views.xml", "views/sab_supplier_views.xml",
         "views/sab_supplier_product_views.xml", "views/sab_calculation_change_log_views.xml", "views/sab_project_bom_views.xml", "views/sab_switchboard_bom_views.xml",
-        "views/sab_production_order_views.xml", "views/sab_cabinet_delivery_views.xml", "views/sab_production_document_views.xml", "views/sab_original_folder.xml", "views/sab_production_print_views.xml", "wizard/sab_production_print_wizard_views.xml",
+        "views/sab_production_order_views.xml", "views/sab_production_wallboard_views.xml", "views/sab_cabinet_delivery_views.xml", "views/sab_production_document_views.xml", "views/sab_original_folder.xml", "views/sab_production_print_views.xml", "wizard/sab_production_print_wizard_views.xml",
         "report/sab_production_document_report.xml", "report/sab_production_document_filename.xml", "report/sab_production_document_report_exact.xml", "report/sab_production_document_report_master_v2.xml", "report/sab_production_document_report_master_v5_orientation.xml", "report/sab_production_document_report_master_labels.xml", "report/sab_production_document_report_master_v6_native_formats.xml", "report/sab_production_document_report_master_v7_native_typography.xml", "report/sab_production_document_report_master_v3.xml", "report/sab_production_document_report_folder_label.xml", "report/sab_production_document_report_master_v4_layout.xml", "report/sab_production_document_report_conformity.xml",
         "report/sab_production_document_report_run_card_original.xml", "report/sab_production_document_report_production_test_original.xml", "report/sab_production_document_report_final_inspection_original.xml", "report/sab_production_document_report_shipping_original.xml", "report/sab_production_document_report_nameplate_original.xml", "report/sab_production_document_report_info_sheet_original.xml", "report/sab_production_document_report_missing_parts_original.xml", "report/sab_production_document_report_add_pack_original.xml", "report/sab_production_document_report_folder_label_original.xml", "report/sab_production_document_report_commissioning_original.xml",
         "views/sab_purchase_requirement_views.xml", "views/sab_stock_movement_views.xml", "views/sab_procurement_views.xml", "views/sab_stock_workspace_views.xml", "views/sab_receipt_assignment_list_views.xml",
@@ -53,6 +53,7 @@
             "sab_project/static/src/js/calculation_lines.js",
             "sab_project/static/src/js/supplier_assignment_form.js",
             "sab_project/static/src/js/production_multi_print.js",
+            "sab_project/static/src/js/production_wallboard.js",
             "sab_project/static/src/js/suite_action_router.js",
             "sab_project/static/src/js/sab_form_history.js",
             "sab_project/static/src/js/material_matrix_field.js",
@@ -61,6 +62,7 @@
             "sab_project/static/src/xml/offer_draft_positions.xml",
             "sab_project/static/src/xml/offer_position_dialog.xml",
             "sab_project/static/src/xml/production_multi_print.xml",
+            "sab_project/static/src/xml/production_wallboard.xml",
             "sab_project/static/src/xml/suite_action_router.xml",
             "sab_project/static/src/xml/material_matrix_field.xml",
         ]

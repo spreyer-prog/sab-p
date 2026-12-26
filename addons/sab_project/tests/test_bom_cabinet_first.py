@@ -1088,6 +1088,50 @@ class TestCabinetFirstBom(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             rows['UV2'].action_sab_view_cabinet_documents()
 
+    def test_production_wallboard_readonly_scope(self):
+        from datetime import timedelta
+        from odoo import fields
+        from odoo.exceptions import AccessError
+        self.project.sab_delivery_date = fields.Date.context_today(self.project) - timedelta(days=1)
+        order = self.order(names=('MON-UV1', 'MON-UV2'), quantities=(2, 3))
+        boms = self.cabinets(order)
+        boms.action_release()
+        Production = self.env['sab.production.order']
+        production = Production.browse(boms[0].action_create_production_order()['res_id'])
+        group = self.env.ref('sab_project.group_sab_production_wallboard')
+        internal = self.env.ref('base.group_user')
+        Users = self.env['res.users'].with_context(no_reset_password=True)
+        reader = Users.create({
+            'name': 'SYN Fertigungsmonitor', 'login': 'syn-wallboard@example.invalid',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set([self.env.company.id])],
+            'group_ids': [Command.set([internal.id, group.id])],
+        })
+        outsider = Users.create({
+            'name': 'SYN ohne Fertigungsmonitor', 'login': 'syn-no-wallboard@example.invalid',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set([self.env.company.id])],
+            'group_ids': [Command.set([internal.id])],
+        })
+        with self.assertRaises(AccessError):
+            Production.with_user(outsider).sab_wallboard_snapshot()
+        with self.assertRaises(AccessError):
+            production.with_user(reader).check_access('write')
+        snapshot = Production.with_user(reader).sab_wallboard_snapshot()
+        cabinet_ids = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet').ids
+        rows = {r['cabinet']: r for r in snapshot['rows'] if r['key'] in cabinet_ids}
+        self.assertEqual(set(rows), {'MON-UV1', 'MON-UV2'})
+        self.assertEqual(rows['MON-UV1']['production'], 'Geplant')
+        self.assertEqual(rows['MON-UV1']['open'], 2)
+        self.assertEqual(rows['MON-UV1']['due'], 'late')
+        self.assertEqual(rows['MON-UV2']['production'], 'Nicht angelegt')
+        self.assertEqual(rows['MON-UV2']['open'], 3)
+        self.assertNotIn('price', rows['MON-UV1'])
+        self.assertEqual(production.state, 'planned')
+        self.project.sab_delivery_date = fields.Date.context_today(self.project) + timedelta(days=31)
+        snapshot = Production.with_user(reader).sab_wallboard_snapshot()
+        self.assertFalse(any(r['key'] in cabinet_ids for r in snapshot['rows']))
+
     def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
@@ -1578,6 +1622,15 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
         self.assertEqual(outgoing.action_sab_book_cabinets()['tag'], 'reload')
+        self.env.ref('sab_project.group_sab_production_wallboard').write(
+            {'user_ids': [Command.link(self.env.user.id)]})
+        cabinet_ids = boms.cabinet_line_id.ids
+        monitor_rows = {r['cabinet']: r for r in Production.sab_wallboard_snapshot()['rows']
+                        if r['key'] in cabinet_ids}
+        self.assertEqual(monitor_rows['UV1']['delivered'], 2)
+        self.assertEqual(monitor_rows['UV1']['open'], 1)
+        self.assertEqual(monitor_rows['UV2']['delivered'], 0)
+        self.assertEqual(monitor_rows['UV2']['open'], 1)
         # Fault injection on this synthetic fixture only; rollback before any
         # subsequent real posting. Neither the native movement nor the quant is changed.
         with self.assertRaisesRegex(ValidationError, 'SYN-Rollback Buchungsnachweis'), self.env.cr.savepoint():
