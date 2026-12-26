@@ -5,7 +5,7 @@ import os
 import re
 import zipfile
 
-from odoo import api, fields, models
+from odoo import fields, models
 from odoo.exceptions import AccessError, UserError
 
 
@@ -20,11 +20,11 @@ class SabBatchImport(models.TransientModel):
     pending_name = fields.Char(readonly=True)
     pending_data = fields.Binary(attachment=False, readonly=True)
 
-    allow_test_data = fields.Boolean(compute="_compute_allow_test_data")
+    allow_test_data = fields.Boolean(default=lambda self: self._can_load_test_data(), readonly=True)
 
     def _can_load_test_data(self):
         return (
-            os.environ.get("ODOO_STAGE") == "development"
+            os.environ.get("ODOO_STAGE") in ("development", "dev")
             and bool(re.fullmatch(
                 r"spreyer-prog-sab-p-agent-leitfaden-gesamtstand-[0-9]+",
                 self.env.cr.dbname,
@@ -32,12 +32,6 @@ class SabBatchImport(models.TransientModel):
             and self.env.user.has_group("base.group_system")
             and self.env.user.has_group("project.group_project_manager")
         )
-
-    @api.depends_context("uid")
-    def _compute_allow_test_data(self):
-        allowed = self._can_load_test_data()
-        for wizard in self:
-            wizard.allow_test_data = allowed
 
     def action_load_test_data(self):
         self.ensure_one()
