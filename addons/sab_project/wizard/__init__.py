@@ -13,3 +13,4 @@ from . import sab_supplier_assignment_wizard
 from . import sab_receipt_entry
 
 from . import sab_receipt_correction
+from . import sab_batch_import

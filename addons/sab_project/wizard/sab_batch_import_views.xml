@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="access_sab_batch_import_manager" model="ir.model.access">
+        <field name="name">SAB-P Sammelimport</field>
+        <field name="model_id" ref="model_sab_batch_import"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_batch_import_form" model="ir.ui.view">
+        <field name="name">sab.batch.import.form</field>
+        <field name="model">sab.batch.import</field>
+        <field name="arch" type="xml">
+            <form string="Sammelimport">
+                <sheet>
+                    <p invisible="result_text">Kunden-CSV, DATEV-Lieferanten, Kalkulationsdatenbank und DATANORM gemeinsam auswählen. Pro Art eine Datei. Bankdaten bleiben ausgenommen. Artikel und Kalkulationsdaten werden nach den Regeln der Einzelimporte aktualisiert.</p>
+                    <group>
+                        <field name="file_ids" widget="many2many_binary" readonly="result_text"/>
+                        <field name="update_existing" invisible="result_text"/>
+                        <field name="pending_name" invisible="1"/>
+                        <field name="supplier_id" invisible="result_text and not pending_name" options="{'no_create': True}"/>
+                        <field name="result_text" invisible="not result_text"/>
+                    </group>
+                </sheet>
+                <footer>
+                    <button name="action_import" type="object" string="Sammelimport starten" class="btn-primary" invisible="result_text"/>
+                    <button name="action_continue" type="object" string="DATANORM fortsetzen" class="btn-primary" invisible="not pending_name"/>
+                    <button string="Schließen" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_sab_batch_import" model="ir.actions.act_window">
+        <field name="name">Sammelimport</field>
+        <field name="res_model">sab.batch.import</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+    <menuitem id="sab_batch_import_menu" name="Sammelimport" parent="sab_settings_import_root_menu"
+              action="action_sab_batch_import" sequence="1" groups="project.group_project_manager"/>
+</odoo>

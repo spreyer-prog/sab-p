@@ -1,0 +1,105 @@
+import base64
+import csv
+import io
+import zipfile
+
+from odoo import fields, models
+from odoo.exceptions import UserError
+
+
+class SabBatchImport(models.TransientModel):
+    _name = "sab.batch.import"
+    _description = "SAB-P Sammelimport"
+
+    file_ids = fields.Many2many("ir.attachment", string="Importdateien", required=True)
+    supplier_id = fields.Many2one("sab.supplier", string="Lieferant für DATANORM")
+    update_existing = fields.Boolean(string="Bestehende Kunden und Lieferanten aktualisieren")
+    result_text = fields.Text(string="Ergebnis", readonly=True)
+    pending_name = fields.Char(readonly=True)
+    pending_data = fields.Binary(attachment=False, readonly=True)
+
+    @staticmethod
+    def _kind(name, raw):
+        suffix = name.lower().rsplit(".", 1)[-1]
+        if suffix == "csv":
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1252", errors="replace")
+            reader = csv.reader(io.StringIO(text), delimiter=";")
+            header = next(reader, [])
+            if header[:1] == ["EXTF"]:
+                header = next(reader, [])
+            if "Konto" in header and "Name (Adressattyp Unternehmen)" in header:
+                return "supplier"
+            if "Name/Firma" in header and "Kundennummer" in header:
+                return "customer"
+        if suffix in ("xls", "xlsx"):
+            return "calculation"
+        if suffix in ("zip", "001", "dat", "txt"):
+            if suffix == "zip" and not zipfile.is_zipfile(io.BytesIO(raw)):
+                raise UserError("Ungültiges ZIP-Archiv.")
+            return "datanorm"
+        raise UserError("Unbekanntes Importformat für %s" % name)
+
+    def _reopen(self):
+        return {"type": "ir.actions.act_window", "name": "Sammelimport",
+                "res_model": self._name, "res_id": self.id,
+                "view_mode": "form", "target": "new"}
+
+    def action_import(self):
+        self.ensure_one()
+        self.check_access("write")
+        self = self.with_context(bin_size=False)
+        if self.result_text or not self.file_ids:
+            raise UserError("Bitte einen neuen Sammelimport mit Dateien starten.")
+        files = {}
+        for attachment in self.file_ids:
+            attachment.check_access("read")
+            if attachment.type != "binary" or not attachment.raw:
+                raise UserError("Eine Datei ist leer oder kein Upload.")
+            kind = self._kind(attachment.name, attachment.raw)
+            if kind in files:
+                raise UserError("Je Importart ist nur eine Datei zulässig.")
+            files[kind] = attachment
+
+        results = []
+        for kind in ("supplier", "customer", "calculation"):
+            if kind not in files:
+                continue
+            upload = files[kind]
+            values = {"file_data": base64.b64encode(upload.raw)}
+            if kind == "calculation":
+                values["filename"] = upload.name
+            else:
+                values.update(file_name=upload.name, import_bank_data=False,
+                              update_existing=self.update_existing)
+            wizard = self.env["sab.%s.import" % kind].create(values)
+            if kind == "calculation":
+                wizard.action_check_file()
+            wizard.action_import()
+            results.append(wizard.workbook_info if kind == "calculation" else wizard.result_text)
+
+        upload = files.get("datanorm")
+        if upload:
+            self.write({"pending_data": base64.b64encode(upload.raw), "pending_name": upload.name})
+            if not self.supplier_id:
+                results.append("DATANORM wartet auf die Lieferantenauswahl.")
+        self.result_text = "\n\n".join(results) or "DATANORM vorbereitet."
+        if upload and self.supplier_id:
+            return self.action_continue()
+        return self._reopen()
+
+    def action_continue(self):
+        self.ensure_one()
+        self.check_access("write")
+        self = self.with_context(bin_size=False)
+        if not self.pending_data or not self.supplier_id:
+            raise UserError("DATANORM-Datei und Lieferant sind erforderlich.")
+        wizard = self.env["sab.datanorm.import"].create({
+            "file_data": self.pending_data, "file_name": self.pending_name,
+            "supplier_id": self.supplier_id.id,
+        })
+        action = wizard.action_import()
+        self.write({"pending_data": False, "pending_name": False})
+        return action
