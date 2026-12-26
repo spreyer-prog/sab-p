@@ -19,21 +19,23 @@ ROOT = Path(os.environ.get('SAB_TEST_MODEL_DIR', Path(__file__).resolve().parent
 def load_methods():
     tree = ast.parse((ROOT / 'sab_native_stock_extra.py').read_text(encoding='utf-8'))
     methods = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-               and node.name == '_check_extra_order_material_identity']
+               and node.name in ('_check_extra_order_material_identity', '_check_extra_usage',
+                                 '_check_project_extra_target')]
     methods += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
                 and cls.name == 'SabNativeStockExtra' for node in cls.body
-                if isinstance(node, ast.FunctionDef) and node.name in ('action_add', '_add_draft_material')]
+                if isinstance(node, ast.FunctionDef) and node.name in (
+                    'action_add', '_sab_attach_project_package', '_add_draft_material')]
     namespace = dict(ValidationError=ValidationError, _=lambda s: s,
         isfinite=isfinite, timedelta=timedelta,
         fields=NS(Datetime=NS(now=lambda: datetime(2026, 12, 21, 8))),
-        _check_extra_usage=lambda *a: None, _check_project_extra_target=lambda *a: None,
+        Command=NS(link=lambda record_id: (4, record_id, 0)),
         _check_stock_source=lambda *a: 'SYN-1', _exact_quantity=lambda q: q,
         acquire_company_product_gates=lambda *a: None,
         _stock_supplier_line_description=lambda *a: 'SYN article',
         consolidate_new_free_stock_line=lambda line: line.order_id.consolidate(line))
     exec(compile(ast.Module(body=methods, type_ignores=[]), '<draft addition>', 'exec'), namespace)
     namespace['SabNativeStockExtra'] = Wizard
-    return namespace['action_add'], namespace['_add_draft_material']
+    return namespace['action_add'], namespace['_sab_attach_project_package'], namespace['_add_draft_material']
 
 
 class Lines(list):
@@ -54,6 +56,8 @@ class Order:
         self.partner_id = NS(id=3)
         self.sab_supplier_id = NS(id=9)
         self.order_line = Lines()
+        self.sab_project_ids = []
+        self.sab_procurement_bom_ids = []
         self.creations = 0
         self.new_tracked = True
         self.corrupt_after_add = False
@@ -71,6 +75,16 @@ class Order:
 
     def invalidate_recordset(self, fields=None):
         pass
+
+    def write(self, vals):
+        assert self.locked
+        assert vals == {
+            'sab_project_ids': [(4, self.package.project_id.id, 0)],
+            'sab_procurement_bom_ids': [(4, self.package.id, 0)],
+        }
+        self.sab_project_ids.append(self.package.project_id)
+        self.sab_procurement_bom_ids.append(self.package)
+        return True
 
     def create_line(self):
         assert self.locked
@@ -103,8 +117,21 @@ class Wizard(Parent):
         self.usage = usage
         self.source_package_id = False
         self.package_usage = False
-        self.package_id = NS(_sab_lock_material_edit=lambda: None)
-        self.cabinet_id = NS(id=4)
+        self.package_id = self.cabinet_id = False
+        self.access_checks = []
+        if usage in ('project_internal', 'project_ntg'):
+            def record_access(record):
+                return lambda mode: self.access_checks.append((record, mode, self.order_id.locked))
+
+            project = NS(id=19, check_access=record_access('project'))
+            source = NS(company_id=self.order_id.company_id, state='sale', sab_project_id=project)
+            self.cabinet_id = NS(id=4, state='released', check_access=record_access('cabinet'))
+            self.order_id.package = self.package_id = NS(
+                id=12, project_id=project, sab_cabinet_first=True, bom_scope='procurement',
+                state='released', purchase_release_state='released', source_cabinet_bom_ids=[self.cabinet_id],
+                check_access=record_access('package'),
+                _sab_purchase_workflow_order=lambda: source, _sab_lock_material_edit=lambda: None)
+            self.cabinet_id.sab_handover_package_id = self.package_id
         self.article_id = NS(id=5, delivery_time_days=0)
         self.product_id = NS(id=6, uom_id=NS(id=7))
         self.price_unit = 25.0
@@ -134,12 +161,16 @@ class Wizard(Parent):
     @contextmanager
     def savepoint(self):
         old_rows = list(self.order_id.order_line)
+        projects = list(self.order_id.sab_project_ids)
+        packages = list(self.order_id.sab_procurement_bom_ids)
         old_values = [dict(vars(row)) for row in old_rows]
         old_result, old_completed = self.result_line_id, self.completed
         try:
             yield
         except Exception:
             self.order_id.order_line[:] = old_rows
+            self.order_id.sab_project_ids[:] = projects
+            self.order_id.sab_procurement_bom_ids[:] = packages
             for row, vals in zip(old_rows, old_values):
                 vars(row).clear()
                 vars(row).update(vals)
@@ -147,7 +178,7 @@ class Wizard(Parent):
             raise
 
 
-Wizard.action_add, Wizard._add_draft_material = load_methods()
+Wizard.action_add, Wizard._sab_attach_project_package, Wizard._add_draft_material = load_methods()
 
 
 class DraftAdditionProvenanceTests(unittest.TestCase):
@@ -203,6 +234,17 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
                 self.assertFalse(wizard.completed or wizard.result_line_id)
                 self.assertEqual(len(wizard.order_id.order_line), 1)
                 self.assertTrue(wizard.order_id.order_line[0].valid)
+                self.assertEqual(wizard.order_id.sab_project_ids, [])
+                self.assertEqual(wizard.order_id.sab_procurement_bom_ids, [])
+
+    def test_project_must_still_be_released_after_lock(self):
+        wizard = self.setup_wizard('project_internal')
+        package = wizard.package_id
+        package._sab_lock_material_edit = lambda: setattr(package, 'purchase_release_state', 'draft')
+        with self.assertRaisesRegex(ValidationError, 'freigegebenes Beschaffungspaket'):
+            wizard.action_add()
+        self.assertEqual(wizard.order_id.creations, 0)
+        self.assertFalse(wizard.order_id.sab_project_ids or wizard.order_id.sab_procurement_bom_ids)
 
     def test_valid_material_additions_complete_once(self):
         for usage in ('stock', 'project_internal', 'project_ntg'):
@@ -213,6 +255,15 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
                 self.assertTrue(wizard.completed)
                 self.assertEqual(wizard.order_id.creations, 1)
                 self.assertEqual(wizard.result_line_id, wizard.order_id.order_line[-1].id)
+                if usage == 'stock':
+                    self.assertFalse(wizard.order_id.sab_project_ids or wizard.order_id.sab_procurement_bom_ids)
+                else:
+                    self.assertEqual(wizard.order_id.sab_project_ids, [wizard.package_id.project_id])
+                    self.assertEqual(wizard.order_id.sab_procurement_bom_ids, [wizard.package_id])
+                    for target in ('package', 'cabinet'):
+                        self.assertIn((target, 'write', False), wizard.access_checks)
+                        self.assertIn((target, 'write', True), wizard.access_checks)
+                    self.assertIn(('project', 'read', True), wizard.access_checks)
 
     def test_package_usage_is_rejected_on_native_order(self):
         wizard = self.setup_wizard('stock')

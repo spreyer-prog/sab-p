@@ -460,3 +460,13 @@ Der Einkauf sieht zusätzlich den kalkulierten und den aktuellen Netto-EK je Ein
 
 ### Bestellübersicht – Statusreiter (.371)
 Unter Einkauf → Beschaffungs-Dashboard: Über die Reiter Alle Bestellungen, Offene Vorgänge, Bestellvorschläge, Noch nicht geliefert, Teillieferungen, Vollständig geliefert und Storniert zwischen den Bestellzuständen wechseln. Der obere Arbeitsvorrat ist davon unabhängig. Weitere Suchfilter bleiben bestehen; „Alle“ entfernt nur die Bestellstatusfilter. Die Spalte Bestell- und Lieferstatus ist sortier-, such- und gruppierbar; das Bestelldatum ist standardmäßig sichtbar. Keine Änderung der Bestellfreigabe oder Lagerbuchung.
+
+### Lager und Sammelkommissionierung ab Version 19.0.5.178.378
+
+Unter **Lager → Lagerartikel** bleiben Platz und Arbeitszeiten in der Liste ausgeblendet. Die Artikelzeile öffnet die vollständige Produktkarte aus der Kalkulation. Die Lagerrolle kann dort den Fixpreis oder über **Lieferantenartikel → Preise bearbeiten** den Listenpreis, Einkaufspreis und Rabatt pflegen.
+
+Bei **Lager → Wareneingang** fasst die Artikelübersicht gleiche Produktvarianten mit derselben Einheit je Eingang zusammen. Auch bei einem begonnenen Lieferschein bleiben Summen sichtbar. Wenn der Wareneingang eine getrennte Erfassung erfordert, führt **Einzelpositionen anzeigen** zu den Bewegungen. Im Reiter **Artikelübersicht** können die Summen während der Eingabe kontrolliert werden. Der Reiterwechsel löst keine Buchung aus.
+
+Unter **Lager → Kommissionieren** steht die Projektreservierung in der Spalte **Für Entnahme reserviert**. Die Kommissionierliste prüft je Artikel und Entnahmelager den freien Bestand über alle ausgewählten Projekte hinweg. Bei einer gemeinsamen Fehlmenge sind alle beteiligten Positionen markiert. Das Lager entscheidet, welcher Verteiler welche Menge erhält.
+
+Auf dem ersten Ausdruck sind die Ist-Felder zum handschriftlichen Eintragen frei. Änderungen unter **Ist** erscheinen beim erneuten Druck neben dem ursprünglichen Plan. Auch eine Korrektur auf null wird gedruckt. Der ausgewiesene Rest berücksichtigt die Korrektur. Erst **Entnahmen gemeinsam buchen** bucht das Material aus und lässt den Rest je Projekt und Verteiler offen.

@@ -85,6 +85,10 @@ class StockPickingReceiptEntry(models.Model):
         string='Wareneingang nach Artikel', compute='_compute_sab_receipt_articles',
         compute_sudo=False, sanitize=True,
     )
+    sab_receipt_detail_articles_html = fields.Html(
+        string='Artikelübersicht der Einzelbewegungen', compute='_compute_sab_receipt_articles',
+        compute_sudo=False, sanitize=True,
+    )
 
     sab_receipt_workspace_readonly = fields.Boolean(
         string='Wareneingang nur anzeigen', compute='_compute_sab_receipt_workspace_readonly',
@@ -109,10 +113,13 @@ class StockPickingReceiptEntry(models.Model):
                  'move_ids.product_id.sab_datanorm_number', 'move_ids.product_uom', 'move_ids.quantity',
                  'move_ids.product_uom_qty', 'move_ids.sab_project_id', 'move_ids.sab_source_cabinet_bom_id')
     def _compute_sab_receipt_articles(self):
+        # In the native editor a separate tab lets users check the totals
+        # without saving an unfinished delivery note or hiding operations.
+        output = ('sab_receipt_detail_articles_html' if self.env.context.get('sab_receipt_show_moves')
+                  else 'sab_receipt_articles_html')
         for picking in self:
             picking.sab_receipt_articles_html = False
-            if self.env.context.get('sab_receipt_show_moves'):
-                continue
+            picking.sab_receipt_detail_articles_html = False
             groups = picking._sab_receipt_article_groups()
             if not any(len(moves) > 1 for moves in groups.values()):
                 continue
@@ -138,7 +145,7 @@ class StockPickingReceiptEntry(models.Model):
                 ) % (article, assignments,
                      formatLang(self.env, demand, dp='Product Unit of Measure'),
                      formatLang(self.env, quantity, dp='Product Unit of Measure'), unit.display_name))
-            picking.sab_receipt_articles_html = Markup(
+            picking[output] = Markup(
                 '<div class="table-responsive"><table class="table table-sm table-striped">'
                 '<thead><tr><th>Artikel</th><th>Projekt / Verteiler</th><th class="text-end">Bedarf</th>'
                 '<th class="text-end">%s</th><th>Einheit</th></tr></thead><tbody>%s</tbody></table></div>'
@@ -169,7 +176,14 @@ class StockPickingReceiptEntry(models.Model):
         self.check_access('read')
         if self._sab_receipt_workspace_is_readonly():
             return self._sab_receipt_form(details=False)
-        return self.action_sab_open_grouped_receipt()
+        action = self.action_sab_open_grouped_receipt()
+        # Only the list entry starts with an overview on a native fallback.
+        # Opening individual movements must always lead directly to the editor.
+        if (action.get('context', {}).get('sab_receipt_show_moves')
+                and any(len(moves) > 1 for moves in self._sab_receipt_article_groups().values())):
+            action = self._sab_receipt_form(details=False)
+            action['context']['sab_receipt_native_entry'] = True
+        return action
 
     def _sab_receipt_form(self, *, details):
         self.ensure_one()

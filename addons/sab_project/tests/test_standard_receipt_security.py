@@ -186,6 +186,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             view_id=self.env.ref("stock.view_picking_form").id, view_type="form")["arch"].encode())
         self.assertTrue(arch.xpath("//header/button[@name='action_sab_open_grouped_receipt']"))
         self.assertTrue(arch.xpath("//page[@name='sab_receipt_articles']/field[@name='sab_receipt_articles_html']"))
+        self.assertTrue(arch.xpath("//page[@name='sab_receipt_detail_articles']/field[@name='sab_receipt_detail_articles_html']"))
         self.assertIn("sab_receipt_articles_html", arch.xpath("//page[@name='operations']")[0].get("invisible"))
         rows = html.fromstring(receipt.sab_receipt_articles_html).xpath("//tbody/tr")
         self.assertEqual(len(rows), 1)
@@ -196,7 +197,10 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(values[4], moves.product_uom.display_name)
         details = receipt.action_sab_receipt_details()
         self.assertEqual(details["res_id"], receipt.id)
-        self.assertFalse(receipt.with_context(**details["context"]).sab_receipt_articles_html)
+        editor = receipt.with_context(**details["context"])
+        self.assertFalse(editor.sab_receipt_articles_html)
+        self.assertEqual(editor.sab_receipt_detail_articles_html, receipt.sab_receipt_articles_html)
+        self.assertFalse(receipt.sab_receipt_detail_articles_html)
         self.assertEqual([(m.id, m.quantity, m.product_uom_qty) for m in moves], before)
 
         action = receipt.action_sab_open_grouped_receipt()
@@ -213,6 +217,30 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(len(rest), 1)
         self.assertEqual(rest.move_ids.product_uom_qty, 1)
         self.assertFalse(order.invoice_ids)
+
+    def test_receipt_started_delivery_shows_summary_before_native_editor(self):
+        from lxml import html
+
+        picking = self._create_receipt([(self.product, 1, 20), (self.product, 1, 20)])
+        picking.write({"sab_supplier_delivery_note_number": "SYN-STARTED",
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        receipt = picking.with_user(self.warehouse_user)
+        before = [(move.id, move.quantity, move.state) for move in receipt.move_ids]
+        action = receipt.action_sab_open_receipt_workspace()
+        self.assertEqual((action["res_model"], action["res_id"]), ("stock.picking", picking.id))
+        self.assertFalse(action["context"]["sab_receipt_show_moves"])
+        self.assertTrue(action["context"]["sab_receipt_native_entry"])
+        summary = receipt.with_context(**action["context"])
+        self.assertEqual(len(html.fromstring(summary.sab_receipt_articles_html).xpath("//tbody/tr")), 1)
+        for navigate in (summary.action_sab_receipt_details, summary.action_sab_open_grouped_receipt):
+            details = navigate()
+            self.assertEqual(details["res_id"], picking.id)
+            self.assertTrue(details["context"]["sab_receipt_show_moves"])
+            editor = receipt.with_context(**details["context"])
+            self.assertFalse(editor.sab_receipt_articles_html)
+            self.assertEqual(editor.sab_receipt_detail_articles_html, summary.sab_receipt_articles_html)
+        self.assertEqual(picking.sab_supplier_delivery_note_number, "SYN-STARTED")
+        self.assertEqual([(move.id, move.quantity, move.state) for move in receipt.move_ids], before)
 
     def test_receipt_entry_mixed_partial_rest_and_duplicate(self):
         other, last = [self.env["product.product"].create(

@@ -99,16 +99,21 @@ class CommissionBatch(models.Model):
     picking_ids = fields.Many2many("stock.picking", string="Lagerbelege", readonly=True)
 
     availability_warning = fields.Text(string="Fehlmengen am Lagerplatz", compute="_compute_availability_warning")
+    shortage_requirement_ids = fields.Many2many(
+        "sab.purchase.requirement", compute="_compute_availability_warning", string="Positionen mit Fehlbestand")
 
     @api.depends_context("company", "lang", "uid")
     @api.depends("state", "line_ids.actual_qty", "line_ids.requirement_id")
     def _compute_availability_warning(self):
         for batch in self:
             batch.availability_warning = False
+            batch.shortage_requirement_ids = False
             if batch.state in ("draft", "printed") and batch.company_id == self.env.company:
                 actual = {line.requirement_id.id: line.actual_qty for line in batch.line_ids}
                 try:
-                    batch.availability_warning = batch.line_ids.requirement_id._sab_commission_shortages(actual)
+                    warning, affected = batch.line_ids.requirement_id._sab_commission_availability(actual)
+                    batch.availability_warning = warning
+                    batch.shortage_requirement_ids = affected
                 except ValidationError as error:
                     # A stale unit or location must not prevent reopening or discarding a list.
                     batch.availability_warning = str(error)
@@ -207,7 +212,7 @@ class CommissionBatchLine(models.Model):
     unit = fields.Selection(lambda self: self.env["sab.purchase.requirement"]._fields["unit"]._description_selection(
         self.env), string="Einheit", readonly=True)
     pending_qty = fields.Float(string="Offen", digits=(16, 3), readonly=True)
-    planned_qty = fields.Float(string="Entnahme", digits=(16, 3), readonly=True)
+    planned_qty = fields.Float(string="Plan", digits=(16, 3), readonly=True)
     actual_qty = fields.Float(string="Ist", digits=(16, 3))
     remaining_qty = fields.Float(string="Rest", digits=(16, 3), compute="_compute_remaining")
 

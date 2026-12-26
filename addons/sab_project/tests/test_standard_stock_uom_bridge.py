@@ -7,6 +7,8 @@ continue to use the original requirement unit.
 from copy import deepcopy
 from unittest.mock import patch
 
+from lxml import html as lxml_html
+
 from odoo import fields
 from odoo.exceptions import ValidationError
 from odoo.fields import Command
@@ -1235,6 +1237,9 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         html, _kind = report._render_qweb_html(report.report_name, batch.ids)
         for label in (b"UV1", b"UV3", b"UV-KOM-01"):
             self.assertIn(label, html)
+        first_print = lxml_html.fromstring(html.decode())
+        self.assertEqual(len(first_print.xpath("//td[contains(@class,'sab_actual')]")), 3)
+        self.assertFalse(first_print.xpath("//td[contains(@class,'sab_actual')]/span"))
         self.assertAlmostEqual(stock.qty_available, 11)
         self.assertFalse(any(selected.mapped("commissioned_quantity")))
 
@@ -1243,6 +1248,14 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             batch.write({"line_ids": [Command.update(partial.id, {"actual_qty": 7})]})
         batch.write({"line_ids": [Command.update(partial.id, {"actual_qty": 4})]})
+        batch.action_print()
+        corrected = lxml_html.fromstring(report._render_qweb_html(report.report_name, batch.ids)[0].decode())
+        changed = corrected.xpath("//td[contains(@class,'sab_corrected')]/..")
+        self.assertEqual(len(changed), 1)
+        self.assertIn("UV-KOM-01", changed[0].xpath("ancestor::table[1]")[0].text_content())
+        self.assertEqual([float(cell.text_content().strip().replace(",", "."))
+                          for cell in changed[0].xpath("./td")[3:]], [6, 6, 2, 4])
+        self.assertFalse(any(selected.mapped("commissioned_quantity")))
         result = batch.action_book()
         self.assertEqual(batch.state, "done")
         pickings = self.env["stock.picking"].search(result["domain"])
@@ -1297,14 +1310,28 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertIn("frei", warning)
         self.assertIn("fehlt", warning)
         self.assertIn(outgoing.name, warning)
+        self.assertEqual(batch.shortage_requirement_ids, requirements)
+        report = self.env.ref("sab_project.action_report_sab_commission_batch").with_user(picker)
+        def reprint():
+            batch.action_print()
+            return lxml_html.fromstring(report._render_qweb_html(report.report_name, batch.ids)[0].decode())
+        sheet = reprint()
+        self.assertIn(outgoing.name, sheet.text_content())
+        self.assertEqual(len(sheet.xpath("//strong[.='Bestand prüfen']")), 2)
         with self.assertRaises(ValidationError) as error, self.env.cr.savepoint():
             batch.action_book()
         self.assertEqual(str(error.exception), warning)
         self.assertEqual(batch.state, "printed")
         self.assertFalse(any(requirements.mapped("commissioned_quantity")))
 
-        batch.line_ids.filtered(lambda line: line.planned_qty == 3).write({"actual_qty": 2})
+        partial = batch.line_ids.filtered(lambda line: line.planned_qty == 3)
+        partial.write({"actual_qty": 0})
+        sheet = reprint()
+        self.assertEqual(float(sheet.xpath("string(//td[contains(@class,'sab_corrected')])").replace(",", ".")), 0)
+        partial.write({"actual_qty": 2})
         self.assertFalse(batch.availability_warning)
+        self.assertFalse(batch.shortage_requirement_ids)
+        self.assertNotIn("Bestand prüfen", reprint().text_content())
         batch.action_book()
         self.assertEqual((batch.state, package.picking_state), ("done", "partial"))
         self.assertEqual(requirements.mapped("commissioned_quantity"), [2, 2])

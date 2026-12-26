@@ -451,7 +451,7 @@
                         invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or not sab_receipt_partial_entry or sab_receipt_articles_html or sab_receipt_workspace_readonly"/>
                 <button name="action_sab_open_grouped_receipt" type="object" string="Liefermengen erfassen"
                         class="oe_highlight" groups="sab_project.group_sab_warehouse,base.group_system"
-                        invisible="not sab_receipt_articles_html or not sab_receipt_dispatch_ready or state in ('done', 'cancel') or sab_receipt_workspace_readonly"/>
+                        invisible="not sab_receipt_articles_html or not sab_receipt_dispatch_ready or state in ('done', 'cancel') or sab_receipt_workspace_readonly or context.get('sab_receipt_native_entry')"/>
             </xpath>
             <!-- Retain native availability checks outside incoming SAB-P receipts. -->
             <xpath expr="//header/button[@name='action_assign']" position="attributes">
@@ -478,13 +478,19 @@
                 <page name="sab_receipt_articles" string="Artikel" invisible="not sab_receipt_articles_html">
                     <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
                         <button name="action_sab_receipt_details" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"/>
-                        <span class="text-muted" invisible="state == 'done' or sab_receipt_workspace_readonly">Lieferschein und Teilmengen unter „Liefermengen erfassen“ eintragen. Für eine andere Verteilung die Einzelpositionen öffnen.</span>
+                        <span class="text-muted" invisible="state == 'done' or sab_receipt_workspace_readonly or context.get('sab_receipt_native_entry')">Lieferschein und Teilmengen unter „Liefermengen erfassen“ eintragen. Für eine andere Verteilung die Einzelpositionen öffnen.</span>
+                        <span class="text-muted" invisible="state == 'done' or sab_receipt_workspace_readonly or not context.get('sab_receipt_native_entry')">Für diesen Eingang bitte Lieferschein und Mengen unter „Einzelpositionen anzeigen“ erfassen.</span>
                     </div>
                     <field name="sab_receipt_articles_html" class="d-block w-100" readonly="1" nolabel="1"/>
                 </page>
             </xpath>
             <xpath expr="//page[@name='operations']" position="attributes">
                 <attribute name="invisible" add="sab_receipt_articles_html" separator=" or "/>
+            </xpath>
+            <xpath expr="//page[@name='operations']" position="after">
+                <page name="sab_receipt_detail_articles" string="Artikelübersicht" invisible="not sab_receipt_detail_articles_html">
+                    <field name="sab_receipt_detail_articles_html" class="d-block w-100" readonly="1" nolabel="1"/>
+                </page>
             </xpath>
         </field>
     </record>

@@ -15,7 +15,8 @@ class SabWarehouseRequirement(models.Model):
     sab_commission_pending_qty = fields.Float(
         string="Noch offen", compute="_compute_sab_commission_quantities", digits=(16, 3))
     sab_commission_ready_qty = fields.Float(
-        string="Jetzt buchbar", compute="_compute_sab_commission_quantities", digits=(16, 3))
+        string="Für Entnahme reserviert", compute="_compute_sab_commission_quantities", digits=(16, 3),
+        help="Für diese Position reserviert. Die Kommissionierliste prüft den freien Bestand aller ausgewählten Positionen gemeinsam.")
 
     @api.depends("quantity", "commissioned_quantity", "project_reserved_quantity", "state", "optional")
     def _compute_sab_commission_quantities(self):
@@ -40,17 +41,24 @@ class SabWarehouseRequirement(models.Model):
         unit = self.odoo_product_id.uom_id
         return self._sab_check_stock_uoms(unit)._compute_quantity(quantity, unit, rounding_method="HALF-UP")
 
-    def _sab_commission_shortages(self, actual):
-        """One availability budget per source and variant across ALL projects and packages."""
+    def _sab_commission_availability(self, actual):
+        """Return one warning and the contributing requirements per source and variant.
+
+        A shortage belongs to the whole selection, not the last cabinet in
+        display order. Never choose a project to short automatically.
+        """
         by_location = defaultdict(lambda: defaultdict(float))
+        contributors = defaultdict(list)
         for req in self:
             qty = actual.get(req.id, 0) if actual is not None else req.sab_commission_ready_qty
             product = req.odoo_product_id
             if qty > 0 and product and product.is_storable:
                 location = req._sab_commission_warehouse().lot_stock_id
                 by_location[location][product] += req._sab_commission_stock_qty(qty)
+                contributors[location, product].append(req.id)
 
         warnings = []
+        affected = []
         Quant = self.env["stock.quant"]
         for location, totals in by_location.items():
             # Batch Odoo's untracked quantity minus reservations. Tracked products
@@ -82,6 +90,7 @@ class SabWarehouseRequirement(models.Model):
                 return formatLang(self.env, value, digits=0 if float(value).is_integer() else 3)
 
             for product, available in insufficient.items():
+                affected.extend(contributors[location, product])
                 demand = totals[product]
                 unit = product.uom_id
                 message = _("%(article)s · %(location)s · benötigt %(need)s · frei %(free)s · fehlt %(missing)s %(unit)s") % dict(
@@ -92,10 +101,11 @@ class SabWarehouseRequirement(models.Model):
                     message += _(" · Reserviert für %s") % ", ".join(refs)
                 warnings.append(message)
         if not warnings:
-            return False
-        return "\n".join([_("Freier Lagerbestand reicht nicht für die gemeinsame Entnahme."), *warnings,
+            return False, []
+        warning = "\n".join([_("Freier Lagerbestand reicht nicht für die gemeinsame Entnahme."), *warnings,
                           _("Bitte Lagerbestand und Reservierungen prüfen. Nur die tatsächlich entnommenen "
                             "Mengen je Verteiler eintragen. Bei keiner Entnahme 0 eingeben. Restmengen bleiben offen.")])
+        return warning, affected
 
     def action_sab_take_commissioning(self):
         self.ensure_one()
@@ -180,7 +190,7 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
             ready = candidates.filtered(lambda r: r.sab_commission_ready_qty > 1e-9)
         if not ready:
             raise ValidationError(_("Für die Auswahl ist keine reservierte Restmenge verfügbar."))
-        warning = ready._sab_commission_shortages(quantities)
+        warning, _affected = ready._sab_commission_availability(quantities)
         if warning:
             raise ValidationError(warning)
         created_pickings = self.env["stock.picking"]
