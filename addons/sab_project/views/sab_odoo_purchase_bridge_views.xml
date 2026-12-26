@@ -724,6 +724,7 @@
                     <field name="confirm_primary" invisible="catalog_mode != 'primary'" readonly="completed"/>
                     <field name="usage" required="not source_package_id" invisible="source_package_id" readonly="completed"/>
                     <field name="package_usage" required="source_package_id" invisible="not source_package_id" readonly="completed"/>
+                    <div class="text-muted" colspan="2" invisible="source_package_id or usage not in ('project_internal', 'project_ntg')">Auch in einer freien Bestellung können Sie eine freigegebene Projektstückliste der aktiven Firma und den zugehörigen Verteiler auswählen. Die Zuordnung entsteht erst bei erfolgreicher Übernahme.</div>
                     <field name="available_package_ids" invisible="1"/>
                     <field name="available_cabinet_ids" invisible="1"/>
                     <field name="package_id" domain="[('id','in',available_package_ids)]" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed or source_package_id" options="{'no_create': True}"/>

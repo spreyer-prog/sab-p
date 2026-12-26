@@ -123,8 +123,6 @@ class PurchaseCatalog(models.TransientModel):
         matches = self.catalog_article_ids
         self.article_id = matches if len(matches) == 1 else False
         self.price_unit = self.article_id.net_purchase_price or 0.0
-        if self.catalog_product_id and self.order_id and not self.available_package_ids:
-            self.usage = "stock"
 
     def _resolve_catalog_article(self, order):
         """Called inside the same savepoint as the line, after the draft lock."""

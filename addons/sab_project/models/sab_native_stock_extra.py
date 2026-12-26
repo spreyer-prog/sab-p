@@ -148,9 +148,9 @@ def _check_extra_usage(usage, package, cabinet):
         raise ValidationError(_('Bitte die Materialverwendung ausdrücklich auswählen.'))
 
 
-def _check_project_extra_target(order, package, cabinet):
-    if (package not in order.sab_procurement_bom_ids
-            or package.project_id not in order.sab_project_ids
+def _check_project_extra_target(order, package, cabinet, *, require_membership=True):
+    if ((require_membership and (package not in order.sab_procurement_bom_ids
+                                  or package.project_id not in order.sab_project_ids))
             or not package.sab_cabinet_first or package.bom_scope != 'procurement'
             or package.state != 'released' or package.purchase_release_state != 'released'
             or cabinet not in package.source_cabinet_bom_ids
@@ -472,10 +472,23 @@ class SabNativeStockExtra(models.TransientModel):
                                             ondelete="set null")
     completed = fields.Boolean(readonly=True, copy=False)
 
-    @api.depends("order_id.sab_procurement_bom_ids", "source_package_id")
+    @api.depends("order_id.company_id", "order_id.sab_is_suite_order", "order_id.state", "source_package_id")
+    @api.depends_context("uid", "company")
     def _compute_available_packages(self):
+        Package = self.env["sab.project.bom"]
         for wizard in self:
-            wizard.available_package_ids = wizard.source_package_id or wizard.order_id.sab_procurement_bom_ids
+            order = wizard.order_id
+            if wizard.source_package_id:
+                wizard.available_package_ids = wizard.source_package_id
+            elif order and order.sab_is_suite_order and order.state == "draft" and order.company_id == self.env.company:
+                wizard.available_package_ids = Package.search([
+                    ("sab_cabinet_first", "=", True), ("bom_scope", "=", "procurement"),
+                    ("state", "=", "released"), ("purchase_release_state", "=", "released"),
+                    ("order_id.company_id", "=", order.company_id.id),
+                    ("order_id.state", "in", ["sale", "done"]),
+                ])
+            else:
+                wizard.available_package_ids = Package.browse()
 
     @api.onchange("usage")
     def _onchange_usage(self):
@@ -491,8 +504,6 @@ class SabNativeStockExtra(models.TransientModel):
     @api.onchange("article_id")
     def _onchange_article_id(self):
         self.price_unit = self.article_id.net_purchase_price or 0.0
-        if self.article_id and self.order_id and not self.available_package_ids:
-            self.usage = "stock"
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -530,7 +541,9 @@ class SabNativeStockExtra(models.TransientModel):
             raise ValidationError(_("Bitte die Materialverwendung des Bestellentwurfs auswählen."))
         _check_extra_usage(self.usage, self.package_id, self.cabinet_id)
         if self.usage in ("project_internal", "project_ntg"):
-            _check_project_extra_target(order, self.package_id, self.cabinet_id)
+            self.package_id.check_access("write")
+            self.cabinet_id.check_access("write")
+            _check_project_extra_target(order, self.package_id, self.cabinet_id, require_membership=False)
             self.package_id._sab_lock_material_edit()
         order._sab_lock_membership_heads()
         order.invalidate_recordset()
@@ -541,9 +554,25 @@ class SabNativeStockExtra(models.TransientModel):
         _check_extra_order_material_identity(order)
         # A new supplier link and the draft line must succeed or roll back together.
         with self.env.cr.savepoint():
+            if self.usage in ("project_internal", "project_ntg"):
+                self._sab_attach_project_package(order)
             if self.catalog_product_id:
                 self._resolve_catalog_article(order)
             return self._add_draft_material(order)
+
+    def _sab_attach_project_package(self, order):
+        package, cabinet = self.package_id, self.cabinet_id
+        package.check_access('write')
+        cabinet.check_access('write')
+        _check_project_extra_target(order, package, cabinet, require_membership=False)
+        if package not in order.sab_procurement_bom_ids or package.project_id not in order.sab_project_ids:
+            source = package._sab_purchase_workflow_order()
+            if source.state not in ('sale', 'done') or source.sab_project_id.id != package.project_id.id:
+                raise ValidationError(_('Die zusätzliche Projektposition benötigt einen verbindlichen Kundenauftrag.'))
+            package.project_id.check_access('read')
+            order.write({'sab_project_ids': [Command.link(package.project_id.id)],
+                         'sab_procurement_bom_ids': [Command.link(package.id)]})
+        _check_project_extra_target(order, package, cabinet)
 
     def _add_draft_material(self, order):
         article, product = self.article_id, self.product_id

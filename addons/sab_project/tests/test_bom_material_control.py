@@ -818,6 +818,59 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(internal.odoo_purchase_order_id, ntg.odoo_purchase_order_id)
         self.assertEqual(internal.odoo_purchase_order_id.state, 'draft')
 
+    def test_free_purchase_explicit_project_extra_from_unlinked_package(self):
+        order = self.order(names=('UV1', 'UV2'))
+        cabinets = self.cabinets(order)
+        supplier_product = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': supplier_product.id,
+                                  'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
+        current = package.sab_material_current_ek
+        purchase = self.env['purchase.order'].browse(
+            supplier_product.supplier_id.action_sab_create_free_purchase_order()['res_id'])
+        self.assertFalse(purchase.sab_project_ids or purchase.sab_procurement_bom_ids)
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        self.assertIn(package, wizard.available_package_ids)
+        wizard.catalog_product_id = self.product.odoo_product_id
+        wizard._onchange_catalog_product_id()
+        self.assertFalse(wizard.usage)
+        wizard.catalog_product_id = False
+        wizard._onchange_catalog_product_id()
+        wizard.article_id = supplier_product
+        wizard._onchange_article_id()
+        self.assertFalse(wizard.usage)
+        with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
+            wizard.action_add()
+        wizard.write({'usage': 'project_internal', 'package_id': package.id,
+                      'cabinet_id': cabinets[1].id, 'article_id': supplier_product.id,
+                      'quantity': 2, 'price_unit': 10, 'reason': False})
+        with self.assertRaisesRegex(ValidationError, 'Begründung'), self.env.cr.savepoint():
+            wizard.action_add()
+        purchase.invalidate_recordset()
+        package.invalidate_recordset()
+        self.assertFalse(purchase.sab_project_ids or purchase.sab_procurement_bom_ids or purchase.order_line)
+        self.assertEqual(package.purchase_requirement_ids, original)
+        wizard.reason = 'SYN interner Mehrbedarf aus freier Bestellung'
+        wizard.action_add()
+        wizard.action_add()
+        req = package.purchase_requirement_ids - original
+        self.assertEqual(len(req), 1)
+        self.assertEqual(req.source_cabinet_bom_id, cabinets[1])
+        self.assertEqual(req.odoo_purchase_line_id, wizard.result_line_id)
+        self.assertEqual(req.odoo_purchase_order_id, purchase)
+        self.assertEqual(purchase.sab_project_ids, package.project_id)
+        self.assertEqual(purchase.sab_procurement_bom_ids, package)
+        self.assertEqual(wizard.result_line_id.sab_extra_material_usage, 'internal')
+        self.assertEqual(wizard.result_line_id.product_qty, 2)
+        self.assertTrue(wizard.result_line_id._sab_check_persisted_material_allocations())
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+        self.assertEqual(package.sab_material_current_ek, current + 20)
+        self.assertEqual(purchase.state, 'draft')
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids)
+
     def test_native_purchase_extra_internal_material_workflow(self):
         order = self.order(names=('UV1', 'UV2'))
         cabinets = self.cabinets(order)
