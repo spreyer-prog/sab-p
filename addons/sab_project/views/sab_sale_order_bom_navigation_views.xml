@@ -51,9 +51,6 @@
                             groups="project.group_project_manager,base.group_system"/>
                     <button name="action_sab_print_material_matrix" type="object"
                             string="Materialmatrix drucken" class="btn-secondary" groups="base.group_user"/>
-                    <button name="action_open_procurement_package_wizard" type="object"
-                            string="Freigegebene Einzelstücklisten zusammenfassen"
-                            groups="project.group_project_manager,base.group_system"/>
                 </header>
                 <sheet>
                     <group>

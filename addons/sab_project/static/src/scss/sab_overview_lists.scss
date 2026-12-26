@@ -48,8 +48,17 @@
 }
 
 
-/* The material matrix is deliberately wider than the form. Keep the two
- * identifying columns visible while scrolling to the actual cabinet quantities. */
+/* Give the inline-size container a definite width. Odoo's default inline-block
+ * would otherwise size the entire matrix from its search controls alone. */
+.o_form_view .o_field_widget:is([name="sab_technical_summary"], [name="sab_material_summary"], [name="sab_material_matrix_html"], [name="sab_project_material_matrix_html"]) {
+    &, > .o_field_html {
+        display: block;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+    }
+}
+/* Keep the identifying columns visible while scrolling to further cabinets. */
 .sab_material_matrix_scroll {
     width: 100%;
     max-width: 100%;
@@ -70,26 +79,24 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.sab_material_matrix_table :is(th, td):nth-child(1) {
+.sab_material_matrix_table :is(th, td):nth-child(-n+2) {
     box-sizing: border-box;
-    width: 56px;
-    min-width: 56px;
-    max-width: 56px;
     position: sticky;
-    left: 0;
     z-index: 2;
     background-color: var(--body-bg, var(--bs-body-bg, #fff));
     color: var(--body-color, var(--bs-body-color, #212529));
 }
+.sab_material_matrix_table :is(th, td):nth-child(1) {
+    width: 56px;
+    min-width: 56px;
+    max-width: 56px;
+    left: 0;
+}
 .sab_material_matrix_table :is(th, td):nth-child(2) {
-    box-sizing: border-box;
     width: 240px;
     min-width: 240px;
     max-width: 240px;
-    position: sticky;
     left: 56px;
-    z-index: 2;
-    background-color: var(--bs-body-bg, white);
     box-shadow: 2px 0 3px rgba(0, 0, 0, 0.12);
 }
 .sab_material_matrix_table th:nth-child(-n+2) {
@@ -135,10 +142,29 @@
 .sab_material_matrix_table :is(td, th)[hidden] {
     display: none !important;
 }
+/* The technical summary has just five fixed columns. Fit the available
+ * sheet first, allowing long article names and identifiers to wrap. */
+.sab_material_matrix_table.sab_technical_summary {
+    width: 100%;
+}
+.sab_technical_summary :is(th, td):nth-child(2) {
+    width: auto;
+    max-width: none;
+}
+.sab_technical_summary :is(th, td):nth-child(3) {
+    width: 152px;
+    min-width: 126px;
+}
+.sab_technical_summary :is(th, td):nth-child(4) {
+    width: 76px;
+    min-width: 70px;
+}
 .sab_technical_summary :is(th, td):nth-child(n+5) {
+    width: 98px;
     text-align: right;
 }
 .sab_technical_summary :is(th, td):nth-child(5) {
+    width: 116px;
     font-weight: 700;
     background-color: var(--tertiary-bg, rgba(128, 128, 128, .09));
 }

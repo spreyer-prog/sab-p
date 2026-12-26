@@ -155,6 +155,49 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertEqual(order.order_line.sorted("id").mapped("qty_received"), [4, 6])
         self.assertFalse(order.invoice_ids)
 
+    def test_native_receipt_shows_one_article_and_keeps_each_move(self):
+        from lxml import etree, html
+
+        self.product.default_code = "SYN-ART-PAIR"
+        picking = self._create_receipt([(self.product, 1, 20), (self.product, 1, 20)])
+        receipt = picking.with_user(self.warehouse_user)
+        order = picking.move_ids.purchase_line_id.order_id
+        moves = receipt.move_ids.sorted("id")
+        self.assertEqual(len(moves), 2)
+        self.assertEqual(len(moves.purchase_line_id), 2)
+        before = [(m.id, m.quantity, m.product_uom_qty) for m in moves]
+        arch = etree.fromstring(receipt.get_view(
+            view_id=self.env.ref("stock.view_picking_form").id, view_type="form")["arch"].encode())
+        self.assertTrue(arch.xpath("//header/button[@name='action_sab_open_grouped_receipt']"))
+        self.assertTrue(arch.xpath("//page[@name='sab_receipt_articles']/field[@name='sab_receipt_articles_html']"))
+        self.assertIn("sab_receipt_articles_html", arch.xpath("//page[@name='operations']")[0].get("invisible"))
+        rows = html.fromstring(receipt.sab_receipt_articles_html).xpath("//tbody/tr")
+        self.assertEqual(len(rows), 1)
+        values = [cell.text_content() for cell in rows[0].xpath("./td")]
+        self.assertIn("SYN-ART-PAIR", values[0])
+        self.assertEqual(float(values[2].replace(",", ".")), 2)
+        self.assertEqual(float(values[3].replace(",", ".")), sum(moves.mapped("quantity")))
+        self.assertEqual(values[4], moves.product_uom.display_name)
+        details = receipt.action_sab_receipt_details()
+        self.assertEqual(details["res_id"], receipt.id)
+        self.assertFalse(receipt.with_context(**details["context"]).sab_receipt_articles_html)
+        self.assertEqual([(m.id, m.quantity, m.product_uom_qty) for m in moves], before)
+
+        action = receipt.action_sab_open_grouped_receipt()
+        self.assertEqual(action["res_model"], "sab.receipt.entry")
+        entry = self.env["sab.receipt.entry"].with_user(self.warehouse_user).browse(action["res_id"])
+        self.assertEqual(entry.picking_id, receipt)
+        self.assertEqual(len(entry.line_ids), 1)
+        self.assertEqual(entry.line_ids.open_qty, 2)
+        entry.delivery_note = "SYN-ART-PAIR-PART"
+        entry.line_ids.delivery_qty = 1
+        entry.action_book_partial()
+        self.assertEqual(sorted(order.order_line.mapped("qty_received")), [0, 1])
+        rest = order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel"))
+        self.assertEqual(len(rest), 1)
+        self.assertEqual(rest.move_ids.product_uom_qty, 1)
+        self.assertFalse(order.invoice_ids)
+
     def test_receipt_entry_mixed_partial_rest_and_duplicate(self):
         other, last = [self.env["product.product"].create(
             {"name": name, "type": "consu", "is_storable": True,

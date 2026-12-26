@@ -290,6 +290,119 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(len(order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'procurement')), 2)
         self.assertFalse((package | second.sab_handover_package_id).purchase_requirement_ids)
 
+    def test_technical_grid_handover_requires_complete_selection_and_confirmation(self):
+        boms = self.cabinets(self.order())
+        before = self.env['purchase.order'].search_count([])
+        draft = boms.action_sab_technical_grid()
+        review = boms.action_sab_technical_review(draft['version'])
+        grid = boms.action_sab_technical_release(draft['version'], boms.ids, False, review['review_ids'])
+        package = boms.sab_handover_package_id
+        self.assertEqual(package.source_cabinet_bom_ids, boms)
+        self.assertEqual(grid['released_package_id'], package.id)
+        self.assertEqual([(p['id'], p['reference']) for p in grid['pending_packages']],
+                         [(package.id, package.procurement_reference)])
+
+        partial = boms[:1]
+        one = partial.action_sab_technical_grid()
+        self.assertFalse(one['pending_packages'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            partial.action_sab_technical_handover(one['version'], package.id)
+
+        def open_review():
+            action = boms.action_sab_technical_handover(grid['version'], package.id)
+            self.assertEqual((action['res_model'], action['target']), ('sab.bom.material.review', 'new'))
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.bom_id, package)
+            self.assertEqual(wizard.release_kind, 'purchase')
+            self.assertEqual(package.purchase_release_state, 'not_released')
+            self.assertFalse(package.purchase_requirement_ids)
+            return wizard
+
+        skipped = open_review()
+        current = open_review()
+        self.assertNotEqual(skipped, current)
+        current.action_confirm()
+        self.assertEqual(package.purchase_release_state, 'released')
+        requirements = package.purchase_requirement_ids
+        self.assertEqual(len(requirements), 2)
+        self.assertEqual(requirements.source_cabinet_bom_id, boms)
+        refreshed = boms.action_sab_technical_grid()
+        self.assertFalse(refreshed['pending_packages'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms.action_sab_technical_handover(refreshed['version'], package.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            skipped.action_confirm()
+        self.assertEqual(package.purchase_requirement_ids, requirements)
+        self.assertFalse(requirements.odoo_purchase_order_id)
+        self.assertEqual(self.env['purchase.order'].search_count([]), before)
+
+    def test_technical_correction_before_handover_is_scoped(self):
+        boms = self.cabinets(self.order())
+        first, second = boms
+        before = self.env['purchase.order'].search_count([])
+        draft = boms.action_sab_technical_grid()
+        review = boms.action_sab_technical_review(draft['version'])
+        released = boms.action_sab_technical_release(draft['version'], boms.ids, False, review['review_ids'])
+        package = boms.sab_handover_package_id
+        old = boms.action_sab_technical_handover(released['version'], package.id)
+        other_rows = second._sab_material_rows()
+        grid = first.action_sab_technical_grid()
+        changes = [{'bom_id': first.id, 'key': grid['rows'][0]['key'], 'line_id': first.line_ids.id, 'qty': 8}]
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_technical_correct(grid['version'], first.id, changes, False)
+        preview = first.action_sab_technical_correct(grid['version'], first.id, changes, True)
+        self.assertTrue(preview['token'])
+        self.assertEqual(first.line_ids.quantity, 6)
+        self.assertEqual(package.line_ids.mapped('quantity'), [6, 6])
+        updated = first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'])
+        self.assertNotEqual(updated['version'], grid['version'])
+        self.assertEqual(first.line_ids.quantity, 8)
+        self.assertEqual(second._sab_material_rows(), other_rows)
+        self.assertEqual(boms.sab_handover_package_id, package)
+        self.assertEqual(package.source_cabinet_bom_ids, boms)
+        self.assertEqual({line.source_cabinet_line_id.id: line.quantity for line in package.line_ids},
+                         {first.line_ids.id: 8, second.line_ids.id: 6})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env[old['res_model']].browse(old['res_id']).action_confirm()
+        self.assertFalse(package.purchase_requirement_ids)
+        self.assertEqual(self.env['purchase.order'].search_count([]), before)
+
+        current = boms.action_sab_technical_handover(boms.action_sab_technical_grid()['version'], package.id)
+        self.env[current['res_model']].browse(current['res_id']).action_confirm()
+        self.assertEqual(package.purchase_release_state, 'released')
+        locked = first.action_sab_technical_grid()
+        changes[0].update(line_id=first.line_ids.id, qty=9)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_technical_correct(locked['version'], first.id, changes, True)
+
+    def test_technical_correction_replaces_only_its_own_part(self):
+        boms = self.cabinets(self.order())
+        first, second = boms
+        grid = boms.action_sab_technical_grid()
+        review = boms.action_sab_technical_review(grid['version'])
+        released = boms.action_sab_technical_release(grid['version'], boms.ids, False, review['review_ids'])
+        package = boms.sab_handover_package_id
+        baseline = package.sab_material_calculated_ek
+        old_id = first.line_ids.id
+        changes = [
+            {'bom_id': first.id, 'key': released['rows'][0]['key'], 'line_id': old_id, 'qty': 0},
+            {'bom_id': first.id, 'key': 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id,
+             'line_id': 0, 'qty': 2},
+        ]
+        preview = boms.action_sab_technical_correct(released['version'], first.id, changes, True)
+        updated = boms.action_sab_technical_correct(released['version'], first.id, changes, True,
+                                                    preview['token'], True)
+        self.assertEqual(package.sab_material_calculated_ek, baseline)
+        self.assertEqual(len(updated['rows']), 2)
+        self.assertTrue(first.line_ids.filtered(lambda l: l.id == old_id).sab_material_removed)
+        self.assertEqual(second.line_ids.quantity, 6)
+        replacement = first.line_ids.filtered(lambda l: not l.sab_material_removed)
+        self.assertEqual(replacement.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(package.line_ids.filtered(lambda l: l.source_cabinet_line_id == replacement).quantity, 2)
+        current = boms.action_sab_technical_handover(updated['version'], package.id)
+        self.env[current['res_model']].browse(current['res_id']).action_confirm()
+        self.assertEqual(sorted(package.purchase_requirement_ids.mapped('quantity')), [2, 6])
+
     def test_technical_grid_removes_last_article_from_two_drafts_only(self):
         boms = self.cabinets(self.order())
         baseline = boms.mapped('sab_material_baseline')
@@ -595,6 +708,8 @@ class TestCabinetFirstBom(TransactionCase):
             view_id=self.env.ref('sale.view_order_form').id, view_type='form')['arch'].encode())
         self.assertTrue(arch.xpath("//button[@name='action_generate_sab_cabinet_boms']"))
         self.assertFalse(arch.xpath("//button[@name='action_generate_sab_bom']"))
+        invisible, = arch.xpath("//button[@name='action_open_procurement_package_wizard']/@invisible")
+        self.assertIn('sab_bom_cabinet_first or not sab_bom_count', invisible)
         arch = etree.fromstring(self.env['sab.project.bom'].get_view(
             view_id=self.env.ref('sab_project.view_sab_project_bom_list').id, view_type='list')['arch'].encode())
         self.assertTrue(arch.xpath("//header/button[@name='action_combine_released_cabinets']"))

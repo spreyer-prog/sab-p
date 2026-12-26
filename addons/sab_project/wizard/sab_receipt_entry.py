@@ -1,11 +1,13 @@
 """Enter quantities against one simple native incoming picking, then validate it."""
 from decimal import InvalidOperation
-from math import isfinite
+from math import fsum, isfinite
 
+from markupsafe import Markup
 from psycopg2.errors import LockNotAvailable
 from odoo import Command, api, fields, models
 from odoo.exceptions import ValidationError
 from odoo.tools.float_utils import float_round
+from odoo.tools.misc import formatLang
 from ..models.sab_purchase_signal_locking import lock_rows
 from ..models.sab_odoo_purchase_project_status import (
     _entry_stock_quantities, _check_entry_unit, _entry_rounded_quantity,
@@ -79,19 +81,82 @@ class _DetailedReceiptRequired(ValidationError):
 class StockPickingReceiptEntry(models.Model):
     _inherit = 'stock.picking'
 
-    def action_sab_receipt_details(self):
+    sab_receipt_articles_html = fields.Html(
+        string='Wareneingang nach Artikel', compute='_compute_sab_receipt_articles',
+        compute_sudo=False, sanitize=True,
+    )
+
+    def _sab_receipt_article_groups(self):
+        """One picking only. Keep the saved allocations and exact movement units intact."""
+        self.ensure_one()
+        if (not self.sab_is_suite_receipt or self.picking_type_code != 'incoming'
+                or self.return_id or self.state in ('draft', 'cancel')):
+            return {}
+        moves = self.move_ids.filtered(lambda m: m.state != 'cancel')
+        if any(m.origin_returned_move_id or not m.product_id or not m.product_uom for m in moves):
+            return {}
+        return moves.grouped(lambda m: (m.product_id, m.product_uom))
+
+    @api.depends_context('lang', 'uid', 'company', 'sab_receipt_show_moves')
+    @api.depends('sab_is_suite_receipt', 'picking_type_code', 'return_id', 'state',
+                 'move_ids.state', 'move_ids.origin_returned_move_id', 'move_ids.product_id',
+                 'move_ids.product_id.default_code', 'move_ids.product_id.sab_manufacturer_article_number',
+                 'move_ids.product_id.sab_datanorm_number', 'move_ids.product_uom', 'move_ids.quantity',
+                 'move_ids.product_uom_qty', 'move_ids.sab_project_id', 'move_ids.sab_source_cabinet_bom_id')
+    def _compute_sab_receipt_articles(self):
+        for picking in self:
+            picking.sab_receipt_articles_html = False
+            if self.env.context.get('sab_receipt_show_moves'):
+                continue
+            groups = picking._sab_receipt_article_groups()
+            if not any(len(moves) > 1 for moves in groups.values()):
+                continue
+            can_read_sources = (picking.move_ids.sab_project_id.has_access('read')
+                                and picking.move_ids.sab_source_cabinet_bom_id.has_access('read'))
+            rows = []
+            for (product, unit), moves in groups.items():
+                number = product.default_code or product.sab_manufacturer_article_number or product.sab_datanorm_number
+                label = product.with_context(display_default_code=False).display_name
+                article = Markup('<strong>%s</strong><br/>%s') % (number, label) if number else label
+                assignments = 'Zuordnungen nicht vollständig einsehbar'
+                if can_read_sources:
+                    assignments = Markup('<br/>').join(dict.fromkeys(
+                        ' / '.join(filter(None, (m.sab_project_id.display_name,
+                                                m.sab_source_cabinet_bom_id.display_name))) or 'Ohne Projekt'
+                        for m in moves
+                    ))
+                demand = fsum(moves.mapped('product_uom_qty'))
+                quantity = fsum(moves.mapped('quantity'))
+                rows.append(Markup(
+                    '<tr><td>%s</td><td>%s</td><td class="text-end">%s</td>'
+                    '<td class="text-end"><strong>%s</strong></td><td>%s</td></tr>'
+                ) % (article, assignments,
+                     formatLang(self.env, demand, dp='Product Unit of Measure'),
+                     formatLang(self.env, quantity, dp='Product Unit of Measure'), unit.display_name))
+            picking.sab_receipt_articles_html = Markup(
+                '<div class="table-responsive"><table class="table table-sm table-striped">'
+                '<thead><tr><th>Artikel</th><th>Projekt / Verteiler</th><th class="text-end">Bedarf</th>'
+                '<th class="text-end">%s</th><th>Einheit</th></tr></thead><tbody>%s</tbody></table></div>'
+            ) % ('Gebucht' if picking.state == 'done' else 'Menge', Markup('').join(rows))
+
+    def _sab_receipt_form(self, *, details):
         self.ensure_one()
         self.check_access('read')
-        return {'type': 'ir.actions.act_window', 'name': 'Wareneingang · Details',
+        return {'type': 'ir.actions.act_window', 'name': 'Wareneingang · Details' if details else 'Wareneingang',
                 'res_model': self._name, 'view_mode': 'form', 'res_id': self.id,
                 'views': [(self.env.ref('stock.view_picking_form').id, 'form')],
-                'target': 'current', 'context': {'create': False}}
+                'target': 'current', 'context': {'create': False, 'sab_receipt_show_moves': details}}
+
+    def action_sab_receipt_details(self):
+        return self._sab_receipt_form(details=True)
 
     def action_sab_open_grouped_receipt(self):
         """Open the exact receipt selected in Lager, never another PO or backorder."""
         self.ensure_one()
         self.check_access('read')
-        if (self.state in ('done', 'cancel') or not self.sab_is_suite_receipt
+        if self.state == 'done':
+            return self._sab_receipt_form(details=False)
+        if (self.state == 'cancel' or not self.sab_is_suite_receipt
                 or self.picking_type_id.code != 'incoming' or self.return_id):
             return self.action_sab_receipt_details()
         self.check_access('write')

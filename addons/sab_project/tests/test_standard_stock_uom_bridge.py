@@ -1269,6 +1269,47 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
             batch.action_book()
         self.assertAlmostEqual(stock.qty_available, 2)
 
+    def test_commission_batch_checks_free_stock_across_cabinets(self):
+        package, requirements, product, order, _cabinets = self._two_cabinet_receipt()
+        picker = self._warehouse_picker()
+        action = requirements.with_user(picker).action_sab_prepare_commission_batch()
+        batch = self.env["sab.commission.batch"].with_user(picker).browse(action["res_id"])
+        batch.action_print()
+
+        # Both rows (2 and 3) fit separately, but only four units are free together.
+        source = order.picking_type_id.warehouse_id.lot_stock_id
+        outgoing = self.env["stock.picking"].create({
+            "picking_type_id": order.picking_type_id.warehouse_id.out_type_id.id,
+            "location_id": source.id, "location_dest_id": self.env.ref("stock.stock_location_customers").id,
+        })
+        other = self.env["stock.move"].create({
+            "product_id": product.id, "product_uom_qty": 1, "product_uom": product.uom_id.id,
+            "location_id": source.id, "location_dest_id": outgoing.location_dest_id.id,
+            "picking_id": outgoing.id,
+            "company_id": order.company_id.id,
+        })
+        other._action_confirm(merge=False)
+        other._action_assign()
+        self.assertEqual(self.env["stock.quant"]._get_available_quantity(product, source), 4)
+        batch.invalidate_recordset(["availability_warning"])
+        warning = batch.availability_warning
+        self.assertIn(product.display_name, warning)
+        self.assertIn("frei", warning)
+        self.assertIn("fehlt", warning)
+        self.assertIn(outgoing.name, warning)
+        with self.assertRaises(ValidationError) as error, self.env.cr.savepoint():
+            batch.action_book()
+        self.assertEqual(str(error.exception), warning)
+        self.assertEqual(batch.state, "printed")
+        self.assertFalse(any(requirements.mapped("commissioned_quantity")))
+
+        batch.line_ids.filtered(lambda line: line.planned_qty == 3).write({"actual_qty": 2})
+        self.assertFalse(batch.availability_warning)
+        batch.action_book()
+        self.assertEqual((batch.state, package.picking_state), ("done", "partial"))
+        self.assertEqual(requirements.mapped("commissioned_quantity"), [2, 2])
+        self.assertEqual((other.state, other.quantity), ("assigned", 1))
+
     def test_cancelled_commission_batch_releases_only_selected_lines(self):
         _package, requirements, _product, _order, _cabinets = self._two_cabinet_receipt()
         picker = self._warehouse_picker()

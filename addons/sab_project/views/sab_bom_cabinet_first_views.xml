@@ -20,7 +20,8 @@
                         groups="project.group_project_manager,base.group_system"/>
             </xpath>
             <xpath expr="//button[@name='action_open_procurement_package_wizard']" position="attributes">
-                <attribute name="string">Freigegebene Einzelstücklisten zusammenfassen</attribute>
+                <!-- Historical orders keep their old selector. The technical matrix already creates the package. -->
+                <attribute name="invisible" add="sab_bom_cabinet_first or not sab_bom_count" separator=" or "/>
             </xpath>
         </field>
     </record>

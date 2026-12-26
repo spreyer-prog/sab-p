@@ -504,7 +504,7 @@ class CabinetFirstPackageWizard(models.TransientModel):
                 raise ValidationError(_('Die Materialanforderungsnummer konnte nicht erzeugt werden.'))
             values = []
             for cabinet in cabinets:
-                for line in cabinet.line_ids.sorted(key=lambda r: (r.sequence, r.id)):
+                for line in cabinet.line_ids.filtered(lambda l: not l.sab_material_removed).sorted(key=lambda r: (r.sequence, r.id)):
                     values.append(Command.create({
                         'sequence': (len(values) + 1) * 10,
                         'product_id': line.product_id.id or False,

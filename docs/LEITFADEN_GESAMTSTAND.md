@@ -428,3 +428,19 @@ Unter **Einzelstücklisten – technisch bearbeiten** entfernt der Papierkorb li
 - „Manuell freigeben“ gibt die ausgewählten Entwürfe intern frei. Es gibt keinen Versandnachweis. Die Bestellung ist unter „Freigegeben, Versand offen“ zu finden. Wareneingang und automatische Liefererinnerungen bleiben bis zum bestätigten Versand gesperrt.
 - „Per E-Mail bestellen“ zeigt die Empfänger und erfordert eine Bestätigung. Für offene Entwürfe sind zusätzlich Freigaberechte erforderlich. Jede Bestellung geht mit ihrem PDF einzeln in die Warteschlange. Im Entwicklungsbetrieb gilt die konfigurierte Testadresse. Erst der erfolgreiche Versand setzt das Versanddatum.
 - Wer ausschließlich Einkaufsrechte hat, kann bereits intern freigegebene Bestellungen versenden. Wer ausschließlich freigeben darf, erhält keine Versandfunktion.
+
+### Technische Korrektur und Übergabe ab Version 19.0.5.178.366
+
+Bei neuen Schaltplanaufträgen führt „Einzelstücklisten technisch bearbeiten“ direkt zur Mengenmatrix. Nach „Änderungen und Kosten prüfen“ die Verteiler markieren und die Auswahl technisch freigeben. Die Matrix bietet Berechtigten die gerade gebildete Gesamtstückliste zur Übergabe an. Mit „Später“ bleibt die Übergabe offen. Aus der vollständigen Matrix lässt sich dieselbe Gesamtstückliste über ihre MA-Nummer erneut aufrufen. Bei getrennten Rollen übernimmt der Freigeber unter **Technik → Stücklistenübersicht**. Erst die bestätigte Übergabe erzeugt den Einkaufsbedarf. Eine Bestellung wird dabei weder angelegt noch verschickt.
+
+Vor der Übergabe kann die Projektleitung das Schloss am Artikel oder Verteiler antippen und die Rückfrage bestätigen. Die Korrektur gilt für einen Verteiler. Beim Abbrechen bleibt der bisherige Stand bestehen. Nach der Prüfung übernimmt die erneute technische Freigabe die Korrektur gemeinsam in Einzel- und Gesamtstückliste. Die MA-Nummer, das ursprüngliche Angebot, der erste Technikstand und die übrigen Verteiler bleiben erhalten. Bei bereits angelaufener Fertigung oder Beschaffung ist eine direkte Korrektur gesperrt. Der Einkauf muss nach einer Änderung den aktuellen Stand prüfen.
+
+Die Materialmatrix nutzt die Formularbreite. Bei vielen Verteilern lässt sich die Tabelle seitlich verschieben. Die Artikelspalten folgen dem hellen oder dunklen Farbschema.
+
+### Wareneingang und Kommissionierung ab Version 19.0.5.178.366
+
+Im **Wareneingang aus der Bestellung** zeigt der Reiter „Artikel“ bei mehrfachen Positionen je Produktvariante und Einheit den Gesamtbedarf und die Liefermenge. „Liefermengen erfassen“ öffnet die Erfassung des Lieferscheins und der Teilmengen. „Einzelpositionen anzeigen“ führt zur ursprünglichen Verteilung. Projekt und Verteiler bleiben auch bei Teillieferungen zugeordnet.
+
+Unter **Lager → Kommissionieren** prüft die Liste vor der Buchung die Summe aller ausgewählten Ist-Mengen pro Artikel am Entnahmelagerort. Die Projektreservierung in der Suite allein garantiert keinen freien Odoo-Bestand. Ein Hinweis nennt benötigte, freie und fehlende Mengen sowie sichtbare reservierende Lagerbelege. Bei einer Abweichung die Reservierungen und den Lagerplatz prüfen. Nach dem Druck die tatsächlich entnommene Menge je Verteiler unter „Ist“ eintragen. 0 bedeutet keine Entnahme. „Entnahmen gemeinsam buchen“ prüft erneut und bucht die Auswahl gemeinsam. Bei einem Fehler bleibt die gesamte Liste offen. Nach einer Teilbuchung lassen sich Restmengen später auswählen.
+
+Bei neuen Schaltplan-Projektaufträgen laufen direkte Materialartikel im Verteiler über die Stückliste und die Entnahme. Beim Bestätigen des Auftrags entsteht dafür keine zusätzliche Kundenlieferung. Reguläre Verkaufszeilen behalten ihre Lieferungen. Bestehende Lagerbelege werden nicht automatisch storniert oder entsperrt.

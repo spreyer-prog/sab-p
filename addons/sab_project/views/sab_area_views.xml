@@ -52,6 +52,9 @@
                     <button name="action_combine_released_cabinets" type="object" string="Zusammenfassen"
                             groups="project.group_project_manager,base.group_system"
                             invisible="bom_scope != 'cabinet' or state != 'released' or sab_handover_package_id or not sab_cabinet_first"/>
+                    <button name="action_sab_open_package_matrix" type="object" string="Mengen korrigieren"
+                            groups="project.group_project_manager,base.group_system"
+                            invisible="bom_scope != 'procurement' or state != 'released' or sab_handed_over or not sab_cabinet_first"/>
                     <button name="action_review_purchase_costs" type="object" string="An Einkauf übergeben"
                             class="btn-primary" groups="sab_project.group_sab_purchase_approver,base.group_system"
                             invisible="bom_scope != 'procurement' or state != 'released' or sab_handed_over or not sab_cabinet_first"/>
@@ -79,7 +82,7 @@
                         <field name="procurement_reference" class="w-auto" invisible="not procurement_reference"/>
                         <field name="sab_engineering_status" class="w-auto" widget="badge" decoration-success="sab_handed_over"/>
                     </div>
-                    <field name="sab_technical_summary" widget="sab_material_matrix" nolabel="1" readonly="1"/>
+                    <field name="sab_technical_summary" class="d-block w-100" widget="sab_material_matrix" nolabel="1" readonly="1"/>
                 </sheet>
             </form>
         </field>

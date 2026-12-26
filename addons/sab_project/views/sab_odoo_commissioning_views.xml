@@ -168,9 +168,6 @@
         <field name="model">stock.picking</field>
         <field name="inherit_id" ref="view_sab_standard_receipt_form"/>
         <field name="arch" type="xml">
-            <field name="sab_receipt_partial_entry" position="after">
-                <field name="sab_receipt_dispatch_ready" invisible="1"/>
-            </field>
             <xpath expr="(//header/button[@name='button_validate' and contains(@invisible, 'sab_receipt_partial_entry')])[1]" position="attributes">
                 <attribute name="invisible" add="not sab_receipt_dispatch_ready" separator=" or "/>
                 <attribute name="groups">sab_project.group_sab_warehouse,base.group_system</attribute>

@@ -170,6 +170,16 @@ def approve_handover(browser, base, fixture, buyer_request, package_id, expect, 
         expect(summary).to_contain_text('UV3')
         expect(summary).not_to_contain_text('Angebots-EK')
         expect(summary).not_to_contain_text('Aktueller EK')
+        page.set_viewport_size({'width': 1024, 'height': 768})
+        assert summary.locator('.sab_material_matrix_scroll').evaluate("""scroll => {
+            const sheet = scroll.closest('.o_form_sheet');
+            const css = getComputedStyle(sheet);
+            const available = sheet.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+            const [pos, article] = Array.from(scroll.querySelector('tbody tr').cells, cell => getComputedStyle(cell));
+            return Math.abs(scroll.clientWidth - available) <= 2 && scroll.scrollWidth <= scroll.clientWidth + 1
+                && pos.backgroundColor === article.backgroundColor && pos.color === article.color;
+        }"""), 'The technical summary must fill the sheet and use matching sticky column colors'
+        page.set_viewport_size({'width': 1440, 'height': 1000})
         page.locator('button[name="action_review_purchase_costs"]:visible').click()
         review = page.locator('.modal:visible').last
         for field, amount in [('calculated_ek', 60), ('current_ek', 90), ('delta', 30)]:

@@ -1,6 +1,7 @@
 /** @odoo-module **/
 
 import { Component, onWillDestroy, onWillStart, useEffect, useRef, useState } from "@odoo/owl";
+import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { useSetupAction } from "@web/search/action_hook";
@@ -54,7 +55,7 @@ function isEmpty(row) {
 // Keep keystrokes local to the row, even on a large order with many cabinets.
 class TechnicalRow extends Component {
     static template = "sab_project.TechnicalRow";
-    static props = ["row", "onEdit", "onRemove", "busy"];
+    static props = ["row", "onEdit", "onRemove", "onUnlock", "busy"];
     units = units;
 
     get removing() {
@@ -62,8 +63,15 @@ class TechnicalRow extends Component {
         return !row.locked && (row.persisted || Boolean(row.previous)) && isEmpty(row);
     }
 
+    get unlockable() {
+        return this.props.row.cells.some((c) => c.column.correctable && c.lines.some((l) => l.id));
+    }
+
     get removalLabel() {
         const article = this.props.row.number || this.props.row.name;
+        if (this.props.row.locked && this.unlockable) {
+            return _t("%s vor der Übergabe korrigieren", article);
+        }
         if (this.props.row.locked) {
             return _t("%s ist einem gesperrten Verteiler zugeordnet. Einzelne Entwurfsmengen bleiben bearbeitbar.", article);
         }
@@ -110,6 +118,7 @@ export class TechnicalMatrix extends Component {
     setup() {
         this.orm = useService("orm");
         this.action = useService("action");
+        this.dialog = useService("dialog");
         this.notification = useService("notification");
         this.ids = technicalCabinetIds(this.props.action.params);
         if (this.ids.length) {
@@ -119,7 +128,8 @@ export class TechnicalMatrix extends Component {
         this.state = useState({
             columns: [], rows: [], edits: {}, busy: false, orderName: "",
             query: "", matches: [], searching: false, focusKey: null,
-            review: null, selected: [], acknowledge: false,
+            review: null, selected: [], acknowledge: false, pending: [],
+            correction: null, choices: [], choiceKey: null,
         });
         useSetupAction({
             beforeLeave: () => !this.state.busy && (!this.dirty ||
@@ -153,11 +163,19 @@ export class TechnicalMatrix extends Component {
         return this.orm.call("sab.project.bom", "action_sab_technical_" + method, [this.ids, ...args]);
     }
 
-    setGrid(grid) {
+    setGrid(grid, correction = null) {
+        this.savedGrid = grid;
+        this.state.pending = grid.pending_packages || [];
+        this.state.correction = correction;
+        this.state.choices = [];
+        this.state.choiceKey = null;
         this.version = grid.version;
         this.state.orderName = grid.order_name;
-        this.state.columns = grid.columns;
-        this.state.rows = grid.rows.map((row) => prepareRow(row, grid.columns));
+        const columns = correction ? grid.columns.map((col) => ({
+            ...col, editable: col.id === correction.id, correctable: false,
+        })) : grid.columns;
+        this.state.columns = columns;
+        this.state.rows = grid.rows.map((row) => prepareRow(row, columns));
         this.state.edits = {};
         this.state.review = null;
         this.search("");
@@ -253,6 +271,44 @@ export class TechnicalMatrix extends Component {
         this.search("");
     }
 
+    unlockRow(row) {
+        const choices = row.cells.filter((c) => c.column.correctable && c.lines.some((l) => l.id))
+            .map((c) => c.column);
+        if (choices.length === 1) {
+            this.unlock(choices[0], row.key);
+        } else {
+            this.state.choices = choices;
+            this.state.choiceKey = row.key;
+        }
+    }
+
+    unlock(column, key = null) {
+        if (!column.correctable || this.state.busy || this.state.correction) {
+            return;
+        }
+        if (this.dirty) {
+            this.notification.add(_t("Bitte zuerst den offenen Entwurf speichern."), { type: "warning" });
+            return;
+        }
+        this.state.choices = [];
+        this.dialog.add(ConfirmationDialog, {
+            title: _t("Technisch freigegebene Stückliste öffnen?"),
+            body: _t("Möchten Sie %s wirklich korrigieren? Nur dieser Verteiler wird bearbeitbar. Die Änderung gilt erst nach erneuter Prüfung und Freigabe.", column.name),
+            confirmLabel: _t("Zur Korrektur öffnen"),
+            cancelLabel: _t("Abbrechen"),
+            confirm: () => {
+                this.setGrid(this.savedGrid, column);
+                this.state.focusKey = key;
+            },
+        });
+    }
+
+    cancelCorrection() {
+        if (!this.dirty || window.confirm(_t("Korrektur verwerfen und den freigegebenen Stand anzeigen?"))) {
+            this.setGrid(this.savedGrid);
+        }
+    }
+
     async save(review = false) {
         if (this.state.busy) {
             return;
@@ -277,6 +333,16 @@ export class TechnicalMatrix extends Component {
         }
         this.state.busy = true;
         try {
+            if (this.state.correction) {
+                if (changes.length) {
+                    const data = await this.rpc("correct", this.version, this.state.correction.id, changes, true);
+                    this.currency = new Intl.NumberFormat("de-DE", { style: "currency", currency: data.currency });
+                    this.state.acknowledge = false;
+                    this.state.selected = [this.state.correction.id];
+                    this.state.review = data;
+                }
+                return;
+            }
             if (changes.length) {
                 this.setGrid(await this.rpc("save", this.version, changes));
                 this.notification.add(_t("Einzelstücklisten als Entwurf gespeichert."), { type: "success" });
@@ -330,13 +396,66 @@ export class TechnicalMatrix extends Component {
         }
         this.state.busy = true;
         try {
-            const grid = await this.rpc("release", this.version, this.state.selected,
-                this.state.acknowledge, this.state.review.review_ids);
+            const grid = this.state.correction
+                ? await this.rpc("correct", this.version, this.state.correction.id,
+                    Object.values(this.state.edits), true, this.state.review.token, this.state.acknowledge)
+                : await this.rpc("release", this.version, this.state.selected,
+                    this.state.acknowledge, this.state.review.review_ids);
             this.setGrid(grid);
-            this.notification.add(_t("Technisch geprüft. Unter Technik wartet die Gesamtstückliste auf die Freigabe an den Einkauf."), { type: "success" });
+            const pending = this.state.pending.find((p) => p.id === grid.released_package_id);
+            if (pending) {
+                await this.openHandover(pending);
+            } else {
+                this.notification.add(_t("Technisch freigegeben. Die Übergabe erfolgt über die vollständige Gesamtstückliste unter Technik → Stücklistenübersicht."), { type: "success" });
+            }
         } finally {
             this.state.busy = false;
         }
+    }
+
+    selectHandover(ev) {
+        const pending = this.state.pending.find((p) => p.id === Number(ev.target.value));
+        ev.target.value = "";
+        if (pending) {
+            return this.handover(pending);
+        }
+    }
+
+    async handover(pending) {
+        if (this.state.busy || this.state.correction) {
+            return;
+        }
+        if (this.dirty) {
+            this.notification.add(_t("Bitte zuerst den offenen Entwurf speichern."), { type: "warning" });
+            return;
+        }
+        this.state.busy = true;
+        try {
+            await this.openHandover(pending);
+        } finally {
+            this.state.busy = false;
+        }
+    }
+
+    async openHandover(pending) {
+        const action = await this.rpc("handover", this.version, pending.id);
+        await this.action.doAction(action, {
+            onClose: async () => {
+                if (this.dirty) {
+                    return;
+                }
+                this.state.busy = true;
+                try {
+                    const grid = await this.rpc("grid");
+                    this.setGrid(grid);
+                    if (grid.columns.some((c) => c.packageReference === pending.reference && c.purchaseReleased)) {
+                        this.notification.add(_t("%s an den Einkauf übergeben.", pending.reference), { type: "success" });
+                    }
+                } finally {
+                    this.state.busy = false;
+                }
+            },
+        });
     }
 
     async openLists() {

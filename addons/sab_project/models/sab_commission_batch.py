@@ -98,6 +98,21 @@ class CommissionBatch(models.Model):
     booked_at = fields.Datetime(string="Gebucht am", readonly=True)
     picking_ids = fields.Many2many("stock.picking", string="Lagerbelege", readonly=True)
 
+    availability_warning = fields.Text(string="Fehlmengen am Lagerplatz", compute="_compute_availability_warning")
+
+    @api.depends_context("company", "lang", "uid")
+    @api.depends("state", "line_ids.actual_qty", "line_ids.requirement_id")
+    def _compute_availability_warning(self):
+        for batch in self:
+            batch.availability_warning = False
+            if batch.state in ("draft", "printed") and batch.company_id == self.env.company:
+                actual = {line.requirement_id.id: line.actual_qty for line in batch.line_ids}
+                try:
+                    batch.availability_warning = batch.line_ids.requirement_id._sab_commission_shortages(actual)
+                except ValidationError as error:
+                    # A stale unit or location must not prevent reopening or discarding a list.
+                    batch.availability_warning = str(error)
+
     @api.depends("line_ids.project_id", "line_ids.cabinet_id", "line_ids.planned_qty")
     def _compute_scope(self):
         for batch in self:

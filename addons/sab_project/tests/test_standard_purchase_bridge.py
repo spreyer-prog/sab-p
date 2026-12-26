@@ -3687,10 +3687,23 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertEqual(order.sab_requirement_count, 7)
         self.assertEqual(set(order.sab_source_cabinet_bom_ids.ids), set(cabinets.ids))
         self.assertEqual(set(order._sab_confirmation_lines().ids), set(lines.ids))
+        # A direct stock.picking form must show the same three articles as
+        # the PO while all seven project allocations remain separately usable.
+        from lxml import html
+        receipt = order.picking_ids.filtered(lambda p: p.picking_type_code == 'incoming')
+        groups = receipt._sab_receipt_article_groups()
+        self.assertEqual({product.id: sum(moves.mapped('product_uom_qty'))
+                          for (product, unit), moves in groups.items()},
+                         {product_ids[code]: qty for code, qty in expected_totals.items()})
+        self.assertEqual(len(groups), 3)
+        rows = html.fromstring(receipt.sab_receipt_articles_html).xpath('//tbody/tr')
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(any('UV1' in row.text_content() and 'UV3' in row.text_content() for row in rows))
+        self.assertEqual(set(receipt.move_ids.sab_purchase_requirement_id.ids), set(requirements.ids))
         for line in lines:
             self.assertEqual(line.sab_ordered_quantity_snapshot, line.product_qty)
             self.assertEqual(line.sab_ordered_price_snapshot, line.price_unit)
-        entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+        entry = self.env['sab.receipt.entry'].browse(receipt.action_sab_open_grouped_receipt()['res_id'])
         entry.delivery_note = 'SYN-AGG-PARTIAL'
         remaining = {product_ids[code]: quantity for code, quantity in partial_totals.items()}
         for row in entry.line_ids.sorted(lambda row: row.purchase_line_id.id):

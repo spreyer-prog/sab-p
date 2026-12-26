@@ -102,7 +102,13 @@ class MaterialCostReview(models.TransientModel):
         if (totals(rows)['zero_prices'] or not baseline_known) and not self.acknowledge_unknown:
             raise ValidationError(_('Bitte die Hinweise zur fehlenden Preisbasis ausdrücklich bestätigen.'))
         if self.release_kind == 'purchase':
-            return self.bom_id.action_release_for_purchase()
+            self.bom_id.invalidate_recordset(['purchase_release_state'])
+            if self.bom_id.purchase_release_state == 'released':
+                raise ValidationError(_('Diese Gesamtstückliste wurde bereits an den Einkauf übergeben.'))
+            action = self.bom_id.action_release_for_purchase()
+            if self.env.context.get('sab_matrix_handover') and self.bom_id.sab_cabinet_first:
+                return {'type': 'ir.actions.act_window_close'}
+            return action
         self.bom_id.action_release()
         return {'type': 'ir.actions.act_window_close'}
 

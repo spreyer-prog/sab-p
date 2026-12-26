@@ -297,3 +297,35 @@ test("technical row removal and undo preserve allocations, draft edits and locke
     matrix.removeRow(widget.props.row);
     assert.deepEqual(edits(), [[2, 0, 9], [1, 12, 7.5]]);
 });
+
+test("unlock requires confirmation and only opens the chosen cabinet until discard", () => {
+    const js = readFileSync(new URL("../static/src/js/technical_matrix.js", import.meta.url), "utf8")
+        .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+    const Matrix = vm.runInNewContext(js + "\nTechnicalMatrix", {
+        ...scope, clearTimeout, ConfirmationDialog: class {}, window: { confirm: () => true },
+    });
+    let confirmation;
+    const matrix = new Matrix();
+    matrix.state = {};
+    matrix.dialog = { add: (_, options) => { confirmation = options; } };
+    matrix.setGrid({
+        columns: [1, 2].map(id => ({ id, name: "UV" + id, editable: false, correctable: true })),
+        rows: [{ key: "A", cells: { 1: [{ id: 11, qty: 2 }], 2: [{ id: 21, qty: 3 }] } }],
+    });
+    matrix.unlockRow(matrix.state.rows[0]);
+    assert.equal(matrix.state.choices.length, 2);
+    matrix.unlock(matrix.state.choices[1], matrix.state.choiceKey);
+    assert.ok(matrix.state.rows[0].cells.every(c => !c.editable));
+    confirmation.confirm();
+    const [first, second] = matrix.state.rows[0].cells;
+    assert.equal(first.editable, false);
+    assert.equal(second.editable, true);
+    const widget = new Matrix.components.TechnicalRow();
+    widget.props = { row: matrix.state.rows[0], onEdit: matrix.onEdit.bind(matrix) };
+    widget.input(second, second.lines[0], { target: { value: "5" } });
+    assert.equal(Object.values(matrix.state.edits)[0].bom_id, 2);
+    matrix.cancelCorrection();
+    assert.ok(matrix.state.rows[0].cells.every(c => !c.editable));
+    assert.equal(matrix.state.rows[0].cells[1].lines[0].value, 3);
+    assert.equal(Object.keys(matrix.state.edits).length, 0);
+});

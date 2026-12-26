@@ -407,6 +407,7 @@
             <xpath expr="//field[@name='origin'][1]" position="after">
                 <field name="sab_is_suite_receipt" invisible="1"/>
                 <field name="sab_receipt_partial_entry" invisible="1"/>
+                <field name="sab_receipt_dispatch_ready" invisible="1"/>
             </xpath>
             <!-- Both native validation buttons stay available on other transfers. -->
             <xpath expr="(//header/button[@name='button_validate'])[1]" position="attributes">
@@ -418,28 +419,43 @@
             <xpath expr="(//header/button[@name='button_validate'])[2]" position="after">
                 <button name="button_validate" type="object" string="Wareneingang buchen"
                         class="oe_highlight" groups="stock.group_stock_user" data-hotkey="v"
-                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or sab_receipt_partial_entry"/>
+                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or sab_receipt_partial_entry or sab_receipt_articles_html"/>
                 <button name="button_validate" type="object" string="Teilwareneingang buchen"
                         class="oe_highlight" groups="stock.group_stock_user" data-hotkey="v"
-                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or not sab_receipt_partial_entry"/>
+                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or not sab_receipt_partial_entry or sab_receipt_articles_html"/>
+                <button name="action_sab_open_grouped_receipt" type="object" string="Liefermengen erfassen"
+                        class="oe_highlight" groups="sab_project.group_sab_warehouse,base.group_system"
+                        invisible="not sab_receipt_articles_html or not sab_receipt_dispatch_ready or state in ('done', 'cancel')"/>
             </xpath>
             <!-- Retain native availability checks outside incoming SAB-P receipts. -->
             <xpath expr="//header/button[@name='action_assign']" position="attributes">
                 <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
             </xpath>
             <xpath expr="//sheet/notebook" position="before">
-                <group string="SAB-P Wareneingang" invisible="not sab_is_suite_receipt" col="4">
+                <group string="SAB-P Wareneingang" invisible="not sab_is_suite_receipt or (sab_receipt_articles_html and state != 'done')" col="4">
                     <field name="sab_project_ids" widget="many2many_tags" readonly="1"/>
                     <field name="sab_source_cabinet_bom_ids" widget="many2many_tags" readonly="1"/>
-                    <field name="sab_supplier_delivery_note_number" required="sab_is_suite_receipt and state not in ('done','cancel')"/>
+                    <field name="sab_supplier_delivery_note_number" required="sab_is_suite_receipt and not sab_receipt_articles_html and state not in ('done','cancel')"/>
                     <field name="sab_supplier_delivery_note_date"/>
                     <field name="sab_supplier_delivery_note_file" filename="sab_supplier_delivery_note_filename"/>
                     <field name="sab_supplier_delivery_note_filename" invisible="1"/>
                     <field name="sab_supplier_receipt_discrepancy" readonly="state in ('done','cancel')" placeholder="Artikelnummer, abgelehnte Menge und Grund"/>
                 </group>
-                <div class="alert alert-info" role="alert" invisible="not sab_is_suite_receipt or state in ('done','cancel')">
+                <div class="alert alert-info" role="alert" invisible="not sab_is_suite_receipt or sab_receipt_articles_html or state in ('done','cancel')">
                     Nur tatsächlich gelieferte Mengen eintragen. Nicht gelieferte Artikel auf Menge 0 setzen. Offene Mengen bleiben in der Bestellung und werden bei Teillieferungen automatisch als Restlieferung angelegt.
                 </div>
+            </xpath>
+            <xpath expr="//page[@name='operations']" position="before">
+                <page name="sab_receipt_articles" string="Artikel" invisible="not sab_receipt_articles_html">
+                    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                        <button name="action_sab_receipt_details" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"/>
+                        <span class="text-muted" invisible="state == 'done'">Lieferschein und Teilmengen unter „Liefermengen erfassen“ eintragen. Für eine andere Verteilung die Einzelpositionen öffnen.</span>
+                    </div>
+                    <field name="sab_receipt_articles_html" class="d-block w-100" readonly="1" nolabel="1"/>
+                </page>
+            </xpath>
+            <xpath expr="//page[@name='operations']" position="attributes">
+                <attribute name="invisible" add="sab_receipt_articles_html" separator=" or "/>
             </xpath>
         </field>
     </record>

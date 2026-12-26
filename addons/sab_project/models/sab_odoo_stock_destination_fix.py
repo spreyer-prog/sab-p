@@ -2,6 +2,7 @@ from collections import defaultdict
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools.misc import formatLang
 
 from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
 from .sab_stock_ledger_gate import acquire_stock_ledger_gates
@@ -23,6 +24,78 @@ class SabWarehouseRequirement(models.Model):
                 line.quantity - line.commissioned_quantity, 0.0)
             line.sab_commission_pending_qty = pending
             line.sab_commission_ready_qty = min(max(line.project_reserved_quantity, 0.0), pending)
+
+    def _sab_commission_warehouse(self):
+        self.ensure_one()
+        warehouse = self.odoo_purchase_order_id.picking_type_id.warehouse_id
+        if not warehouse:
+            warehouse = self.env["stock.warehouse"].sudo().search(
+                [("company_id", "=", self.env.company.id)], limit=1)
+        if not warehouse or warehouse.company_id != self.env.company:
+            raise ValidationError(_("Bitte das Entnahmelager der aktuellen Firma prüfen."))
+        return warehouse
+
+    def _sab_commission_stock_qty(self, quantity):
+        self.ensure_one()
+        unit = self.odoo_product_id.uom_id
+        return self._sab_check_stock_uoms(unit)._compute_quantity(quantity, unit, rounding_method="HALF-UP")
+
+    def _sab_commission_shortages(self, actual):
+        """One availability budget per source and variant across ALL projects and packages."""
+        by_location = defaultdict(lambda: defaultdict(float))
+        for req in self:
+            qty = actual.get(req.id, 0) if actual is not None else req.sab_commission_ready_qty
+            product = req.odoo_product_id
+            if qty > 0 and product and product.is_storable:
+                location = req._sab_commission_warehouse().lot_stock_id
+                by_location[location][product] += req._sab_commission_stock_qty(qty)
+
+        warnings = []
+        Quant = self.env["stock.quant"]
+        for location, totals in by_location.items():
+            # Batch Odoo's untracked quantity minus reservations. Tracked products
+            # require Odoo's own per-lot calculation to handle negative lots.
+            plain = [p.id for p in totals if p.tracking == "none"]
+            free = {p.id: max(0, qty - reserved) for p, qty, reserved in Quant._read_group(
+                [("location_id", "child_of", location.id), ("product_id", "in", plain)],
+                ["product_id"], ["quantity:sum", "reserved_quantity:sum"])} if plain else {}
+            insufficient = {}
+            for product, demand in totals.items():
+                available = (free.get(product.id, 0) if product.tracking == "none"
+                             else Quant._get_available_quantity(product, location))
+                if product.uom_id.compare(demand, available) > 0:
+                    insufficient[product] = available
+            if not insufficient:
+                continue
+            # Only show visible, still open transfer references. A reservation
+            # could be for another project and is never released by this check.
+            references = defaultdict(set)
+            reservations = self.env["stock.move.line"].search([
+                ("company_id", "=", self.env.company.id), ("location_id", "child_of", location.id),
+                ("product_id", "in", [p.id for p in insufficient]), ("quantity", ">", 0),
+                ("state", "in", ("assigned", "partially_available")), ("picking_id", "!=", False)])
+            for row in reservations:
+                if row.picking_id.has_access("read"):
+                    references[row.product_id.id].add(row.picking_id.name)
+
+            def amount(value):
+                return formatLang(self.env, value, digits=0 if float(value).is_integer() else 3)
+
+            for product, available in insufficient.items():
+                demand = totals[product]
+                unit = product.uom_id
+                message = _("%(article)s · %(location)s · benötigt %(need)s · frei %(free)s · fehlt %(missing)s %(unit)s") % dict(
+                    article=product.display_name, location=location.display_name, need=amount(demand),
+                    free=amount(available), missing=amount(unit.round(demand - available)), unit=unit.display_name)
+                refs = sorted(references[product.id])
+                if refs:
+                    message += _(" · Reserviert für %s") % ", ".join(refs)
+                warnings.append(message)
+        if not warnings:
+            return False
+        return "\n".join([_("Freier Lagerbestand reicht nicht für die gemeinsame Entnahme."), *warnings,
+                          _("Bitte Lagerbestand und Reservierungen prüfen. Nur die tatsächlich entnommenen "
+                            "Mengen je Verteiler eintragen. Bei keiner Entnahme 0 eingeben. Restmengen bleiben offen.")])
 
     def action_sab_take_commissioning(self):
         self.ensure_one()
@@ -107,6 +180,9 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
             ready = candidates.filtered(lambda r: r.sab_commission_ready_qty > 1e-9)
         if not ready:
             raise ValidationError(_("Für die Auswahl ist keine reservierte Restmenge verfügbar."))
+        warning = ready._sab_commission_shortages(quantities)
+        if warning:
+            raise ValidationError(warning)
         created_pickings = self.env["stock.picking"]
         before = {r.id: r.commissioned_quantity for r in ready}
         by_package = requirements.grouped("bom_id")
@@ -146,19 +222,8 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
                                        else requirement.sab_commission_ready_qty)
 
         grouped = defaultdict(dict)
-        Warehouse = self.env["stock.warehouse"].sudo()
         for requirement, quantity in quantities.items():
-            warehouse = requirement.odoo_purchase_order_id.picking_type_id.warehouse_id
-            if not warehouse:
-                warehouse = Warehouse.search(
-                    [("company_id", "=", self.env.company.id)],
-                    limit=1,
-                )
-            if not warehouse:
-                raise ValidationError(
-                    "Für die Firma ist kein Odoo-Lager eingerichtet."
-                )
-            grouped[warehouse][requirement] = quantity
+            grouped[requirement._sab_commission_warehouse()][requirement] = quantity
 
         destination = self.env["stock.location"].sudo().search(
             [
@@ -214,12 +279,7 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
             moves = self.env["stock.move"]
             for requirement, quantity in warehouse_quantities.items():
                 product = requirement.odoo_product_id
-                source_uom = requirement._sab_check_stock_uoms(product.uom_id)
-                move_quantity = source_uom._compute_quantity(
-                    quantity,
-                    product.uom_id,
-                    rounding_method="HALF-UP",
-                )
+                move_quantity = requirement._sab_commission_stock_qty(quantity)
                 move = self.env["stock.move"].create(
                     {
                         "product_id": product.id,
@@ -245,7 +305,10 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
                     move.quantity,
                     move.product_uom_qty,
                 ) != 0:
-                    raise ValidationError(_("Odoo konnte die ausgewählte Menge nicht vollständig reservieren."))
+                    raise ValidationError(_("%(article)s in %(location)s – nur %(got)s von %(need)s %(unit)s "
+                                            "reserviert. Keine Entnahme gebucht. Bitte die Liste neu laden.")
+                                          % dict(article=move.product_id.display_name, location=move.location_id.display_name,
+                                                 got=move.quantity, need=move.product_uom_qty, unit=move.product_uom.display_name))
                 move.picked = True
             result = picking.with_context(skip_backorder=True).button_validate()
             if result is not True and isinstance(result, dict):
