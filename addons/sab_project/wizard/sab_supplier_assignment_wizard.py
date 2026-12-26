@@ -20,7 +20,7 @@ _UNITS = {'pcs': 'uom.product_uom_unit', 'm': 'uom.product_uom_meter',
           'pack': 'uom.product_uom_unit', 'other': 'uom.product_uom_unit'}
 _PROTECTED = {'state', 'requirement_ids', 'group_ids', 'company_id', 'currency_id',
               'resume_order', 'review_only', 'can_review_material', 'expected_fingerprint', 'product_ids', 'product_summary',
-              'review_group_scope', 'review_supplier_snapshot',
+              'review_group_scope', 'review_supplier_snapshot', 'cost_review_scope',
               'wizard_id', 'odoo_product_id', 'unit', 'sab_purchase_price_explicit'}
 
 
@@ -84,6 +84,12 @@ class SabSupplierAssignmentWizard(models.TransientModel):
     currency_id = fields.Many2one(related='company_id.currency_id', readonly=True)
     resume_order = fields.Boolean(readonly=True)
     review_only = fields.Boolean(readonly=True, copy=False, default=False)
+    cost_review_scope = fields.Json(readonly=True, copy=False)
+
+    def _resume_cost_review(self, ids):
+        self.ensure_one()
+        return super().write({'cost_review_scope': ids})
+
     can_review_material = fields.Boolean(compute='_compute_can_review_material')
     review_group_scope = fields.Json(readonly=True, copy=False)
     review_supplier_snapshot = fields.Json(readonly=True, copy=False)
@@ -441,6 +447,8 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                         if managed and candidate == requirement.supplier_product_id else candidate.net_purchase_price)
                 choice_values['review_only'] = self.review_only
                 choice = Choice.create(choice_values)
+                if self.cost_review_scope:
+                    choice._resume_cost_review(self.cost_review_scope)
                 action = {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
                     'res_model': choice._name, 'res_id': choice.id, 'view_mode': 'form',
                     'target': 'new', 'context': context}

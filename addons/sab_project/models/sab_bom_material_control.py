@@ -463,7 +463,7 @@ class MaterialBom(models.Model):
         active._sab_prepare_order_quantities(force=True)
         return affected
 
-    def _sab_check_changeable_material(self, lines):
+    def _sab_check_changeable_material(self, lines, *, initial_supplier=False):
         """Do not rewrite supplier orders, stock postings or production history."""
         self.ensure_one()
         self.check_access('write')
@@ -473,9 +473,14 @@ class MaterialBom(models.Model):
         if lines - self.line_ids:
             raise ValidationError(_('Fremde Materialposition.'))
         cabinets = lines.mapped('source_cabinet_bom_id')
-        self._sab_check_material_production(cabinets)
+        # A first supplier for unchanged material is a purchasing decision.
+        # All technical edits and supplier replacements keep the production lock.
+        if not initial_supplier or lines.supplier_product_id:
+            self._sab_check_material_production(cabinets)
         Requirement = self.env['sab.purchase.requirement'].sudo()
         reqs = Requirement.search([('bom_line_id', 'in', lines.ids)])
+        if reqs.sab_commission_batch_id and not initial_supplier:
+            raise ValidationError(_('Bitte die laufende Kommissionierliste zuerst abschließen oder verwerfen.'))
         if reqs.filtered(lambda r: r.state not in ('open', 'cancel')
                 or r.purchase_order_line_id or r.odoo_purchase_line_id):
             raise ValidationError(_('Für diese Position besteht bereits eine Bestellung. Erst Bestelländerung/Storno klären; historische Mengen werden nicht überschrieben.'))
@@ -840,7 +845,8 @@ class MaterialRequirementGuard(models.Model):
             if managed and changed:
                 package = requirement.bom_id
                 line = requirement.bom_line_id
-                package._sab_check_changeable_material(line)
+                package._sab_check_changeable_material(
+                    line, initial_supplier=not requirement.supplier_product_id)
                 source = line.source_cabinet_line_id
                 if (not source or source.bom_id not in package.source_cabinet_bom_ids
                         or source.bom_id != line.source_cabinet_bom_id or source.bom_id.state != 'released'):
@@ -867,14 +873,14 @@ class MaterialRequirementGuard(models.Model):
                     continue
                 before = package._sab_material_rows()
                 old_cost = package.sab_material_current_ek
-                changed_lines = self.env['sab.project.bom.line']
                 cabinets = self.env['sab.project.bom']
                 for requirement, supplier, price, _managed, _changed in entries:
                     line = requirement.bom_line_id
                     values = {'supplier_product_id': supplier.id, 'unit_purchase_price': price}
                     line.source_cabinet_line_id.sudo()._sab_apply_controlled_values(values)
                     line.sudo()._sab_apply_controlled_values(values)
-                    changed_lines |= line
+                    # Never reapply quantities, status or technical fields here.
+                    requirement.write(values)
                     cabinets |= line.source_cabinet_bom_id
                 for cabinet in cabinets:
                     cabinet._sab_material_metadata({'sab_material_revision': cabinet.sab_material_revision + 1})
@@ -886,8 +892,6 @@ class MaterialRequirementGuard(models.Model):
                     'before_ek': old_cost, 'after_ek': package.sab_material_current_ek,
                 })
                 package._sab_sync_material_groups()
-                package._sab_sync_changed_material_requirements(
-                    changed_lines, reset_quantity_lines=self.env['sab.project.bom.line'])
                 for bom in package | cabinets:
                     bom.message_post(body=_('Lieferantenauswahl und geprüfter Material-EK übernommen. Technikstand, Mengen und Reservierungen bleiben erhalten.'))
             for requirement, supplier, price, managed, _changed in prepared:

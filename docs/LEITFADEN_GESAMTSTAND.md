@@ -397,3 +397,16 @@ Vor „Bestellen“ prüft die Suite Name, Straße, PLZ, Ort, Land, Zahlungsbedi
 Auf dem Entwicklungszweig verwendet der Bestellversand ausschließlich den unter **Einstellungen → Testadresse für Bestellungen** eingetragenen Empfänger. Die Adresse gehört in die Entwicklungsdatenbank. Nach Neuaufbau mit leerer Datenbank muss die Einstellung neu gesetzt werden. Bei fehlender Testadresse ist der Versand gesperrt. Die Umleitung gilt ausschließlich für die SAB-P-Bestellaktion.
 
 **Lager → Wareneingang** öffnet per Zeilenklick die Sammelerfassung. Gleiche Artikel einer Bestellung mit gleicher Einheit und gleichen Konditionen erscheinen zusammen. Die Zeile zeigt die Verteilung der eingegebenen Menge. Für eine andere Verteilung zwischen Bestellzeilen „Einzelpositionen anzeigen“ wählen. „Details“ zeigt die einzelnen Bewegungen. Seriennummern, komplexe Lagerwege oder bereits erfasste Belege erfordern die Detailansicht.
+
+### Kommissionierlisten und Bestellung ab Version 19.0.5.178.364
+
+**Lager → Kommissionierung** zeigt offene Positionen einschließlich Restmengen. Der Filter „Unbearbeitet“ grenzt auf Positionen ohne bisherige Entnahme ein. Die Vorkommissionierung bleibt ein eigener Vorgang.
+
+1. Einzelne Positionen markieren und „Liste für Markierung erstellen“ wählen. Für ganze Projekte oder mehrere Verteiler „Projekte / Verteiler auswählen“ öffnen. Ohne Eingrenzung übernimmt „Alle offenen Positionen“ nach Bestätigung sämtliche freien offenen Positionen der aktuellen Firma. Dabei gelten keine Filter aus der vorherigen Ansicht.
+2. Die nummerierte Liste ist unter „Kommissionierlisten“ wieder auffindbar. Solange sie aktiv ist, sind ihre Positionen für andere Listen gesperrt. „Liste verwerfen“ gibt sie ohne Lagerbewegung frei. Alte Ausdrucke dann vernichten.
+3. „Kommissionierliste drucken“ erzeugt die Druckanforderung für ein A4-PDF mit getrennten Projekten und Verteilern. Die Suite kann den Papierauswurf am Drucker nicht bestätigen. Bei Bedarf „Erneut drucken“ wählen.
+4. Material entnehmen, tatsächliche Mengen prüfen und Abweichungen unter „Ist“ eintragen. 0 bedeutet keine Entnahme. „Entnahmen gemeinsam buchen“ mit der geprüften Auswahl bestätigen. Die Lagerbelege bleiben je Beschaffungspaket und Lager getrennt. Jede Bewegung gehört zu ihrer ursprünglichen Projektposition. Ein Fehler stoppt die gesamte Buchung. Restmengen stehen anschließend wieder zur Auswahl.
+
+**Einkauf → Freigegebene Materiallisten → Direkt bestellen** funktioniert auch ohne reservierbaren Bestand. In der Auftragsmatrix öffnet „Offene Bestellpositionen → Bestellung vorbereiten“ die markierten Positionen oder ohne Markierung alle offenen Positionen der gefilterten Auftragsliste. Fehlende Lieferanten zuerst zuordnen und „Übernehmen und Kosten prüfen“ wählen. Der Kostenvergleich umfasst die ursprüngliche Auswahl. Beim erstmaligen Zuordnen eines Lieferanten zu einem unveränderten Artikel darf bereits ein Fertigungsauftrag bestehen. Die Sperre für technische Änderungen bleibt bestehen.
+
+„Bestellen“ im Kostenvergleich erstellt Entwürfe je Lieferant. „Bestellungen zum Auftrag“ zeigt verknüpfte Bestellungen. Freigabe und Versand erfolgen gesondert unter **Einkauf → Bestellungen**. Ein Fertigungsauftrag löst keine Lieferantenbestellung aus.

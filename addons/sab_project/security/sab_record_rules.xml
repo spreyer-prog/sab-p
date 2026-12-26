@@ -69,4 +69,14 @@
         <field name="groups" eval="[(4, ref('base.group_system'))]"/>
         <field name="domain_force">[(1, '=', 1)]</field>
     </record>
+    <record id="rule_sab_commission_batch_company" model="ir.rule">
+        <field name="name">Kommissionierlisten der aktuellen Firma</field>
+        <field name="model_id" ref="model_sab_commission_batch"/>
+        <field name="domain_force">[('company_id', '=', company_id)]</field>
+    </record>
+    <record id="rule_sab_commission_batch_line_company" model="ir.rule">
+        <field name="name">Entnahmen der aktuellen Firma</field>
+        <field name="model_id" ref="model_sab_commission_batch_line"/>
+        <field name="domain_force">[('batch_id.company_id', '=', company_id)]</field>
+    </record>
 </odoo>

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_sab_commission_select" model="ir.actions.act_window">
+        <field name="name">Projekte und Verteiler auswählen</field>
+        <field name="res_model">sab.commission.select</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="view_sab_commission_select_form"/>
+        <field name="target">new</field>
+        <field name="context">{'create': True, 'edit': True}</field>
+    </record>
+
+    <record id="view_sab_commission_batch_list" model="ir.ui.view">
+        <field name="name">sab.commission.batch.list</field>
+        <field name="model">sab.commission.batch</field>
+        <field name="arch" type="xml">
+            <list string="Kommissionierlisten" create="0" delete="0" decoration-muted="state == 'cancel'">
+                <field name="name"/>
+                <field name="create_date" string="Erstellt am"/>
+                <field name="create_uid" string="Erstellt von"/>
+                <field name="project_ids" widget="many2many_tags"/>
+                <field name="cabinet_count"/>
+                <field name="line_count"/>
+                <field name="state" widget="badge" decoration-success="state == 'done'"
+                       decoration-warning="state == 'printed'" decoration-info="state == 'draft'"/>
+                <field name="booked_by_id" optional="hide"/>
+                <field name="booked_at" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_commission_batch_form" model="ir.ui.view">
+        <field name="name">sab.commission.batch.form</field>
+        <field name="model">sab.commission.batch</field>
+        <field name="arch" type="xml">
+            <form string="Kommissionierliste" create="0" delete="0" duplicate="0">
+                <header>
+                    <button name="action_print" type="object" string="Kommissionierliste drucken"
+                            class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_book" type="object" string="Entnahmen gemeinsam buchen"
+                            class="btn-primary" invisible="state != 'printed' or not has_plan"
+                            confirm="Alle Ist-Mengen der Liste jetzt aus dem Lager buchen? Jede Entnahme wird ihrem Projekt und Verteiler zugeordnet. Restmengen bleiben offen."/>
+                    <button name="action_print" type="object" string="Erneut drucken" invisible="state != 'printed'"/>
+                    <button name="action_cancel" type="object" string="Liste verwerfen" invisible="state not in ('draft','printed')"
+                            confirm="Liste ohne Buchung verwerfen und die Positionen wieder zur Auswahl freigeben? Bereits gedruckte Exemplare werden ungültig."/>
+                    <button name="action_pickings" type="object" string="Lagerbelege öffnen" invisible="state != 'done'"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,printed,done"/>
+                </header>
+                <sheet>
+                    <h1><field name="name"/></h1>
+                    <field name="has_plan" invisible="1"/>
+                    <div class="d-flex flex-wrap gap-3 mb-2">
+                        <span>Verteiler <field name="cabinet_count" class="oe_inline"/></span>
+                        <span>Positionen <field name="line_count" class="oe_inline"/></span>
+                        <field name="project_ids" widget="many2many_tags" class="oe_inline"/>
+                    </div>
+                    <div class="alert alert-info" role="status" invisible="state != 'draft' or not has_plan">
+                        Zuerst die Liste ausdrucken und Material entnehmen. Der Bestand ändert sich erst bei der Buchung.
+                    </div>
+                    <div class="alert alert-warning" role="alert" invisible="state != 'printed' or not has_plan">
+                        Die Spalte „Ist“ enthält die vorgesehene Menge. Bitte Abweichungen vor der Buchung eintragen.
+                        Bei keiner Entnahme 0 eingeben.
+                    </div>
+                    <div class="alert alert-warning" role="alert" invisible="has_plan or state in ('done','cancel')">
+                        Keine reservierten Mengen vorhanden. Die Liste kann zur Übersicht gedruckt werden.
+                        Bitte danach verwerfen und die Fehlmengen im Einkauf prüfen.
+                    </div>
+                    <group invisible="state != 'done'">
+                        <field name="booked_by_id"/>
+                        <field name="booked_at"/>
+                    </group>
+                    <field name="line_ids" nolabel="1" readonly="state != 'printed'">
+                        <list editable="bottom" create="0" delete="0" decoration-muted="planned_qty == 0">
+                            <field name="project_id" options="{'no_open': True}"/>
+                            <field name="cabinet_id" options="{'no_open': True}"/>
+                            <field name="product_id" options="{'no_open': True}"/>
+                            <field name="unit"/>
+                            <field name="pending_qty"/>
+                            <field name="planned_qty"/>
+                            <field name="actual_qty" readonly="not planned_qty" column_invisible="parent.state in ('draft','cancel')"
+                                   decoration-bf="True" decoration-warning="actual_qty != planned_qty"/>
+                            <field name="remaining_qty"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_commission_batch_search" model="ir.ui.view">
+        <field name="name">sab.commission.batch.search</field>
+        <field name="model">sab.commission.batch</field>
+        <field name="arch" type="xml">
+            <search string="Kommissionierlisten">
+                <field name="name"/>
+                <field name="create_uid"/>
+                <filter name="pending" string="In Bearbeitung" domain="[('state','in',['draft','printed'])]"/>
+                <filter name="done" string="Gebucht" domain="[('state','=','done')]"/>
+                <filter name="cancel" string="Verworfen" domain="[('state','=','cancel')]"/>
+            </search>
+        </field>
+    </record>
+    <record id="action_sab_commission_batches" model="ir.actions.act_window">
+        <field name="name">Kommissionierlisten</field>
+        <field name="res_model">sab.commission.batch</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_commission_batch_list"/>
+        <field name="search_view_id" ref="view_sab_commission_batch_search"/>
+        <field name="context">{'create': False, 'edit': True, 'search_default_pending': 1}</field>
+    </record>
+</odoo>

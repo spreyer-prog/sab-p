@@ -11,7 +11,11 @@
                         Bei unverändertem Lieferanten bleibt der bereits festgelegte EK erhalten. Fehlende Angebots- oder Technikwerte bleiben leer. Die Anzeige der Artikel-Ampel ersetzt keine Freigabe.
                     </div>
                     <field name="review_only" invisible="1"/>
-                    <div class="alert alert-info" role="status" invisible="not review_only">Nur Lieferanten und EK übernehmen. Bestellvorschläge werden anschließend separat aus den markierten Bedarfspositionen erzeugt.</div>
+                    <field name="cost_review_scope" invisible="1"/>
+                    <div class="alert alert-info" role="status" invisible="not cost_review_scope">
+                        Nach der Zuordnung sehen Sie den Kostenvergleich für alle ausgewählten Bestellpositionen.
+                    </div>
+                    <div class="alert alert-info" role="status" invisible="not review_only or cost_review_scope">Nur Lieferanten und EK übernehmen. Bestellvorschläge werden anschließend separat aus den markierten Bedarfspositionen erzeugt.</div>
                     <field name="line_ids" nolabel="1">
                         <list editable="bottom" create="0" delete="0">
                             <field name="order_id" readonly="1" optional="show"/>
@@ -48,7 +52,8 @@
                 </sheet>
                 <footer>
                     <field name="can_apply_without_order" invisible="1"/>
-                    <button name="action_apply_without_order" type="object" string="Lieferant und EK übernehmen (ohne Bestellung)" class="btn-primary" invisible="not review_only or not can_apply_without_order"/>
+                    <button name="action_apply_without_order" type="object" string="Übernehmen und Kosten prüfen" class="btn-primary" invisible="not cost_review_scope or not can_apply_without_order"/>
+                    <button name="action_apply_without_order" type="object" string="Lieferant und EK übernehmen (ohne Bestellung)" class="btn-primary" invisible="not review_only or not can_apply_without_order or cost_review_scope"/>
                     <button name="action_apply_without_order" type="object" string="Lieferant und EK übernehmen (ohne Bestellung)" class="btn-secondary" invisible="review_only or not can_apply_without_order"/>
                     <button name="action_continue" type="object" string="Bestellvorschlag erzeugen" class="btn-primary" invisible="review_only"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>

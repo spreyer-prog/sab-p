@@ -90,12 +90,16 @@
                   decoration-success="sab_commission_ready_qty &gt; 0"
                   decoration-warning="sab_commission_pending_qty &gt; 0 and sab_commission_ready_qty == 0">
                 <header>
-                    <button name="action_sab_commission_selection" type="object" class="btn-primary"
-                            string="Auswahl kommissionieren"
-                            confirm="Nur die jetzt buchbaren Mengen der markierten Positionen aus dem Lager in die Fertigung buchen?"
+                    <button name="%(action_sab_commission_select)d" type="action" display="always"
+                            string="Projekte / Verteiler auswählen" class="btn-primary"
                             groups="sab_project.group_sab_warehouse,base.group_system"/>
+                    <button name="action_sab_prepare_commission_batch" type="object" class="btn-primary"
+                            string="Liste für Markierung erstellen"
+                            groups="sab_project.group_sab_warehouse,base.group_system"/>
+                    <button name="%(action_sab_commission_batches)d" type="action" display="always"
+                            string="Kommissionierlisten"/>
                     <button name="%(action_sab_standard_commissionings)d" type="action"
-                            string="Gebuchte Kommissionierungen" display="always"/>
+                            string="Lagerbelege" display="always"/>
                 </header>
                 <field name="project_id"/>
                 <field name="source_cabinet_bom_id" string="Verteiler"/>
@@ -123,7 +127,8 @@
                 <field name="project_id"/>
                 <field name="source_cabinet_bom_id" string="Verteiler" domain="[('bom_scope','=','cabinet'),('state','=','released')]"/>
                 <field name="odoo_product_id"/>
-                <filter name="open" string="Offene Pakete" domain="[('bom_id.picking_state','!=','done')]"/>
+                <filter name="open" string="Unbearbeitet" domain="[('sab_commission_progress','=','open')]"/>
+                <filter name="rest" string="Restmengen" domain="[('sab_commission_progress','=','partial')]"/>
                 <separator/>
                 <filter name="mine" string="Mir zugewiesen" domain="[('bom_id.picking_user_id','=',uid)]"/>
                 <group>
@@ -139,8 +144,10 @@
         <field name="view_mode">list</field>
         <field name="view_id" ref="view_sab_warehouse_commissioning_list"/>
         <field name="search_view_id" ref="view_sab_warehouse_commissioning_search"/>
-        <field name="domain">[('bom_id.bom_scope','=','procurement'), ('bom_id.sab_prepick_state','not in',('open','review')), ('bom_id.state','=','released'), ('bom_id.purchase_release_state','=','released'), ('state','!=','cancel'), ('optional','=',False), ('bom_line_id.sab_material_removed','=',False)]</field>
-        <field name="context">{'create': False, 'search_default_open': 1, 'search_default_by_project': 1, 'search_default_by_cabinet': 2}</field>
+        <field name="domain">[('bom_id.bom_scope','=','procurement'), ('bom_id.sab_prepick_state','not in',('open','review')), ('bom_id.state','=','released'), ('bom_id.purchase_release_state','=','released'), ('state','!=','cancel'), ('optional','=',False), ('bom_line_id.sab_material_removed','=',False),
+            ('project_id','!=',False), ('order_id.company_id','=',allowed_company_ids[0]),
+            ('sab_commission_progress','!=','done'), ('sab_commission_batch_id','=',False)]</field>
+        <field name="context">{'create': False, 'search_default_by_project': 1, 'search_default_by_cabinet': 2}</field>
     </record>
     <record id="action_sab_standard_receipts" model="ir.actions.act_window">
         <field name="domain">[('sab_is_suite_receipt','=',True), ('picking_type_id.code','=','incoming'), '|', ('state','=','done'), ('sab_receipt_dispatch_ready','=',True)]</field>

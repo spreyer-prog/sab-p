@@ -98,6 +98,39 @@ class TestSabPurchaseCostReview(TransactionCase):
         self.assertTrue(self.env[action['res_model']].browse(action['res_id']).review_only)
         self.assertFalse(requirements.odoo_purchase_line_id)
 
+    def test_matrix_missing_supplier_after_production_order(self):
+        cabinet, package, reqs = self._package(
+            second_product=True, source_values={'supplier_product_id': False})
+        order = package.order_id
+        cabinet.action_create_production_order()
+        frozen = deepcopy((cabinet.sab_material_baseline, cabinet.sab_material_release_rows))
+        self.assertFalse(any(reqs.mapped('sab_commission_ready_qty')))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.action_sab_start_prepick()
+        self.assertEqual(package.sab_prepick_state, 'none')
+        with self.assertRaises(ValidationError):
+            order.action_sab_matrix_linked_orders()
+        action = order.action_sab_matrix_order_requirements()
+        scope = self.env['sab.purchase.requirement'].with_context(**action['context'], active_domain=action['domain'])
+        supplier_action = scope.action_sab_matrix_prepare_order()
+        choice = self.env[supplier_action['res_model']].browse(supplier_action['res_id'])
+        self.assertEqual(choice.line_ids.requirement_id, reqs.filtered(lambda r: not r.supplier_product_id))
+        review_action = choice.action_apply_without_order()
+        self.assertEqual(review_action['res_model'], 'sab.purchase.cost.review')
+        review = self.env[review_action['res_model']].browse(review_action['res_id'])
+        self.assertEqual(set(review.selection[1]), set(reqs.ids))
+        self.assertFalse(reqs.odoo_purchase_order_id)
+        self.assertEqual((cabinet.sab_material_baseline, cabinet.sab_material_release_rows), frozen)
+        with self.assertRaises(ValidationError):
+            package._sab_check_changeable_material(package.line_ids)
+        review.action_order()
+        orders = reqs.odoo_purchase_order_id
+        self.assertEqual(len(orders), 2)
+        self.assertEqual(set(orders.mapped('state')), {'draft'})
+        self.assertFalse(orders.picking_ids)
+        linked = scope.action_sab_matrix_linked_orders()
+        self.assertEqual(orders.search(linked['domain']), orders)
+
     def test_minimum_stock_opt_in_once_per_product(self):
         self.product.write({'minimum_stock_quantity': 5})
         self.other_product.write({'minimum_stock_quantity': 9})

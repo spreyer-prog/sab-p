@@ -258,6 +258,56 @@ class SaleOrderSabBomNavigation(models.Model):
     def action_sab_matrix_order_requirements(self):
         return self._sab_matrix_purchase_project()._sab_matrix_order_requirements_action(order=self)
 
+    def action_sab_matrix_linked_orders(self):
+        self.env['sab.purchase.requirement']._sab_check_standard_purchase_user()
+        packages = self._sab_matrix_purchase_project()._sab_matrix_project_packages(order=self)
+        orders = self.env['purchase.order']
+        for package in packages:
+            orders |= package._sab_visible_orders()
+        orders = orders.filtered(lambda po: po.company_id == self.env.company)
+        if not orders:
+            raise ValidationError(_(
+                'Für diesen Auftrag ist keine Bestellung sichtbar. Unter „Offene Bestellpositionen“ '
+                'können Sie die Bestellung vorbereiten. Erst „Bestellen“ im Kostenvergleich erstellt Entwürfe.'))
+        action = self.env['ir.actions.actions']._for_xml_id('sab_project.action_sab_order_dashboard')
+        action.update(name=_('Bestellungen zu %s') % self.display_name,
+                      domain=[('id', 'in', sorted(orders.ids)), ('company_id', '=', self.env.company.id),
+                              ('sab_is_suite_order', '=', True)],
+                      context={'create': False, 'sab_order_dashboard': True})
+        return action
+
+
+class SabMatrixOrderRequirements(models.Model):
+    _inherit = 'sab.purchase.requirement'
+
+    def _sab_matrix_sale(self):
+        self._sab_check_standard_purchase_user()
+        order_id = self.env.context.get('sab_matrix_sale_id')
+        if type(order_id) is not int or order_id <= 0:
+            raise ValidationError(_('Bitte die offenen Positionen direkt aus der Auftragsmatrix öffnen.'))
+        order = self.env['sale.order'].browse(order_id).exists()
+        if not order:
+            raise ValidationError(_('Der Auftrag ist nicht mehr verfügbar.'))
+        order.check_access('read')
+        return order
+
+    def action_sab_matrix_linked_orders(self):
+        return self._sab_matrix_sale().action_sab_matrix_linked_orders()
+
+    def action_sab_matrix_prepare_order(self):
+        order = self._sab_matrix_sale()
+        # Rebuild the permitted scope first. A list filter may only narrow it.
+        lines = order._sab_matrix_purchase_project()._sab_matrix_open_requirements(order=order)
+        if self:
+            if self - lines:
+                raise ValidationError(_('Die Auswahl gehört nicht mehr zu den offenen Positionen dieses Auftrags.'))
+            lines = self
+        elif self.env.context.get('active_domain'):
+            lines = lines.filtered_domain(self.env.context['active_domain'])
+            if not lines:
+                raise ValidationError(_('Keine offenen Positionen für diesen Filter. Bitte die Liste aktualisieren.'))
+        return lines.action_sab_review_order_costs()
+
 
 class SabMaterialMatrixBomNavigation(models.Model):
     _inherit = "sab.project.bom"
@@ -489,7 +539,7 @@ class SabMaterialMatrixProjectNavigation(models.Model):
     def action_sab_matrix_project_order_requirements(self):
         return self._sab_matrix_order_requirements_action()
 
-    def _sab_matrix_order_requirements_action(self, order=None):
+    def _sab_matrix_open_requirements(self, order=None):
         """Select individual released requirements, without creating any order."""
         self.ensure_one()
         Requirement = self.env['sab.purchase.requirement']
@@ -509,16 +559,22 @@ class SabMaterialMatrixProjectNavigation(models.Model):
             and (not r.purchase_order_line_id or r.purchase_order_id.state == 'cancel'))
         if not requirements:
             raise ValidationError(_('Keine offenen Bestellpositionen in den für Einkauf freigegebenen Paketen.'))
+        return requirements
+
+    def _sab_matrix_order_requirements_action(self, order=None):
+        requirements = self._sab_matrix_open_requirements(order)
+        context = {'create': False, 'sab_matrix_sale_id': False}
         domain = [('project_id', '=', self.id), ('id', 'in', sorted(requirements.ids))]
         if order is not None:
             domain.insert(1, ('order_id', '=', order.id))
+            context['sab_matrix_sale_id'] = order.id
         return {'type': 'ir.actions.act_window',
                 'name': _('Auftrag: Offene Bestellpositionen') if order is not None else _('Projekt: Offene Bestellpositionen'),
                 'res_model': 'sab.purchase.requirement', 'view_mode': 'list,form',
                 'views': [(self.env.ref('sab_project.sab_project_matrix_order_requirement_list').id, 'list'),
                           (self.env.ref('sab_project.view_sab_purchase_requirement_form').id, 'form')],
                 'domain': domain,
-                'target': 'current', 'context': {'create': False}}
+                'target': 'current', 'context': context}
 
     def _sab_matrix_scoped_order(self, cabinet_id):
         self.ensure_one()

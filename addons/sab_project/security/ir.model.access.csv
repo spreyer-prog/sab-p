@@ -97,3 +97,9 @@ access_sab_cabinet_delivery_wizard_manager,sab.cabinet.delivery.wizard manager,m
 access_sab_cabinet_delivery_wizard_line_manager,sab.cabinet.delivery.wizard.line manager,model_sab_cabinet_delivery_wizard_line,project.group_project_manager,1,1,1,1
 access_sab_cabinet_return_wizard_manager,sab.cabinet.return.wizard manager,model_sab_cabinet_return_wizard,project.group_project_manager,1,1,1,1
 access_sab_cabinet_return_wizard_line_manager,sab.cabinet.return.wizard.line manager,model_sab_cabinet_return_wizard_line,project.group_project_manager,1,1,1,1
+access_sab_commission_batch_warehouse,sab.commission.batch warehouse,model_sab_commission_batch,sab_project.group_sab_warehouse,1,1,1,0
+access_sab_commission_batch_system,sab.commission.batch system,model_sab_commission_batch,base.group_system,1,1,1,0
+access_sab_commission_batch_line_warehouse,sab.commission.batch.line warehouse,model_sab_commission_batch_line,sab_project.group_sab_warehouse,1,1,1,0
+access_sab_commission_batch_line_system,sab.commission.batch.line system,model_sab_commission_batch_line,base.group_system,1,1,1,0
+access_sab_commission_select_warehouse,sab.commission.select warehouse,model_sab_commission_select,sab_project.group_sab_warehouse,1,1,1,1
+access_sab_commission_select_system,sab.commission.select system,model_sab_commission_select,base.group_system,1,1,1,1

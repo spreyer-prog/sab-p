@@ -48,11 +48,6 @@ class PrepickPackage(models.Model):
         if any(b.sab_prepick_state in _ACTIVE for b in self):
             raise ValidationError(_("Bitte zuerst die Vorkommissionierung und offene Bestandsprüfungen abschließen."))
 
-    def _sab_commission_requirements(self, selected=None):
-        self._sab_lock_commissioning_packages()
-        self._sab_require_prepick_closed()
-        return super()._sab_commission_requirements(selected)
-
     def action_sab_start_prepick(self):
         self.ensure_one()
         _purchaser(self.env)
@@ -68,6 +63,8 @@ class PrepickPackage(models.Model):
                 raise ValidationError(_("Bitte ein aktuell freigegebenes, noch nicht vorkommissioniertes Paket wählen."))
             rows = requirements.filtered(lambda r: not r.optional and r.state != "cancel"
                                          and not r.bom_line_id.sab_material_removed)
+            if rows.sab_commission_batch_id:
+                raise ValidationError(_("Bitte zuerst die laufende Kommissionierliste abschließen oder verwerfen."))
             if any(r.state != "open" or r.odoo_purchase_line_id or r.purchase_order_line_id for r in rows):
                 raise ValidationError(_("Vorkommissionierung ist nur vor der ersten Bestellung möglich."))
             rows._sab_prepick_lock_stock()

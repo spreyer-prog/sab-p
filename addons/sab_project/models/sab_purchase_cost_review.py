@@ -230,7 +230,10 @@ class PurchaseCostReview(models.TransientModel):
         missing = requirements.filtered(lambda r: not r.supplier_product_id)
         if missing:
             # Assignment may change EK. Require a fresh comparison afterwards.
-            return missing.action_sab_matrix_review_supplier()
+            action = missing.action_sab_matrix_review_supplier()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            wizard._resume_cost_review(requirements.ids)
+            return action
         digest, rows, summary = self._snapshot(requirements)
         if not any(row['base'] or row['extra'] for row in rows):
             raise ValidationError(_('Keine offene Bestellmenge. Bitte vor einer Lagerauffüllung den Bestand prüfen.'))

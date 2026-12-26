@@ -36,14 +36,9 @@ class SabWarehouseRequirement(models.Model):
         return {"type": "ir.actions.client", "tag": "reload"}
 
     def action_sab_commission_selection(self):
-        if not self or self.exists() != self:
-            raise ValidationError(_("Bitte aktuelle Materialpositionen auswählen."))
-        self.check_access("read")
-        packages = self.bom_id
-        if len(packages.project_id) != 1:
-            raise ValidationError(_("Bitte nur Positionen eines Projekts auswählen."))
-        with self.env.cr.savepoint():
-            return packages._sab_commission_requirements(self)
+        # Old bookmarks and cached list buttons must also open the print step.
+        return self.action_sab_prepare_commission_batch()
+
 
 
 class SabProjectBomOdoo19ProductionLocation(models.Model):
@@ -75,8 +70,9 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
         with self.env.cr.savepoint():
             return self._sab_commission_requirements()
 
-    def _sab_commission_requirements(self, selected=None):
+    def _sab_locked_commission_lines(self, selected=None):
         self._sab_lock_commissioning_packages()
+        self._sab_require_prepick_closed()
         requirements = self.purchase_requirement_ids
         if not requirements:
             raise ValidationError(_("Kein Materialbedarf für die Kommissionierung vorhanden."))
@@ -95,15 +91,41 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
         if products:
             acquire_company_product_gates(self.env.cr, [(self.env.company.id, pid) for pid in products])
             acquire_stock_ledger_gates(self.env.cr, [("native", pid) for pid in products])
-        ready = candidates.filtered(lambda r: r.sab_commission_ready_qty > 1e-9)
+        candidates.invalidate_recordset()
+        return requirements, candidates
+
+    def _sab_post_commission_selection(self, selected=None, batch=None):
+        requirements, candidates = self._sab_locked_commission_lines(selected)
+        if batch:
+            quantities = batch.line_ids._booking_quantities(batch)
+            ready = candidates.filtered(lambda r: r.id in quantities)
+        else:
+            if candidates.sab_commission_batch_id:
+                raise ValidationError(_("Diese Positionen stehen bereits auf einer Kommissionierliste. "
+                                        "Bitte die bestehende Liste im Lager öffnen."))
+            quantities = None
+            ready = candidates.filtered(lambda r: r.sab_commission_ready_qty > 1e-9)
         if not ready:
             raise ValidationError(_("Für die Auswahl ist keine reservierte Restmenge verfügbar."))
         created_pickings = self.env["stock.picking"]
+        before = {r.id: r.commissioned_quantity for r in ready}
+        by_package = requirements.grouped("bom_id")
         for package in ready.bom_id.sorted("id"):
             if not package.picking_user_id:
-                raise ValidationError(_("Bitte zuerst die Kommissionierung des Pakets übernehmen."))
-            package_lines = requirements.filtered(lambda r: r.bom_id == package)
-            created_pickings |= package._sab_post_reserved_lines(package_lines, ready & package_lines)
+                if not batch:
+                    raise ValidationError(_("Bitte zuerst die Kommissionierung des Pakets übernehmen."))
+                package.write({"picking_user_id": self.env.uid})
+            package_lines = by_package[package]
+            created_pickings |= package._sab_post_reserved_lines(
+                package_lines, ready & package_lines, actual=quantities)
+        if batch:
+            ready.invalidate_recordset()
+            if any(abs(r.commissioned_quantity - before[r.id] - quantities[r.id]) > 1e-9 for r in ready):
+                raise ValidationError(_("Die gebuchten Entnahmen stimmen nicht mit der Liste überein."))
+        return created_pickings
+
+    def _sab_commission_requirements(self, selected=None):
+        created_pickings = self._sab_post_commission_selection(selected)
         return {
             "type": "ir.actions.act_window",
             "name": _("Gebuchte Kommissionierungen"),
@@ -114,13 +136,14 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
             "target": "current",
         }
 
-    def _sab_post_reserved_lines(self, requirements, selected):
+    def _sab_post_reserved_lines(self, requirements, selected, actual=None):
         self.ensure_one()
         quantities = {}
         for requirement in selected:
             if not requirement.odoo_product_id:
                 raise ValidationError(_("Für %s fehlt das Odoo-Produkt.") % requirement.name)
-            quantities[requirement] = requirement.sab_commission_ready_qty
+            quantities[requirement] = (actual[requirement.id] if actual is not None
+                                       else requirement.sab_commission_ready_qty)
 
         grouped = defaultdict(dict)
         Warehouse = self.env["stock.warehouse"].sudo()
@@ -183,7 +206,7 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
                     "origin": self.procurement_reference or self.name,
                     "sab_is_suite_commissioning": True,
                     "sab_procurement_bom_id": self.id,
-                    "sab_picking_user_id": self.picking_user_id.id,
+                    "sab_picking_user_id": self.env.uid if actual is not None else self.picking_user_id.id,
                 }
             )
             created_pickings |= picking

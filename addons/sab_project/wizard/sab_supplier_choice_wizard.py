@@ -21,7 +21,7 @@ def _check_purchaser(env):
 
 
 def _check_protected_defaults(env):
-    if any('default_' + field in env.context for field in _SNAPSHOT_FIELDS | _REFERENCE_FIELDS | {'review_only'}):
+    if any('default_' + field in env.context for field in _SNAPSHOT_FIELDS | _REFERENCE_FIELDS | {'review_only', 'cost_review_scope'}):
         raise ValidationError(env._('Ursprungsdaten der Lieferantenauswahl dürfen nicht über Kontextvorgaben ersetzt werden.'))
 
 
@@ -41,6 +41,12 @@ class SabSupplierChoiceWizard(models.TransientModel):
     line_ids = fields.One2many('sab.supplier.choice.wizard.line', 'wizard_id', string='Lieferantenauswahl')
 
     review_only = fields.Boolean(string='Nur EK-Prüfung', readonly=True, copy=False, default=False)
+    cost_review_scope = fields.Json(readonly=True, copy=False)
+
+    def _resume_cost_review(self, ids):
+        self.ensure_one()
+        return super().write({'cost_review_scope': ids})
+
     can_apply_without_order = fields.Boolean(compute='_compute_can_apply_without_order')
 
     @api.depends('line_ids.requirement_id.bom_id.sab_cabinet_first', 'line_ids.requirement_id.bom_id.bom_scope')
@@ -156,6 +162,11 @@ class SabSupplierChoiceWizard(models.TransientModel):
             requirements._sab_apply_supplier_costs(selections)
             if create_order:
                 return requirements.action_create_standard_purchase_orders()
+            if self.review_only and self.cost_review_scope:
+                # Restore the complete selection, including rows that already
+                # had a supplier. Recheck access and open quantities server-side.
+                selected = self.env['sab.purchase.requirement'].browse(self.cost_review_scope)
+                return self.env['sab.purchase.cost.review']._open(selected)
             return {'type': 'ir.actions.act_window_close'}
 
 

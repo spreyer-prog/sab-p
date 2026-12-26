@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="paperformat_sab_commission_batch" model="report.paperformat">
+        <field name="name">SAB-P Kommissionierliste A4 hoch</field>
+        <field name="format">A4</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">10</field>
+        <field name="margin_bottom">14</field>
+        <field name="margin_left">10</field>
+        <field name="margin_right">10</field>
+        <field name="dpi">90</field>
+    </record>
+
+    <record id="action_report_sab_commission_batch" model="ir.actions.report">
+        <field name="name">Kommissionierliste nach Projekt und Verteiler</field>
+        <field name="model">sab.commission.batch</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">sab_project.report_sab_commission_batch</field>
+        <field name="report_file">sab_project.report_sab_commission_batch</field>
+        <field name="paperformat_id" ref="paperformat_sab_commission_batch"/>
+        <field name="group_ids" eval="[(4, ref('sab_project.group_sab_warehouse')), (4, ref('base.group_system'))]"/>
+        <field name="print_report_name">'Kommissionierliste_%s' % object.name.replace('/', '-')</field>
+    </record>
+
+    <template id="report_sab_commission_batch">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <div class="article" t-att-data-oe-model="o._name" t-att-data-oe-id="o.id"
+                     t-att-data-oe-lang="o.env.context.get('lang')">
+                    <style>
+                        .sab_pick_sheet { font-size: 10pt; color: #141d23; }
+                        .sab_pick_sheet h2 { font-size: 17pt; font-weight: bold; margin-bottom: 2mm; }
+                        .sab_pick_sheet h3 { font-size: 14pt; font-weight: bold; margin: 4mm 0 1mm; }
+                        .sab_pick_sheet table { width: 100%; table-layout: fixed; border-collapse: collapse;
+                                                margin: 4mm 0 0; font-size: 9pt; }
+                        .sab_pick_sheet thead { display: table-header-group; page-break-after: avoid; }
+                        .sab_pick_sheet tr { page-break-inside: avoid; }
+                        .sab_pick_sheet th, .sab_pick_sheet td { border: 0.25mm solid #838f96; padding: 1.4mm;
+                                                               vertical-align: middle; word-wrap: break-word; }
+                        .sab_pick_sheet th { background: #e7ecef; font-size: 8.5pt; }
+                        .sab_pick_sheet .sab_cabinet { font-size: 10pt; background: #d3e2e5; }
+                        .sab_pick_sheet .sab_qty { text-align: right; }
+                        .sab_pick_sheet .sab_plan { font-weight: bold; font-size: 10pt; background: #eef4f5; }
+                        .sab_pick_sheet .sab_box { display: inline-block; width: 4mm; height: 4mm;
+                                                   border: 0.35mm solid #26363b; }
+                        .sab_pick_sheet .sab_sign { page-break-inside: avoid; margin-top: 6mm; }
+                        .sab_pick_sheet .sab_sign span { display: inline-block; width: 34%; margin-right: 3%;
+                                                        padding-top: 1mm; border-top: 0.25mm solid #26363b; }
+                    </style>
+                    <t t-foreach="o.line_ids.grouped('project_id').items()" t-as="project_group">
+                        <t t-set="project" t-value="project_group[0]"/>
+                        <div class="page sab_pick_sheet" t-att-style="'page-break-before: always' if project_group_index else ''">
+                            <h2>Kommissionierliste <span t-out="o.name"/></h2>
+                            Erstellt am <span t-field="o.create_date"/> von <span t-field="o.create_uid"/>
+                            <h3>Projekt <span t-out="project.display_name"/></h3>
+                            <div>Je Verteiler entnehmen und die tatsächliche Menge unter „Ist“ eintragen.
+                                Fehlende Mengen bleiben offen.</div>
+                            <t t-foreach="project_group[1].grouped('cabinet_id').items()" t-as="cabinet_group">
+                                <t t-set="cabinet" t-value="cabinet_group[0]"/>
+                                <table>
+                                    <colgroup>
+                                        <col style="width: 6%"/><col style="width: 33%"/><col style="width: 10%"/>
+                                        <col style="width: 11%"/><col style="width: 14%"/><col style="width: 11%"/>
+                                        <col style="width: 15%"/>
+                                    </colgroup>
+                                    <thead>
+                                        <tr>
+                                            <th colspan="7" class="sab_cabinet">
+                                                <span class="float-end" t-out="o.name"/>
+                                                <span t-out="project.sab_project_reference or project.name"/>
+                                                · Verteiler <span t-out="cabinet.display_name or 'ohne Zuordnung'"/>
+                                            </th>
+                                        </tr>
+                                        <tr>
+                                            <th class="text-center">OK</th>
+                                            <th>Artikelnummer / Artikel</th>
+                                            <th>Einheit</th>
+                                            <th class="sab_qty">Offen</th>
+                                            <th class="sab_qty">Entnahme</th>
+                                            <th class="sab_qty">Rest</th>
+                                            <th class="text-center">Ist</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr t-foreach="cabinet_group[1]" t-as="line">
+                                            <td class="text-center"><span class="sab_box"/></td>
+                                            <td>
+                                                <strong t-out="line.product_id.default_code or line.requirement_id.supplier_product_id.supplier_article_number or '–'"/>
+                                                <br/>
+                                                <span t-out="line.product_id.with_context(display_default_code=False).display_name or line.requirement_id.name"/>
+                                            </td>
+                                            <td><span t-field="line.unit"/></td>
+                                            <td class="sab_qty"><span t-out="line.pending_qty" t-options="{'widget': 'float', 'precision': 3}"/></td>
+                                            <td class="sab_qty sab_plan"><span t-out="line.planned_qty" t-options="{'widget': 'float', 'precision': 3}"/></td>
+                                            <td class="sab_qty"><span t-out="max(line.pending_qty - line.planned_qty, 0.0)" t-options="{'widget': 'float', 'precision': 3}"/></td>
+                                            <td/>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </t>
+                            <div class="sab_sign">
+                                <strong>Kommissioniert für <t t-out="project.display_name"/></strong>
+                                <div style="margin-top: 10mm;">
+                                    <span>Name</span><span style="width: 20%;">Datum</span><span>Unterschrift</span>
+                                </div>
+                            </div>
+                        </div>
+                    </t>
+                </div>
+                <div class="footer" style="border-top: 0.25mm solid #838f96; font-size: 9pt;">
+                    <span class="float-end">Seite <span class="page"/> / <span class="topage"/></span>
+                    SAB-P · Kommissionierliste <span t-out="o.name"/>
+                </div>
+            </t>
+        </t>
+    </template>
+</odoo>

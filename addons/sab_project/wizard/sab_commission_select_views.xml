@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_commission_select_form" model="ir.ui.view">
+        <field name="name">sab.commission.select.form</field>
+        <field name="model">sab.commission.select</field>
+        <field name="arch" type="xml">
+            <form string="Projekte und Verteiler auswählen">
+                <field name="available_project_ids" invisible="1"/>
+                <field name="available_cabinet_ids" invisible="1"/>
+                <div invisible="not available_project_ids">
+                    <p>Wählen Sie ein oder mehrere Projekte aus. Für einzelne Verteiler können Sie
+                        auch direkt im Feld „Verteiler“ suchen.</p>
+                    <group>
+                        <field name="project_ids" widget="many2many_tags"
+                               domain="[('id', 'in', available_project_ids)]"
+                               options="{'no_create': True, 'no_open': True}"
+                               placeholder="Alle Projekte"/>
+                        <field name="cabinet_ids" widget="many2many_tags"
+                               domain="[('id', 'in', available_cabinet_ids)]"
+                               options="{'no_create': True, 'no_open': True}"
+                               placeholder="Alle Verteiler der gewählten Projekte"/>
+                    </group>
+                </div>
+                <div class="alert alert-info" role="status" invisible="not line_count">
+                    <strong invisible="project_ids or cabinet_ids">Gesamtauswahl der aktuellen Firma</strong>
+                    <strong invisible="not project_ids or cabinet_ids">Alle Verteiler der gewählten Projekte</strong>
+                    <strong invisible="not cabinet_ids">Nur die ausgewählten Verteiler</strong>
+                    <div class="d-flex flex-wrap gap-3 mt-2">
+                        <span>Projekte <field name="project_count" class="oe_inline"/></span>
+                        <span>Verteiler <field name="cabinet_count" class="oe_inline"/></span>
+                        <span>Offene Positionen <field name="line_count" class="oe_inline"/></span>
+                    </div>
+                    <p class="mb-0 mt-2">Die Liste lässt sich vor der Buchung prüfen und drucken.</p>
+                </div>
+                <div class="alert alert-warning" role="alert" invisible="line_count">
+                    Für diese Auswahl gibt es keine offenen Positionen.
+                </div>
+                <footer>
+                    <button name="action_prepare_selection" type="object" string="Liste für Auswahl erstellen"
+                            class="btn-primary" invisible="not line_count or (not project_ids and not cabinet_ids)"/>
+                    <button name="action_prepare_all" type="object" string="Alle offenen Positionen"
+                            class="btn-primary" invisible="not line_count or project_ids or cabinet_ids"
+                            confirm="Alle offenen Positionen aller Projekte der aktuellen Firma in einer Kommissionierliste zusammenstellen? Filter aus der vorherigen Ansicht gelten hier nicht."/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -1188,18 +1188,117 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
             self.assertAlmostEqual(requirement.project_reserved_quantity, requirement.quantity)
         return package, requirements, product, order, cabinets
 
-    def test_warehouse_selection_only_consumes_selected_cabinet_once(self):
-        package, requirements, _product, _order, _cabinets = self._two_cabinet_receipt()
-        warehouse = self.env["res.users"].with_context(no_reset_password=True).create({
+    def _warehouse_picker(self):
+        return self.env["res.users"].with_context(no_reset_password=True).create({
             "name": "Lager Test", "login": "test-lager-auswahl@example.invalid",
             "group_ids": [Command.set([self.env.ref("base.group_user").id,
                                        self.env.ref("sab_project.group_sab_warehouse").id])],
         })
+
+    def test_commission_batch_prints_then_books_per_project(self):
+        package, requirements, product, order, cabinets = self._two_cabinet_receipt()
+        other_project = self.env["project.project"].create({
+            "name": "SYN Sammelkommissionierung B", "partner_id": self.customer.id,
+        })
+        other_order = self.env["sale.order"].create({
+            "partner_id": self.customer.id, "sab_project_id": other_project.id,
+            "sab_calculation_source": "schematic",
+        })
+        with patch.object(self, "project", other_project), patch.object(self, "sale_order", other_order):
+            other_cabinet, other_package, other, _purchase = self._prepare_received_package()
+
+        picker = self._warehouse_picker()
+        selected = (requirements | other).with_user(picker)
+        stock = product.with_context(location=order.picking_type_id.warehouse_id.lot_stock_id.id)
+        self.assertAlmostEqual(stock.qty_available, 11)
+        self.assertEqual(selected & selected._sab_open_commission_lines(), selected)
+        wizard = self.env["sab.commission.select"].with_user(picker).create({
+            "project_ids": [Command.set(selected.project_id.ids)],
+            "cabinet_ids": [Command.set(selected.source_cabinet_bom_id.ids)],
+        })
+        self.assertEqual((wizard.project_count, wizard.cabinet_count, wizard.line_count), (2, 3, 3))
+        action = wizard.action_prepare_selection()
+        batch = self.env["sab.commission.batch"].with_user(picker).browse(action["res_id"])
+        self.assertEqual(batch.state, "draft")
+        self.assertEqual(len(batch.line_ids), 3)
+        self.assertEqual(batch.line_ids.requirement_id, selected)
+        self.assertEqual(batch.line_ids.project_id, self.project | other_project)
+        self.assertEqual(batch.line_ids.cabinet_id, cabinets | other_cabinet)
+        self.assertFalse(selected & selected._sab_open_commission_lines())
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            batch.action_book()
+
+        report_action = batch.action_print()
+        self.assertEqual(batch.state, "printed")
+        report = self.env.ref("sab_project.action_report_sab_commission_batch").with_user(picker)
+        self.assertEqual(report_action["report_name"], report.report_name)
+        html, _kind = report._render_qweb_html(report.report_name, batch.ids)
+        for label in (b"UV1", b"UV3", b"UV-KOM-01"):
+            self.assertIn(label, html)
+        self.assertAlmostEqual(stock.qty_available, 11)
+        self.assertFalse(any(selected.mapped("commissioned_quantity")))
+
+        partial = batch.line_ids.filtered(lambda line: line.requirement_id == other)
+        self.assertEqual(partial.planned_qty, 6)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            batch.write({"line_ids": [Command.update(partial.id, {"actual_qty": 7})]})
+        batch.write({"line_ids": [Command.update(partial.id, {"actual_qty": 4})]})
+        result = batch.action_book()
+        self.assertEqual(batch.state, "done")
+        pickings = self.env["stock.picking"].search(result["domain"])
+        self.assertEqual(len(pickings), 2)
+        self.assertEqual(pickings.sab_procurement_bom_id, package | other_package)
+        for picking in pickings:
+            self.assertEqual(picking.state, "done")
+            self.assertEqual(picking.sab_picking_user_id, picker)
+            self.assertEqual(picking.sab_project_ids, picking.sab_procurement_bom_id.project_id)
+        self.assertEqual(len(pickings.move_ids), 3)
+        for req in selected:
+            move = pickings.move_ids.filtered(lambda row: row.sab_purchase_requirement_id == req)
+            self.assertEqual(len(move), 1)
+            self.assertEqual(move.sab_project_id, req.project_id)
+            self.assertEqual(move.sab_source_cabinet_bom_id, req.source_cabinet_bom_id)
+            expected = 4 if req == other else req.quantity
+            self.assertAlmostEqual(move.quantity, expected)
+            self.assertAlmostEqual(req.commissioned_quantity, expected)
+        self.assertEqual(package.picking_state, "done")
+        self.assertEqual(other_package.picking_state, "partial")
+        self.assertEqual(selected & selected._sab_open_commission_lines(), other)
+        self.assertEqual(other.sab_commission_ready_qty, 2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            batch.action_book()
+        self.assertAlmostEqual(stock.qty_available, 2)
+
+    def test_cancelled_commission_batch_releases_only_selected_lines(self):
+        _package, requirements, _product, _order, _cabinets = self._two_cabinet_receipt()
+        picker = self._warehouse_picker()
+        first, second = requirements.sorted("id").with_user(picker)
+        action = first.action_sab_prepare_commission_batch()
+        batch = self.env["sab.commission.batch"].with_user(picker).browse(action["res_id"])
+        self.assertEqual(batch.line_ids.requirement_id, first)
+        self.assertEqual(requirements & first._sab_open_commission_lines(), second)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_prepare_commission_batch()
+        selection = self.env["sab.commission.select"].with_user(picker).create({})
+        rest = batch.browse(selection.action_prepare_all()["res_id"])
+        self.assertEqual(requirements & rest.line_ids.requirement_id, second)
+        rest.action_cancel()
+        batch.action_cancel()
+        self.assertEqual(batch.state, "cancel")
+        self.assertEqual(requirements & first._sab_open_commission_lines(), requirements)
+        self.assertFalse(any(requirements.mapped("commissioned_quantity")))
+
+    def test_warehouse_selection_only_consumes_selected_cabinet_once(self):
+        package, requirements, _product, _order, _cabinets = self._two_cabinet_receipt()
+        warehouse = self._warehouse_picker()
         first, second = requirements.sorted("id").with_user(warehouse)
         first.action_sab_take_commissioning()
         self.assertEqual(package.picking_user_id, warehouse)
         self.assertEqual(first.sab_commission_ready_qty, first.quantity)
-        result = first.action_sab_commission_selection()
+        action = first.action_sab_commission_selection()
+        batch = self.env["sab.commission.batch"].with_user(warehouse).browse(action["res_id"])
+        batch.action_print()
+        result = batch.action_book()
         picking = self.env["stock.picking"].browse(result["domain"][0][2])
         self.assertEqual(picking.sab_source_cabinet_bom_ids, first.source_cabinet_bom_id)
         self.assertEqual(package.picking_state, "partial")
@@ -1209,7 +1308,10 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first.action_sab_commission_selection()
         self.assertEqual(second.commissioned_quantity, 0)
-        second.action_sab_commission_selection()
+        action = second.action_sab_commission_selection()
+        batch = batch.browse(action["res_id"])
+        batch.action_print()
+        batch.action_book()
         self.assertEqual(package.picking_state, "done")
         self.assertEqual(second.sab_commission_pending_qty, 0)
 
