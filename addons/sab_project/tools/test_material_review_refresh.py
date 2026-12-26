@@ -59,7 +59,11 @@ class ReviewRefreshTests(unittest.TestCase):
         self.calls = []
         self.known = True
         self.review = load_review()()
+        self.review.env = SimpleNamespace(context={})
         self.review.bom_id = SimpleNamespace(
+            purchase_release_state='not_released',
+            sab_cabinet_first=True,
+            invalidate_recordset=lambda names: self.assertEqual(names, ['purchase_release_state']),
             _sab_material_rows=lambda: self.rows,
             _sab_material_baseline_rows=lambda: (self.known, self.baseline),
             _sab_lock_technical_boms=lambda: self.calls.append('lock'),
@@ -134,6 +138,15 @@ class ReviewRefreshTests(unittest.TestCase):
         self.review.action_confirm()
         self.assertEqual(self.review.checked, 'purchase')
         self.assertEqual(self.calls, ['lock', 'purchase'])
+
+    def test_purchase_rechecks_live_handover_status_and_closes_the_matrix_dialog(self):
+        self.review.release_kind = 'purchase'
+        self.review.env.context['sab_matrix_handover'] = True
+        self.assertEqual(self.review.action_confirm(), {'type': 'ir.actions.act_window_close'})
+        self.review.bom_id.purchase_release_state = 'released'
+        with self.assertRaisesRegex(ValidationError, 'bereits an den Einkauf'):
+            self.review.action_confirm()
+        self.assertEqual(self.calls, ['lock', 'purchase', 'lock'])
 
 
 if __name__ == '__main__':
