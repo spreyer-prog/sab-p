@@ -162,6 +162,25 @@ class SabReceiptAssignmentListLine(models.Model):
 class StockPickingSabReceiptAssignment(models.Model):
     _inherit = "stock.picking"
 
+    sab_receipt_partial_entry = fields.Boolean(
+        string="Teilmenge im Wareneingang erfasst",
+        compute="_compute_sab_receipt_partial_entry",
+    )
+
+    @api.depends("sab_is_suite_receipt", "picking_type_code", "move_ids.state",
+                 "move_ids.product_uom_qty", "move_ids.quantity", "move_ids.product_uom")
+    def _compute_sab_receipt_partial_entry(self):
+        for picking in self:
+            picking.sab_receipt_partial_entry = False
+            if not picking.sab_is_suite_receipt or picking.picking_type_code != "incoming":
+                continue
+            moves = picking.move_ids.filtered(lambda m: m.state not in ("done", "cancel"))
+            picking.sab_receipt_partial_entry = (
+                any(m.quantity > 0 for m in moves)
+                and any(m.product_uom and m.product_uom.compare(m.quantity, m.product_uom_qty) < 0
+                        for m in moves)
+            )
+
     sab_receipt_assignment_list_ids = fields.One2many(
         "sab.receipt.assignment.list",
         "picking_id",

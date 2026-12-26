@@ -402,6 +402,22 @@
         <field name="arch" type="xml">
             <xpath expr="//field[@name='origin'][1]" position="after">
                 <field name="sab_is_suite_receipt" invisible="1"/>
+                <field name="sab_receipt_partial_entry" invisible="1"/>
+            </xpath>
+            <!-- Both native validation buttons stay available on other transfers. -->
+            <xpath expr="(//header/button[@name='button_validate'])[1]" position="attributes">
+                <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
+            </xpath>
+            <xpath expr="(//header/button[@name='button_validate'])[2]" position="attributes">
+                <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
+            </xpath>
+            <xpath expr="(//header/button[@name='button_validate'])[2]" position="after">
+                <button name="button_validate" type="object" string="Wareneingang buchen"
+                        class="oe_highlight" groups="stock.group_stock_user" data-hotkey="v"
+                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or sab_receipt_partial_entry"/>
+                <button name="button_validate" type="object" string="Teilwareneingang buchen"
+                        class="oe_highlight" groups="stock.group_stock_user" data-hotkey="v"
+                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or not sab_receipt_partial_entry"/>
             </xpath>
             <!-- Retain native availability checks outside incoming SAB-P receipts. -->
             <xpath expr="//header/button[@name='action_assign']" position="attributes">
@@ -418,7 +434,7 @@
                     <field name="sab_supplier_receipt_discrepancy" readonly="state in ('done','cancel')" placeholder="Artikelnummer, abgelehnte Menge und Grund"/>
                 </group>
                 <div class="alert alert-info" role="alert" invisible="not sab_is_suite_receipt or state in ('done','cancel')">
-                    Nur tatsächlich gelieferte Mengen eintragen. Nicht gelieferte Artikel auf Menge 0 setzen. Offene Mengen bleiben in der Bestellung und werden bei Teillieferungen automatisch als Restlieferung angelegt. Eingangsrechnungen werden getrennt über die Bestellung erfasst.
+                    Nur tatsächlich gelieferte Mengen eintragen. Nicht gelieferte Artikel auf Menge 0 setzen. Offene Mengen bleiben in der Bestellung und werden bei Teillieferungen automatisch als Restlieferung angelegt.
                 </div>
             </xpath>
         </field>
