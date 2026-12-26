@@ -6,6 +6,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
 from .sab_stock_ledger_gate import acquire_stock_ledger_gates
+from .sab_supplier_product import net_purchase_amount
 
 
 def _check_role(env):
@@ -73,14 +74,37 @@ class WarehousePrice(models.TransientModel):
     list_price = fields.Float(string="Listenpreis", digits=(16, 4))
     purchase_price = fields.Float(string="EK vor Rabatt", digits=(16, 4))
     discount_percent = fields.Float(string="Rabatt (%)", digits=(16, 3))
+    net_price = fields.Float(string="Netto-EK nach Rabatt", digits=(16, 4), compute="_compute_net_price")
     fixed_price = fields.Float(string="Fixpreis EK", digits=(16, 4))
     confirm_fixed = fields.Boolean(string="Fixpreis als Preisquelle verwenden")
+    original_terms = fields.Json(string="Preisstand beim Öffnen", readonly=True)
+
+    @api.depends("purchase_price", "discount_percent")
+    def _compute_net_price(self):
+        for wizard in self:
+            wizard.net_price = net_purchase_amount(wizard.purchase_price, wizard.discount_percent)
+
+    @api.model
+    def _price_terms(self, template, article):
+        # Compare only the source and prices affected by this dialog. A stock
+        # count or a change to an unrelated supplier must not block editing.
+        terms = [self.env.company.id, template.id, template.sab_price_mode]
+        if article:
+            return terms + [article.id, article.supplier_id.id, article.unit, article.list_price,
+                            article.purchase_price, article.discount_percent]
+        return terms + [template.sab_fixed_purchase_price]
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_("Bitte die Preisbearbeitung über den Lagerartikel öffnen."))
 
     @api.model
     def _open(self, template, article):
         self._check_target(template, article)
-        wizard = self.with_context({}, allowed_company_ids=[self.env.company.id]).create({
+        editor = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        wizard = super(WarehousePrice, editor).create({
             "template_id": template.id, "article_id": article.id,
+            "original_terms": self._price_terms(template, article),
             "fixed_price": template.sab_fixed_purchase_price,
             "list_price": article.list_price, "purchase_price": article.purchase_price,
             "discount_percent": article.discount_percent,
@@ -122,6 +146,9 @@ class WarehousePrice(models.TransientModel):
         self.check_access("write")
         template, article = self.template_id, self.article_id
         self._check_target(template, article)
+        if self.original_terms != self._price_terms(template, article):
+            raise ValidationError(_("Der Preis oder die Preisquelle hat sich seit dem Öffnen geändert. "
+                                    "Bitte den Dialog schließen und die aktuellen Preise erneut öffnen."))
         context = {"allowed_company_ids": [self.env.company.id]}
         if article:
             values = {"list_price": self.list_price, "purchase_price": self.purchase_price,

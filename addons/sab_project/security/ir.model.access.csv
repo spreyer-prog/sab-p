@@ -103,3 +103,10 @@ access_sab_commission_batch_line_warehouse,sab.commission.batch.line warehouse,m
 access_sab_commission_batch_line_system,sab.commission.batch.line system,model_sab_commission_batch_line,base.group_system,1,1,1,0
 access_sab_commission_select_warehouse,sab.commission.select warehouse,model_sab_commission_select,sab_project.group_sab_warehouse,1,1,1,1
 access_sab_commission_select_system,sab.commission.select system,model_sab_commission_select,base.group_system,1,1,1,1
+access_sab_stock_ledger_gate_internal,sab.stock.ledger.gate internal only,model_sab_stock_ledger_gate,base.group_system,0,0,0,0
+access_sab_purchase_dispatch_binding_internal,sab.purchase.dispatch.binding internal only,model_sab_purchase_dispatch_binding,base.group_system,0,0,0,0
+access_sab_minimum_stock_scope_binding_internal,sab.minimum.stock.scope.binding internal only,model_sab_minimum_stock_scope_binding,base.group_system,0,0,0,0
+access_sab_minimum_stock_scope_revision_internal,sab.minimum.stock.scope.revision internal only,model_sab_minimum_stock_scope_revision,base.group_system,0,0,0,0
+access_sab_minimum_stock_transaction_gate_internal,sab.minimum.stock.transaction.gate internal only,model_sab_minimum_stock_transaction_gate,base.group_system,0,0,0,0
+access_sab_purchase_ntg_billing_gate_internal,sab.purchase.ntg.billing.gate internal only,model_sab_purchase_ntg_billing_gate,base.group_system,0,0,0,0
+access_sab_purchase_material_allocation_internal,sab.purchase.material.allocation internal only,model_sab_purchase_material_allocation,base.group_system,0,0,0,0

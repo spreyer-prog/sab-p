@@ -1,6 +1,11 @@
 from odoo import api, fields, models
 
 
+def net_purchase_amount(purchase_price, discount_percent):
+    discount = min(max(discount_percent or 0.0, 0.0), 100.0)
+    return (purchase_price or 0.0) * (1.0 - discount / 100.0)
+
+
 class SabSupplierProduct(models.Model):
     _name = "sab.supplier.product"
     _description = "SAB-P Lieferantenartikel"
@@ -46,8 +51,7 @@ class SabSupplierProduct(models.Model):
     @api.depends("purchase_price", "discount_percent")
     def _compute_net_purchase_price(self):
         for record in self:
-            discount = min(max(record.discount_percent or 0.0, 0.0), 100.0)
-            record.net_purchase_price = (record.purchase_price or 0.0) * (1.0 - discount / 100.0)
+            record.net_purchase_price = net_purchase_amount(record.purchase_price, record.discount_percent)
 
     @api.model_create_multi
     def create(self, vals_list):

@@ -441,7 +441,7 @@ Die Materialmatrix nutzt die Formularbreite. Bei vielen Verteilern lässt sich d
 
 Im **Wareneingang aus der Bestellung** zeigt der Reiter „Artikel“ bei mehrfachen Positionen je Produktvariante und Einheit den Gesamtbedarf und die Liefermenge. „Liefermengen erfassen“ öffnet die Erfassung des Lieferscheins und der Teilmengen. „Einzelpositionen anzeigen“ führt zur ursprünglichen Verteilung. Projekt und Verteiler bleiben auch bei Teillieferungen zugeordnet.
 
-Unter **Lager → Kommissionieren** prüft die Liste vor der Buchung die Summe aller ausgewählten Ist-Mengen pro Artikel am Entnahmelagerort. Die Projektreservierung in der Suite allein garantiert keinen freien Odoo-Bestand. Ein Hinweis nennt benötigte, freie und fehlende Mengen sowie sichtbare reservierende Lagerbelege. Bei einer Abweichung die Reservierungen und den Lagerplatz prüfen. Nach dem Druck die tatsächlich entnommene Menge je Verteiler unter „Ist“ eintragen. 0 bedeutet keine Entnahme. „Entnahmen gemeinsam buchen“ prüft erneut und bucht die Auswahl gemeinsam. Bei einem Fehler bleibt die gesamte Liste offen. Nach einer Teilbuchung lassen sich Restmengen später auswählen.
+Unter **Lager → Kommissionierung** prüft die Liste vor der Buchung die Summe aller ausgewählten Ist-Mengen pro Artikel am Entnahmelagerort. Die Projektreservierung in der Suite allein garantiert keinen freien Odoo-Bestand. Ein Hinweis nennt benötigte, freie und fehlende Mengen sowie sichtbare reservierende Lagerbelege. Bei einer Abweichung die Reservierungen und den Lagerplatz prüfen. Nach dem Druck die tatsächlich entnommene Menge je Verteiler unter „Ist“ eintragen. 0 bedeutet keine Entnahme. „Entnahmen gemeinsam buchen“ prüft erneut und bucht die Auswahl gemeinsam. Bei einem Fehler bleibt die gesamte Liste offen. Nach einer Teilbuchung lassen sich Restmengen später auswählen.
 
 Bei neuen Schaltplan-Projektaufträgen laufen direkte Materialartikel im Verteiler über die Stückliste und die Entnahme. Beim Bestätigen des Auftrags entsteht dafür keine zusätzliche Kundenlieferung. Reguläre Verkaufszeilen behalten ihre Lieferungen. Bestehende Lagerbelege werden nicht automatisch storniert oder entsperrt.
 
@@ -467,6 +467,14 @@ Unter **Lager → Lagerartikel** bleiben Platz und Arbeitszeiten in der Liste au
 
 Bei **Lager → Wareneingang** fasst die Artikelübersicht gleiche Produktvarianten mit derselben Einheit je Eingang zusammen. Auch bei einem begonnenen Lieferschein bleiben Summen sichtbar. Wenn der Wareneingang eine getrennte Erfassung erfordert, führt **Einzelpositionen anzeigen** zu den Bewegungen. Im Reiter **Artikelübersicht** können die Summen während der Eingabe kontrolliert werden. Der Reiterwechsel löst keine Buchung aus.
 
-Unter **Lager → Kommissionieren** steht die Projektreservierung in der Spalte **Für Entnahme reserviert**. Die Kommissionierliste prüft je Artikel und Entnahmelager den freien Bestand über alle ausgewählten Projekte hinweg. Bei einer gemeinsamen Fehlmenge sind alle beteiligten Positionen markiert. Das Lager entscheidet, welcher Verteiler welche Menge erhält.
+Unter **Lager → Kommissionierung** steht die Projektreservierung in der Spalte **Für Entnahme reserviert**. Die Kommissionierliste prüft je Artikel und Entnahmelager den freien Bestand über alle ausgewählten Projekte hinweg. Bei einer gemeinsamen Fehlmenge sind alle beteiligten Positionen markiert. Das Lager entscheidet, welcher Verteiler welche Menge erhält.
 
 Auf dem ersten Ausdruck sind die Ist-Felder zum handschriftlichen Eintragen frei. Änderungen unter **Ist** erscheinen beim erneuten Druck neben dem ursprünglichen Plan. Auch eine Korrektur auf null wird gedruckt. Der ausgewiesene Rest berücksichtigt die Korrektur. Erst **Entnahmen gemeinsam buchen** bucht das Material aus und lässt den Rest je Projekt und Verteiler offen.
+
+### Preisänderung über die Lagerartikel ab Version 19.0.5.178.379
+
+**Lager → Lagerartikel** öffnet über die Artikelzeile dieselbe Karte wie die Kalkulation. Unter **Lieferantenartikel → Preise bearbeiten** zeigt der Dialog den Netto-EK nach Rabatt bereits während der Eingabe. Bei einem EK von 12,00 und 10 % Rabatt ergibt sich 10,80. Der Listenpreis bleibt ein eigener Wert. Erst **Preis speichern** übernimmt die Änderung.
+
+Wenn sich der Preis oder die Preisquelle während der Bearbeitung geändert hat, bleibt der neuere Stand erhalten. Den alten Dialog schließen und den Preis am Artikel erneut öffnen. Die Prüfung umfasst auch den Fixpreis.
+
+Die sieben internen Modelle für Buchungssperren, Versandnachweise, Mindestbestandsplanung und Materialzuordnung haben ausdrückliche ACL-Einträge ohne Lese-, Schreib-, Anlage- und Löschrechte. Die internen Abläufe greifen weiter über ihre Fachaktionen zu. Odoo addiert gewährte Rechte. Weitere ACLs mit positiven Rechten würden den direkten Zugriff ermöglichen und sind deshalb für diese Modelle im Test ausgeschlossen.

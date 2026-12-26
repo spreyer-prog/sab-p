@@ -7,6 +7,20 @@ from odoo.tests.common import TransactionCase
 
 
 class TestSabWarehouseProducts(TransactionCase):
+    def test_internal_stores_have_no_direct_user_permissions(self):
+        # Odoo access grants are additive. Another positive ACL would also
+        # expose the internal store even when our own row grants nothing.
+        for model in (
+            "sab.stock.ledger.gate", "sab.purchase.dispatch.binding", "sab.minimum.stock.scope.binding",
+            "sab.minimum.stock.scope.revision", "sab.minimum.stock.transaction.gate",
+            "sab.purchase.ntg.billing.gate", "sab.purchase.material.allocation",
+        ):
+            with self.subTest(model=model):
+                permissions = self.env["ir.model.access"].search([("model_id.model", "=", model)])
+                self.assertTrue(permissions)
+                self.assertFalse(any(acl.perm_read or acl.perm_write or acl.perm_create or acl.perm_unlink
+                                     for acl in permissions))
+
     def test_warehouse_opens_shared_product_and_edits_only_purchase_prices(self):
         warehouse = self.env["res.users"].with_context(no_reset_password=True).create({
             "name": "SYN Lager Preise", "login": "warehouse-prices@example.invalid",
@@ -37,11 +51,16 @@ class TestSabWarehouseProducts(TransactionCase):
             return self.env[dialog["res_model"]].with_user(warehouse).browse(dialog["res_id"])
 
         fixed = editor(product)
+        stale_fixed = editor(product)
         with self.assertRaises(AccessError):
             fixed.write({"template_id": product.id})
+        with self.assertRaises(AccessError):
+            fixed.write({"original_terms": []})
         with Form(fixed, view="sab_project.view_sab_warehouse_price") as prices:
             prices.fixed_price = 7.1234
         fixed.action_apply()
+        with self.assertRaisesRegex(ValidationError, "seit dem Öffnen"):
+            stale_fixed.action_apply()
         self.assertAlmostEqual(product.sab_fixed_purchase_price, 7.1234, places=4)
         self.assertEqual(product.sab_space_units, 4)
         self.assertEqual(product.sab_minimum_stock_quantity, 3)
@@ -56,12 +75,19 @@ class TestSabWarehouseProducts(TransactionCase):
         with self.assertRaises(ValidationError):
             fixed.action_apply()
         supplier = editor(article)
+        stale_supplier = editor(article)
         supplier.write({"list_price": 15, "purchase_price": 12, "discount_percent": 110})
         with self.assertRaises(ValidationError):
             supplier.action_apply()
         self.assertEqual(article.purchase_price, 8)
-        supplier.discount_percent = 10
+        with Form(supplier, view="sab_project.view_sab_warehouse_price") as prices:
+            prices.discount_percent = 10
+            self.assertAlmostEqual(prices.net_price, 10.8, places=4)
+        self.assertEqual(article.purchase_price, 8)
         supplier.action_apply()
+        stale_supplier.purchase_price = 9
+        with self.assertRaisesRegex(ValidationError, "seit dem Öffnen"):
+            stale_supplier.action_apply()
         self.assertEqual(article.list_price, 15)
         self.assertAlmostEqual(article.net_purchase_price, 10.8, places=4)
         self.assertEqual(article.odoo_supplierinfo_id.price, 12)

@@ -121,6 +121,7 @@
                     <field name="list_price" invisible="not article_id"/>
                     <field name="purchase_price" invisible="not article_id"/>
                     <field name="discount_percent" invisible="not article_id"/>
+                    <field name="net_price" invisible="not article_id" readonly="1" class="fw-bold"/>
                     <field name="fixed_price" invisible="article_id"/>
                     <field name="confirm_fixed" invisible="article_id or price_mode == 'fixed'"/>
                 </group>
