@@ -49,8 +49,8 @@
                         <field name="allocation_label" readonly="1" optional="hide"/>
                         <field name="uom_id" string="Lagereinheit" readonly="1"/>
                         <field name="ordered_qty" readonly="1"/>
-                        <field name="received_qty" string="Erhalten" readonly="1"/>
-                        <field name="open_qty" string="Offen" readonly="1"/>
+                        <field name="received_qty" string="Bereits erhalten" readonly="1"/>
+                        <field name="open_qty" string="Offene Menge" readonly="1"/>
                         <field name="delivery_qty" readonly="parent.superseded or not is_open or is_skipped"/>
                         <field name="allocation_preview" readonly="1" optional="show"/>
                         <field name="overdelivery_qty" readonly="1"/>
@@ -71,7 +71,7 @@
                     Bitte mindestens eine positive, gültige Liefermenge erfassen und gegebenenfalls Überlieferungen bestätigen. Bei vollständig abgelehnter Lieferung alle Liefermengen auf 0 setzen und den Grund sowie den Lieferschein erfassen. Ablehnung dokumentieren bucht keine Ware und lässt alle Bestellmengen offen.
                 </div>
                 <footer>
-                    <button name="action_book_full" type="object" string="Wareneingang buchen" class="btn-primary"
+                    <button name="action_book_full" type="object" string="Kompletten Wareneingang buchen" class="btn-primary"
                             invisible="booking_kind != 'full'"
                             confirm="Alle offenen Mengen laut Lieferschein tatsächlich geliefert? Jetzt buchen."/>
                     <button name="action_book_partial" type="object" string="Teilwareneingang buchen" class="btn-primary"

@@ -86,6 +86,11 @@ class StockPickingReceiptEntry(models.Model):
         compute_sudo=False, sanitize=True,
     )
 
+    sab_receipt_workspace_readonly = fields.Boolean(
+        string='Wareneingang nur anzeigen', compute='_compute_sab_receipt_workspace_readonly',
+        compute_sudo=False,
+    )
+
     def _sab_receipt_article_groups(self):
         """One picking only. Keep the saved allocations and exact movement units intact."""
         self.ensure_one()
@@ -139,13 +144,43 @@ class StockPickingReceiptEntry(models.Model):
                 '<th class="text-end">%s</th><th>Einheit</th></tr></thead><tbody>%s</tbody></table></div>'
             ) % ('Gebucht' if picking.state == 'done' else 'Menge', Markup('').join(rows))
 
+    def _sab_receipt_workspace_is_readonly(self):
+        """Navigation hint only; the existing booking guard is authoritative."""
+        self.ensure_one()
+        if (not self.sab_is_suite_receipt or self.picking_type_id.code != 'incoming'
+                or self.return_id or self.state in ('done', 'cancel')):
+            return False
+        return not (self.company_id == self.env.company
+                    and self.sab_receipt_dispatch_ready
+                    and (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                         or self.env.user.has_group('sab_project.group_sab_warehouse'))
+                    and self.has_access('write'))
+
+    @api.depends_context('uid', 'company')
+    @api.depends('sab_is_suite_receipt', 'picking_type_id.code', 'return_id', 'state',
+                 'company_id', 'sab_receipt_dispatch_ready')
+    def _compute_sab_receipt_workspace_readonly(self):
+        for picking in self:
+            picking.sab_receipt_workspace_readonly = picking._sab_receipt_workspace_is_readonly()
+
+    def action_sab_open_receipt_workspace(self):
+        """Open the receipt from its list even when the booking is not allowed."""
+        self.ensure_one()
+        self.check_access('read')
+        if self._sab_receipt_workspace_is_readonly():
+            return self._sab_receipt_form(details=False)
+        return self.action_sab_open_grouped_receipt()
+
     def _sab_receipt_form(self, *, details):
         self.ensure_one()
         self.check_access('read')
+        context = {'create': False, 'sab_receipt_show_moves': details}
+        if self._sab_receipt_workspace_is_readonly():
+            context.update(edit=False, delete=False)
         return {'type': 'ir.actions.act_window', 'name': 'Wareneingang · Details' if details else 'Wareneingang',
                 'res_model': self._name, 'view_mode': 'form', 'res_id': self.id,
                 'views': [(self.env.ref('stock.view_picking_form').id, 'form')],
-                'target': 'current', 'context': {'create': False, 'sab_receipt_show_moves': details}}
+                'target': 'current', 'context': context}
 
     def action_sab_receipt_details(self):
         return self._sab_receipt_form(details=True)

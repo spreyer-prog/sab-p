@@ -112,6 +112,11 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         for state in ("pending", "failed", "sent"):
             order._sab_dispatch_write({"sab_order_dispatch_state": state, "sab_order_sent_at": False})
             self.assertFalse(receipt.sab_receipt_dispatch_ready)
+            blocked = receipt.with_user(self.warehouse_user)
+            self.assertTrue(blocked.sab_receipt_workspace_readonly)
+            overview = blocked.action_sab_open_receipt_workspace()
+            self.assertEqual((overview["res_model"], overview["res_id"]), ("stock.picking", receipt.id))
+            self.assertFalse(overview["context"]["edit"])
             for method in ("button_validate", "_action_done", "action_sab_open_grouped_receipt"):
                 with self.assertRaises(ValidationError), self.env.cr.savepoint():
                     getattr(receipt.with_user(self.warehouse_user), method)()
@@ -123,8 +128,19 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             "group_ids": [Command.set([self.env.ref("base.group_user").id,
                                        self.env.ref("sab_project.group_sab_purchasing").id])],
         })
+        buyer_receipt = receipt.with_user(buyer)
+        self.assertTrue(buyer_receipt.sab_receipt_workspace_readonly)
+        overview = buyer_receipt.action_sab_open_receipt_workspace()
+        self.assertEqual((overview["res_model"], overview["res_id"]), ("stock.picking", receipt.id))
+        self.assertFalse(overview["context"]["edit"])
+        details = buyer_receipt.action_sab_receipt_details()
+        self.assertFalse(details["context"]["edit"])
+        self.assertTrue(details["context"]["sab_receipt_show_moves"])
         with self.assertRaises(AccessError), self.env.cr.savepoint():
-            receipt.with_user(buyer).button_validate()
+            buyer_receipt.action_sab_open_grouped_receipt()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            buyer_receipt.button_validate()
+        self.assertFalse(receipt.with_user(self.warehouse_user).sab_receipt_workspace_readonly)
         receipt.with_user(self.warehouse_user).button_validate()
         self.assertEqual(receipt.state, "done")
 
@@ -134,7 +150,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         order = receipt.move_ids.purchase_line_id.order_id
         self.assertFalse(self.warehouse_user.has_group("sab_project.group_sab_purchasing"))
         def open_entry(picking):
-            action = picking.with_user(self.warehouse_user).action_sab_open_grouped_receipt()
+            action = picking.with_user(self.warehouse_user).action_sab_open_receipt_workspace()
             self.assertEqual(action["res_model"], "sab.receipt.entry")
             wizard = self.env["sab.receipt.entry"].with_user(self.warehouse_user).browse(action["res_id"])
             self.assertEqual(wizard.picking_id, picking)
