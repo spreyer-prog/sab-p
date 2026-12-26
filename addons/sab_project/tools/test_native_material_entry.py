@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 from xml.etree import ElementTree as ET
 
 
@@ -35,6 +36,7 @@ class NativeOrder:
         self.state = state
         self.allowed = allowed
         self.store = Store()
+        self._sab_check_order_vendor = Mock()
         self.env = {'sab.native.stock.extra': self.store}
         self.native = []
         self.access = []
@@ -96,10 +98,19 @@ class TestMaterialEntry(unittest.TestCase):
     def test_native_catalog_opens_unclassified_dialog_for_suite_order(self):
         order = self.Order()
         action = order.action_add_from_catalog()
+        order._sab_check_order_vendor.assert_called_once_with()
         self.assertEqual(action['res_model'], 'sab.native.stock.extra')
         self.assertEqual(action['target'], 'new')
         self.assertEqual(order.store.created, [{'order_id': 7, 'price_unit': 0.0, 'usage': False}])
         self.assertEqual(order.native, [])
+
+    def test_inconsistent_vendor_blocks_both_material_entries(self):
+        order = self.Order()
+        order._sab_check_order_vendor.side_effect = ValidationError('vendor mismatch')
+        for action in (order.action_add_from_catalog, self.Line(order).action_sab_add_material_from_list):
+            with self.assertRaisesRegex(ValidationError, 'vendor mismatch'):
+                action()
+        self.assertEqual(order.store.created, [])
 
     def test_catalog_mutations_cannot_bypass_classification(self):
         order = self.Order()

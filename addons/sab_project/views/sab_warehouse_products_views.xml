@@ -100,12 +100,73 @@
             </search>
         </field>
     </record>
+    <record id="access_sab_warehouse_price_stock" model="ir.model.access">
+        <field name="name">SAB-P Einkaufspreis im Lager</field>
+        <field name="model_id" ref="model_sab_warehouse_price"/>
+        <field name="group_id" ref="group_sab_warehouse"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_write" eval="True"/>
+    </record>
+    <record id="view_sab_warehouse_price" model="ir.ui.view">
+        <field name="name">sab.warehouse.price.form</field>
+        <field name="model">sab.warehouse.price</field>
+        <field name="arch" type="xml">
+            <form string="Einkaufspreis bearbeiten" create="0" delete="0">
+                <group>
+                    <field name="template_id" options="{'no_open': True}"/>
+                    <field name="price_mode" invisible="1"/>
+                    <field name="supplier_id" invisible="not article_id" options="{'no_open': True}"/>
+                    <field name="article_id" invisible="not article_id" options="{'no_open': True}"/>
+                    <field name="list_price" invisible="not article_id"/>
+                    <field name="purchase_price" invisible="not article_id"/>
+                    <field name="discount_percent" invisible="not article_id"/>
+                    <field name="fixed_price" invisible="article_id"/>
+                    <field name="confirm_fixed" invisible="article_id or price_mode == 'fixed'"/>
+                </group>
+                <footer>
+                    <button name="action_apply" type="object" string="Preis speichern" class="btn-primary"/>
+                    <button special="cancel" string="Abbrechen" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_warehouse_product_actions" model="ir.ui.view">
+        <field name="name">product.template.sab.warehouse.actions</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="view_sab_odoo_product_form"/>
+        <field name="priority">400</field>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet/group[1]" position="before">
+                <div class="d-flex flex-wrap gap-2 mb-3" invisible="not context.get('sab_warehouse_product')"
+                     groups="sab_project.group_sab_warehouse,base.group_system">
+                    <field name="is_storable" invisible="1"/>
+                    <field name="type" invisible="1"/>
+                    <field name="sab_is_montage_time" invisible="1"/>
+                    <button name="action_sab_warehouse_count" type="object" string="Bestand zählen" class="btn-primary"
+                            invisible="not is_storable or sab_is_finished_switchboard"/>
+                    <button name="action_sab_warehouse_movements" type="object" string="Bewegungen" class="btn-secondary"/>
+                    <button name="action_sab_warehouse_price" type="object" string="Fixpreis bearbeiten" class="btn-secondary"
+                            groups="sab_project.group_sab_warehouse"
+                            invisible="type != 'consu' or sab_is_montage_time or sab_is_finished_switchboard or sab_price_mode == 'assembly' or (sab_price_mode == 'supplier' and sab_supplier_product_ids)"/>
+                </div>
+            </xpath>
+            <xpath expr="//field[@name='sab_supplier_product_ids']/list" position="inside">
+                <button name="action_sab_warehouse_price" type="object" string="Preise bearbeiten"
+                        groups="sab_project.group_sab_warehouse"
+                        column_invisible="not context.get('sab_warehouse_product')"/>
+            </xpath>
+        </field>
+    </record>
     <record id="action_sab_warehouse_products" model="ir.actions.act_window">
         <field name="name">Lagerartikel</field>
         <field name="res_model">product.template</field>
-        <field name="view_mode">list</field>
+        <field name="view_mode">list,form</field>
         <field name="view_id" ref="view_sab_warehouse_products"/>
+        <field name="view_ids" eval="[(5, 0, 0),
+            (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_warehouse_products')}),
+            (0, 0, {'view_mode': 'form', 'view_id': ref('view_sab_odoo_product_form')})]"/>
         <field name="search_view_id" ref="view_sab_warehouse_products_search"/>
-        <field name="context">{'create': False}</field>
+        <field name="context">{'create': False, 'sab_warehouse_product': True}</field>
     </record>
 </odoo>

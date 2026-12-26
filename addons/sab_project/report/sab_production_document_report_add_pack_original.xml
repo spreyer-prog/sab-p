@@ -5,19 +5,7 @@
               priority="2170">
         <xpath expr="//t[@t-elif=&quot;doc.document_type == 'add_pack'&quot;]" position="replace">
             <t t-elif="doc.document_type == 'add_pack'" t-translation="off">
-                <!-- Blatet Beipack.pdf: A4 mit 90° Rotation = A4 Querformat. -->
-                <div style="position:relative; width:297mm; height:210mm; margin:0; padding:0; overflow:hidden; font-family:Arial,Helvetica,sans-serif; color:#000; box-sizing:border-box;">
-                    <div style="position:absolute; left:29.9mm; top:25.2mm; width:236.9mm; height:159.1mm; border:0.35mm solid #000; box-sizing:border-box; text-align:center; overflow:hidden; padding:10mm 13mm;">
-                        <div style="font-size:15pt; font-weight:700; text-decoration:underline; line-height:1;">Beipackzettel</div>
-                        <div style="font-size:9.4pt; font-weight:700; margin-top:4.7mm;"><span t-out="doc.customer_name or ''"/></div>
-                        <div style="font-size:8.7pt; margin-top:1.2mm;"><span t-out="doc.project_reference or ''"/></div>
-                        <div style="font-size:8.7pt; margin-top:0.8mm;"><span t-out="doc.project_name or ''"/></div>
-                        <div style="font-size:13pt; font-weight:700; margin-top:5.5mm;">Achtung! Bitte beachten.</div>
-                        <div style="font-size:8.2pt; font-weight:700; line-height:1.15; margin-top:5.5mm;">Die Dokumentation befindet sich in der Schaltplantasche<br/>oder separat gepackt hinter der Türe / den Abdeckungen.</div>
-                        <div style="font-size:8.2pt; font-weight:700; line-height:1.15; margin-top:5.0mm;">Anschlußschrauben für Trenner sind in den unbestückten<br/>Sicherungskammern beigelegt. (Ansonsten im Beipack)</div>
-                        <div style="font-size:8.2pt; font-weight:700; line-height:1.15; margin-top:5.0mm;">Weiteres Zubehör, wie z. B. Sicherungshalter,<br/>Befestigungswinkel usw. befinden sich hinter<br/>den Abdeckungen bzw. im Beipack.</div>
-                    </div>
-                </div>
+                <t t-call="sab_project.report_sab_add_pack_studio_page"/>
             </t>
         </xpath>
     </template>
@@ -57,19 +45,18 @@
 
     <template id="report_sab_add_pack_studio_page">
         <div class="page" name="sab_add_pack_studio_page" t-translation="off" style="margin:0; padding:0;">
-                <!-- Blatet Beipack.pdf: A4 mit 90° Rotation = A4 Querformat. -->
-                <div style="position:relative; width:297mm; height:210mm; margin:0; padding:0; overflow:hidden; font-family:Arial,Helvetica,sans-serif; color:#000; box-sizing:border-box;">
-                    <div style="position:absolute; left:29.9mm; top:25.2mm; width:236.9mm; height:159.1mm; border:0.35mm solid #000; box-sizing:border-box; text-align:center; overflow:hidden; padding:10mm 13mm;">
-                        <div style="font-size:15pt; font-weight:700; text-decoration:underline; line-height:1;">Beipackzettel</div>
-                        <div style="font-size:9.4pt; font-weight:700; margin-top:4.7mm;"><span t-out="doc.customer_name or ''"/></div>
-                        <div style="font-size:8.7pt; margin-top:1.2mm;"><span t-out="doc.project_reference or ''"/></div>
-                        <div style="font-size:8.7pt; margin-top:0.8mm;"><span t-out="doc.project_name or ''"/></div>
-                        <div style="font-size:13pt; font-weight:700; margin-top:5.5mm;">Achtung! Bitte beachten.</div>
-                        <div style="font-size:8.2pt; font-weight:700; line-height:1.15; margin-top:5.5mm;">Die Dokumentation befindet sich in der Schaltplantasche<br/>oder separat gepackt hinter der Türe / den Abdeckungen.</div>
-                        <div style="font-size:8.2pt; font-weight:700; line-height:1.15; margin-top:5.0mm;">Anschlußschrauben für Trenner sind in den unbestückten<br/>Sicherungskammern beigelegt. (Ansonsten im Beipack)</div>
-                        <div style="font-size:8.2pt; font-weight:700; line-height:1.15; margin-top:5.0mm;">Weiteres Zubehör, wie z. B. Sicherungshalter,<br/>Befestigungswinkel usw. befinden sich hinter<br/>den Abdeckungen bzw. im Beipack.</div>
-                    </div>
+            <div style="width:297mm; padding:25mm 30mm 0; font-family:Arial,Helvetica,sans-serif; color:#000; box-sizing:border-box;">
+                <div style="border:0.6mm solid #000; min-height:159mm; box-sizing:border-box; text-align:center; padding:4mm 6mm 5mm; line-height:1.15; font-size:19pt; font-weight:bold; word-wrap:break-word;">
+                    <div style="font-size:38pt; text-decoration:underline; margin-bottom:5mm;">Beipackzettel</div>
+                    <div t-att-style="'font-size:%spt;' % doc._sab_sheet_font_pt(doc.customer_name, 222, 23)" t-out="doc.customer_name or ''"/>
+                    <div style="font-weight:normal; margin-top:1mm;" t-out="doc.project_reference or ''"/>
+                    <div t-att-style="'font-weight:normal; margin-top:1mm; font-size:%spt;' % doc._sab_sheet_font_pt(doc.project_name, 222, 19)" t-out="doc.project_name or ''"/>
+                    <div style="font-size:31pt; margin-top:6mm;">Achtung! Bitte beachten.</div>
+                    <div style="margin-top:6mm;">Die Dokumentation befindet sich in der Schaltplantasche<br/>oder separat verpackt hinter der Tür oder den Abdeckungen.</div>
+                    <div style="margin-top:6mm;">Anschlussschrauben für Trenner liegen in den unbestückten<br/>Sicherungskammern oder im Beipack.</div>
+                    <div style="margin-top:6mm;">Weiteres Zubehör wie Sicherungshalter und<br/>Befestigungswinkel befindet sich hinter den<br/>Abdeckungen oder im Beipack.</div>
                 </div>
+            </div>
         </div>
     </template>
 

@@ -1,4 +1,4 @@
-"""Count one warehouse bin, preserving both the native stock and SAB-P ledger."""
+"""Warehouse article details, purchase prices and stock counts."""
 from math import isfinite
 
 from odoo import _, api, fields, models
@@ -16,6 +16,10 @@ def _check_role(env):
 
 class WarehouseProduct(models.Model):
     _inherit = "product.template"
+
+    def action_sab_warehouse_price(self):
+        self.ensure_one()
+        return self.env["sab.warehouse.price"]._open(self, self.env["sab.supplier.product"])
 
     def action_sab_warehouse_movements(self):
         self.ensure_one()
@@ -46,6 +50,96 @@ class WarehouseProduct(models.Model):
             "views": [(self.env.ref("sab_project.view_sab_warehouse_count").id, "form")],
             "view_mode": "form",
         }
+
+
+class WarehouseSupplierArticle(models.Model):
+    _inherit = "sab.supplier.product"
+
+    def action_sab_warehouse_price(self):
+        self.ensure_one()
+        _check_role(self.env)
+        self.check_access("read")
+        return self.env["sab.warehouse.price"]._open(self.odoo_product_id.product_tmpl_id, self)
+
+
+class WarehousePrice(models.TransientModel):
+    _name = "sab.warehouse.price"
+    _description = "SAB-P Einkaufspreis im Lager"
+
+    template_id = fields.Many2one("product.template", string="Artikel", readonly=True, required=True, ondelete="cascade")
+    article_id = fields.Many2one("sab.supplier.product", string="Lieferantenartikel", readonly=True, ondelete="cascade")
+    supplier_id = fields.Many2one(related="article_id.supplier_id", string="Lieferant")
+    price_mode = fields.Selection(related="template_id.sab_price_mode")
+    list_price = fields.Float(string="Listenpreis", digits=(16, 4))
+    purchase_price = fields.Float(string="EK vor Rabatt", digits=(16, 4))
+    discount_percent = fields.Float(string="Rabatt (%)", digits=(16, 3))
+    fixed_price = fields.Float(string="Fixpreis EK", digits=(16, 4))
+    confirm_fixed = fields.Boolean(string="Fixpreis als Preisquelle verwenden")
+
+    @api.model
+    def _open(self, template, article):
+        self._check_target(template, article)
+        wizard = self.with_context({}, allowed_company_ids=[self.env.company.id]).create({
+            "template_id": template.id, "article_id": article.id,
+            "fixed_price": template.sab_fixed_purchase_price,
+            "list_price": article.list_price, "purchase_price": article.purchase_price,
+            "discount_percent": article.discount_percent,
+        })
+        return {
+            "type": "ir.actions.act_window", "name": _("Einkaufspreis bearbeiten"),
+            "res_model": self._name, "res_id": wizard.id, "target": "new",
+            "views": [(self.env.ref("sab_project.view_sab_warehouse_price").id, "form")],
+            "view_mode": "form",
+        }
+
+    @api.model
+    def _check_target(self, template, article):
+        _check_role(self.env)
+        template.check_access("read")
+        if (not template or not template.active or template.type != "consu"
+                or template.sab_is_finished_switchboard or template.sab_is_montage_time
+                or template.company_id and template.company_id != self.env.company
+                or len(template.product_variant_ids) != 1 or template.sab_price_mode == "assembly"):
+            raise ValidationError(_("Bitte einen aktiven Einzelartikel der aktuellen Firma auswählen."))
+        if article:
+            article.check_access("write")
+            partner = article.supplier_id.partner_id
+            if (not article.active or article.odoo_product_id != template.product_variant_id
+                    or not article.supplier_id.active or not partner.active
+                    or partner.company_id and partner.company_id != self.env.company):
+                raise ValidationError(_("Lieferant und Artikel müssen zur Auswahl und zur aktuellen Firma gehören."))
+        elif template.sab_price_mode != "fixed" and template.sab_supplier_product_ids:
+            raise ValidationError(_("Bitte den Preis direkt beim zugehörigen Lieferanten bearbeiten."))
+
+    def write(self, vals):
+        _check_role(self.env)
+        if set(vals) - {"fixed_price", "confirm_fixed", "purchase_price", "list_price", "discount_percent"}:
+            raise AccessError(_("Nur die angezeigten Preise und der Rabatt dürfen geändert werden."))
+        return super().write(vals)
+
+    def action_apply(self):
+        self.ensure_one()
+        self.check_access("write")
+        template, article = self.template_id, self.article_id
+        self._check_target(template, article)
+        context = {"allowed_company_ids": [self.env.company.id]}
+        if article:
+            values = {"list_price": self.list_price, "purchase_price": self.purchase_price,
+                      "discount_percent": self.discount_percent}
+            if any(not isfinite(v) or v < 0 for v in values.values()) or self.discount_percent > 100:
+                raise ValidationError(_("Preise dürfen nicht negativ sein. Der Rabatt muss zwischen 0 und 100 % liegen."))
+            article.with_context(context).write(values)
+        else:
+            if not isfinite(self.fixed_price) or self.fixed_price < 0:
+                raise ValidationError(_("Bitte einen gültigen, nicht negativen Einkaufspreis eingeben."))
+            values = {"sab_fixed_purchase_price": self.fixed_price}
+            if template.sab_price_mode != "fixed":
+                if not self.confirm_fixed:
+                    raise ValidationError(_("Die Umstellung auf Fixpreis bitte ausdrücklich bestätigen."))
+                values["sab_price_mode"] = "fixed"
+            # Warehouse users have no general product write permission.
+            template.with_context(context).sudo().write(values)
+        return {"type": "ir.actions.client", "tag": "reload"}
 
 
 class WarehouseCount(models.TransientModel):

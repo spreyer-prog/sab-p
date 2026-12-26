@@ -37,44 +37,71 @@
 
     <!-- Dieser benannte Seitenblock ist die stabile Studio-Arbeitsfläche. -->
     <template id="report_sab_run_card_studio_page">
-        <div class="page" name="sab_run_card_page" t-translation="off" style="position:relative; width:210mm; height:297mm; margin:0; padding:0; font-family:Arial,Helvetica,sans-serif; color:#000; overflow:hidden; box-sizing:border-box;">
-            <div name="sab_run_card_layout" style="position:absolute; left:24.8mm; top:24.5mm; width:164.7mm; height:247.0mm; box-sizing:border-box; font-size:7.1pt; line-height:1.04;">
-                <table name="sab_run_card_header" style="border-collapse:collapse; table-layout:fixed; width:164.7mm; border:0.35mm solid #000;">
+        <div class="page sab-run-card-form" name="sab_run_card_page" t-translation="off" style="position:relative; width:210mm; height:297mm; margin:0; padding:24.5mm 0 0; font-family:Arial,Helvetica,sans-serif; color:#000; box-sizing:border-box;">
+            <style>
+                .sab-run-card-form table {
+                    width:164.7mm; border-collapse:collapse; table-layout:fixed; margin:0; color:#000;
+                }
+                .sab-run-card-form table td, .sab-run-card-form table th {
+                    border:1px solid #111; box-sizing:border-box; padding:0; vertical-align:middle;
+                    line-height:1.08; white-space:normal; word-wrap:break-word; overflow-wrap:break-word;
+                }
+                .sab-run-card-form tr { page-break-inside:avoid; }
+            </style>
+            <div name="sab_run_card_layout" style="position:relative; left:24.8mm; width:164.7mm; box-sizing:border-box;">
+                <table name="sab_run_card_header" style="font-size:13pt; border:2px solid #000;">
                     <colgroup><col style="width:47.8mm;"/><col style="width:42.3mm;"/><col style="width:29.0mm;"/><col style="width:45.6mm;"/></colgroup>
-                    <tr style="height:6.3mm; background:#fffda0; font-weight:700; font-size:7.7pt;">
-                        <td style="border:0.18mm solid #000; padding:0.45mm 0.7mm;">Laufkarte</td>
-                        <td style="border:0.18mm solid #000; padding:0.45mm 0.7mm; text-align:center;"><span t-out="doc.project_reference or ''"/></td>
-                        <td style="border:0.18mm solid #000; padding:0.45mm 0.7mm;">Liefertermin:</td>
-                        <td style="border:0.18mm solid #000; padding:0.45mm 0.7mm; text-align:center;"><span t-if="doc.delivery_date" t-field="doc.delivery_date" t-options='{"widget":"date","format":"dd.MM.yyyy"}'/></td>
+                    <tr style="height:6.3mm; background:#ffff99; font-weight:700; font-size:12pt;">
+                        <td style="padding:0.25mm 0.7mm;">Laufkarte</td>
+                        <td style="padding:0.25mm 0.7mm; text-align:center;"><span t-out="doc.project_reference or ''"/></td>
+                        <td style="padding:0.25mm 0.7mm;">Liefertermin:</td>
+                        <td style="padding:0.25mm 0.7mm; text-align:center;"><span t-if="doc.delivery_date" t-field="doc.delivery_date" t-options='{"widget":"date","format":"dd.MM.yyyy"}'/></td>
                     </tr>
-                    <tr style="height:6.1mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; font-weight:700;">Projekt:</td><td colspan="3" style="border:0.18mm solid #000; padding:0.4mm 0.7mm; font-weight:700;"><span t-out="doc.project_name or ''"/></td></tr>
-                    <tr style="height:6.1mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; font-weight:700;">Kunde:</td><td colspan="3" style="border:0.18mm solid #000; padding:0.4mm 0.7mm; font-weight:700;"><span t-out="doc.customer_name or ''"/></td></tr>
-                    <tr style="height:6.1mm; background:#fffda0;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; font-weight:700;">Bauteil:</td><td colspan="3" style="border:0.18mm solid #000; padding:0.4mm 0.7mm; font-weight:700;"><span t-out="doc.cabinet_instance_label or doc.cabinet_name or ''"/></td></tr>
-                    <tr style="height:8.9mm;"><td colspan="4" style="border:0.18mm solid #000; padding:0.45mm 0.7mm; font-size:5.8pt; line-height:1.08; vertical-align:top;">Diese Laufkarte ist vollständig und wahrheitsgemäß auszufüllen!<br/>Unvollständig ausgefüllte Karten werden nicht angenommen und als nicht abgearbeitet gewertet.</td></tr>
+                    <tr style="height:6.1mm;"><td style="padding:0.25mm 0.7mm; font-weight:700;">Projekt:</td><td colspan="3" style="padding:0.25mm 0.7mm; font-weight:700;"><span t-out="doc.project_name or ''"/></td></tr>
+                    <tr style="height:6.1mm;"><td style="padding:0.25mm 0.7mm; font-weight:700;">Kunde:</td><td colspan="3" style="padding:0.25mm 0.7mm; font-weight:700;"><span t-out="doc.customer_name or ''"/></td></tr>
+                    <tr style="height:6.1mm; background:#ffff99;"><td style="padding:0.25mm 0.7mm; font-weight:700;">Bauteil:</td><td colspan="3" style="padding:0.25mm 0.7mm; font-weight:700;"><span t-out="doc.cabinet_instance_label or doc.cabinet_name or ''"/></td></tr>
+                    <tr style="height:8.9mm;"><td colspan="4" style="padding:0.25mm 0.7mm; font-size:9.5pt; line-height:1.08; vertical-align:top;">Diese Laufkarte ist vollständig und wahrheitsgemäß auszufüllen!<br/>Unvollständig ausgefüllte Karten werden nicht angenommen und als nicht abgearbeitet gewertet.</td></tr>
                 </table>
-                <table name="sab_run_card_workflow" style="border-collapse:collapse; table-layout:fixed; width:164.7mm; border-left:0.35mm solid #000; border-right:0.35mm solid #000; border-bottom:0.35mm solid #000; margin-top:-0.18mm;">
+                <table name="sab_run_card_workflow" style="font-size:10pt; border:2px solid #000; border-top:0;">
                     <colgroup><col style="width:47.8mm;"/><col style="width:42.3mm;"/><col style="width:5.3mm;"/><col style="width:5.3mm;"/><col style="width:64.0mm;"/></colgroup>
-                    <tr style="height:12.7mm; font-weight:700; font-size:7.0pt;">
-                        <th style="border:0.18mm solid #000; padding:0.5mm 0.7mm; text-align:left; vertical-align:middle;">Abteilung / Tätigkeit</th>
-                        <th style="border:0.18mm solid #000; padding:0.5mm 0.7mm; text-align:left; vertical-align:middle;">Mitarbeiter</th>
-                        <th style="border:0.18mm solid #000; padding:0; text-align:center; vertical-align:middle; font-size:4.7pt;"><span style="display:inline-block; transform:rotate(-90deg);">fertig</span></th>
-                        <th style="border:0.18mm solid #000; padding:0; text-align:center; vertical-align:middle; font-size:4.7pt;"><span style="display:inline-block; transform:rotate(-90deg);">gepr.</span></th>
-                        <th style="border:0.18mm solid #000; padding:0.5mm 0.7mm; text-align:left; vertical-align:middle;">Bemerkung</th>
+                    <tr style="height:12.7mm; font-weight:700; font-size:10pt;">
+                        <th style="padding:0.5mm 0.7mm; text-align:left; vertical-align:middle;">Abteilung / Tätigkeit</th>
+                        <th style="padding:0.5mm 0.7mm; text-align:left; vertical-align:middle;">Mitarbeiter</th>
+                        <th style="padding:0; text-align:center; vertical-align:middle; font-size:7pt;"><span style="display:block; width:10mm; margin-left:-2.35mm; text-align:center; white-space:nowrap; -webkit-transform:rotate(-90deg); transform:rotate(-90deg);">fertig</span></th>
+                        <th style="padding:0; text-align:center; vertical-align:middle; font-size:7pt;"><span style="display:block; width:10mm; margin-left:-2.35mm; text-align:center; white-space:nowrap; -webkit-transform:rotate(-90deg); transform:rotate(-90deg);">gepr.</span></th>
+                        <th style="padding:0.5mm 0.7mm; text-align:left; vertical-align:middle;">Bemerkung</th>
                     </tr>
-                    <tr style="height:4.3mm; background:#f6bd87; font-weight:700;"><td colspan="5" style="border:0.18mm solid #000; padding:0.35mm 0.7mm;">Mechanische Fertigung</td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Mechanischer Aufbau</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Bestückung Geräte</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Bestückung Klemmen</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:19.8mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Endkontrolle</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:4.3mm; background:#f6bd87; font-weight:700;"><td colspan="5" style="border:0.18mm solid #000; padding:0.35mm 0.7mm;">Elektrische Fertigung</td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Vorbereitung Verdrahtung</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Verdrahtung</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:19.8mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Endkontrolle</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:4.3mm; background:#f6bd87; font-weight:700;"><td colspan="5" style="border:0.18mm solid #000; padding:0.35mm 0.7mm;">Prüfung</td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Mechanische Prüfung</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:13.2mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm; vertical-align:top;">Elektrische Prüfung</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:6.6mm;"><td style="border:0.18mm solid #000; padding:0.4mm 0.7mm;">Meldung Versandfertig</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
-                    <tr style="height:49.0mm;"><td style="border:0.18mm solid #000; padding:0.5mm 0.7mm; vertical-align:top;">Bemerkungen</td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td><td style="border:0.18mm solid #000;"></td></tr>
+                    <tr style="height:4.7mm; background:#ffcc99; font-weight:700;"><td colspan="5" style="padding:0.2mm 0.7mm;">Mechanische Fertigung</td></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Mechanischer Aufbau</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Bestückung Geräte</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Bestückung Klemmen</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="3" style="padding:0.4mm 0.7mm; vertical-align:top;">Endkontrolle</td><td rowspan="3"/><td rowspan="3"/><td rowspan="3"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:4.7mm; background:#ffcc99; font-weight:700;"><td colspan="5" style="padding:0.2mm 0.7mm;">Elektrische Fertigung</td></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Vorbereitung Verdrahtung</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Verdrahtung</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="3" style="padding:0.4mm 0.7mm; vertical-align:top;">Endkontrolle</td><td rowspan="3"/><td rowspan="3"/><td rowspan="3"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:4.7mm; background:#ffcc99; font-weight:700;"><td colspan="5" style="padding:0.2mm 0.7mm;">Prüfung</td></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Mechanische Prüfung</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="2" style="padding:0.4mm 0.7mm; vertical-align:top;">Elektrische Prüfung</td><td rowspan="2"/><td rowspan="2"/><td rowspan="2"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td style="padding:0.4mm 0.7mm;">Versandfertigkeit gemeldet</td><td/><td/><td/><td/></tr>
+                    <tr style="height:6.6mm;"><td rowspan="7" style="padding:0.5mm 0.7mm; vertical-align:top;">Bemerkungen</td><td rowspan="7"/><td rowspan="7"/><td rowspan="7"/><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
+                    <tr style="height:6.6mm;"><td/></tr>
                 </table>
             </div>
         </div>

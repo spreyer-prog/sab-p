@@ -30,7 +30,7 @@ class PurchaseOrderDashboard(models.Model):
     ], string="Bestell- und Lieferstatus", compute="_compute_sab_dashboard_status_code",
         store=True, index=True, readonly=True, copy=False)
     sab_dashboard_order_status = fields.Char(
-        string="Bestell- und Lieferstatus", compute="_compute_sab_dashboard_order_status",
+        string="Bestellstatus im Detail", compute="_compute_sab_dashboard_order_status",
     )
     sab_dashboard_material_refs = fields.Char(
         string="MA-Nr.", compute="_compute_sab_dashboard_material_refs",

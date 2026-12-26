@@ -62,6 +62,20 @@ class SabProductionDocumentPrinting(models.Model):
         self.ensure_one()
         return _sab_code39_label_src(self.project_reference)
 
+    def _sab_sheet_font_pt(self, value, width_mm, maximum, minimum=9):
+        """Size one line in the Helvetica-compatible font used by the print server.
+
+        Keep a margin for PDF rounding. Longer descriptions wrap in their
+        own cell once the minimum readable size has been reached.
+        """
+        from reportlab.lib.units import mm
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+
+        width = stringWidth(" ".join((value or "").split()), "Helvetica-Bold", 1)
+        if not width:
+            return maximum
+        return max(minimum, min(maximum, int(width_mm * mm * 0.96 / width)))
+
     def _sab_report_logo_src(self):
         return _sab_logo_data_uri()
 

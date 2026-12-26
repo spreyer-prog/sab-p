@@ -39,17 +39,17 @@
         </t>
     </template>
     <template id="report_sab_commissioning_studio_page">
-<div name="sab_commissioning_labels" t-translation="off" style="width:196mm; margin:4mm auto 0; padding:0; color:#000; font-family:Arial,Helvetica,sans-serif; text-align:center; box-sizing:border-box;">
+<div name="sab_commissioning_labels" t-translation="off" style="width:196mm; margin:0 auto; padding-top:5mm; color:#000; font-family:Arial,Helvetica,sans-serif; text-align:center; box-sizing:border-box;">
     <t t-set="reference" t-value="doc.project_reference or ''"/>
     <t t-set="project" t-value="doc.project_name or ''"/>
     <t t-set="cabinet" t-value="doc.cabinet_instance_label or doc.cabinet_name or ''"/>
     <table style="width:100%; table-layout:fixed; border-collapse:collapse; border:0.3mm solid black;">
         <tr>
             <t t-foreach="range(2)" t-as="label">
-                <td t-att-style="'width:50%; height:79mm; padding:2mm; vertical-align:middle; border:0.3mm solid black; word-wrap:break-word;' + ('border-right:1mm double black;' if label == 0 else '')">
-                    <div t-att-style="'font-weight:bold; margin-bottom:5mm; font-size:%spt;' % (34 if len(reference) &lt;= 14 else 19)"><span t-out="reference"/></div>
-                    <div t-att-style="'font-weight:bold; margin-bottom:5mm; font-size:%spt;' % (19 if len(project) &lt;= 55 else 13)"><span t-out="project"/></div>
-                    <div style="font-size:16pt; font-weight:bold;"><span t-out="cabinet"/></div>
+                <td t-att-style="'width:50%; height:79mm; padding:2mm; text-align:center; vertical-align:middle; line-height:1.05; border:0.3mm solid black; word-wrap:break-word;' + ('border-right:1mm double black;' if label == 0 else '')">
+                    <div t-att-style="'font-weight:bold; margin-bottom:5mm; font-size:%spt;' % doc._sab_sheet_font_pt(reference, 93, 34)"><span t-out="reference"/></div>
+                    <div t-att-style="'font-weight:bold; margin-bottom:5mm; font-size:%spt;' % doc._sab_sheet_font_pt(project, 171, 19)"><span t-out="project"/></div>
+                    <div t-att-style="'font-size:%spt; font-weight:bold;' % doc._sab_sheet_font_pt(cabinet, 150, 16)"><span t-out="cabinet"/></div>
                 </td>
             </t>
         </tr>
@@ -58,10 +58,10 @@
     <t t-foreach="range(6)" t-as="label">
         <table style="width:100%; table-layout:fixed; border-collapse:collapse; border:0.3mm solid black; margin:0 0 1.2mm 0; page-break-inside:avoid;">
             <tr>
-                <td style="width:50%; border:0.3mm solid black; height:14mm; padding:0 1mm; vertical-align:middle; word-wrap:break-word;"><span t-att-style="'font-weight:bold; font-size:%spt;' % (26 if len(reference) &lt;= 14 else 16)" t-out="reference"/></td>
-                <td style="width:50%; border:0.3mm solid black; height:14mm; padding:0 1mm; font-size:13pt; vertical-align:middle; word-wrap:break-word;"><span t-out="cabinet"/></td>
+                <td style="width:50%; border:0.3mm solid black; height:14mm; padding:0 1mm; text-align:center; vertical-align:middle; line-height:1.05; word-wrap:break-word;"><span t-att-style="'font-weight:bold; font-size:%spt;' % doc._sab_sheet_font_pt(reference, 95, 26)" t-out="reference"/></td>
+                <td style="width:50%; border:0.3mm solid black; height:14mm; padding:0 1mm; text-align:center; vertical-align:middle; line-height:1.05; word-wrap:break-word;"><span t-att-style="'font-size:%spt;' % doc._sab_sheet_font_pt(cabinet, 95, 13)" t-out="cabinet"/></td>
             </tr>
-            <tr><td colspan="2" style="border:0.3mm solid black; height:14mm; padding:0 1mm; vertical-align:middle; word-wrap:break-word;"><span t-att-style="'font-weight:bold; font-size:%spt;' % (24 if len(project) &lt;= 40 else 14)" t-out="project"/></td></tr>
+            <tr><td colspan="2" style="border:0.3mm solid black; height:14mm; padding:0 1mm; text-align:center; vertical-align:middle; line-height:1.05; word-wrap:break-word;"><span t-att-style="'font-weight:bold; font-size:%spt;' % doc._sab_sheet_font_pt(project, 192, 34)" t-out="project"/></td></tr>
         </table>
     </t>
 </div>

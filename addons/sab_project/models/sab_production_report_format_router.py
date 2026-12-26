@@ -157,3 +157,29 @@ class SabProductionDocumentFormatRouter(models.Model):
         )
         return action
 
+
+
+class SabProductionPdfLayout(models.Model):
+    _inherit = "ir.actions.report"
+
+    def _prepare_html(self, html, report_model=False):
+        result = super()._prepare_html(html, report_model=report_model)
+        if report_model != "sab.production.document" or not result:
+            return result
+        bodies, ids, header, footer, options = result
+        # Without div.article Odoo 19 forwards only the children of main to
+        # wkhtmltopdf. Restore the encoding and the CSS scope lost in that
+        # step, leaving native article layouts and all other reports alone.
+        if ids:
+            return result
+        prefix = (
+            '<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"/>'
+            '<meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>'
+            '<style>html,body,#wrapwrap,main{margin:0;padding:0}'
+            'body{font-family:Arial,Helvetica,sans-serif}'
+            'td,th{box-sizing:border-box}'
+            '.page + .page{page-break-before:always}</style></head>'
+            '<body><div id="wrapwrap"><main>'
+        )
+        pages = [prefix + str(body) + '</main></div></body></html>' for body in bodies]
+        return pages, ids, header, footer, options

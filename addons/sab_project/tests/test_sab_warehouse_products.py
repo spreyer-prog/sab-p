@@ -1,9 +1,73 @@
+from lxml import etree
+
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
+from odoo.tests import Form
 from odoo.tests.common import TransactionCase
 
 
 class TestSabWarehouseProducts(TransactionCase):
+    def test_warehouse_opens_shared_product_and_edits_only_purchase_prices(self):
+        warehouse = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "SYN Lager Preise", "login": "warehouse-prices@example.invalid",
+            "group_ids": [Command.set([self.env.ref("base.group_user").id,
+                                       self.env.ref("sab_project.group_sab_warehouse").id])],
+        })
+        action = self.env.ref("sab_project.action_sab_warehouse_products")
+        list_view = self.env.ref("sab_project.view_sab_warehouse_products")
+        form_view = self.env.ref("sab_project.view_sab_odoo_product_form")
+        self.assertEqual(action.views, [(list_view.id, "list"), (form_view.id, "form")])
+        product = self.env["product.template"].create({
+            "name": "SYN Lagerartikel", "type": "consu", "is_storable": True,
+            "sab_price_mode": "fixed", "sab_fixed_purchase_price": 5,
+            "sab_space_units": 4, "sab_minimum_stock_quantity": 3,
+        })
+        stock = product.with_user(warehouse).with_context(sab_warehouse_product=True)
+        grid = etree.fromstring(stock.get_view(view_id=list_view.id, view_type="list")["arch"].encode())
+        form = etree.fromstring(stock.get_view(view_id=form_view.id, view_type="form")["arch"].encode())
+        for field in ("sab_space_units", "sab_mechanical_time_minutes", "sab_wiring_time_minutes",
+                      "sab_testing_time_minutes", "sab_calculated_purchase_price"):
+            self.assertFalse(grid.xpath("//field[@name=$name]", name=field))
+            self.assertTrue(form.xpath("//field[@name=$name]", name=field))
+        for button in ("action_sab_warehouse_count", "action_sab_warehouse_movements", "action_sab_warehouse_price"):
+            self.assertTrue(form.xpath("//button[@name=$name]", name=button))
+
+        def editor(record):
+            dialog = record.with_user(warehouse).action_sab_warehouse_price()
+            return self.env[dialog["res_model"]].with_user(warehouse).browse(dialog["res_id"])
+
+        fixed = editor(product)
+        with self.assertRaises(AccessError):
+            fixed.write({"template_id": product.id})
+        with Form(fixed, view="sab_project.view_sab_warehouse_price") as prices:
+            prices.fixed_price = 7.1234
+        fixed.action_apply()
+        self.assertAlmostEqual(product.sab_fixed_purchase_price, 7.1234, places=4)
+        self.assertEqual(product.sab_space_units, 4)
+        self.assertEqual(product.sab_minimum_stock_quantity, 3)
+        self.assertFalse(product.sab_stock_movement_ids)
+
+        product.sab_price_mode = "supplier"
+        article = self.env["sab.supplier.product"].create({
+            "supplier_id": self.env["sab.supplier"].create({"name": "SYN Lagerlieferant"}).id,
+            "odoo_product_id": product.product_variant_id.id, "supplier_article_number": "SYN-WH-01",
+            "purchase_price": 8, "preferred": True,
+        })
+        with self.assertRaises(ValidationError):
+            fixed.action_apply()
+        supplier = editor(article)
+        supplier.write({"list_price": 15, "purchase_price": 12, "discount_percent": 110})
+        with self.assertRaises(ValidationError):
+            supplier.action_apply()
+        self.assertEqual(article.purchase_price, 8)
+        supplier.discount_percent = 10
+        supplier.action_apply()
+        self.assertEqual(article.list_price, 15)
+        self.assertAlmostEqual(article.net_purchase_price, 10.8, places=4)
+        self.assertEqual(article.odoo_supplierinfo_id.price, 12)
+        self.assertEqual(article.odoo_supplierinfo_id.discount, 10)
+        self.assertTrue(article.preferred)
+
     def test_inventory_sets_actual_balance_and_keeps_project_reservations(self):
         def user(login, group):
             return self.env["res.users"].with_context(no_reset_password=True).create({

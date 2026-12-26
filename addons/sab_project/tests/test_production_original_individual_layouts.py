@@ -58,6 +58,10 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
         for xmlid, (document_type, marker) in expectations.items():
             xml = self._xml(xmlid)
             self.assertIn(document_type, xml, xmlid)
+            if document_type in ("shipping_sheet", "missing_parts", "add_pack"):
+                page = "sab_project.report_sab_%s_studio_page" % document_type
+                self.assertIn('t-call="%s"' % page, xml)
+                xml = self._xml(page)
             self.assertIn(marker, xml, xmlid)
 
     def test_every_sheet_has_an_independent_studio_report(self):
@@ -154,3 +158,18 @@ class TestSabProductionOriginalIndividualLayouts(TransactionCase):
             self.assertIn("height:190mm", xml)
             self.assertIn("_sab_folder_barcode_src()", xml)
             self.assertNotIn("✌", xml)
+
+    def test_only_production_fragments_restore_pdf_encoding_and_grid_scope(self):
+        report = self.env.ref("sab_project.action_report_sab_production_test_studio")
+        sample = "Prüfung – Stück, Maße, Zubehör &amp; Öl"
+        html = ('<html><body><main><div class="page">%s</div></main></body></html>' % sample).encode()
+        bodies, ids, *_ = report._prepare_html(html, report_model=report.model)
+        self.assertFalse(ids)
+        page = etree.HTML(bodies[0].encode("utf-8"))
+        self.assertEqual(page.xpath("/html/head/meta/@charset"), ["utf-8"])
+        self.assertEqual(
+            page.xpath("string(//div[@id='wrapwrap']/main/div[@class='page'])"),
+            "Prüfung – Stück, Maße, Zubehör & Öl",
+        )
+        other = report._prepare_html(html, report_model="purchase.order")[0][0]
+        self.assertNotIn("wrapwrap", other)

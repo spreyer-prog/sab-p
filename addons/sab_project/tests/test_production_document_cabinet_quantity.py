@@ -337,7 +337,7 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
                          ("portrait", 108.0, 150.0))
         self.assertEqual(legacy.printer_name, "SYN-Zebra-Arbeitsplatz")
         self.assertEqual(legacy.copies, 2)
-        for kind, marker in (("nameplate", "Bemessungs-"), ("info_sheet", "Überspannungschutz")):
+        for kind, marker in (("nameplate", "Bemessungs-"), ("info_sheet", "Überspannungsschutz")):
             document = self.production.document_ids.filtered(
                 lambda d: d.document_type == kind and d.cabinet_instance_no == 1
             )
@@ -365,7 +365,7 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
                 if kind == "nameplate":
                     self.assertIn("SAB-P UV 800", root.text_content())
                 else:
-                    self.assertIn("during isolation tests.", root.text_content())
+                    self.assertIn("during insulation tests.", root.text_content())
 
     def test_commissioning_original_sheet_and_legacy_serial(self):
         from lxml import html as lxml_html

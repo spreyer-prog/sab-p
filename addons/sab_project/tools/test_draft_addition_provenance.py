@@ -22,7 +22,7 @@ def load_methods():
                and node.name == '_check_extra_order_material_identity']
     methods += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
                 and cls.name == 'SabNativeStockExtra' for node in cls.body
-                if isinstance(node, ast.FunctionDef) and node.name == 'action_add']
+                if isinstance(node, ast.FunctionDef) and node.name in ('action_add', '_add_draft_material')]
     namespace = dict(ValidationError=ValidationError, _=lambda s: s,
         isfinite=isfinite, timedelta=timedelta,
         fields=NS(Datetime=NS(now=lambda: datetime(2026, 12, 21, 8))),
@@ -33,7 +33,7 @@ def load_methods():
         consolidate_new_free_stock_line=lambda line: line.order_id.consolidate(line))
     exec(compile(ast.Module(body=methods, type_ignores=[]), '<draft addition>', 'exec'), namespace)
     namespace['SabNativeStockExtra'] = Wizard
-    return namespace['action_add']
+    return namespace['action_add'], namespace['_add_draft_material']
 
 
 class Lines(list):
@@ -52,6 +52,7 @@ class Order:
         self.company_id = NS(id=2)
         self.state = 'draft'
         self.partner_id = NS(id=3)
+        self.sab_supplier_id = NS(id=9)
         self.order_line = Lines()
         self.creations = 0
         self.new_tracked = True
@@ -97,6 +98,8 @@ class Wizard(Parent):
     def __init__(self, usage):
         self.id = 1
         self.order_id = Order()
+        self.supplier_id = self.order_id.sab_supplier_id
+        self.catalog_product_id = False
         self.usage = usage
         self.source_package_id = False
         self.package_usage = False
@@ -144,7 +147,7 @@ class Wizard(Parent):
             raise
 
 
-Wizard.action_add = load_methods()
+Wizard.action_add, Wizard._add_draft_material = load_methods()
 
 
 class DraftAdditionProvenanceTests(unittest.TestCase):
@@ -162,6 +165,14 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
         self.assertEqual(wizard.order_id.creations, 0)
         self.assertFalse(wizard.completed)
         self.assertEqual(len(wizard.order_id.order_line), 1)
+
+    def test_supplier_change_rejects_stale_dialog_before_creation(self):
+        wizard = self.setup_wizard('stock')
+        wizard.order_id.sab_supplier_id = NS(id=10)
+        with self.assertRaisesRegex(ValidationError, 'Lieferant geändert'):
+            wizard.action_add()
+        self.assertEqual(wizard.order_id.creations, 0)
+        self.assertFalse(wizard.completed or wizard.result_line_id)
 
     def test_invalid_existing_project_identity_rejected_before_mutation(self):
         for usage in ('project_internal', 'project_ntg'):

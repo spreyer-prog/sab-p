@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import Mock
 
 
 class ValidationError(Exception):
@@ -98,8 +99,10 @@ class TestFreeStockExtra(unittest.TestCase):
         order = NS(id=3, state='draft', sab_is_suite_order=True,
                    ensure_one=lambda: None, check_access=lambda mode: None,
                    _sab_check_purchase_action_user=lambda: None,
+                   _sab_check_order_vendor=Mock(),
                    env={'sab.native.stock.extra': store})
         action = context['action_sab_add_free_stock'](order)
+        order._sab_check_order_vendor.assert_called_once_with()
         self.assertEqual(store.vals, {'order_id': 3, 'price_unit': 0.0, 'usage': 'stock'})
         self.assertEqual(action['res_id'], 7)
 

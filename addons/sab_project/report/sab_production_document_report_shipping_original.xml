@@ -5,15 +5,7 @@
               priority="2130">
         <xpath expr="//t[@t-elif=&quot;doc.document_type == 'shipping_sheet'&quot;]" position="replace">
             <t t-elif="doc.document_type == 'shipping_sheet'" t-translation="off">
-                <!-- Blatt Versand.pdf: A4 mit 90° Seitendrehung = effektives A4 Querformat. -->
-                <div style="position:relative; width:297mm; height:210mm; margin:0; padding:0; font-family:Arial,Helvetica,sans-serif; color:#000; overflow:hidden; box-sizing:border-box;">
-                    <div style="position:absolute; left:30.8mm; top:27.0mm; width:235.4mm; height:156.0mm; border:0.35mm solid #000; box-sizing:border-box; text-align:center; font-weight:700; overflow:hidden;">
-                        <div style="position:absolute; top:9mm; left:4mm; right:4mm; font-size:25pt; line-height:1.0;"><span t-out="doc.project_reference or ''"/></div>
-                        <div style="position:absolute; top:43mm; left:4mm; right:4mm; font-size:24pt; line-height:1.0;"><span t-out="doc.customer_name or ''"/></div>
-                        <div style="position:absolute; top:79mm; left:4mm; right:4mm; font-size:24pt; line-height:1.0;"><span t-out="doc.project_name or ''"/></div>
-                        <div style="position:absolute; top:116mm; left:4mm; right:4mm; font-size:24pt; line-height:1.0;"><span t-out="doc.cabinet_instance_label or doc.cabinet_name or ''"/></div>
-                    </div>
-                </div>
+                <t t-call="sab_project.report_sab_shipping_sheet_studio_page"/>
             </t>
         </xpath>
     </template>
@@ -53,15 +45,17 @@
 
     <template id="report_sab_shipping_sheet_studio_page">
         <div class="page" name="sab_shipping_sheet_studio_page" t-translation="off" style="margin:0; padding:0;">
-                <!-- Blatt Versand.pdf: A4 mit 90° Seitendrehung = effektives A4 Querformat. -->
-                <div style="position:relative; width:297mm; height:210mm; margin:0; padding:0; font-family:Arial,Helvetica,sans-serif; color:#000; overflow:hidden; box-sizing:border-box;">
-                    <div style="position:absolute; left:30.8mm; top:27.0mm; width:235.4mm; height:156.0mm; border:0.35mm solid #000; box-sizing:border-box; text-align:center; font-weight:700; overflow:hidden;">
-                        <div style="position:absolute; top:9mm; left:4mm; right:4mm; font-size:25pt; line-height:1.0;"><span t-out="doc.project_reference or ''"/></div>
-                        <div style="position:absolute; top:43mm; left:4mm; right:4mm; font-size:24pt; line-height:1.0;"><span t-out="doc.customer_name or ''"/></div>
-                        <div style="position:absolute; top:79mm; left:4mm; right:4mm; font-size:24pt; line-height:1.0;"><span t-out="doc.project_name or ''"/></div>
-                        <div style="position:absolute; top:116mm; left:4mm; right:4mm; font-size:24pt; line-height:1.0;"><span t-out="doc.cabinet_instance_label or doc.cabinet_name or ''"/></div>
-                    </div>
-                </div>
+            <div style="width:297mm; padding:25mm 30.8mm 0; box-sizing:border-box; font-family:Arial,Helvetica,sans-serif; color:#000;">
+                <table style="width:100%; table-layout:fixed; border:0.6mm solid #000; border-collapse:collapse; text-align:center; font-weight:bold;">
+                    <t t-foreach="[doc.project_reference, doc.customer_name, doc.project_name, doc.cabinet_instance_label or doc.cabinet_name]" t-as="line">
+                        <tr>
+                            <td t-att-style="'border:0; height:39.5mm; padding:0 3mm; text-align:center; vertical-align:middle; line-height:1.04; word-wrap:break-word; font-size:%spt;' % doc._sab_sheet_font_pt(line, 228, 72, 17)">
+                                <span t-out="line or ''"/>
+                            </td>
+                        </tr>
+                    </t>
+                </table>
+            </div>
         </div>
     </template>
 
