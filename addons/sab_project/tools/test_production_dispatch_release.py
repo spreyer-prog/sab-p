@@ -40,6 +40,21 @@ class Cursor:
 
 
 class DispatchReleaseTest(unittest.TestCase):
+    def test_completion_and_dispatch_share_actual_step_evidence(self):
+        def step(value, timestamp=True):
+            return Record(state=value, finished_at=timestamp)
+        for steps, expected in (
+                ([], 'empty'), ([step('skipped')], 'skipped'),
+                ([step('done'), step('pending', False)], 'open'),
+                ([step('done', False), step('skipped')], 'timestamp'),
+                ([step('done'), step('skipped', False)], 'timestamp'),
+                ([step('done'), step('skipped')], False), ([step('done')], False)):
+            with self.subTest(expected=expected):
+                self.assertEqual(helper['dispatch_step_problem'](steps), expected)
+                p = production()
+                p.step_ids = steps
+                self.assertEqual(state(p), 'blocked' if expected else 'ready')
+
     def test_completed_cabinet_needs_explicit_approval(self):
         p = production()
         self.assertEqual(state(p), 'ready')

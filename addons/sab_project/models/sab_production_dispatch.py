@@ -38,6 +38,19 @@ def dispatch_scope(production):
             'quantity': dispatch_quantity(cabinet.quantity)}
 
 
+def dispatch_step_problem(steps):
+    """The same actual step evidence is required for closure and dispatch."""
+    if not steps:
+        return 'empty'
+    if any(step.state not in ('done', 'skipped') for step in steps):
+        return 'open'
+    if not any(step.state == 'done' for step in steps):
+        return 'skipped'
+    if any(not step.finished_at for step in steps):
+        return 'timestamp'
+    return False
+
+
 def dispatch_state(production):
     """An approval is not a delivery; recheck current physical/contract scope."""
     bom, order, project = production.bom_id, production.order_id, production.project_id
@@ -53,9 +66,7 @@ def dispatch_state(production):
             or order.sab_purchase_ntg_review or order.company_id != production.env.company
             or (project.company_id and project.company_id != order.company_id)):
         return 'blocked'
-    steps = production.step_ids
-    if (not steps or not any(step.state == 'done' for step in steps)
-            or any(step.state not in ('done', 'skipped') or not step.finished_at for step in steps)):
+    if dispatch_step_problem(production.step_ids):
         return 'blocked'
     approved = bool(production.sab_dispatch_approved_at)
     if approved != bool(production.sab_dispatch_approved_by_id):

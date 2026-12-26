@@ -2,7 +2,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from psycopg2.errors import LockNotAvailable
 from .sab_production_dispatch import (APPROVAL_FIELDS, dispatch_quantity, dispatch_scope, dispatch_state, lock_dispatch_rows,
-                                      step_parent_mutation_allowed)
+                                      step_parent_mutation_allowed, dispatch_step_problem)
 
 
 DEFAULT_PRODUCTION_STEPS = [
@@ -206,6 +206,26 @@ class SabProductionOrder(models.Model):
                 record.write({"state": "in_progress", "started_at": record.started_at or fields.Datetime.now()})
         return True
 
+    sab_completion_hint = fields.Char(string="Abschlussprüfung", compute="_compute_sab_completion_hint",
+                                      groups="project.group_project_manager")
+
+    def _sab_completion_problem_message(self):
+        self.ensure_one()
+        problem = dispatch_step_problem(self.step_ids)
+        return {
+            "empty": _("Keine Fertigungsschritte vorhanden."),
+            "open": _("Noch offene Fertigungsschritte vorhanden."),
+            "skipped": _("Alle Schritte sind entfallen. Mindestens einen tatsächlichen Fertigungsschritt wieder öffnen und fertigmelden."),
+            "timestamp": _("Bei mindestens einem Schritt fehlt der Abschlusszeitpunkt. Vor Abschluss prüfen."),
+        }.get(problem, False)
+
+    @api.depends("state", "bom_id.bom_scope", "step_ids.state", "step_ids.finished_at")
+    def _compute_sab_completion_hint(self):
+        for record in self:
+            record.sab_completion_hint = False
+            if record.state in ("planned", "in_progress") and record.bom_id.bom_scope == "cabinet":
+                record.sab_completion_hint = record._sab_completion_problem_message() or _("Fertigungsschritte abgeschlossen.")
+
     def action_mark_done(self):
         self.check_access("write")
         self._sab_lock_dispatch_step_parent()
@@ -218,10 +238,31 @@ class SabProductionOrder(models.Model):
                 raise ValidationError(_("Ein stornierter Fertigungsauftrag kann nicht abgeschlossen werden."))
             if record.step_ids.filtered(lambda step: step.state not in ("done", "skipped")):
                 raise ValidationError(_("Der Fertigungsauftrag kann erst abgeschlossen werden, wenn alle Fertigungsschritte erledigt oder übersprungen sind."))
+            if record.bom_id.bom_scope == "cabinet":
+                problem = record._sab_completion_problem_message()
+                if problem:
+                    raise ValidationError(problem)
             record.write({"state": "done", "started_at": record.started_at or fields.Datetime.now(), "finished_at": fields.Datetime.now()})
         return True
 
     def write(self, vals):
+        if vals.get("state") == "done":
+            # The step guard locks this parent for every step mutation.
+            self.check_access("write")
+            self._sab_lock_dispatch_step_parent()
+            self.invalidate_recordset(["step_ids"])
+            self.step_ids.invalidate_recordset(["state", "finished_at"])
+            cabinets = self.filtered(lambda rec: rec.bom_id.bom_scope == "cabinet")
+            if "bom_id" in vals or "step_ids" in vals:
+                raise ValidationError(_("Fertigungszuordnung und Schritte vor dem Abschluss separat speichern."))
+            for record in cabinets:
+                if record.state == "cancel":
+                    raise ValidationError(_("Ein stornierter Fertigungsauftrag kann nicht abgeschlossen werden."))
+                problem = record._sab_completion_problem_message()
+                if problem:
+                    raise ValidationError(problem)
+                if not vals.get("finished_at"):
+                    raise ValidationError(_("Bitte die Aktion Fertigungsauftrag abschließen verwenden."))
         if APPROVAL_FIELDS.intersection(vals):
             raise ValidationError(_("Auslieferungsfreigaben werden ausschließlich über die Freigabeaktion erteilt."))
         if any(record.state == "done" for record in self) and set(vals) - {"responsible_user_id", "note"}:
@@ -443,6 +484,24 @@ class SabProductionStep(models.Model):
         self._ensure_editable(); self._ensure_user_can_work()
         for record in self:
             record.write({"state": "skipped", "paused_at": False, "finished_at": fields.Datetime.now()})
+        return True
+
+    def action_sab_reopen_skipped(self):
+        self.ensure_one()
+        if not self.env.user.has_group("project.group_project_manager"):
+            raise AccessError(_("Nur die Projektleitung darf entfallene Schritte wieder öffnen."))
+        self.check_access("write")
+        self._sab_guard_dispatch_step_mutation("write", self.env["sab.production.order"],
+                                               ("state", "finished_at", "paused_at"))
+        self.invalidate_recordset(["state", "finished_at", "paused_at"])
+        self._ensure_editable()
+        if self.state != "skipped":
+            raise ValidationError(_("Nur ein entfallener Fertigungsschritt kann hier wieder geöffnet werden."))
+        prior = self.finished_at
+        self.write({"state": "pending", "finished_at": False, "paused_at": False})
+        self.production_order_id.message_post(
+            body=_("Entfallener Fertigungsschritt wieder geöffnet: %(step)s (bisheriger Abschluss: %(date)s).",
+                   step=self.name, date=str(prior or "–")), subtype_xmlid="mail.mt_note")
         return True
 
     def write(self, vals):

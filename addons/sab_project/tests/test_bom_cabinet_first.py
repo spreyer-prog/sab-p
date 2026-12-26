@@ -1,5 +1,6 @@
 """Cabinet-first engineering workflow. Requires the complete Odoo registry."""
 from ast import literal_eval
+from odoo import fields
 from odoo.exceptions import ValidationError
 from odoo.tests.common import TransactionCase
 from odoo.fields import Command
@@ -847,10 +848,27 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(first.sab_dispatch_state, 'blocked')
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first.action_sab_release_for_dispatch()
-        first.step_ids.sorted('sequence')[0].action_done()
-        for step in first.step_ids.filtered(lambda row: row.state != 'done'):
-            step.action_skip()
+        # A mistaken all-skipped cabinet used to be permanently closed while
+        # dispatch remained blocked. The order must stay editable instead.
+        first.step_ids.action_skip()
+        self.assertTrue(first.sab_completion_hint)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_mark_done()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.write({'state': 'done', 'finished_at': fields.Datetime.now()})
+        self.assertNotEqual(first.state, 'done')
+        self.assertFalse(first.finished_at)
+        corrected = first.step_ids.sorted('sequence')[0]
+        self.assertTrue(corrected.finished_at)
+        corrected.action_sab_reopen_skipped()
+        self.assertEqual(corrected.state, 'pending')
+        self.assertFalse(corrected.finished_at)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            corrected.action_sab_reopen_skipped()
+        corrected.action_done()
         first.action_mark_done()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.step_ids.filtered(lambda row: row.state == 'skipped')[0].action_sab_reopen_skipped()
         self.assertEqual(first.sab_dispatch_state, 'ready')
         self.assertFalse(first.sab_dispatch_approved_at)
         models = ('stock.picking', 'stock.move', 'account.move', 'purchase.order')
