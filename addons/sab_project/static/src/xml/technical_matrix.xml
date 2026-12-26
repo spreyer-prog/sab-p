@@ -2,9 +2,12 @@
 <templates xml:space="preserve">
     <t t-name="sab_project.TechnicalMatrix">
         <div class="o_action sab_technical_matrix" t-att-aria-busy="state.busy">
-            <t t-if="!state.review">
+            <div t-if="!ids.length" class="alert alert-warning m-3" role="alert">
+                Die Verteilerauswahl fehlt. Bitte die Mengenmatrix über den Auftrag erneut öffnen.
+            </div>
+            <t t-elif="!state.review">
                 <header class="sab_tm_toolbar">
-                    <h4 class="mb-0 me-auto">Einzelstücklisten – technisch bearbeiten <small class="text-muted ms-1" t-esc="props.action.params.order_name"/></h4>
+                    <h4 class="mb-0 me-auto">Einzelstücklisten – technisch bearbeiten <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
                     <button class="btn btn-secondary" t-on-click="openLists" t-att-disabled="state.busy">Einzelstücklisten</button>
                     <t t-if="editable">
                         <button class="btn btn-secondary" t-on-click="() => this.save(false)" t-att-disabled="state.busy || !dirty">Entwurf speichern</button>
@@ -60,7 +63,7 @@
             </t>
             <t t-else="">
                 <header class="sab_tm_toolbar">
-                    <h4 class="mb-0 me-auto">Änderungen und Kosten prüfen <small class="text-muted ms-1" t-esc="props.action.params.order_name"/></h4>
+                    <h4 class="mb-0 me-auto">Änderungen und Kosten prüfen <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
                     <button class="btn btn-secondary" t-on-click="() => this.state.review = null" t-att-disabled="state.busy">Zurück zur Bearbeitung</button>
                     <button class="btn btn-primary" t-on-click="release"
                             t-att-disabled="state.busy || !state.selected.length || (needsConfirmation &amp;&amp; !state.acknowledge)">

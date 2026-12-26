@@ -9,6 +9,18 @@ import { _t } from "@web/core/l10n/translation";
 const units = { pcs: "Stk.", m: "m", kg: "kg", min: "min", h: "h", flat: "pauschal" };
 const displayQty = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 3, useGrouping: false });
 
+// Odoo reconstructs a client action from router state on a hard reload.
+// An order's active_id is never a substitute for the selected cabinet IDs.
+export function technicalCabinetIds(params = {}) {
+    const raw = params.bom_ids ?? params.sab_boms;
+    const text = Array.isArray(raw) ? raw.join(",") : String(raw ?? "");
+    if (!/^[1-9]\d*(?:,[1-9]\d*)*$/.test(text)) {
+        return [];
+    }
+    const ids = text.split(",").map(Number);
+    return ids.every(Number.isSafeInteger) && new Set(ids).size === ids.length ? ids : [];
+}
+
 export function parseTechnicalQuantity(text) {
     const value = text.trim();
     if (!value) {
@@ -78,10 +90,13 @@ export class TechnicalMatrix extends Component {
         this.orm = useService("orm");
         this.action = useService("action");
         this.notification = useService("notification");
-        this.ids = this.props.action.params.bom_ids;
+        this.ids = technicalCabinetIds(this.props.action.params);
+        if (this.ids.length) {
+            this.props.updateActionState?.({ sab_boms: this.ids.join(",") });
+        }
         this.grid = useRef("grid");
         this.state = useState({
-            columns: [], rows: [], edits: {}, busy: false,
+            columns: [], rows: [], edits: {}, busy: false, orderName: "",
             query: "", matches: [], searching: false, focusKey: null,
             review: null, selected: [], acknowledge: false,
         });
@@ -106,7 +121,11 @@ export class TechnicalMatrix extends Component {
             }
         }, () => [this.state.focusKey]);
         onWillDestroy(() => clearTimeout(this.timer));
-        onWillStart(async () => this.setGrid(await this.rpc("grid")));
+        onWillStart(async () => {
+            if (this.ids.length) {
+                this.setGrid(await this.rpc("grid"));
+            }
+        });
     }
 
     rpc(method, ...args) {
@@ -115,6 +134,7 @@ export class TechnicalMatrix extends Component {
 
     setGrid(grid) {
         this.version = grid.version;
+        this.state.orderName = grid.order_name;
         this.state.columns = grid.columns;
         this.state.rows = grid.rows.map((row) => prepareRow(row, grid.columns));
         this.state.edits = {};

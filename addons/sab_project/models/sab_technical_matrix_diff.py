@@ -12,7 +12,7 @@ def valid_ids(ids):
 
 
 def allocation_label(row):
-    return ' · '.join(filter(None, (row.get('lv'), row.get('bmk')))) or 'Nr. %s' % row['id']
+    return ' · '.join(filter(None, (row.get('lv'), row.get('bmk'), 'Nr. %s' % row['id'])))
 
 
 def validate_edits(changes, editable, snapshots):

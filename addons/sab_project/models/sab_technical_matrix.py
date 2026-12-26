@@ -80,10 +80,10 @@ class TechnicalMatrix(models.Model):
         return order, editable
 
     def action_sab_open_technical_matrix(self):
-        order, _editable = self._sab_grid_scope()
+        self._sab_grid_scope()
         return {'type': 'ir.actions.client', 'tag': 'sab_project.technical_matrix',
                 'name': _('Einzelstücklisten – technisch bearbeiten'),
-                'params': {'bom_ids': self.ids, 'order_name': order.sab_offer_reference or order.name},
+                'params': {'bom_ids': self.ids},
                 'target': 'current'}
 
     def action_sab_open_package_matrix(self):
@@ -135,7 +135,8 @@ class TechnicalMatrix(models.Model):
         for key, values in suppliers.items():
             if values - {''}:
                 rows[key]['supplier'] = ', '.join(sorted(values - {''})) + (_(' / offen') if '' in values else '')
-        return {'columns': columns, 'rows': list(rows.values()), 'version': version}
+        return {'columns': columns, 'rows': list(rows.values()), 'version': version,
+                'order_name': boms.order_id.sab_offer_reference or boms.order_id.name}
 
     def action_sab_technical_search(self, query):
         order, editable = self._sab_grid_scope()

@@ -429,6 +429,10 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     page.screenshot(path=str(evidence / 'technical-matrix-review.png'), full_page=True)
     release.click()
     expect(row.locator('.sab_tm_quantity input')).to_have_count(1)
+    page.reload()
+    expect(grid.locator('thead th')).to_have_count(7)
+    expect(row.locator('.sab_tm_sum')).to_have_text('5')
+    expect(row.locator('.sab_tm_quantity input')).to_have_count(1)
     ids = [r['bom'] for r in fixture['rows']]
     data = read(context.request, 'sab.project.bom', ids,
                 ['state', 'sab_material_release_ek', 'sab_material_calculated_ek'])
