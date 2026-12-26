@@ -36,6 +36,7 @@ from .models import sab_native_stock_extra
 # Buyer matrix imports stock helpers. Load it after the free-stock extension
 # so its approval checks wrap the base purchase material validation.
 from .models import sab_buyer_matrix
+from .models import sab_purchase_catalog
 from .models import sab_purchase_ntg_calculation
 
 from .models import sab_purchase_ntg_billing
@@ -59,4 +60,5 @@ from .models import sab_material_stock_plan
 from .models import sab_prepick
 from .models import sab_warehouse_recovery
 from .models import sab_vendor_contact
+from .models import sab_purchase_vendor_choice
 from .models import sab_commission_batch

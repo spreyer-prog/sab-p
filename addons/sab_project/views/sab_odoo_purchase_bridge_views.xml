@@ -143,6 +143,30 @@
                 <field name="sab_receipt_has_quantity_issue" invisible="1"/>
                 <field name="receipt_status" invisible="1"/>
             </xpath>
+            <!-- Purchase drafts and explicit supplier inquiries share purchase.order.
+                 Only the inquiry flow should display Odoo's RFQ stages. -->
+            <xpath expr="//form/header/field[@name='state']" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and not context.get('sab_supplier_inquiry_mode')" separator=" or "/>
+            </xpath>
+            <xpath expr="//form/header/field[@name='state']" position="after">
+                <field name="sab_dashboard_status_code" widget="badge" readonly="1"
+                       invisible="not sab_is_suite_order or context.get('sab_supplier_inquiry_mode')"
+                       decoration-info="sab_dashboard_status_code in ('draft', 'pending', 'ordered', 'partial')"
+                       decoration-warning="sab_dashboard_status_code in ('inquiry', 'approval', 'approved')"
+                       decoration-danger="sab_dashboard_status_code in ('failed', 'quantity_issue')"
+                       decoration-success="sab_dashboard_status_code == 'completed'"/>
+            </xpath>
+            <!-- Native RFQ printing sets a draft to 'sent' even without an email. -->
+            <xpath expr="//form/header/button[@name='print_quotation']" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and not context.get('sab_supplier_inquiry_mode')" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet/div[hasclass('oe_title')]/span[1]" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and not context.get('sab_supplier_inquiry_mode')" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet/div[hasclass('oe_title')]/h1" position="before">
+                <span class="o_form_label" name="sab_order_draft_label"
+                      invisible="not sab_is_suite_order or context.get('sab_supplier_inquiry_mode') or state not in ('draft', 'sent')">Bestellentwurf</span>
+            </xpath>
             <xpath expr="//header" position="inside">
                 <button name="action_sab_add_material" type="object" string="Artikel ergänzen"
                         invisible="not sab_is_suite_order or state != 'draft'"
@@ -165,7 +189,8 @@
                 <div class="alert alert-warning" role="alert" invisible="not sab_receipt_recovery_needed or sab_receipt_has_quantity_issue">
                     Offene Bestellmengen ohne buchbaren Wareneingang. Das Lager kann den fehlenden Restwareneingang wiederherstellen. Abgeschlossene Buchungen bleiben unverändert.
                 </div>
-                <div class="alert alert-info" role="alert" invisible="not sab_is_suite_order">
+                <div class="alert alert-info" role="alert" name="sab_order_material_origin"
+                     invisible="not sab_is_suite_order or not sab_procurement_bom_ids">
                     Diese Bestellung wurde aus dem SAB-P-Materialbedarf erzeugt. Projekt-, Verteiler-, Wareneingangs- und Rechnungszuordnung werden im Hintergrund durchgängig erhalten.
                 </div>
             </xpath>
@@ -587,6 +612,68 @@
             </search>
         </field>
     </record>
+    <record id="sab_po_supplier_article_list" model="ir.ui.view">
+        <field name="name">sab.supplier.product.order.list</field>
+        <field name="model">sab.supplier.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <list string="Lieferantenartikel" create="0" edit="0" delete="0">
+                <field name="supplier_article_number"/>
+                <field name="odoo_product_id" string="Artikel"/>
+                <field name="datanorm_type_name" optional="show"/>
+                <field name="net_purchase_price" string="Netto-EK"/>
+                <field name="unit"/>
+                <field name="supplier_id" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="sab_po_supplier_article_search" model="ir.ui.view">
+        <field name="name">sab.supplier.product.order.search</field>
+        <field name="model">sab.supplier.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <search string="Lieferantenartikel">
+                <field name="supplier_article_number" string="Artikel, Typ oder Nummer"
+                       filter_domain="['|','|','|','|','|','|','|',
+                            ('supplier_article_number','ilike',self), ('datanorm_type_name','ilike',self),
+                            ('datanorm_number','ilike',self), ('odoo_product_id.name','ilike',self),
+                            ('odoo_product_id.default_code','ilike',self),
+                            ('odoo_product_id.sab_manufacturer_article_number','ilike',self),
+                            ('odoo_product_id.sab_datanorm_number','ilike',self), ('odoo_product_id.barcode','ilike',self)]"/>
+            </search>
+        </field>
+    </record>
+    <record id="sab_po_product_list" model="ir.ui.view">
+        <field name="name">product.product.sab.order.list</field>
+        <field name="model">product.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <list string="Produktdatenbank" create="0" edit="0" delete="0">
+                <field name="default_code" string="Artikelnummer"/>
+                <field name="name" string="Artikel"/>
+                <field name="sab_manufacturer_id" optional="show"/>
+                <field name="sab_manufacturer_article_number" optional="hide"/>
+                <field name="sab_datanorm_number" optional="hide"/>
+                <field name="uom_id" string="Einheit"/>
+            </list>
+        </field>
+    </record>
+    <record id="sab_po_product_search" model="ir.ui.view">
+        <field name="name">product.product.sab.order.search</field>
+        <field name="model">product.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <search string="Produktdatenbank">
+                <field name="name" string="Artikel, Typ oder Nummer"
+                       filter_domain="['|','|','|','|','|','|',
+                            ('name','ilike',self), ('default_code','ilike',self),
+                            ('sab_manufacturer_article_number','ilike',self), ('sab_datanorm_number','ilike',self),
+                            ('barcode','ilike',self), ('sab_supplier_product_ids.supplier_article_number','ilike',self),
+                            ('sab_supplier_product_ids.datanorm_type_name','ilike',self)]"/>
+                <field name="sab_manufacturer_id"/>
+            </search>
+        </field>
+    </record>
     <record id="view_sab_native_stock_extra_form" model="ir.ui.view">
         <field name="name">sab.native.stock.extra.form</field>
         <field name="model">sab.native.stock.extra</field>
@@ -599,7 +686,38 @@
                     <field name="order_id" readonly="1" invisible="source_package_id"/>
                     <div class="text-muted" colspan="2" invisible="not source_package_id">Zusätzlicher Projektbedarf: Lagerbestand wird berücksichtigt; es wird noch keine Bestellung erstellt.</div>
                     <field name="supplier_id" invisible="1"/>
+                    <field name="order_vendor_label" invisible="not order_id" readonly="1"/>
                     <field name="completed" invisible="1"/>
+                    <field name="catalog_mode" invisible="1"/>
+                    <field name="catalog_article_ids" invisible="1"/>
+                    <field name="article_id" required="not catalog_product_id or catalog_mode == 'existing'"
+                           invisible="catalog_product_id and catalog_mode != 'existing'"
+                           placeholder="Artikel, Typ oder Artikelnummer suchen …"
+                           domain="[('active','=',True),('odoo_product_id','!=',False)] + ([('supplier_id','=',supplier_id)] if order_id else []) + ([('id','in',catalog_article_ids)] if catalog_product_id else [])"
+                           context="{'sab_order_article_search': True, 'list_view_ref': 'sab_project.sab_po_supplier_article_list', 'search_view_ref': 'sab_project.sab_po_supplier_article_search'}"
+                           options="{'no_create': True, 'no_open': True}" readonly="completed"/>
+                    <field name="catalog_product_id" widget="sab_purchase_catalog" invisible="not order_id"
+                           context="{'list_view_ref': 'sab_project.sab_po_product_list', 'search_view_ref': 'sab_project.sab_po_product_search'}"
+                           options="{'no_create': True, 'no_open': True}" readonly="completed"/>
+                    <field name="product_id" invisible="not article_id or catalog_product_id"/>
+                    <field name="uom_id" invisible="not article_id or catalog_product_id"/>
+                    <field name="catalog_uom_id" invisible="not catalog_product_id"/>
+                    <div class="alert alert-warning" role="alert" colspan="2" invisible="catalog_mode != 'blocked'">
+                        Zuordnung nicht verwendbar. Bitte Lieferantenkontakt, Einheit und Gültigkeit des Lieferantenartikels prüfen.
+                    </div>
+                    <div class="alert alert-info" role="status" colspan="2" invisible="catalog_mode != 'existing'">
+                        Bereits zugeordnet. Der vorhandene Lieferantenartikel wird verwendet.
+                    </div>
+                    <div class="alert alert-info" role="status" colspan="2" invisible="catalog_mode != 'alternative'">
+                        Diesen Lieferanten zusätzlich hinterlegen? Der bisherige Lieferant und sein Preis bleiben erhalten.
+                    </div>
+                    <div class="alert alert-info" role="status" colspan="2" invisible="catalog_mode != 'primary'">
+                        Für diesen Artikel fehlt die SAB-P-Zuordnung. Diesen Lieferanten dauerhaft als bevorzugten Lieferanten hinterlegen?
+                    </div>
+                    <field name="new_supplier_number" invisible="catalog_mode not in ('alternative','primary')"
+                           required="catalog_mode in ('alternative','primary')" readonly="completed"/>
+                    <field name="confirm_alternative" invisible="catalog_mode != 'alternative'" readonly="completed"/>
+                    <field name="confirm_primary" invisible="catalog_mode != 'primary'" readonly="completed"/>
                     <field name="usage" required="not source_package_id" invisible="source_package_id" readonly="completed"/>
                     <field name="package_usage" required="source_package_id" invisible="not source_package_id" readonly="completed"/>
                     <field name="available_package_ids" invisible="1"/>
@@ -608,15 +726,11 @@
                     <field name="project_id" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')"/>
                     <field name="cabinet_id" domain="[('id','in',available_cabinet_ids)]" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed" options="{'no_create': True}"/>
                     <field name="reason" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed"/>
-                    <field name="article_id" required="1" domain="[('active','=',True),('odoo_product_id','!=',False)] + ([('supplier_id','=',supplier_id)] if order_id else [])"
-                           options="{'no_create': True, 'no_open': True}" readonly="completed"/>
-                    <field name="product_id"/>
-                    <field name="uom_id"/>
                     <field name="quantity" readonly="completed"/>
                     <field name="price_unit" readonly="completed"/>
                 </group>
                 <footer>
-                    <button name="action_add" type="object" string="Zusatzartikel übernehmen" class="btn-primary" invisible="completed or (not source_package_id and not usage) or (source_package_id and not package_usage)"/>
+                    <button name="action_add" type="object" string="Artikel übernehmen" class="btn-primary" invisible="completed or catalog_mode == 'blocked' or (not source_package_id and not usage) or (source_package_id and not package_usage)"/>
                     <button string="Schließen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

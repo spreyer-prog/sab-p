@@ -299,9 +299,11 @@ class PurchaseOrderSabFreeStock(models.Model):
         self._sab_check_purchase_action_user()
         if not self.sab_is_suite_order or self.state != "draft":
             raise ValidationError(_("Lagerartikel können nur einem unversendeten SAB-P-Bestellentwurf hinzugefügt werden."))
+        self._sab_check_order_vendor()
         wizard = self.env["sab.native.stock.extra"].create({"order_id": self.id, "price_unit": 0.0, "usage": "stock"})
         return {"type": "ir.actions.act_window", "name": _("Lagerartikel ergänzen"),
-                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new"}
+                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new",
+                "views": [(False, "form")]}
 
     def action_sab_add_material(self):
         self.ensure_one()
@@ -309,9 +311,11 @@ class PurchaseOrderSabFreeStock(models.Model):
         self._sab_check_purchase_action_user()
         if not self.sab_is_suite_order or self.state != "draft":
             raise ValidationError(_("Zusatzartikel können nur einem unversendeten SAB-P-Bestellentwurf hinzugefügt werden."))
+        self._sab_check_order_vendor()
         wizard = self.env["sab.native.stock.extra"].create({"order_id": self.id, "price_unit": 0.0, "usage": False})
         return {"type": "ir.actions.act_window", "name": _("Artikel ergänzen"),
-                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new"}
+                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new",
+                "views": [(False, "form")]}
 
     def action_add_from_catalog(self):
         self.ensure_one()
@@ -432,7 +436,8 @@ class SabProjectBomNativeExtra(models.Model):
             "source_package_id": self.id, "package_id": self.id, "price_unit": 0.0,
         })
         return {"type": "ir.actions.act_window", "name": _("Zusätzlichen Projektbedarf erfassen"),
-                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new"}
+                "res_model": wizard._name, "res_id": wizard.id, "view_mode": "form", "target": "new",
+                "views": [(False, "form")]}
 
 
 class SabNativeStockExtra(models.TransientModel):
@@ -442,7 +447,8 @@ class SabNativeStockExtra(models.TransientModel):
     order_id = fields.Many2one("purchase.order", readonly=True, ondelete="cascade")
     source_package_id = fields.Many2one("sab.project.bom", string="Ausgangs-Beschaffungspaket",
                                        readonly=True, ondelete="cascade", copy=False)
-    supplier_id = fields.Many2one(related="order_id.sab_supplier_id")
+    # Freeze the selection while this dialog is open in another tab.
+    supplier_id = fields.Many2one(related="order_id.sab_supplier_id", store=True, depends=["order_id"])
     article_id = fields.Many2one("sab.supplier.product", string="Lieferantenartikel")
     product_id = fields.Many2one(related="article_id.odoo_product_id", readonly=True)
     uom_id = fields.Many2one(related="product_id.uom_id", readonly=True)
@@ -485,10 +491,12 @@ class SabNativeStockExtra(models.TransientModel):
     @api.onchange("article_id")
     def _onchange_article_id(self):
         self.price_unit = self.article_id.net_purchase_price or 0.0
+        if self.article_id and self.order_id and not self.available_package_ids:
+            self.usage = "stock"
 
     @api.model_create_multi
     def create(self, vals_list):
-        protected = {"result_line_id", "result_requirement_id", "completed"}
+        protected = {"result_line_id", "result_requirement_id", "completed", "supplier_id"}
         if any(protected.intersection(vals) for vals in vals_list) or any("default_" + name in self.env.context for name in protected):
             raise ValidationError(_("Das Ergebnis wird ausschließlich bei der Übernahme gesetzt."))
         records = super().create([_stock_extra_price_values(self.env, vals) for vals in vals_list])
@@ -498,7 +506,7 @@ class SabNativeStockExtra(models.TransientModel):
         return records
 
     def write(self, vals):
-        if {"result_line_id", "result_requirement_id", "completed", "order_id", "source_package_id"}.intersection(vals):
+        if {"result_line_id", "result_requirement_id", "completed", "order_id", "source_package_id", "supplier_id"}.intersection(vals):
             raise ValidationError(_("Bestellbezug und Ergebnis dürfen nicht verändert werden."))
         return super().write(_stock_extra_price_values(self.env, vals))
 
@@ -510,6 +518,8 @@ class SabNativeStockExtra(models.TransientModel):
         self.env.cr.execute("SELECT id FROM sab_native_stock_extra WHERE id = %s FOR UPDATE", (self.id,))
         self.invalidate_recordset()
         if self.source_package_id:
+            if self.catalog_product_id:
+                raise ValidationError(_("Die alternative Lieferantenzuordnung benötigt einen Bestellentwurf."))
             return self._sab_add_package_extra()
         order = self.order_id
         order.check_access("write")
@@ -526,14 +536,24 @@ class SabNativeStockExtra(models.TransientModel):
         order.invalidate_recordset()
         if order.state != "draft" or order.company_id != self.env.company:
             raise ValidationError(_("Zusatzmaterial benötigt einen unversendeten Entwurf der aktiven Firma."))
+        if self.supplier_id != order.sab_supplier_id:
+            raise ValidationError(_("Lieferant geändert. Bitte „Artikel ergänzen“ erneut öffnen."))
         _check_extra_order_material_identity(order)
+        # A new supplier link and the draft line must succeed or roll back together.
+        with self.env.cr.savepoint():
+            if self.catalog_product_id:
+                self._resolve_catalog_article(order)
+            return self._add_draft_material(order)
+
+    def _add_draft_material(self, order):
         article, product = self.article_id, self.product_id
         number = _check_stock_source(order, article, product)
         quantity = _exact_quantity(self.quantity)
         if not isfinite(self.price_unit) or self.price_unit < 0:
             raise ValidationError(_("Ungültiger Einkaufspreis für Lagerzusatz."))
         # Cooperate with shared minimum-stock planning and native receipt writers.
-        acquire_company_product_gates(self.env.cr, [(order.company_id.id, product.id)])
+        if not self.catalog_product_id:
+            acquire_company_product_gates(self.env.cr, [(order.company_id.id, product.id)])
         if self.usage in ("project_internal", "project_ntg"):
             with self.env.cr.savepoint():
                 line = self._sab_add_project_purchase_extra(self.package_id, self.cabinet_id, order, article, product, quantity)

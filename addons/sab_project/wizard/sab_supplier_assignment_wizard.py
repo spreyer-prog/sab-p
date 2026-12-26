@@ -417,11 +417,7 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                 if master_values is None:
                     selected[line.odoo_product_id.id] = line.existing_supplier_product_id
                     continue
-                token = _MASTER_CREATE.set(True)
-                try:
-                    selected[line.odoo_product_id.id] = self.env['sab.supplier.product'].with_company(company).create(master_values)
-                finally:
-                    _MASTER_CREATE.reset(token)
+                selected[line.odoo_product_id.id] = line._create_assignment(company, master_values)
             if self.resume_order:
                 # Always show the established, audited cost dialog. Never use
                 # the single-supplier fast path to create an order here.
@@ -499,6 +495,16 @@ class SabSupplierAssignmentWizardLine(models.TransientModel):
             line.supplier_id = supplier.supplier_id
             line.supplier_article_number = supplier.supplier_article_number
             line.purchase_price = supplier.net_purchase_price
+
+    def _create_assignment(self, company, values):
+        """Use only the values validated by _prepare_assignment, never RPC defaults."""
+        self.ensure_one()
+        _check_purchaser(self.env)
+        token = _MASTER_CREATE.set(True)
+        try:
+            return self.env['sab.supplier.product'].with_company(company).create(values)
+        finally:
+            _MASTER_CREATE.reset(token)
 
     def _prepare_assignment(self, company):
         self.ensure_one()

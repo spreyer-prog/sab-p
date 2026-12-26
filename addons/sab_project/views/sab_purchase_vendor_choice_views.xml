@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="access_sab_purchase_vendor_choice_buyer" model="ir.model.access">
+        <field name="name">Lieferant am Bestellentwurf ändern (Einkauf)</field>
+        <field name="model_id" ref="model_sab_purchase_vendor_choice"/>
+        <field name="group_id" ref="sab_project.group_sab_purchasing"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="access_sab_purchase_vendor_choice_admin" model="ir.model.access">
+        <field name="name">Lieferant am Bestellentwurf ändern (Administration)</field>
+        <field name="model_id" ref="model_sab_purchase_vendor_choice"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_purchase_vendor_choice" model="ir.ui.view">
+        <field name="name">sab.purchase.vendor.choice.form</field>
+        <field name="model">sab.purchase.vendor.choice</field>
+        <field name="arch" type="xml">
+            <form string="Lieferant auswählen">
+                <group>
+                    <field name="order_id" options="{'no_open': True}"/>
+                    <field name="original_supplier_id" options="{'no_open': True}"/>
+                    <field name="original_partner_id" options="{'no_open': True}"/>
+                </group>
+                <group string="Neue Zuordnung">
+                    <field name="supplier_id" required="1" placeholder="Name oder Lieferantennummer"
+                           options="{'no_create': True, 'no_open': True}"
+                           domain="[('active','=',True), ('partner_id.active','=',True)]"/>
+                    <field name="supplier_number" invisible="not supplier_id"/>
+                    <field name="partner_id" options="{'no_open': True}" invisible="not supplier_id"/>
+                </group>
+                <p>Kontakt, Zahlungsbedingungen und Steuerposition werden für diesen Entwurf übernommen.</p>
+                <footer>
+                    <button name="action_apply" type="object" string="Lieferant übernehmen" class="btn-primary"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

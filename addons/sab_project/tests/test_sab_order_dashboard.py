@@ -97,6 +97,48 @@ class TestSabOrderDashboard(TransactionCase):
         self.assertEqual(order.browse(next_id).payment_term_id, term)
         self.assertEqual(order.state, "draft")
 
+    def test_buyer_corrects_contact_and_finds_supplier_type(self):
+        first, second = self.env['sab.supplier'].create([
+            {'name': 'SYN Vertrieb', 'supplier_number': 'SYN-121'},
+            {'name': 'SYN Handel', 'supplier_number': 'SYN-122'},
+        ])
+        product = self.env['product.product'].create({
+            'name': 'SYN Wandgehäuse', 'purchase_ok': True, 'is_storable': True,
+        })
+        article = self.env['sab.supplier.product'].create({
+            'odoo_product_id': product.id, 'supplier_id': second.id,
+            'supplier_article_number': 'SYN-9123', 'datanorm_type_name': 'SY216W',
+            'purchase_price': 17.50,
+        })
+        env = self.env(user=self.buyer)
+        order = env['purchase.order'].browse(first.with_env(env).action_sab_create_free_purchase_order()['res_id'])
+        old = env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        old.write({'catalog_product_id': product.id, 'usage': 'stock'})
+        # The supplier master can have changed since someone opened a draft.
+        first.partner_id = self.env['res.partner'].create({'name': 'SYN Lieferantenkontakt'})
+        action = order.action_sab_vendor_contact()
+        self.assertEqual(action['res_model'], 'sab.purchase.vendor.choice')
+        wizard = env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(env['sab.supplier'].name_search('SYN-122')[0][0], second.id)
+        wizard.supplier_id = second.id
+        wizard.action_apply()
+        self.assertFalse(order.sab_vendor_link_error)
+        with self.assertRaisesRegex(ValidationError, 'Lieferant geändert'), self.env.cr.savepoint():
+            old.action_add()
+        selector = env['sab.supplier.product'].with_context(sab_order_article_search=True)
+        results = selector.web_name_search('sy216w', {'display_name': {}},
+                                           domain=[('supplier_id', '=', order.sab_supplier_id.id)])
+        self.assertEqual([r['id'] for r in results], [article.id])
+        self.assertIn('SY216W', results[0]['display_name'])
+        extra = env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        extra.catalog_product_id = product.id
+        extra._onchange_catalog_product_id()
+        self.assertEqual(extra.article_id.id, article.id)
+        extra.action_add()
+        self.assertEqual(order.order_line.product_id.id, product.id)
+        self.assertEqual(order.order_line.price_unit, 17.5)
+        self.assertEqual(order.state, 'draft')
+
     def test_development_never_falls_back_to_real_vendor(self):
         order = self._order()
         params = self.env["ir.config_parameter"].sudo()

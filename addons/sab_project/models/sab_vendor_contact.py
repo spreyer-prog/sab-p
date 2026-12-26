@@ -99,6 +99,9 @@ class VendorOrder(models.Model):
         self._sab_check_purchase_action_user()
         if not self.sab_is_suite_order or self.company_id != self.env.company:
             raise ValidationError(_('Bitte eine SAB-P-Bestellung der aktiven Firma auswählen.'))
+        if self.sab_vendor_link_error and self.sab_can_choose_supplier:
+            return self.action_sab_choose_supplier()
+        self._sab_check_order_vendor()
         return self.env['sab.vendor.contact']._open(self.sab_supplier_id, self)
 
 

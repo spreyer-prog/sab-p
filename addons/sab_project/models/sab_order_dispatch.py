@@ -205,6 +205,7 @@ class SabOrderChoice(models.TransientModel):
                or o.state not in ("draft", "sent", "to approve", "purchase")
                or o.sab_order_sent_at or o.sab_order_dispatch_state in ("pending", "sent") for o in orders):
             raise ValidationError(_("Bitte nur offene, noch nicht zum Versand angemeldete SAB-P-Bestellungen auswählen."))
+        orders._sab_check_order_vendor()
         return orders
 
     @api.model

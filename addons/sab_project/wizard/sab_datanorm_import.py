@@ -168,7 +168,7 @@ class SabDatanormImport(models.TransientModel):
                     if self._needs_write(product,product_vals): product.write(product_vals); counters["updated_products"]+=1
                     else: counters["unchanged_products"]+=1
                 elif self.create_missing_products:
-                    product=OdooProduct.create(product_vals); product_map[manufacturer_article]=product; counters["created_products"]+=1
+                    product=OdooProduct.create(dict(product_vals, is_storable=True)); product_map[manufacturer_article]=product; counters["created_products"]+=1
                 else:
                     counters["skipped_records"]+=1; continue
 

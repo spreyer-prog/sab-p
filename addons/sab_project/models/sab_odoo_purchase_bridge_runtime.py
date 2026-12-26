@@ -78,7 +78,8 @@ class SabSupplierProductOdooPurchaseBridge(models.Model):
         product = self.odoo_product_id or self.product_id.odoo_product_id
         if not product or not self.supplier_id:
             return False
-        partner = self.supplier_id._sab_ensure_partner()
+        # Linking an article must not rename an existing purchase contact.
+        partner = self.supplier_id.partner_id or self.supplier_id._sab_ensure_partner()
         if not partner:
             return False
         purchase_base = (

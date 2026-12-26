@@ -3534,6 +3534,161 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         unrelated._action_cancel()
         check(0, 6, (), 0)
 
+    def test_sab_order_header_distinguishes_draft_from_inquiry(self):
+        from odoo.tools.safe_eval import safe_eval
+
+        view = self.env['purchase.order'].get_view(
+            view_id=self.env.ref('purchase.purchase_order_form').id, view_type='form')
+        arch = etree.fromstring(view['arch'].encode())
+        native_status, = arch.xpath("//form/header/field[@name='state']")
+        native_title, = arch.xpath("//sheet/div[contains(@class,'oe_title')]/span[1]")
+        print_rfq, = arch.xpath("//form/header/button[@name='print_quotation']")
+        order_status, = arch.xpath("//form/header/field[@name='sab_dashboard_status_code']")
+        draft_title, = arch.xpath("//span[@name='sab_order_draft_label']")
+        origin, = arch.xpath("//div[@name='sab_order_material_origin']")
+
+        def visible(node, suite=True, inquiry=False, state='draft', packages=None):
+            return not safe_eval(node.get('invisible', 'False'), {
+                'sab_is_suite_order': suite, 'state': state, 'sab_procurement_bom_ids': packages or [],
+                'context': {'sab_supplier_inquiry_mode': True} if inquiry else {},
+            })
+
+        for node in (native_status, native_title, print_rfq):
+            self.assertFalse(visible(node))
+            self.assertTrue(visible(node, suite=False))
+            self.assertTrue(visible(node, inquiry=True))
+        for node in (order_status, draft_title):
+            self.assertTrue(visible(node))
+            self.assertFalse(visible(node, suite=False))
+            self.assertFalse(visible(node, inquiry=True))
+        self.assertFalse(visible(draft_title, state='purchase'))
+        self.assertTrue(visible(order_status, state='purchase'))
+        self.assertFalse(visible(origin))
+        self.assertTrue(visible(origin, packages=[1]))
+
+    def test_order_catalog_alternative_requires_consent_and_reuses_link(self):
+        vendor = self.env['sab.supplier'].create({'name': 'SYN Zweitlieferant'})
+        order = self.env['purchase.order'].browse(vendor.action_sab_create_free_purchase_order()['res_id'])
+        product = self.product.odoo_product_id
+        articles = self.env['sab.supplier.product']
+        domain = [('supplier_id', '=', vendor.id), ('odoo_product_id', '=', product.id)]
+        wizard = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        wizard.catalog_product_id = product
+        wizard._onchange_catalog_product_id()
+        self.assertEqual(wizard.catalog_mode, 'alternative')
+        self.assertFalse(wizard.article_id)
+        wizard.write({'usage': 'stock', 'new_supplier_number': 'SYN-ALT-7', 'price_unit': 12.3456})
+        self.assertFalse(articles.search(domain))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_add()
+        self.assertFalse(order.order_line or articles.search(domain))
+        wizard.confirm_alternative = True
+        wizard.action_add()
+        linked = articles.search(domain)
+        self.assertEqual(len(linked), 1)
+        self.assertEqual(linked.supplier_article_number, 'SYN-ALT-7')
+        selector = articles.with_context(sab_order_article_search=True)
+        for key in ('leistungsschalter', 'std-100', 'syn-alt-7'):
+            hits = selector.web_name_search(key, {'display_name': {}}, domain=[('supplier_id', '=', vendor.id)])
+            self.assertEqual([row['id'] for row in hits], [linked.id])
+            self.assertIn(product.name, hits[0]['display_name'])
+        self.assertAlmostEqual(linked.net_purchase_price, 12.3456, places=4)
+        self.assertFalse(linked.preferred)
+        self.assertTrue(self.supplier_product.preferred)
+        self.assertEqual(order.order_line.sab_free_stock_article_id, linked)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+
+        again = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        again.catalog_product_id = product
+        again._onchange_catalog_product_id()
+        self.assertEqual(again.catalog_mode, 'existing')
+        self.assertEqual(again.article_id, linked)
+        again.usage = 'stock'
+        again.action_add()
+        self.assertEqual(articles.search(domain), linked)
+
+    def test_order_catalog_first_supplier_replaces_stale_selection(self):
+        from odoo.tests import Form
+
+        product = self.env['sab.product'].create({
+            'name': 'SYN Material ohne Lieferant', 'manufacturer_article_number': 'SYN-NEW-8',
+        }).odoo_product_id
+        order = self.env['purchase.order'].browse(self.supplier.action_sab_create_free_purchase_order()['res_id'])
+        wizard = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        with Form(wizard, view='sab_project.view_sab_native_stock_extra_form') as form:
+            form.catalog_product_id = self.product.odoo_product_id
+            self.assertEqual(form.article_id, self.supplier_product)
+            form.catalog_product_id = product
+            self.assertFalse(form.article_id)
+            self.assertEqual(form.catalog_mode, 'primary')
+            self.assertFalse(form.confirm_primary)
+            if not form.usage:
+                form.usage = 'stock'
+            form.new_supplier_number = 'SYN-PRIMARY-8'
+            form.price_unit = 7.25
+            form.confirm_primary = True
+        self.assertFalse(product.sab_supplier_product_ids)
+        wizard.price_unit = -1
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_add()
+        self.assertFalse(product.sab_supplier_product_ids or order.order_line)
+        wizard.price_unit = 7.25
+        wizard.action_add()
+        linked = product.sab_supplier_product_ids
+        self.assertEqual(len(linked), 1)
+        self.assertTrue(linked.preferred)
+        self.assertEqual(linked.supplier_id, self.supplier)
+        self.assertEqual(order.order_line.sab_free_stock_article_id, linked)
+        self.assertEqual(order.order_line.product_id, product)
+
+    def test_order_vendor_choice_only_on_empty_draft(self):
+        from odoo.tests import Form
+
+        original = self.env['sab.supplier'].create({
+            'name': 'SYN Ursprünglicher Lieferant', 'supplier_number': 'SYN-OLD-9',
+        })
+        term = self.env.ref('account.account_payment_term_immediate')
+        self.supplier.partner_id.property_supplier_payment_term_id = term
+        order = self.env['purchase.order'].browse(original.action_sab_create_free_purchase_order()['res_id'])
+
+        def choose(supplier):
+            action = order.action_sab_choose_supplier()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            with Form(wizard) as form:
+                form.supplier_id = supplier
+            return wizard
+
+        # Reproduce a legacy draft with a different contact and SAB-P supplier.
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.write({'partner_id': self.supplier.partner_id.id})
+        original.partner_id = self.env['res.partner'].create({'name': 'SYN Korrigierter Kontakt'})
+        self.assertTrue(order.sab_vendor_link_error)
+        self.assertIn('SYN-OLD-9', order.sab_order_vendor_label)
+        with self.assertRaises(ValidationError):
+            order.action_sab_add_material()
+        choice = choose(self.supplier)
+        self.assertEqual(order.sab_supplier_id, original)
+        choice.action_apply()
+        self.assertFalse(order.sab_vendor_link_error)
+        self.assertEqual(order.sab_supplier_id, self.supplier)
+        self.assertEqual(order.partner_id, self.supplier.partner_id)
+        self.assertEqual(order.payment_term_id, term)
+
+        stale = choose(original)
+        extra = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        extra.write({'usage': 'stock', 'article_id': self.supplier_product.id, 'quantity': 2})
+        extra.action_add()
+        for action in (stale.action_apply, order.action_sab_choose_supplier):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                action()
+        self.assertEqual(order.sab_supplier_id, self.supplier)
+        self.assertEqual(order.partner_id, self.supplier.partner_id)
+        self.assertEqual(order.payment_term_id, term)
+        self.assertEqual(order.order_line.sab_free_stock_article_id, self.supplier_product)
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.picking_ids)
+
 
 from odoo.tests import tagged
 

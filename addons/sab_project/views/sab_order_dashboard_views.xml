@@ -36,7 +36,7 @@
                 <field name="order_ids" nolabel="1" readonly="1">
                     <list create="0" edit="0" delete="0" open_form_view="0">
                         <field name="name" string="Bestell-Nr."/>
-                        <field name="partner_id" string="Lieferant" options="{'no_open': True}"/>
+                        <field name="sab_order_vendor_label" string="Lieferant"/>
                         <field name="sab_vendor_recipient" groups="sab_project.group_sab_purchasing,base.group_system"
                                column_invisible="not parent.can_mail"/>
                         <field name="amount_untaxed" string="Netto"/>
@@ -95,20 +95,25 @@
                 <field name="sab_dashboard_partial" column_invisible="True"/>
                 <field name="sab_receipt_has_quantity_issue" column_invisible="True"/>
                 <field name="name" string="Bestell-Nr."/>
-                <field name="partner_id" string="Lieferant"/>
+                <field name="sab_vendor_link_error" column_invisible="True"/>
+                <field name="sab_can_choose_supplier" column_invisible="True"/>
+                <field name="sab_order_vendor_label" string="Lieferant" decoration-danger="sab_vendor_link_error"/>
+                <button name="action_sab_choose_supplier" string="Lieferant ändern" type="object"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="not sab_vendor_link_error or not sab_can_choose_supplier"/>
                 <field name="sab_vendor_missing" decoration-danger="sab_vendor_missing" optional="show"
-                       invisible="state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
+                       invisible="sab_vendor_link_error or state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
                 <field name="sab_vendor_recipient" optional="hide" groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <button name="action_sab_vendor_contact" type="object" string="Lieferantendaten"
                         groups="sab_project.group_sab_purchasing,base.group_system"
-                        invisible="state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
+                        invisible="sab_vendor_link_error or state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
                 <field name="sab_dashboard_material_refs"/>
                 <field name="sab_dashboard_status_code"/>
                 <field name="sab_order_dispatch_state" column_invisible="True"/>
                 <field name="sab_order_sent_at" optional="show" decoration-success="sab_order_dispatch_state == 'sent'"/>
                 <button name="action_sab_choose_order" type="object" string="Bestellen"
                         groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"
-                        invisible="state == 'cancel' or sab_order_sent_at or sab_order_dispatch_state in ('pending','sent')"/>
+                        invisible="sab_vendor_link_error or state == 'cancel' or sab_order_sent_at or sab_order_dispatch_state in ('pending','sent')"/>
                 <field name="sab_dashboard_open_lines" invisible="state != 'purchase' or sab_receipt_has_quantity_issue"/>
                 <button name="action_sab_dashboard_open_lines" type="object" string="Offene Positionen"
                         invisible="not sab_dashboard_open_lines or sab_order_dispatch_state != 'sent' or not sab_order_sent_at"
@@ -135,7 +140,9 @@
         <field name="arch" type="xml">
             <search string="Bestelldashboard">
                 <field name="name"/>
-                <field name="partner_id"/>
+                <field name="sab_order_vendor_label" string="Lieferant oder Nummer"
+                       filter_domain="['|','|', ('sab_supplier_id.name','ilike',self), ('sab_supplier_id.supplier_number','ilike',self), '&amp;', ('sab_supplier_id','=',False), ('partner_id.name','ilike',self)]"/>
+                <field name="partner_id" string="Odoo-Kontakt"/>
                 <field name="sab_dashboard_material_refs" string="MA-Nr."
                        filter_domain="[('sab_procurement_bom_ids','any',[('state','=','released'),('purchase_release_state','=','released'),('procurement_reference','ilike',self)])]"/>
                 <field name="sab_project_ids"/>
@@ -156,7 +163,7 @@
                 <filter name="late" string="Überfällige Lieferung" domain="[('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),('sab_delivery_overdue_count','&gt;',0)]"/>
                 <filter name="missing" string="Restwareneingang fehlt" domain="[('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),('sab_receipt_recovery_needed','=',True)]"/>
                 <group>
-                    <filter name="group_supplier" string="Lieferant" context="{'group_by':'partner_id'}"/>
+                    <filter name="group_supplier" string="Lieferant" context="{'group_by':'sab_supplier_id'}"/>
                     <filter name="group_delivery_status" string="Bestell- und Lieferstatus" context="{'group_by':'sab_dashboard_status_code'}"/>
                     <filter name="group_project" string="Projekt" context="{'group_by':'sab_project_ids'}"/>
                 </group>
@@ -183,24 +190,44 @@
             <xpath expr="//form/header/button[@name='action_rfq_send' and @groups='sab_project.group_sab_purchasing,base.group_system']" position="replace">
                 <button name="action_sab_choose_order" type="object" string="Bestellen"
                         groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system" class="btn-primary"
-                        invisible="not sab_is_suite_order or not context.get('sab_order_dashboard') or context.get('sab_supplier_inquiry_mode') or state == 'cancel' or sab_order_sent_at or sab_order_dispatch_state in ('pending','sent')"/>
+                        invisible="sab_vendor_link_error or not sab_is_suite_order or not context.get('sab_order_dashboard') or context.get('sab_supplier_inquiry_mode') or state == 'cancel' or sab_order_sent_at or sab_order_dispatch_state in ('pending','sent')"/>
             </xpath>
             <xpath expr="//sheet" position="before">
                 <div class="alert alert-warning" role="alert" groups="sab_project.group_sab_purchasing,base.group_system"
-                     invisible="not sab_is_suite_order or not sab_vendor_missing or state == 'cancel' or sab_order_dispatch_state in ('pending','sent')">
+                     invisible="sab_vendor_link_error or not sab_is_suite_order or not sab_vendor_missing or state == 'cancel' or sab_order_dispatch_state in ('pending','sent')">
                     Vor dem Bestellen ergänzen <strong><field name="sab_vendor_missing" nolabel="1"/></strong>
                     <button name="action_sab_vendor_contact" type="object" string="Jetzt ergänzen" class="btn-link"/>
                 </div>
             </xpath>
+            <xpath expr="//sheet/group[1]//field[@name='partner_id'][1]" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and sab_supplier_id" separator=" or "/>
+                <attribute name="readonly" add="sab_is_suite_order and sab_supplier_id" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet/group[1]//field[@name='partner_id'][1]" position="before">
+                <field name="sab_vendor_link_error" invisible="1"/>
+                <field name="sab_can_choose_supplier" invisible="1"/>
+                <label for="sab_order_vendor_label" string="Lieferant" invisible="not sab_is_suite_order or not sab_supplier_id"/>
+                <div class="o_row" invisible="not sab_is_suite_order or not sab_supplier_id">
+                    <field name="sab_order_vendor_label" readonly="1" nolabel="1"/>
+                    <button name="action_sab_choose_supplier" type="object" string="Lieferant ändern"
+                            class="btn-link" invisible="not sab_can_choose_supplier"
+                            groups="sab_project.group_sab_purchasing,base.group_system"/>
+                </div>
+                <div class="alert alert-warning" role="alert" colspan="2" invisible="not sab_vendor_link_error">
+                    Der Bestellkontakt passt nicht zum SAB-P-Lieferanten.
+                    <span invisible="not sab_can_choose_supplier">Bitte „Lieferant ändern“ wählen.</span>
+                    <span invisible="sab_can_choose_supplier">Bitte die Zuordnung im Lieferantenstamm prüfen.</span>
+                </div>
+            </xpath>
             <xpath expr="//sheet/group[1]//field[@name='partner_id'][1]" position="after">
                 <field name="sab_vendor_test" invisible="1"/>
-                <label for="sab_vendor_recipient" string="Bestell-E-Mail" invisible="not sab_is_suite_order or state == 'cancel' or sab_order_dispatch_state == 'sent'"
+                <label for="sab_vendor_recipient" string="Bestell-E-Mail" invisible="sab_vendor_link_error or not sab_is_suite_order or state == 'cancel' or sab_order_dispatch_state == 'sent'"
                        groups="sab_project.group_sab_purchasing,base.group_system"/>
-                <div class="o_row" invisible="not sab_is_suite_order or state == 'cancel' or sab_order_dispatch_state == 'sent'" groups="sab_project.group_sab_purchasing,base.group_system">
+                <div class="o_row" invisible="sab_vendor_link_error or not sab_is_suite_order or state == 'cancel' or sab_order_dispatch_state == 'sent'" groups="sab_project.group_sab_purchasing,base.group_system">
                     <span class="badge text-bg-info" invisible="not sab_vendor_test">Testadresse</span>
                     <field name="sab_vendor_recipient" nolabel="1" readonly="1"/>
                     <button name="action_sab_vendor_contact" type="object" string="Lieferantendaten bearbeiten" class="btn-link"
-                            invisible="state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
+                            invisible="sab_vendor_link_error or state == 'cancel' or sab_order_dispatch_state in ('pending','sent')"/>
                 </div>
             </xpath>
             <xpath expr="//sheet//field[@name='sab_supplier_id']" position="after">
