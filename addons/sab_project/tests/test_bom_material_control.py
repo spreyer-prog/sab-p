@@ -400,7 +400,14 @@ class TestMaterialControl(TransactionCase):
             view_id=self.env.ref('sab_project.sab_material_cost_review_form').id,
             view_type='form')['arch'].encode())
         self.assertTrue(arch.xpath("//field[@name='source_changed']"))
-        self.assertTrue(arch.xpath("//button[@name='action_confirm'][@invisible='source_changed']"))
+        # Stale data must hide both the regular release and the optional
+        # handover. On fresh data exactly one confirmation is visible.
+        actions = arch.xpath("//button[@name='action_confirm']")
+        self.assertEqual(len(actions), 2)
+        self.assertEqual({button.get('invisible') for button in actions}, {
+            "source_changed or context.get('sab_matrix_handover')",
+            "source_changed or not context.get('sab_matrix_handover')",
+        })
         self.assertTrue(arch.xpath("//div[@invisible='not source_changed']"))
 
     def test_21_quote_and_catalogue_are_not_changed_by_purchasing(self):
