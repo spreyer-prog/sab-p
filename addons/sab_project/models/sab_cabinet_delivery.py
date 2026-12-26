@@ -1794,6 +1794,37 @@ class ProductionOrderCabinetDelivery(models.Model):
             record.check_access('read')
         return order
 
+    def action_sab_view_dispatch_material(self):
+        """Current allocated material of this cabinet, without purchase or stock writes."""
+        order = self._sab_check_dispatch_navigation()
+        self.env['sab.purchase.requirement'].check_access('read')
+        return {'type': 'ir.actions.act_window',
+                'name': _('Materialbereitstellung – %s') % self.display_name,
+                'res_model': 'sab.purchase.requirement', 'view_mode': 'list', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_sab_production_material_readonly_list').id, 'list')],
+                'domain': [('project_id', '=', self.project_id.id), ('order_id', '=', order.id),
+                           ('source_cabinet_bom_id', '=', self.bom_id.id),
+                           ('bom_id.bom_scope', '=', 'procurement'), ('bom_id.state', '=', 'released'),
+                           ('bom_id.purchase_release_state', '=', 'released'),
+                           ('state', '!=', 'cancel'), ('optional', '=', False)],
+                'context': {'allowed_company_ids': [order.company_id.id],
+                            'create': False, 'edit': False, 'delete': False}}
+
+    def action_sab_view_dispatch_commissioning(self):
+        """Show exact native movements, not all lines of a shared picking."""
+        order = self._sab_check_dispatch_navigation()
+        self.env['stock.move'].check_access('read')
+        return {'type': 'ir.actions.act_window',
+                'name': _('Kommissionierbewegungen – %s') % self.display_name,
+                'res_model': 'stock.move', 'view_mode': 'list', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_sab_production_commission_readonly_list').id, 'list')],
+                'domain': [('company_id', '=', order.company_id.id),
+                           ('sab_project_id', '=', self.project_id.id),
+                           ('sab_source_cabinet_bom_id', '=', self.bom_id.id),
+                           ('picking_id.sab_is_suite_commissioning', '=', True)],
+                'context': {'allowed_company_ids': [order.company_id.id],
+                            'create': False, 'edit': False, 'delete': False}}
+
     def action_sab_prepare_cabinet_delivery(self):
         order = self._sab_check_dispatch_navigation()
         return self.project_id._sab_open_cabinet_delivery_wizard(order=order, production=self)

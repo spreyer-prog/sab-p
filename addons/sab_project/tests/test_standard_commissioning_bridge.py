@@ -209,6 +209,17 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         ).qty_available
         self.assertEqual(stock_quantity, 0.0)
 
+        self.env.ref('stock.group_stock_user').write({'user_ids': [Command.link(self.env.user.id)]})
+        if cabinet_bom.state != 'released':
+            cabinet_bom.action_release()
+        production = self.env['sab.production.order'].browse(
+            cabinet_bom.action_create_production_order()['res_id'])
+        material_action = production.action_sab_view_dispatch_material()
+        self.assertEqual(self.env['sab.purchase.requirement'].search(material_action['domain']), requirement)
+        commission_action = production.action_sab_view_dispatch_commissioning()
+        self.assertEqual(self.env['stock.move'].search(commission_action['domain']), commission_pickings.move_ids)
+        self.assertEqual(self.env['stock.move'].search(commission_action['domain']).mapped('quantity'), [6.0])
+
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (
             self._prepare_received_package()

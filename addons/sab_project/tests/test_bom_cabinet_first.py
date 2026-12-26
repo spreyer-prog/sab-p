@@ -540,6 +540,38 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(set(package.purchase_requirement_ids.ids), ids)
         self.assertEqual(self.env['purchase.order'].search_count([]), before)
 
+    def test_production_material_navigation_is_scoped_to_cabinet(self):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order()
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(
+            boms[0].action_create_production_order()['res_id'])
+        package = self.package(order, boms)
+        Requirement = self.env['sab.purchase.requirement']
+        action = production.action_sab_view_dispatch_material()
+        self.assertFalse(Requirement.search(action['domain']))
+        package.action_release_for_purchase()
+        action = production.action_sab_view_dispatch_material()
+        expected = package.purchase_requirement_ids.filtered(
+            lambda row: row.source_cabinet_bom_id == boms[0])
+        self.assertTrue(expected)
+        self.assertEqual(Requirement.search(action['domain']), expected)
+        self.assertEqual(action['views'], [(self.env.ref(
+            'sab_project.view_sab_production_material_readonly_list').id, 'list')])
+        self.assertFalse(action['context']['create'])
+        self.assertFalse(action['context']['edit'])
+        self.assertFalse(action['context']['delete'])
+        other = self.env['sab.production.order'].browse(
+            boms[1].action_create_production_order()['res_id'])
+        self.assertFalse(Requirement.search(other.action_sab_view_dispatch_material()['domain']) & expected)
+        commission = production.action_sab_view_dispatch_commissioning()
+        self.assertFalse(self.env['stock.move'].search(commission['domain']))
+        self.assertIn(('sab_source_cabinet_bom_id', '=', boms[0].id), commission['domain'])
+        self.assertEqual(commission['views'], [(self.env.ref(
+            'sab_project.view_sab_production_commission_readonly_list').id, 'list')])
+
     def test_direct_state_write_cannot_bypass_technical_release(self):
         order = self.order(); bom = self.cabinets(order)[0]
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
