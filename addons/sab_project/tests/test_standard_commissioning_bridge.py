@@ -146,6 +146,9 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         purchase_order.button_confirm()
         if purchase_order.state == "to approve":
             purchase_order.button_approve()
+        purchase_order._sab_dispatch_write({
+            "sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now(),
+        })
 
         receipt = purchase_order.picking_ids.filtered(
             lambda picking: picking.picking_type_id.code == "incoming"

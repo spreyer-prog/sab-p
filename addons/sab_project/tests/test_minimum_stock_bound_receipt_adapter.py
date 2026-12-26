@@ -53,6 +53,7 @@ class TestSabMinimumStockBoundReceiptAdapter(TransactionCase):
         order.button_confirm()
         if order.state == 'to approve':
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, 'purchase')
         self.assertFalse(order.sab_is_suite_order)
         order.order_line.ensure_one()

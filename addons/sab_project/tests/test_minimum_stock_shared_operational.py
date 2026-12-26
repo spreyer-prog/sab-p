@@ -189,6 +189,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         order.button_confirm()
         if order.state == 'to approve':
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         wizard_model = self.env['sab.receipt.entry']
         entry = wizard_model.browse(order.action_sab_receipt_entry()['res_id'])
         self.assertEqual(len(entry.line_ids), 1)
@@ -320,6 +321,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         order_a.button_confirm()
         if order_a.state == "to approve":
             order_a.button_approve()
+        order_a._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order_a.state, "purchase")
         self.assertEqual(order_a.order_line.qty_received, 0.0)
         second.invalidate_recordset()
@@ -404,6 +406,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         order.button_confirm()
         if order.state == "to approve":
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         self.assertFalse(order.sab_is_suite_order)
         line = order.order_line
@@ -447,6 +450,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         order_a.button_confirm()
         if order_a.state == "to approve":
             order_a.button_approve()
+        order_a._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order_a.state, "purchase")
         receipt = order_a.picking_ids
         receipt.ensure_one()
@@ -498,6 +502,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         order.button_confirm()
         if order.state == "to approve":
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         receipt = order.picking_ids
         receipt.ensure_one()
@@ -554,6 +559,7 @@ class TestSabSharedMinimumStock(TestSabStandardPurchaseSelectionAndSupplierChoic
         self.assertEqual(free.sab_material_usage_state, 'stock')
         self.assertFalse(free.sab_purchase_requirement_id)
         order_a.button_approve()
+        order_a._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         entry = self.env['sab.receipt.entry'].browse(order_a.action_sab_receipt_entry()['res_id'])
         self.assertEqual(len(entry.line_ids), 1)
         self.assertEqual(entry.line_ids.open_qty, 11)
@@ -792,6 +798,7 @@ class TestSabCrossProjectAggregationPending(TestSabSharedMinimumStockPending):
         order.button_confirm()
         if order.state == "to approve":
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         check_allocations()
         self.assertEqual(order.sab_requirement_count, 2)

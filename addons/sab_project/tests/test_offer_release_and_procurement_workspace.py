@@ -158,6 +158,10 @@ class TestSabOfferReleaseAndProcurementWorkspace(TransactionCase):
                 "sequence": 10,
             }
         )
+        # Mirror the synthetic opening balance in Odoo before real stock removal.
+        self.product.odoo_product_id.is_storable = True
+        warehouse = self.env["stock.warehouse"].search([("company_id", "=", self.env.company.id)], limit=1)
+        self.env["stock.quant"]._update_available_quantity(self.product.odoo_product_id, warehouse.lot_stock_id, 2)
         self.env["sab.stock.movement"].create(
             {
                 "product_id": self.product.id,
@@ -227,6 +231,12 @@ class TestSabOfferReleaseAndProcurementWorkspace(TransactionCase):
         self.assertAlmostEqual(requirement.warehouse_stock_value, 20.0)
         self.assertEqual(package.purchase_release_state, "not_released")
 
+        with self.assertRaises(ValidationError):
+            package.action_complete_picking()
+        workspace_action = package.action_release_for_purchase()
+        self.assertEqual(workspace_action["res_model"], "sab.purchase.requirement")
+        self.assertIn(("bom_id", "=", package.id), workspace_action["domain"])
+
         package.picking_user_id = self.env.user
         package.action_assign_picking()
         picking_report = package.action_print_picking_list()
@@ -236,10 +246,6 @@ class TestSabOfferReleaseAndProcurementWorkspace(TransactionCase):
         self.assertAlmostEqual(requirement.commissioned_quantity, 2.0)
         self.assertAlmostEqual(requirement.shortage_quantity, 3.0)
         self.assertEqual(package.picking_state, "partial")
-
-        workspace_action = package.action_release_for_purchase()
-        self.assertEqual(workspace_action["res_model"], "sab.purchase.requirement")
-        self.assertIn(("bom_id", "=", package.id), workspace_action["domain"])
 
         with self.assertRaises(ValidationError):
             requirement.write({"quantity_to_order": -1.0})
@@ -270,7 +276,7 @@ class TestSabOfferReleaseAndProcurementWorkspace(TransactionCase):
                 "//button[@name='action_open_procurement_workspace']"
             )
         )
-        self.assertTrue(
+        self.assertFalse(
             dashboard_arch.xpath(
                 "//button[@name='action_release_for_purchase']"
             )

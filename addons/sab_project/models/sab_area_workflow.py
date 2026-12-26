@@ -1,0 +1,151 @@
+"""One handover boundary for planning, procurement, and goods receipt."""
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+from .sab_odoo_purchase_project_status import (
+    _readable_native_purchase_order, _verified_native_requirement_quantities,
+)
+
+
+class MaterialHandover(models.Model):
+    _inherit = 'sab.project.bom'
+
+    # The reverse relation also covers packages created by the original wizard.
+    sab_source_package_ids = fields.Many2many(
+        'sab.project.bom', 'sab_procurement_package_cabinet_rel',
+        'cabinet_bom_id', 'package_bom_id', readonly=True, copy=False,
+        string='Zugehörige Beschaffungspakete')
+    sab_handed_over = fields.Boolean(
+        string='An Einkauf übergeben', compute='_compute_sab_handed_over',
+        store=True, index=True, copy=False)
+    sab_buy_done = fields.Boolean(
+        string='Einkaufsbedarf gedeckt', compute='_compute_sab_buy_done', store=True, copy=False)
+    sab_order_overview = fields.Char(
+        string='Bestellnummer und Status', compute='_compute_sab_order_overview')
+    sab_has_orders = fields.Boolean(compute='_compute_sab_order_overview')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            self._sab_guard_area_fields(vals)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        self._sab_guard_area_fields(vals)
+        return super().write(vals)
+
+    @api.model
+    def _sab_guard_area_fields(self, vals):
+        if {'sab_handed_over', 'sab_source_package_ids', 'sab_buy_done'} & vals.keys():
+            raise AccessError(_('Der Übergabestand wird aus den freigegebenen Stücklisten ermittelt.'))
+
+    @api.depends('bom_scope', 'state', 'purchase_release_state',
+                 'sab_source_package_ids.bom_scope', 'sab_source_package_ids.state',
+                 'sab_source_package_ids.purchase_release_state')
+    def _compute_sab_handed_over(self):
+        for bom in self:
+            sources = bom.sab_source_package_ids if bom.bom_scope == 'cabinet' else bom
+            bom.sab_handed_over = any(
+                p.state == 'released' and p.bom_scope in ('total', 'procurement')
+                and p.purchase_release_state == 'released' for p in sources)
+
+    @staticmethod
+    def _sab_demand_covered(req):
+        if req.shortage_quantity <= 1e-9:
+            return True
+        order = req.odoo_purchase_order_id
+        if order:
+            if (order.state != 'purchase' or order.sab_order_dispatch_state != 'sent'
+                    or not order.sab_order_sent_at):
+                return False
+            try:
+                ordered, received = _verified_native_requirement_quantities(
+                    req, req.odoo_purchase_line_id, round_quantity=False)
+            except ValidationError:
+                return False
+            return ordered - received + 1e-9 >= req.shortage_quantity
+        return (req.purchase_order_id.state in ('sent', 'partial')
+                and req.purchase_order_line_id.quantity_remaining + 1e-9 >= req.shortage_quantity)
+
+    @api.depends('sab_handed_over', 'purchase_requirement_ids.state',
+                 'purchase_requirement_ids.quantity', 'purchase_requirement_ids.optional',
+                 'purchase_requirement_ids.stock_movement_ids.quantity',
+                 'purchase_requirement_ids.stock_movement_ids.movement_type',
+                 'purchase_requirement_ids.purchase_order_line_id.quantity_remaining',
+                 'purchase_requirement_ids.purchase_order_id.state',
+                 'purchase_requirement_ids.odoo_purchase_order_id.state',
+                 'purchase_requirement_ids.odoo_purchase_order_id.sab_order_sent_at',
+                 'purchase_requirement_ids.odoo_purchase_order_id.sab_order_dispatch_state',
+                 'purchase_requirement_ids.odoo_purchase_line_id.product_qty',
+                 'purchase_requirement_ids.odoo_purchase_line_id.qty_received')
+    def _compute_sab_buy_done(self):
+        for bom in self:
+            demands = bom.purchase_requirement_ids.filtered(lambda r: not r.optional and r.state != 'cancel')
+            bom.sab_buy_done = bool(bom.sab_handed_over and demands and all(
+                self._sab_demand_covered(r) for r in demands))
+
+    def _sab_visible_orders(self):
+        self.ensure_one()
+        self.check_access('read')
+        result = self.env['purchase.order']
+        if self.bom_scope == 'procurement' and self.sab_handed_over:
+            for req in self.purchase_requirement_ids.filtered(lambda r: r.state != 'cancel'):
+                order = _readable_native_purchase_order(req.odoo_purchase_line_id)
+                if order and order.sab_is_suite_order:
+                    result |= order
+        return result
+
+    @api.depends_context('uid', 'company')
+    @api.depends('sab_handed_over', 'purchase_requirement_ids.state',
+                 'purchase_requirement_ids.odoo_purchase_order_id.sab_dashboard_order_status',
+                 'purchase_requirement_ids.odoo_purchase_order_id.name')
+    def _compute_sab_order_overview(self):
+        for bom in self:
+            orders = bom._sab_visible_orders()
+            bom.sab_has_orders = bool(orders)
+            bom.sab_order_overview = ', '.join(
+                '%s · %s' % (o.name, o.sab_dashboard_order_status) for o in orders
+            ) or (_('Durch Bestand gedeckt') if bom.sab_buy_done else _('Keine Bestellung verknüpft'))
+
+    def action_sab_open_linked_orders(self):
+        orders = self._sab_visible_orders()
+        if not orders:
+            raise ValidationError(_('Keine einsehbare Bestellung verknüpft.'))
+        action = self.env['ir.actions.actions']._for_xml_id('sab_project.action_sab_order_dashboard')
+        action.update(domain=[('id', 'in', orders.ids)], context={'create': False, 'sab_order_dashboard': True})
+        return action
+
+
+class ReceiptAfterDispatch(models.Model):
+    _inherit = 'purchase.order'
+
+    def _sab_check_receipt_access(self):
+        self.check_access('read')
+        for order in self.filtered('sab_is_suite_order'):
+            if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                    or self.env.user.has_group('sab_project.group_sab_warehouse')):
+                raise AccessError(_('Wareneingänge werden im Lager bearbeitet.'))
+            if (order.state != 'purchase' or order.sab_order_dispatch_state != 'sent'
+                    or not order.sab_order_sent_at):
+                raise ValidationError(_('Der Wareneingang benötigt einen bestätigten Bestellversand.'))
+
+    def _sab_receipt_entry_data(self):
+        self._sab_check_receipt_access()
+        return super()._sab_receipt_entry_data()
+
+    def action_view_picking(self):
+        self._sab_check_receipt_access()
+        return super().action_view_picking()
+
+    def action_sab_recover_receipt(self):
+        self._sab_check_receipt_access()
+        return super().action_sab_recover_receipt()
+
+
+class ReceiptLineAfterDispatch(models.Model):
+    _inherit = 'purchase.order.line'
+
+    def action_sab_open_receipt_from_overview(self):
+        self.check_access('read')
+        self.order_id._sab_check_receipt_access()
+        return super().action_sab_open_receipt_from_overview()

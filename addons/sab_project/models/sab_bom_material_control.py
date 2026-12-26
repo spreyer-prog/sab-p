@@ -350,28 +350,10 @@ class MaterialBom(models.Model):
         # Dashboard navigation changes only the destination, never the existing
         # release, acknowledgement or requirement preparation workflow.
         matrix_requested = self.env.context.get('sab_open_procurement_matrix') is True
-        if matrix_requested:
-            self.ensure_one()
-            self.check_access('read')
-        if (matrix_requested and self.sab_cabinet_first and self.bom_scope == 'procurement'
-                and self.purchase_release_state != 'released'):
-            # Purchasing may review and optimize the checked material before
-            # the separate commercial authorization. No demands, reservations,
-            # acknowledgement or purchase order are created by opening it.
-            _purchaser(self.env)
-            self._sab_purchase_workflow_order()
-            self._sab_assert_material_ready()
-            self.action_open_material_groups()
-            return {
-                'type': 'ir.actions.act_window',
-                'name': _('Einkaufsbearbeitung – Materialmatrix'),
-                'res_model': self._name,
-                'res_id': self.id,
-                'view_mode': 'form',
-                'views': [(self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')],
-                'target': 'current',
-                'context': {'sab_open_procurement_matrix': False},
-            }
+        self.ensure_one()
+        self.check_access('read')
+        if self.purchase_release_state != 'released':
+            raise ValidationError(_('Bitte die Gesamtstückliste zuerst ausdrücklich an den Einkauf freigeben.'))
         action = super().action_open_procurement_workspace()
         if self.sab_cabinet_first and self.bom_scope == 'procurement':
             grouped = self.action_open_material_groups()

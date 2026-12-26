@@ -46,9 +46,6 @@
                     <button name="action_sab_matrix_add_multiple" type="object"
                             string="Material mehreren Verteilern hinzufügen" class="btn-secondary"
                             groups="project.group_project_manager,base.group_system"/>
-                    <button name="action_sab_export_material_matrix" type="object"
-                            string="Materialmatrix als Excel" class="btn-secondary"
-                            groups="base.group_user"/>
                     <button name="action_sab_print_material_matrix" type="object"
                             string="Materialmatrix drucken" class="btn-secondary" groups="base.group_user"/>
                     <button name="action_open_procurement_package_wizard" type="object"
@@ -85,7 +82,7 @@
                             <field name="name"/>
                             <field name="purchase_release_state"/>
                             <button name="action_sab_matrix_open_bom" type="object" string="Gesamtstückliste öffnen" icon="fa-list"/>
-                            <button name="action_open_material_groups" type="object" string="Material bearbeiten" icon="fa-pencil"
+                            <button name="action_open_material_groups" type="object" string="Material bearbeiten" icon="fa-pencil" invisible="purchase_release_state != 'released'"
                                     groups="sab_project.group_sab_purchasing,base.group_system"/>
                             <button name="action_review_purchase_costs" type="object" string="Für Einkauf freigeben"
                                     invisible="purchase_release_state == 'released'"
@@ -116,7 +113,7 @@
                 <field name="sab_material_technical_delta" string="Δ Technik" invisible="not sab_material_technical_known or sab_material_zero_price_count &gt; 0"
                        decoration-danger="sab_material_technical_delta &gt; 0" decoration-success="sab_material_technical_delta &lt; 0"/>
                 <button name="action_sab_matrix_open_bom" type="object" string="Gesamtstückliste öffnen" icon="fa-list"/>
-                <button name="action_open_material_groups" type="object" string="Material bearbeiten" icon="fa-pencil"
+                <button name="action_open_material_groups" type="object" string="Material bearbeiten" icon="fa-pencil" invisible="purchase_release_state != 'released'"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <button name="action_review_purchase_costs" type="object" string="Für Einkauf freigeben"
                         invisible="purchase_release_state == 'released'"

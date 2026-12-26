@@ -115,6 +115,7 @@ class TechnicalMatrix(models.Model):
         company, boms, editable, names, snapshots, version = self._sab_grid_state()
         columns = [{'id': b.id, 'name': names[b.id], 'editable': b in editable,
                     'state': b.state,
+                    'purchaseReleased': b.sab_handover_package_id.purchase_release_state == 'released',
                     'packageReference': b.sab_handover_package_id.procurement_reference or ''}
                    for b in boms]
         rows = {}

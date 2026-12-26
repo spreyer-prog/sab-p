@@ -600,9 +600,14 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(package.purchase_requirement_ids)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             package.action_open_procurement_workspace()
-        direct = package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
-        self.assertEqual(direct['res_model'], 'sab.project.bom')
-        self.assertEqual(direct['res_id'], package.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        self.assertFalse((package | boms).filtered('sab_handed_over'))
+        for xml_id in ('action_sab_procurement_dashboard', 'action_sab_procurement_new_boms'):
+            domain = literal_eval(self.env.ref('sab_project.' + xml_id).domain)
+            self.assertFalse(package.filtered_domain(domain))
+        queue = self.env.ref('sab_project.action_sab_technical_queue')
+        self.assertEqual((package | boms).filtered_domain(literal_eval(queue.domain)), package | boms)
         self.assertEqual(package.purchase_release_state, 'not_released')
         self.assertFalse(package.procurement_acknowledged)
         self.assertFalse(package.purchase_requirement_ids)
@@ -613,6 +618,10 @@ class TestCabinetFirstBom(TransactionCase):
         before = self.env['purchase.order'].search_count([])
         package.action_release_for_purchase()
         self.assertEqual(package.purchase_release_state, 'released')
+        self.assertFalse(package.procurement_acknowledged)
+        self.assertTrue(all((package | boms).mapped('sab_handed_over')))
+        dashboard = self.env.ref('sab_project.action_sab_procurement_dashboard')
+        self.assertEqual(package.filtered_domain(literal_eval(dashboard.domain)), package)
         self.assertEqual(len(package.purchase_requirement_ids), 2)
         ids = set(package.purchase_requirement_ids.ids)
         grouped = package.action_open_procurement_workspace()

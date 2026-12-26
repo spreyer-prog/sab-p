@@ -22,6 +22,7 @@ class SabProjectBomProcurementWorkspace(models.Model):
         model_id = self.env["ir.model"]._get_id(self._name)
         for bom in self.filtered(
             lambda record: getattr(record, "bom_scope", "total") == "procurement"
+            and record.purchase_release_state == "released" and record.state == "released"
         ):
             for user in purchasing_group.user_ids.filtered("active"):
                 existing = self.env["mail.activity"].sudo().search_count(

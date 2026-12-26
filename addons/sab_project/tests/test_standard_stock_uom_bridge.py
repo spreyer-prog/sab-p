@@ -117,6 +117,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         if order.state == "to approve":
             order.button_approve()
         self.assertEqual(order.state, "purchase")
+        order._sab_dispatch_write({"sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now()})
         return cabinet, package, requirement, order, reference, basis
 
     def _incoming(self, order):
@@ -1125,7 +1126,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertAlmostEqual(requirement.project_reserved_quantity, 0)
         self._assert_basis(cabinet, basis)
 
-    def test_same_article_two_cabinet_commissioning_keeps_assignment(self):
+    def _two_cabinet_receipt(self):
         reference = self.env.ref("uom.product_uom_unit")
         self.product.write({"price_mode": "fixed", "fixed_purchase_price": 25})
         self.supplier_product.write({"unit": "pcs", "purchase_price": 25})
@@ -1172,6 +1173,7 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         if order.state == "to approve":
             order.button_approve()
         self.assertEqual(order.state, "purchase")
+        order._sab_dispatch_write({"sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now()})
         receipt = self._incoming(order)
         receipt.write({"sab_supplier_delivery_note_number": "SYN-UV-RECEIPT",
                        "sab_supplier_delivery_note_date": fields.Date.today()})
@@ -1184,6 +1186,35 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         requirements.invalidate_recordset()
         for requirement in requirements:
             self.assertAlmostEqual(requirement.project_reserved_quantity, requirement.quantity)
+        return package, requirements, product, order, cabinets
+
+    def test_warehouse_selection_only_consumes_selected_cabinet_once(self):
+        package, requirements, _product, _order, _cabinets = self._two_cabinet_receipt()
+        warehouse = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Lager Test", "login": "test-lager-auswahl@example.invalid",
+            "group_ids": [Command.set([self.env.ref("base.group_user").id,
+                                       self.env.ref("sab_project.group_sab_warehouse").id])],
+        })
+        first, second = requirements.sorted("id").with_user(warehouse)
+        first.action_sab_take_commissioning()
+        self.assertEqual(package.picking_user_id, warehouse)
+        self.assertEqual(first.sab_commission_ready_qty, first.quantity)
+        result = first.action_sab_commission_selection()
+        picking = self.env["stock.picking"].browse(result["domain"][0][2])
+        self.assertEqual(picking.sab_source_cabinet_bom_ids, first.source_cabinet_bom_id)
+        self.assertEqual(package.picking_state, "partial")
+        self.assertEqual(first.sab_commission_pending_qty, 0)
+        self.assertEqual(second.sab_commission_pending_qty, second.quantity)
+        self.assertEqual(second.sab_commission_ready_qty, second.quantity)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_commission_selection()
+        self.assertEqual(second.commissioned_quantity, 0)
+        second.action_sab_commission_selection()
+        self.assertEqual(package.picking_state, "done")
+        self.assertEqual(second.sab_commission_pending_qty, 0)
+
+    def test_same_article_two_cabinet_commissioning_keeps_assignment(self):
+        package, requirements, product, order, cabinets = self._two_cabinet_receipt()
         package.write({"picking_user_id": self.env.user.id})
         result = package.action_complete_picking()
         picking = self.env["stock.picking"].browse(result["domain"][0][2])
@@ -1229,6 +1260,9 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         legacy = self.env['sab.purchase.requirement'].create({
             'bom_line_id': legacy_bom.line_ids.id,
         })
+        self.project.invalidate_recordset()
+        self.assertNotIn(legacy, self.project._sab_current_procurement_requirements())
+        legacy_bom.action_release_for_purchase()
         self.project.invalidate_recordset()
         expected = modern | legacy
         self.assertEqual(set(self.project._sab_current_procurement_requirements().ids), set(expected.ids))

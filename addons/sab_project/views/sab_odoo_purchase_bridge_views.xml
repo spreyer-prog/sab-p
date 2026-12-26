@@ -61,7 +61,7 @@
             </field>
             <filter name="proposal" position="after">
                 <filter name="standard_proposal" string="Odoo-Bestellvorschlag" domain="[('odoo_purchase_state','in',('draft','sent','to approve'))]"/>
-                <filter name="standard_ordered" string="Odoo-Bestellung – Lieferung offen" domain="[('odoo_purchase_state','=','purchase'),('odoo_receipt_status','!=','full')]"/>
+                <filter name="standard_ordered" string="Odoo-Bestellung – Lieferung offen" domain="[('odoo_purchase_state','=','purchase'),('odoo_purchase_order_id.sab_order_sent_at','!=',False),('odoo_purchase_order_id.sab_order_dispatch_state','=','sent'),('odoo_receipt_status','!=','full')]"/>
                 <filter name="standard_received" string="Odoo-Wareneingang vollständig" domain="[('odoo_receipt_status','=','full')]"/>
             </filter>
         </field>
@@ -116,7 +116,7 @@
                 <filter name="sab_active" string="Aktive Bestellungen" domain="[('state','!=','cancel')]"/>
                 <separator/>
                 <filter name="sab_drafts" string="Bestellvorschläge" domain="[('state','in',('draft','sent','to approve'))]"/>
-                <filter name="sab_open_receipts" string="Lieferung offen / prüfen" domain="[('state','=','purchase'),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]"/>
+                <filter name="sab_open_receipts" string="Lieferung offen / prüfen" domain="[('state','=','purchase'),('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]"/>
                 <filter name="sab_received" string="Wareneingang vollständig" domain="[('state','=','purchase'),('receipt_status','=','full'),('sab_receipt_has_open_qty','=',False),('sab_receipt_has_quantity_issue','=',False)]"/>
                 <filter name="sab_missing_receipt" string="Restwareneingang fehlt" domain="[('sab_receipt_recovery_needed','=',True)]"/>
                 <filter name="sab_to_invoice" string="Eingangsrechnung offen" domain="[('state','=','purchase'),('invoice_status','=','to invoice')]"/>
@@ -137,6 +137,7 @@
         <field name="arch" type="xml">
             <xpath expr="//sheet//field[@name='name'][1]" position="after">
                 <field name="sab_is_suite_order" invisible="1"/>
+                <field name="sab_order_sent_at" invisible="1"/>
                 <field name="sab_receipt_recovery_needed" invisible="1"/>
                 <field name="sab_receipt_has_open_qty" invisible="1"/>
                 <field name="sab_receipt_has_quantity_issue" invisible="1"/>
@@ -147,13 +148,13 @@
                         invisible="not sab_is_suite_order or state != 'draft'"
                         groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
-                        invisible="not sab_is_suite_order or state != 'purchase' or sab_receipt_recovery_needed or not sab_receipt_has_open_qty or sab_receipt_has_quantity_issue"
+                        invisible="True"
                         groups="sab_project.group_sab_purchasing"/>
-                <button name="action_sab_receipt_overview" type="object" string="Wareneingangsübersicht"
-                        invisible="not sab_is_suite_order or state != 'purchase'"
+                <button name="action_sab_receipt_overview" type="object" string="Lieferstatus"
+                        invisible="not sab_order_sent_at or not sab_is_suite_order or state != 'purchase'"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <button name="action_sab_recover_receipt" type="object" string="Restwareneingang wiederherstellen"
-                        class="btn-primary" invisible="not sab_receipt_recovery_needed or sab_receipt_has_quantity_issue"
+                        class="btn-primary" invisible="True"
                         groups="sab_project.group_sab_purchasing,base.group_system"
                         confirm="Offene Liefermengen wurden geprüft? Nur den fehlenden Wareneingang neu anlegen, keine Ware buchen und keine zweite Bestellung erzeugen."/>
             </xpath>
@@ -162,7 +163,7 @@
                     Bestell- und Lagerhistorie stimmen nicht eindeutig überein. Bitte die Mengenprüfung in der Wareneingangsübersicht klären; keine automatische Restbuchung.
                 </div>
                 <div class="alert alert-warning" role="alert" invisible="not sab_receipt_recovery_needed or sab_receipt_has_quantity_issue">
-                    Offene Bestellmengen ohne buchbaren Wareneingang. Der Einkauf kann den fehlenden Restwareneingang wiederherstellen. Abgeschlossene Buchungen bleiben unverändert.
+                    Offene Bestellmengen ohne buchbaren Wareneingang. Das Lager kann den fehlenden Restwareneingang wiederherstellen. Abgeschlossene Buchungen bleiben unverändert.
                 </div>
                 <div class="alert alert-info" role="alert" invisible="not sab_is_suite_order">
                     Diese Bestellung wurde aus dem SAB-P-Materialbedarf erzeugt. Projekt-, Verteiler-, Wareneingangs- und Rechnungszuordnung werden im Hintergrund durchgängig erhalten.
@@ -301,6 +302,7 @@
         <field name="arch" type="xml">
             <xpath expr="//button[@name='action_view_picking']" position="attributes">
                 <attribute name="string">Wareneingänge öffnen</attribute>
+                <attribute name="invisible" add="sab_is_suite_order" separator=" or "/>
             </xpath>
             <xpath expr="//button[@name='action_view_picking']/field[@name='incoming_picking_count']" position="attributes">
                 <attribute name="string">Wareneingang</attribute>
@@ -324,7 +326,7 @@
         <field name="view_mode">list,form</field>
         <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
         <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
-        <field name="domain">[('sab_is_suite_order','=',True),('state','=','purchase'),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]</field>
+        <field name="domain">[('sab_is_suite_order','=',True),('state','=','purchase'),('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]</field>
         <field name="context">{'create': False}</field>
     </record>
 
@@ -544,13 +546,13 @@
                 <field name="sab_receipt_quantity_issue" readonly="1" optional="show"/>
                 <field name="sab_receipt_line_recovery_needed" column_invisible="True"/>
                 <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
-                        invisible="sab_receipt_line_status not in ('open', 'partial') or sab_receipt_line_recovery_needed"
+                        invisible="True"
                         groups="sab_project.group_sab_purchasing"/>
                 <button name="action_sab_open_receipt_from_overview" type="object" string="Wareneingang öffnen"
-                        invisible="sab_receipt_line_status not in ('open', 'partial') or sab_receipt_line_recovery_needed"
+                        invisible="True"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <button name="action_sab_recover_receipt_from_overview" type="object" string="Restwareneingang wiederherstellen"
-                        invisible="sab_receipt_line_status not in ('open', 'partial') or not sab_receipt_line_recovery_needed"
+                        invisible="True"
                         groups="sab_project.group_sab_purchasing,base.group_system"
                         confirm="Offene Liefermengen wurden geprüft? Nur den fehlenden Wareneingang neu anlegen, keine Ware buchen und keine zweite Bestellung erzeugen."/>
             </list>

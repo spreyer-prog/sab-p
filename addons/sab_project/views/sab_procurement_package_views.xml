@@ -112,28 +112,28 @@
             </button>
             <xpath expr="//form/header" position="inside">
                 <button name="action_sab_open_source_cabinets" type="object"
-                        string="Enthaltene Verteiler öffnen" icon="fa-th-large"
+                        string="Verteiler" icon="fa-th-large"
                         invisible="bom_scope != 'procurement' or source_cabinet_count == 0"/>
                 <button name="action_assign_picking"
                         type="object"
                         string="Kommissionierung zuweisen"
-                        invisible="bom_scope != 'procurement' or state != 'released' or not picking_user_id"
-                        groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing,project.group_project_manager"/>
+                        invisible="bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released' or not picking_user_id"
+                        groups="sab_project.group_sab_warehouse,base.group_system"/>
                 <button name="action_print_picking_list"
                         type="object"
                         string="Kommissionierliste drucken"
-                        invisible="bom_scope != 'procurement' or state != 'released'"
-                        groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing,project.group_project_manager"/>
+                        invisible="bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released'"
+                        groups="sab_project.group_sab_warehouse,base.group_system"/>
                 <button name="action_complete_picking"
                         type="object"
                         string="Reserviertes Material kommissionieren"
                         class="btn-primary"
-                        invisible="bom_scope != 'procurement' or state != 'released' or not picking_user_id"
-                        groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing,project.group_project_manager"/>
+                        invisible="bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released' or not picking_user_id"
+                        groups="sab_project.group_sab_warehouse,base.group_system"/>
                 <button name="action_open_extra_line_wizard"
                         type="object"
                         string="Zusatzposition hinzufügen"
-                        invisible="bom_scope != 'procurement' or state != 'released'"
+                        invisible="bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released'"
                         groups="sab_project.group_sab_purchasing,project.group_project_manager"/>
             </xpath>
             <field name="scope_key" position="after">
@@ -197,7 +197,7 @@
             <field name="bom_scope" position="after">
                 <field name="procurement_reference" optional="show"/>
                 <field name="source_cabinet_count" optional="show"/>
-                <field name="picking_state" widget="badge" optional="show"/>
+                <field name="picking_state" widget="badge" optional="hide"/>
             </field>
         </field>
     </record>
@@ -244,6 +244,10 @@
             </field>
             <field name="project_id" position="after">
                 <field name="procurement_reference" string="MA-Nr."/>
+                <field name="sab_order_overview"/>
+                <field name="sab_has_orders" column_invisible="True"/>
+                <button name="action_sab_open_linked_orders" type="object" string="Bestellungen" icon="fa-external-link"
+                        invisible="not sab_has_orders" groups="sab_project.group_sab_purchasing,base.group_system"/>
             </field>
             <field name="name" position="attributes">
                 <attribute name="string">Beschaffungspaket</attribute>
@@ -252,11 +256,11 @@
             <field name="name" position="after">
                 <field name="source_cabinet_count" string="Schaltschränke"/>
                 <button name="action_sab_open_source_cabinets" type="object"
-                        string="Enthaltene Verteiler öffnen" icon="fa-th-large"
+                        string="Verteiler" icon="fa-th-large"
                         invisible="source_cabinet_count == 0"/>
-                <field name="procurement_acknowledged" string="Geöffnet" widget="boolean_toggle" readonly="1"/>
-                <field name="picking_user_id" string="Kommissionierung" optional="show"/>
-                <field name="picking_state" widget="badge" optional="show"/>
+                <field name="procurement_acknowledged" string="Geöffnet" optional="hide" readonly="1"/>
+                <field name="picking_user_id" string="Kommissionierung" optional="hide"/>
+                <field name="picking_state" widget="badge" optional="hide"/>
             </field>
         </field>
     </record>
@@ -294,11 +298,11 @@
     </record>
 
     <record id="action_sab_procurement_dashboard" model="ir.actions.act_window">
-        <field name="domain">[('state','=','released'),('bom_scope','=','procurement')]</field>
+        <field name="domain">[('state','=','released'),('purchase_release_state','=','released'),('bom_scope','=','procurement')]</field>
     </record>
 
     <record id="action_sab_procurement_new_boms" model="ir.actions.act_window">
-        <field name="domain">[('state','=','released'),('bom_scope','=','procurement'),('procurement_acknowledged','=',False)]</field>
+        <field name="domain">[('state','=','released'),('purchase_release_state','=','released'),('bom_scope','=','procurement'),('procurement_acknowledged','=',False)]</field>
     </record>
 
     <record id="sab_stock_root_menu" model="ir.ui.menu">
@@ -363,7 +367,7 @@
         <field name="priority">310</field>
         <field name="arch" type="xml">
             <xpath expr="//page[@name='sab_total_material']/field[@name='sab_purchase_requirement_ids']" position="attributes">
-                <attribute name="domain">[('bom_id.bom_scope','=','procurement'),('state','!=','cancel')]</attribute>
+                <attribute name="domain">[('bom_id.bom_scope','=','procurement'),('bom_id.sab_handed_over','=',True),('state','!=','cancel')]</attribute>
             </xpath>
         </field>
     </record>

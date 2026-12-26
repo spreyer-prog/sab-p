@@ -46,3 +46,11 @@ from .models import sab_purchase_lifecycle_atomicity
 
 from .models import sab_purchase_ntg_invoice_draft
 from .models import sab_purchase_ntg_final_draft
+from .models import sab_order_dispatch
+from .models import sab_order_dashboard
+from .models import sab_purchase_cost_review
+from .models import sab_area_workflow
+from .models import sab_warehouse_products
+from .models import sab_material_stock_plan
+from .models import sab_prepick
+from .models import sab_warehouse_recovery

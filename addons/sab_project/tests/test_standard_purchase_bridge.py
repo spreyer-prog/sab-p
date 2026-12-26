@@ -293,6 +293,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         purchase_order.button_confirm()
         if purchase_order.state == "to approve":
             purchase_order.button_approve()
+        purchase_order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(purchase_order.state, "purchase")
         return cabinet, total, package, requirement, purchase_order
 
@@ -490,6 +491,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         assert_atomic_failure('button_approve', 'to approve', 'purchase',
                               'Bestellung freigegeben durch ')
         purchase.button_approve()
+        purchase._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(purchase.state, 'purchase')
         self.assertEqual(len(purchase.picking_ids), 1)
 
@@ -1384,6 +1386,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertNotIn(note, order._sab_confirmation_lines())
         allocations = free._sab_allocation_rows()
         order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         original_date = fields.Date.to_date(free.date_planned)
         self.assertEqual(free.sab_ordered_quantity_snapshot, 5)
@@ -1527,6 +1530,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         yesterday = today - timedelta(days=1)
         tomorrow = today + timedelta(days=1)
         order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         order.write({"sab_supplier_confirmation_number": "SYN-AB-LATE",
                      "sab_supplier_confirmation_date": today})
@@ -1763,6 +1767,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                 finally:
                     record.write({"active": True})
         order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         self.assertTrue(order.picking_ids)
         self.assertFalse(order.invoice_ids)
@@ -2033,6 +2038,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         check_allocations()
         self.assertFalse(target.picking_ids or target.invoice_ids)
         target.button_approve()
+        target._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(target.state, 'purchase')
         receipt = target.picking_ids.filtered(lambda row: row.picking_type_id.code == 'incoming')
         self.assertEqual(len(receipt), 1)
@@ -2262,6 +2268,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(free.product_qty, 5)
         free.write({"discount": 20})
         purchase_order.button_approve()
+        purchase_order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(purchase_order.state, "purchase")
         # A legacy confirmed order must not turn a foreign price into company EK.
         # SQL is restricted to this synthetic fixture; restore before receipt.
@@ -2361,6 +2368,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertFalse(independent.sab_project_ids or independent.sab_procurement_bom_ids)
         self.assertEqual(independent.order_line.sab_material_usage_state, "stock")
         independent.button_approve()
+        independent._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(independent.state, "purchase")
         for idx in (1, 2):
             entry = self.env["sab.receipt.entry"].browse(
@@ -2455,6 +2463,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             check_allocations()
 
         order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         check_allocations()
         entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
         self.assertEqual(len(entry.line_ids), 1)
@@ -3247,6 +3256,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         order.button_confirm()
         if order.state == 'to approve':
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, 'purchase')
         receipt = order.picking_ids.filtered(lambda p: p.picking_type_id.code == 'incoming'
                                              and p.state not in ('done', 'cancel'))
@@ -3671,6 +3681,7 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         order.button_confirm()
         if order.state == 'to approve':
             order.button_approve()
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, 'purchase')
         check_allocations()
         self.assertEqual(order.sab_requirement_count, 7)

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_prepick_list" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.prepick.list</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <list string="Vorkommissionierung" create="0" delete="0" editable="bottom"
+                  default_order="project_id,source_cabinet_bom_id,sequence,id"
+                  decoration-warning="sab_prepick_line_state == 'review'">
+                <field name="project_id" readonly="1"/>
+                <field name="source_cabinet_bom_id" string="Verteiler" readonly="1"/>
+                <field name="bom_id" string="Materialanforderung" readonly="1" optional="hide"/>
+                <field name="odoo_product_id" string="Artikel" readonly="1"/>
+                <field name="quantity" string="Bedarf" readonly="1"/>
+                <field name="unit" readonly="1"/>
+                <field name="sab_prepick_target"/>
+                <field name="sab_prepick_qty" readonly="sab_prepick_line_state != 'open'"/>
+                <field name="sab_prepick_missing" invisible="sab_prepick_line_state != 'review'"/>
+                <field name="shortage_quantity" string="Restbedarf" readonly="1"/>
+                <field name="sab_prepick_line_state" widget="badge"/>
+                <field name="sab_prepick_user_id" optional="hide"/>
+                <field name="sab_prepick_at" optional="hide"/>
+                <button name="action_sab_prepick_report" type="object" string="Entnahme bestätigen"
+                        class="btn-primary" invisible="sab_prepick_line_state != 'open'"
+                        confirm="Die tatsächlich gefundene Menge buchen? Bei Fehlbestand auch 0 eintragen. Die Differenz bleibt bis zur Nachzählung gesperrt."/>
+                <button name="action_sab_prepick_found" type="object" string="Wiedergefunden"
+                        invisible="sab_prepick_line_state != 'review'"
+                        confirm="Die gesamte Fehlmenge wurde wiedergefunden und soll erneut zur Entnahme bereitstehen?"/>
+                <button name="action_sab_prepick_count" type="object" string="Nachzählen" class="btn-primary"
+                        invisible="sab_prepick_line_state != 'review'"/>
+                <button name="action_sab_prepick_reconcile" type="object" string="Odoo bereits korrigiert"
+                        groups="stock.group_stock_manager,base.group_system" invisible="sab_prepick_line_state != 'review'"
+                        confirm="Ist der Odoo-Inventurbestand nachgezählt und berichtigt? Die belegte Differenz wird im SAB-P-Lagerjournal ohne Projektverbrauch ausgebucht und für die Nachbestellung berücksichtigt."/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_prepick_count" model="ir.ui.view">
+        <field name="name">sab.warehouse.count.prepick</field>
+        <field name="model">sab.warehouse.count</field>
+        <field name="inherit_id" ref="view_sab_warehouse_count"/>
+        <field name="arch" type="xml">
+            <field name="product_id" position="before">
+                <field name="sab_prepick_requirement_id" invisible="not sab_prepick_requirement_id"
+                       options="{'no_open': True}"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_sab_prepick_search" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.prepick.search</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <search string="Vorkommissionierung">
+                <field name="project_id"/>
+                <field name="source_cabinet_bom_id"/>
+                <field name="odoo_product_id"/>
+                <filter name="pending" string="Offen" domain="[('sab_prepick_line_state','in',['open','review'])]"/>
+                <filter name="differences" string="Nachzählung" domain="[('sab_prepick_line_state','=','review')]"/>
+                <group>
+                    <filter name="project" string="Projekt" context="{'group_by':'project_id'}"/>
+                    <filter name="cabinet" string="Verteiler" context="{'group_by':'source_cabinet_bom_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_sab_prepick" model="ir.actions.act_window">
+        <field name="name">Vorkommissionierung</field>
+        <field name="res_model">sab.purchase.requirement</field>
+        <field name="view_mode">list</field>
+        <field name="view_id" ref="view_sab_prepick_list"/>
+        <field name="search_view_id" ref="view_sab_prepick_search"/>
+        <field name="domain">[('bom_id.state','=','released'),('bom_id.bom_scope','=','procurement'),('bom_id.purchase_release_state','=','released'),('sab_prepick_line_state','in',['open','review','done']),('state','!=','cancel'),('optional','=',False),('bom_line_id.sab_material_removed','=',False)]</field>
+        <field name="context">{'create': False, 'search_default_pending': 1, 'search_default_project': 1, 'search_default_cabinet': 2}</field>
+    </record>
+</odoo>

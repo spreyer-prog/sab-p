@@ -590,6 +590,8 @@ class SabPurchaseRequirementOdooStockFinal(models.Model):
         "purchase_order_line_id.order_id.state",
         "purchase_order_id.state",
         "odoo_purchase_line_id.order_id.state",
+        "odoo_purchase_line_id.order_id.sab_order_dispatch_state",
+        "odoo_purchase_line_id.order_id.sab_order_sent_at",
         "odoo_purchase_line_id.product_qty",
         "odoo_purchase_line_id.qty_received",
         "odoo_purchase_line_id.qty_invoiced",
@@ -663,6 +665,10 @@ class SabPurchaseRequirementOdooStockFinal(models.Model):
             elif standard_line and standard_state == "purchase":
                 from .sab_odoo_purchase_project_status import _native_requirement_display_receipt_status
                 status = _native_requirement_display_receipt_status(requirement, standard_line)
+                order = standard_line.order_id
+                if status == "ordered" and order.sab_is_suite_order and (
+                        order.sab_order_dispatch_state != "sent" or not order.sab_order_sent_at):
+                    status = "approved"
             elif standard_line and standard_state in ("draft", "sent"):
                 status = "proposal"
             elif standard_line and standard_state == "to approve":

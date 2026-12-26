@@ -1,0 +1,84 @@
+"""Outbound mail checks with an isolated fake PDF, no transport and no recipients contacted."""
+from unittest.mock import patch
+
+from odoo import Command, fields
+from odoo.exceptions import AccessError, ValidationError
+from odoo.tests.common import TransactionCase, new_test_user
+
+
+class TestSabOrderDashboard(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.vendor = cls.env["res.partner"].create({
+            "name": "Bestellung Test", "email": "vendor@example.invalid", "supplier_rank": 1,
+        })
+        cls.product = cls.env["product.product"].create({
+            "name": "Prüfdienst", "type": "service", "purchase_ok": True,
+        })
+        cls.buyer = new_test_user(cls.env, login="order_dashboard_buyer",
+                                  email="buyer@example.invalid", groups="sab_project.group_sab_purchasing")
+        cls.warehouse = new_test_user(cls.env, login="order_dashboard_stock",
+                                      groups="sab_project.group_sab_warehouse")
+
+    def _order(self):
+        return self.env["purchase.order"].create({
+            "partner_id": self.vendor.id, "sab_is_suite_order": True,
+            "order_line": [Command.create({
+                "product_id": self.product.id, "name": self.product.name,
+                "product_qty": 1.0, "product_uom_id": self.product.uom_id.id,
+                "price_unit": 100.0, "date_planned": fields.Datetime.now(),
+            })],
+        })
+
+    def test_only_dashboard_buyer_and_real_approval(self):
+        order = self._order()
+        with self.assertRaises(AccessError):
+            order.write({"sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now()})
+        with self.assertRaises(AccessError):
+            order.with_context(sab_order_dashboard=True).with_user(self.buyer).action_sab_order_and_send()
+        self.assertEqual(order.state, "draft")
+        order.button_approve()
+        with self.assertRaises(AccessError):
+            order.with_user(self.buyer).action_sab_order_and_send()
+        with self.assertRaises(AccessError):
+            order.with_user(self.warehouse).with_context(sab_order_dashboard=True).action_sab_order_and_send()
+        with self.assertRaises(AccessError):
+            order.with_user(self.buyer).action_rfq_send()
+        with self.assertRaises(AccessError):
+            self.env.ref("purchase.email_template_edi_purchase_done").with_user(self.buyer)._send_check_access(order.ids)
+        self.assertFalse(order.sab_order_sent_at)
+
+    def test_separate_supplier_pdfs_and_no_duplicate_dispatch(self):
+        orders = self._order() | self._order()
+        orders.button_approve()
+        buyer = orders.with_user(self.buyer).with_context(sab_order_dashboard=True)
+        with (
+            patch.object(type(self.env["ir.actions.report"]), "_render_qweb_pdf",
+                         return_value=(b"%PDF-1.4 test", "pdf")) as render,
+            patch.object(type(self.env["mail.mail"]), "send_after_commit") as outbox,
+        ):
+            buyer.action_sab_order_and_send()
+            self.assertEqual(render.call_count, 2)
+            outbox.assert_called_once()
+            self.assertEqual(len(orders.sab_order_mail_id), 2)
+            self.assertFalse(orders.filtered("sab_order_sent_at"))
+            with self.assertRaises(ValidationError):
+                buyer.action_sab_order_and_send()
+            good, bad = orders
+            mail = good.sab_order_mail_id
+            self.assertEqual(mail._prepare_outgoing_list()[0]["email_to_normalized"], [self.vendor.email])
+            mail.write({"state": "sent"})
+            mail._postprocess_sent_message([], [self.vendor.email])
+            self.assertTrue(good.sab_order_sent_at)
+            self.assertEqual(good.sab_order_dispatch_state, "sent")
+            with self.assertRaises(ValidationError):
+                mail._prepare_outgoing_list()
+            failed = bad.sab_order_mail_id
+            failed.write({"email_to": "changed@example.invalid"})
+            with self.assertRaises(ValidationError):
+                failed._prepare_outgoing_list()
+            failed.write({"state": "exception"})
+            failed._postprocess_sent_message([], [], failure_type="mail_smtp")
+            self.assertFalse(bad.sab_order_sent_at)
+            self.assertEqual(bad.sab_order_dispatch_state, "failed")

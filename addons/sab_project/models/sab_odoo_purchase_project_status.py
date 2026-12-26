@@ -270,6 +270,9 @@ def _project_native_purchase_progress(requirement, line, required):
         line._sab_check_current_material_identity()
         ordered, received = _reconciled_native_requirement_quantities(requirement, line)
         state = order.state
+        if (state == 'purchase' and order.sab_is_suite_order
+                and (order.sab_order_dispatch_state != 'sent' or not order.sab_order_sent_at)):
+            state = 'preparing'
     except AccessError:
         return 0.0, 0.0, _("Die Bestellposition ist für diese Anzeige nicht vollständig einsehbar.")
     except ValidationError as error:
@@ -325,6 +328,8 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
         "sab_purchase_requirement_ids.odoo_purchase_line_id.qty_received",
         "sab_purchase_requirement_ids.odoo_purchase_line_id.qty_invoiced",
         "sab_purchase_requirement_ids.odoo_purchase_order_id.state",
+        "sab_purchase_requirement_ids.odoo_purchase_order_id.sab_order_dispatch_state",
+        "sab_purchase_requirement_ids.odoo_purchase_order_id.sab_order_sent_at",
         "sab_purchase_requirement_ids.purchase_order_line_id.quantity_ordered",
         "sab_purchase_requirement_ids.purchase_order_line_id.quantity_received",
         "sab_purchase_requirement_ids.purchase_order_id.state",
@@ -470,13 +475,15 @@ class ProjectProjectSabOdooProcurementStatus(models.Model):
                 state = "complete"
             elif received_quantity > 1e-9:
                 state = "partial"
-            elif any(order.state == "purchase" for order in standard_orders) or any(
+            elif any(order.state == "purchase" and (not order.sab_is_suite_order or
+                     (order.sab_order_dispatch_state == "sent" and order.sab_order_sent_at))
+                     for order in standard_orders) or any(
                 order.state in ("sent", "partial", "done")
                 for order in legacy_orders
             ):
                 state = "ordered"
             elif any(
-                order.state in ("draft", "sent", "to approve")
+                order.state in ("draft", "sent", "to approve", "purchase")
                 for order in standard_orders
             ) or any(
                 order.state in ("draft", "to_approve", "approved")

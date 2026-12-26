@@ -457,8 +457,10 @@ class TestMaterialControl(TransactionCase):
         order=self.order();cabinets=self.cabinets(order)
         cabinets[0].line_ids.supplier_product_id = self.supplier_product(self.product)
         package=self.package(order,cabinets)
-        action=package.action_release_for_purchase()
-        self.assertEqual(action['res_model'],'sab.bom.material.group')
+        action = package.action_release_for_purchase()
+        self.assertEqual(action['tag'], 'reload')
+        self.assertFalse(package.procurement_acknowledged)
+        self.assertEqual(package.action_open_procurement_workspace()['res_model'], 'sab.bom.material.group')
         wizard=self.edit(package.sab_material_group_ids)
         first=wizard.line_ids.filtered(lambda r:r.cabinet_bom_id==cabinets[0])
         first.quantity=9;self.apply(wizard)
@@ -3420,6 +3422,14 @@ class TestMaterialControl(TransactionCase):
         cabinet = self.cabinets(order)
         package = self.package(order, cabinet)
         buyer_package = package.with_user(buyer)
+        self.assertFalse(package.purchase_requirement_ids)
+        self.assertFalse(buyer_package.search([('id', 'in', (package | cabinet).ids)]))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            buyer_package.web_read({'name': {}, 'sab_material_summary': {}})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            buyer_package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
+        package.action_release_for_purchase()
+        self.assertEqual(buyer_package.search_count([('id', 'in', (package | cabinet).ids)]), 2)
         with self.assertRaises(AccessError):
             self.env['sab.production.order'].with_user(buyer).check_access('read')
         self.assertNotIn('production_order_count', buyer_package.fields_get(['production_order_count']))
@@ -3456,10 +3466,6 @@ class TestMaterialControl(TransactionCase):
                       str(data['sab_material_summary']))
         self.assertEqual(package.production_order_count, 0)
         self.assertIn('production_order_count', package.fields_get(['production_order_count']))
-        self.assertFalse(package.purchase_requirement_ids)
-        with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            buyer_package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()
-        package.action_release_for_purchase()
         requirement_ids = set(package.purchase_requirement_ids.ids)
         self.assertTrue(requirement_ids)
         direct = buyer_package.with_context(sab_open_procurement_matrix=True).action_open_procurement_workspace()

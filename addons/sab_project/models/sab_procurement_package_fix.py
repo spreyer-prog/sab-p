@@ -13,7 +13,9 @@ class SabProjectBomProcurementPackageFix(models.Model):
             )
         if getattr(self, "bom_scope", "total") != "procurement":
             return super().action_open_procurement_workspace()
-        self._sab_push_to_procurement_workspace()
+        # A dashboard visit must not redo handover, reservations or notifications.
+        if not self.purchase_requirement_ids and not self.sab_cabinet_first:
+            self._sab_push_to_procurement_workspace()
         if (
             self.env.user.has_group("sab_project.group_sab_purchasing")
             and not self.procurement_acknowledged

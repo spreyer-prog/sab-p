@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="access_sab_purchase_cost_review_buyer" model="ir.model.access">
+        <field name="name">Bestellkosten vergleichen Einkauf</field>
+        <field name="model_id" ref="model_sab_purchase_cost_review"/>
+        <field name="group_id" ref="sab_project.group_sab_purchasing"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_write" eval="True"/>
+    </record>
+    <record id="access_sab_purchase_cost_review_admin" model="ir.model.access">
+        <field name="name">Bestellkosten vergleichen Administration</field>
+        <field name="model_id" ref="model_sab_purchase_cost_review"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_write" eval="True"/>
+    </record>
+    <record id="view_sab_purchase_cost_review" model="ir.ui.view">
+        <field name="name">sab.purchase.cost.review.form</field>
+        <field name="model">sab.purchase.cost.review</field>
+        <field name="arch" type="xml">
+            <form string="Kostenvergleich vor dem Bestellen" create="0" delete="0" duplicate="0">
+                <p>Der Vergleich umfasst das gesamte verbindliche Material je Stückliste.
+                    Der Bestellwert umfasst nur die ausgewählten offenen Mengen.</p>
+                <field name="eligible_product_ids" invisible="1"/>
+                <field name="can_order" invisible="1"/>
+                <group invisible="not eligible_product_ids" string="Mindestbestand wieder auffüllen?">
+                    <field name="topup_ids" widget="many2many_checkboxes" domain="[('id', 'in', eligible_product_ids)]"/>
+                    <div class="text-muted" colspan="2">Nur bei markierten Artikeln wird die unten ausgewiesene Zusatzmenge für das freie Lager mitbestellt.</div>
+                </group>
+                <field name="review_html" nolabel="1" readonly="1"/>
+                <div class="alert alert-info" role="status">
+                    „Bestellen“ erstellt je Lieferant einen Entwurf. Freigabe und Versand erfolgen separat im Bestelldashboard.
+                </div>
+                <footer>
+                    <button name="action_order" type="object" invisible="not can_order" string="Bestellen" class="btn-primary"/>
+                    <button special="cancel" string="Zurück" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_purchase_cost_review_bom" model="ir.ui.view">
+        <field name="name">sab.project.bom.review.order</field>
+        <field name="model">sab.project.bom</field>
+        <field name="inherit_id" ref="sab_project.sab_bom_material_control_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_open_material_groups']" position="after">
+                <button name="action_sab_review_order_costs" type="object" string="Bestellen" class="btn-primary"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="state != 'released' or bom_scope != 'procurement' or not sab_cabinet_first or purchase_release_state != 'released'"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_sab_purchase_cost_review_groups" model="ir.ui.view">
+        <field name="name">sab.bom.material.group.review.order</field>
+        <field name="model">sab.bom.material.group</field>
+        <field name="inherit_id" ref="sab_project.sab_material_group_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_prepare_purchase']" position="attributes">
+                <attribute name="name">action_sab_review_order_costs</attribute>
+                <attribute name="string">Bestellen</attribute>
+                <attribute name="class">btn-primary</attribute>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_sab_purchase_cost_review_requirements" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.matrix.review.order</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="sab_project.sab_project_matrix_order_requirement_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_create_standard_purchase_orders_from_selection']" position="attributes">
+                <attribute name="name">action_sab_review_order_costs</attribute>
+                <attribute name="string">Bestellen</attribute>
+            </xpath>
+        </field>
+    </record>
+</odoo>

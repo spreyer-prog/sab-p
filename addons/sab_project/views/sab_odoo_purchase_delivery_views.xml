@@ -92,7 +92,7 @@
         <field name="view_mode">list</field>
         <field name="view_id" ref="view_sab_native_overdue_line_list"/>
         <field name="search_view_id" ref="view_sab_native_overdue_line_search"/>
-        <field name="domain">[('sab_delivery_overdue_days','&gt;',0)]</field>
+        <field name="domain">[('order_id.sab_order_dispatch_state','=','sent'),('order_id.sab_order_sent_at','!=',False),('sab_delivery_overdue_days','&gt;',0)]</field>
         <field name="context">{'create': False, 'edit': False, 'delete': False}</field>
     </record>
     <menuitem id="sab_native_overdue_line_menu" name="Überfällige Artikel"

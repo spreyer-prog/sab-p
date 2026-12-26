@@ -824,6 +824,7 @@ class ProjectProjectProcurementPackageOverview(models.Model):
         self.ensure_one()
         active = self.sab_purchase_requirement_ids.filtered(
             lambda requirement: requirement.state != "cancel" and not requirement.optional
+            and requirement.bom_id.purchase_release_state == "released"
         )
         package_requirements = active.filtered(
             lambda requirement: requirement.bom_id.bom_scope == "procurement"
@@ -863,7 +864,7 @@ class ProjectProjectProcurementPackageOverview(models.Model):
         for project in self:
             packages = project.sab_bom_ids.filtered(
                 lambda bom: bom.bom_scope == "procurement"
-                and bom.state == "released"
+                and bom.state == "released" and bom.purchase_release_state == "released"
             )
             if not packages:
                 continue

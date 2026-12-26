@@ -1,51 +1,126 @@
 from collections import defaultdict
 
-from odoo import fields, models, _
-from odoo.exceptions import ValidationError
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+
+from .sab_minimum_stock_transaction_gate import acquire_company_product_gates
+from .sab_stock_ledger_gate import acquire_stock_ledger_gates
+
+
+class SabWarehouseRequirement(models.Model):
+    _inherit = "sab.purchase.requirement"
+
+    sab_commission_picker_id = fields.Many2one(related="bom_id.picking_user_id", string="Zuständig")
+    sab_commission_pending_qty = fields.Float(
+        string="Noch offen", compute="_compute_sab_commission_quantities", digits=(16, 3))
+    sab_commission_ready_qty = fields.Float(
+        string="Jetzt buchbar", compute="_compute_sab_commission_quantities", digits=(16, 3))
+
+    @api.depends("quantity", "commissioned_quantity", "project_reserved_quantity", "state", "optional")
+    def _compute_sab_commission_quantities(self):
+        for line in self:
+            pending = 0.0 if line.optional or line.state == "cancel" else max(
+                line.quantity - line.commissioned_quantity, 0.0)
+            line.sab_commission_pending_qty = pending
+            line.sab_commission_ready_qty = min(max(line.project_reserved_quantity, 0.0), pending)
+
+    def action_sab_take_commissioning(self):
+        self.ensure_one()
+        self.check_access("read")
+        package = self.bom_id
+        package._sab_lock_commissioning_packages()
+        if package.picking_user_id:
+            raise ValidationError(_("Die Kommissionierung wurde bereits übernommen. Bitte neu laden."))
+        package.write({"picking_user_id": self.env.uid})
+        package.action_assign_picking()
+        return {"type": "ir.actions.client", "tag": "reload"}
+
+    def action_sab_commission_selection(self):
+        if not self or self.exists() != self:
+            raise ValidationError(_("Bitte aktuelle Materialpositionen auswählen."))
+        self.check_access("read")
+        packages = self.bom_id
+        if len(packages.project_id) != 1:
+            raise ValidationError(_("Bitte nur Positionen eines Projekts auswählen."))
+        with self.env.cr.savepoint():
+            return packages._sab_commission_requirements(self)
 
 
 class SabProjectBomOdoo19ProductionLocation(models.Model):
     _inherit = "sab.project.bom"
 
+    def _sab_check_standard_commissioning_user(self):
+        self.ensure_one()
+        if (self.env.is_superuser() or self.env.user.has_group("base.group_system")
+                or self.env.user.has_group("sab_project.group_sab_warehouse")):
+            return True
+        raise AccessError(_("Nur das Lager darf die Entnahme buchen."))
+
+    def _sab_lock_commissioning_packages(self):
+        self.check_access("write")
+        for package in self:
+            package._sab_check_standard_commissioning_user()
+        self.env.cr.execute("SELECT id FROM sab_project_bom WHERE id IN %s ORDER BY id FOR UPDATE",
+                            [tuple(self.ids)])
+        self.invalidate_recordset()
+        for package in self:
+            if (package.bom_scope != "procurement" or package.state != "released"
+                    or package.purchase_release_state != "released"
+                    or package.order_id.sudo().company_id != self.env.company):
+                raise ValidationError(_("Nur freigegebene Beschaffungspakete der aktuellen Firma sind zulässig."))
+        self._sab_assert_material_ready()
+
     def action_complete_picking(self):
         self.ensure_one()
-        if self.bom_scope != "procurement":
-            return super().action_complete_picking()
-        self._sab_check_standard_commissioning_user()
-        if not self.picking_user_id:
-            raise ValidationError(
-                "Die Kommissionierung muss vor der Buchung einem Mitarbeiter "
-                "zugewiesen werden."
-            )
+        with self.env.cr.savepoint():
+            return self._sab_commission_requirements()
 
-        requirements = self.purchase_requirement_ids.filtered(
-            lambda requirement: requirement.state != "cancel"
-            and not requirement.optional
-        )
+    def _sab_commission_requirements(self, selected=None):
+        self._sab_lock_commissioning_packages()
+        requirements = self.purchase_requirement_ids
+        if not requirements:
+            raise ValidationError(_("Kein Materialbedarf für die Kommissionierung vorhanden."))
+        self.env.cr.execute("SELECT id FROM sab_purchase_requirement WHERE id IN %s ORDER BY id FOR UPDATE",
+                            [tuple(requirements.ids)])
         requirements.invalidate_recordset()
-        quantities = {}
-        for requirement in requirements:
-            open_quantity = max(
-                (requirement.quantity or 0.0)
-                - (requirement.commissioned_quantity or 0.0),
-                0.0,
-            )
-            quantity = min(
-                max(requirement.project_reserved_quantity or 0.0, 0.0),
-                open_quantity,
-            )
-            if quantity > 1e-9:
-                if not requirement.odoo_product_id:
-                    raise ValidationError(
-                        f"Für {requirement.name} fehlt das Odoo-Produkt."
-                    )
-                quantities[requirement] = quantity
+        requirements = requirements.filtered(lambda r: r.state != "cancel" and not r.optional
+                                             and not r.bom_line_id.sab_material_removed)
+        if selected is not None and selected - requirements:
+            raise ValidationError(_("Die Auswahl ist nicht mehr aktuell. Bitte neu laden."))
+        candidates = requirements if selected is None else selected
+        candidates._sab_check_bom_source()
+        # Lock both ledgers before reading any reservation. Their write fences
+        # also reject stale transactions under PostgreSQL repeatable read.
+        products = candidates.odoo_product_id.ids
+        if products:
+            acquire_company_product_gates(self.env.cr, [(self.env.company.id, pid) for pid in products])
+            acquire_stock_ledger_gates(self.env.cr, [("native", pid) for pid in products])
+        ready = candidates.filtered(lambda r: r.sab_commission_ready_qty > 1e-9)
+        if not ready:
+            raise ValidationError(_("Für die Auswahl ist keine reservierte Restmenge verfügbar."))
+        created_pickings = self.env["stock.picking"]
+        for package in ready.bom_id.sorted("id"):
+            if not package.picking_user_id:
+                raise ValidationError(_("Bitte zuerst die Kommissionierung des Pakets übernehmen."))
+            package_lines = requirements.filtered(lambda r: r.bom_id == package)
+            created_pickings |= package._sab_post_reserved_lines(package_lines, ready & package_lines)
+        return {
+            "type": "ir.actions.act_window",
+            "name": _("Gebuchte Kommissionierungen"),
+            "res_model": "stock.picking",
+            "view_mode": "list,form",
+            "domain": [("id", "in", created_pickings.ids)],
+            "context": {"create": False},
+            "target": "current",
+        }
 
-        if not quantities:
-            raise ValidationError(
-                "Für dieses Beschaffungspaket ist aktuell keine reservierte "
-                "Lagerware zu kommissionieren."
-            )
+    def _sab_post_reserved_lines(self, requirements, selected):
+        self.ensure_one()
+        quantities = {}
+        for requirement in selected:
+            if not requirement.odoo_product_id:
+                raise ValidationError(_("Für %s fehlt das Odoo-Produkt.") % requirement.name)
+            quantities[requirement] = requirement.sab_commission_ready_qty
 
         grouped = defaultdict(dict)
         Warehouse = self.env["stock.warehouse"].sudo()
@@ -146,8 +221,8 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
                 if move.product_uom.compare(
                     move.quantity,
                     move.product_uom_qty,
-                ) < 0:
-                    move.quantity = move.product_uom_qty
+                ) != 0:
+                    raise ValidationError(_("Odoo konnte die ausgewählte Menge nicht vollständig reservieren."))
                 move.picked = True
             result = picking.with_context(skip_backorder=True).button_validate()
             if result is not True and isinstance(result, dict):
@@ -170,6 +245,8 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
                 "picking_completed_by_id": self.env.user.id,
             }
         )
+        if not all_done:
+            return created_pickings
         model_id = self.env["ir.model"]._get_id(self._name)
         activities = self.env["mail.activity"].search(
             [
@@ -181,13 +258,4 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
         if activities:
             activities.sudo().unlink()
 
-        return {
-            "type": "ir.actions.act_window",
-            "name": _("Odoo-Kommissionierungen – %s")
-            % (self.procurement_reference or self.name),
-            "res_model": "stock.picking",
-            "view_mode": "list,form",
-            "domain": [("id", "in", created_pickings.ids)],
-            "context": {"create": False},
-            "target": "current",
-        }
+        return created_pickings

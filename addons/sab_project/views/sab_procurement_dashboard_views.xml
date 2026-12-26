@@ -71,13 +71,6 @@
                                     class="btn btn-primary btn-sm">
                                 Einkaufsbearbeitung
                             </button>
-                            <button t-if="record.purchase_release_state.raw_value != 'released'"
-                                    name="action_release_for_purchase"
-                                    type="object"
-                                    class="btn btn-outline-primary btn-sm"
-                                    groups="sab_project.group_sab_purchase_approver">
-                                Zur Beschaffung freigeben
-                            </button>
                         </footer>
                     </t>
                 </templates>
@@ -92,31 +85,37 @@
             <list string="Beschaffungs-Dashboard"
                   create="0"
                   delete="0"
-                  decoration-warning="purchase_release_state == 'not_released'"
-                  decoration-success="purchase_release_state == 'released'">
+                  default_order="sab_buy_done asc,purchase_released_at desc,id desc"
+                  decoration-success="sab_buy_done">
                 <header>
-                    <button name="%(action_sab_free_purchase_supplier)d" type="action" string="+ Neue Bestellung"
-                            class="btn-primary" display="always" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                    <button name="action_sab_review_order_costs" type="object" string="Kosten und Bestellmengen prüfen"
+                            class="btn-primary" groups="sab_project.group_sab_purchasing,base.group_system"/>
                 </header>
                 <field name="project_id"/>
                 <field name="name" string="Gesamtstückliste"/>
-                <field name="order_id" string="Auftrag"/>
-                <field name="purchase_release_state" string="Beschaffungsstatus" widget="badge"/>
+                <field name="order_id" string="Auftrag" optional="hide"/>
+                <field name="purchase_release_state" string="Beschaffungsstatus" optional="hide" widget="badge"/>
                 <field name="purchase_requirement_count" string="Materialpositionen"/>
-                <field name="sab_material_available_percent" string="Material vorhanden (%)" widget="progressbar"/>
+                <field name="sab_material_available_percent" string="Material vorhanden (%)" optional="hide" widget="progressbar"/>
                 <field name="sab_material_missing_percent" string="Fehlbestand (%)"/>
                 <field name="sab_expected_delivery_date" string="Spätester Liefertermin" optional="show"/>
                 <button name="action_open_procurement_workspace"
                         type="object" context="{'sab_open_procurement_matrix': True}"
-                        string="Einkaufsbearbeitung öffnen"
+                        string="Bearbeiten"
                         icon="fa-pencil"
                         class="btn-primary"/>
-                <button name="action_release_for_purchase"
-                        type="object"
-                        string="Zur Beschaffung freigeben"
-                        icon="fa-check"
-                        invisible="purchase_release_state == 'released'"
-                        groups="sab_project.group_sab_purchase_approver"/>
+                <field name="sab_cabinet_first" column_invisible="True"/>
+                <field name="sab_buy_done" column_invisible="True"/>
+                <field name="sab_prepick_state" widget="badge"/>
+                <button name="action_sab_start_prepick" type="object" string="Vorkommissionieren"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="not sab_cabinet_first or sab_prepick_state != 'none' or sab_has_orders"/>
+                <button name="action_sab_review_order_costs" type="object" string="Direkt bestellen"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="not sab_cabinet_first or sab_prepick_state != 'none' or (sab_buy_done and sab_has_orders)"/>
+                <button name="action_sab_review_order_costs" type="object" string="Fehlmengen bestellen"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="not sab_cabinet_first or sab_prepick_state != 'done' or (sab_buy_done and sab_has_orders)"/>
             </list>
         </field>
     </record>
@@ -132,10 +131,11 @@
                 <separator/>
                 <filter name="new_for_purchasing"
                         string="Neu im Einkauf"
-                        domain="[('purchase_release_state','=','not_released')]"/>
+                        domain="[('procurement_acknowledged','=',False)]"/>
                 <filter name="purchase_released"
-                        string="Zur Beschaffung freigegeben"
-                        domain="[('purchase_release_state','=','released')]"/>
+                        string="Einkaufsbedarf gedeckt"
+                        domain="[('sab_buy_done','=',True)]"/>
+                <filter name="open_demand" string="In Bearbeitung" domain="[('sab_buy_done','=',False)]"/>
                 <group>
                     <filter name="group_release_state"
                             string="Beschaffungsstatus"
@@ -153,7 +153,7 @@
         <field name="res_model">sab.project.bom</field>
         <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
-        <field name="domain">[('state','=','released'),('bom_scope','=','total')]</field>
+        <field name="domain">[('state','=','released'),('bom_scope','=','procurement'),('purchase_release_state','=','released')]</field>
         <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
     </record>
 
@@ -162,7 +162,7 @@
         <field name="res_model">sab.project.bom</field>
         <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
-        <field name="domain">[('state','=','released'),('bom_scope','=','total'),('purchase_release_state','=','not_released')]</field>
+        <field name="domain">[('state','=','released'),('bom_scope','=','procurement'),('purchase_release_state','=','released'),('procurement_acknowledged','=',False)]</field>
         <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
     </record>
 
@@ -213,9 +213,9 @@
                                   decoration-warning="stock_status in ('partial','ordered','partial_received')"
                                   decoration-danger="stock_status == 'missing'">
                                 <header>
-                                    <button name="action_create_purchase_orders"
+                                    <button name="action_sab_review_order_costs"
                                             type="object"
-                                            string="Bestellung aus Auswahl erzeugen"
+                                            string="Kosten und Bestellmengen prüfen"
                                             class="btn-primary"
                                             groups="sab_project.group_sab_purchasing"/>
                                     <button name="action_reset_order_quantity_to_suggestion"

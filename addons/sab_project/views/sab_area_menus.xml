@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Keep existing external IDs for bookmarks. Each top-level section is
+         a folder so it never opens a less restricted parent action. -->
+    <record id="sab_technical_root_menu" model="ir.ui.menu">
+        <field name="sequence">35</field>
+        <field name="group_ids" eval="[(4, ref('sab_project.group_sab_purchase_approver')), (4, ref('base.group_system'))]"/>
+    </record>
+    <record id="sab_project_bom_menu" model="ir.ui.menu">
+        <field name="name">Stücklistenübersicht</field>
+        <field name="parent_id" ref="sab_technical_root_menu"/>
+        <field name="action" ref="action_sab_technical_queue"/>
+        <field name="sequence">1</field>
+        <field name="group_ids" eval="[(6, 0, [ref('project.group_project_manager'), ref('base.group_system'), ref('sab_project.group_sab_purchase_approver')])]"/>
+    </record>
+
+    <menuitem id="sab_buying_root_menu" name="Einkauf" parent="sab_project_root_menu" sequence="40"
+              groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,project.group_project_manager,base.group_system"/>
+    <record id="sab_procurement_dashboard_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+        <field name="name">Freigegebene Materiallisten</field>
+        <field name="sequence">1</field>
+        <field name="group_ids" eval="[(6, 0, [ref('sab_project.group_sab_purchasing'), ref('sab_project.group_sab_purchase_approver'), ref('project.group_project_manager'), ref('base.group_system')])]"/>
+    </record>
+    <record id="sab_purchase_order_all_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+        <field name="name">Bestellungen</field>
+        <field name="action" ref="action_sab_order_dashboard"/>
+        <field name="sequence">2</field>
+        <field name="group_ids" eval="[(6, 0, [ref('sab_project.group_sab_purchasing'), ref('sab_project.group_sab_purchase_approver'), ref('base.group_system')])]"/>
+    </record>
+    <!-- Drafts and open orders are filters in Bestellungen. -->
+    <record id="sab_procurement_new_boms_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+        <field name="active" eval="False"/>
+    </record>
+    <record id="sab_purchase_order_drafts_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+        <field name="active" eval="False"/>
+    </record>
+    <record id="sab_purchase_order_open_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+        <field name="active" eval="False"/>
+    </record>
+    <record id="sab_purchase_requirement_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+        <field name="name">Materialbedarf nach Projekt</field>
+        <field name="sequence">3</field>
+    </record>
+    <menuitem id="sab_buy_delivery_menu" name="Liefertermine" parent="sab_buying_root_menu" sequence="10"/>
+    <record id="sab_overdue_delivery_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buy_delivery_menu"/>
+    </record>
+    <record id="sab_native_overdue_line_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buy_delivery_menu"/>
+    </record>
+    <menuitem id="sab_buy_authorizations_menu" name="Artikelfreigaben" parent="sab_buying_root_menu" sequence="20"/>
+    <record id="menu_signal_request_audit" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buy_authorizations_menu"/>
+    </record>
+    <record id="menu_signal_group_request_audit" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buy_authorizations_menu"/>
+    </record>
+    <record id="sab_standard_vendor_bill_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_buying_root_menu"/>
+    </record>
+
+    <record id="sab_stock_root_menu" model="ir.ui.menu">
+        <field name="name">Lager</field>
+        <field name="action" eval="False"/>
+        <field name="sequence">45</field>
+        <field name="group_ids" eval="[(6, 0, [ref('sab_project.group_sab_warehouse'), ref('base.group_system')])]"/>
+    </record>
+    <menuitem id="sab_warehouse_products_menu" name="Lagerartikel" parent="sab_stock_root_menu"
+              action="action_sab_warehouse_products" sequence="1" groups="sab_project.group_sab_warehouse,base.group_system"/>
+    <record id="sab_standard_receipt_menu" model="ir.ui.menu">
+        <field name="name">Wareneingang</field>
+        <field name="sequence">2</field>
+        <field name="group_ids" eval="[(6, 0, [ref('sab_project.group_sab_warehouse'), ref('base.group_system')])]"/>
+    </record>
+    <record id="menu_sab_receipt_assignment_lists" model="ir.ui.menu">
+        <field name="name">Projektzuordnung</field>
+        <field name="sequence">3</field>
+        <field name="group_ids" eval="[(6, 0, [ref('sab_project.group_sab_warehouse'), ref('base.group_system')])]"/>
+    </record>
+    <menuitem id="sab_warehouse_prepick_menu" name="Vorkommissionierung" parent="sab_stock_root_menu"
+              action="action_sab_prepick" sequence="4" groups="sab_project.group_sab_warehouse,base.group_system"/>
+    <record id="sab_standard_commissioning_menu" model="ir.ui.menu">
+        <field name="name">Kommissionierung</field>
+        <field name="action" ref="action_sab_warehouse_commissioning"/>
+        <field name="sequence">5</field>
+        <field name="group_ids" eval="[(6, 0, [ref('sab_project.group_sab_warehouse'), ref('base.group_system')])]"/>
+    </record>
+    <menuitem id="sab_warehouse_recovery_menu" name="Fehlende Restwareneingänge" parent="sab_stock_root_menu"
+              action="action_sab_warehouse_recovery" sequence="6" groups="sab_project.group_sab_warehouse,base.group_system"/>
+    <menuitem id="sab_warehouse_stock_menu" name="Bestandsverwaltung" parent="sab_stock_root_menu" sequence="10"/>
+    <record id="sab_real_stock_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_warehouse_stock_menu"/>
+        <field name="name">Bestand nach Lagerplatz</field>
+    </record>
+    <record id="sab_stock_movement_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_warehouse_stock_menu"/>
+    </record>
+    <record id="sab_stock_locations_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_warehouse_stock_menu"/>
+    </record>
+    <record id="sab_stock_inventory_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_warehouse_stock_menu"/>
+    </record>
+    <record id="sab_internal_transfers_menu" model="ir.ui.menu">
+        <field name="parent_id" ref="sab_warehouse_stock_menu"/>
+    </record>
+</odoo>

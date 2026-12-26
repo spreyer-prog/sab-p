@@ -80,3 +80,9 @@ from . import test_native_purchase_company_scope
 from . import test_native_purchase_requirement_identity
 
 from . import test_ntg_pricing
+from . import test_sab_order_dashboard
+from . import test_sab_purchase_cost_review
+from . import test_sab_warehouse_products
+from . import test_sab_material_stock_plan
+from . import test_sab_prepick
+from . import test_sab_warehouse_recovery

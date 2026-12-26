@@ -33,7 +33,10 @@
                                     <span t-esc="col.name"/>
                                     <small t-if="col.state === 'released'" class="text-success">
                                         Technisch freigegeben
-                                        <t t-if="col.packageReference"> · <t t-esc="col.packageReference"/></t>
+                                        <t t-if="col.packageReference"> · <t t-esc="col.packageReference"/>
+                                            <t t-if="col.purchaseReleased"> · An Einkauf übergeben</t>
+                                            <t t-else=""> · Übergabe an Einkauf offen</t>
+                                        </t>
                                     </small>
                                 </th>
                             </tr>

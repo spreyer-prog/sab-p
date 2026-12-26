@@ -76,8 +76,103 @@
         <field name="view_mode">list,form</field>
         <field name="view_id" ref="view_sab_standard_commissioning_list"/>
         <field name="search_view_id" ref="view_sab_standard_commissioning_search"/>
-        <field name="domain">[('sab_is_suite_commissioning','=',True)]</field>
+        <field name="domain">[('sab_is_suite_commissioning','=',True), ('sab_procurement_bom_id.state','=','released'), ('sab_procurement_bom_id.purchase_release_state','=','released')]</field>
         <field name="context">{'create': False}</field>
+    </record>
+
+    <record id="view_sab_warehouse_commissioning_list" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.warehouse.commissioning</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="arch" type="xml">
+            <list string="Kommissionieren" create="0" edit="0" delete="0"
+                  default_order="project_id,source_cabinet_bom_id,sequence,id"
+                  decoration-muted="sab_commission_pending_qty == 0"
+                  decoration-success="sab_commission_ready_qty &gt; 0"
+                  decoration-warning="sab_commission_pending_qty &gt; 0 and sab_commission_ready_qty == 0">
+                <header>
+                    <button name="action_sab_commission_selection" type="object" class="btn-primary"
+                            string="Auswahl kommissionieren"
+                            confirm="Nur die jetzt buchbaren Mengen der markierten Positionen aus dem Lager in die Fertigung buchen?"
+                            groups="sab_project.group_sab_warehouse,base.group_system"/>
+                    <button name="%(action_sab_standard_commissionings)d" type="action"
+                            string="Gebuchte Kommissionierungen" display="always"/>
+                </header>
+                <field name="project_id"/>
+                <field name="source_cabinet_bom_id" string="Verteiler"/>
+                <field name="bom_id" string="Gesamtstückliste" optional="hide"/>
+                <field name="odoo_product_id" string="Artikel"/>
+                <field name="quantity" string="Bedarf"/>
+                <field name="unit"/>
+                <field name="commissioned_quantity" string="Gebucht"/>
+                <field name="sab_commission_pending_qty"/>
+                <field name="sab_commission_ready_qty"/>
+                <field name="shortage_quantity" string="Fehlbestand" optional="show"/>
+                <field name="sab_commission_picker_id"/>
+                <button name="action_sab_take_commissioning" type="object" string="Paket übernehmen"
+                        groups="sab_project.group_sab_warehouse,base.group_system"
+                        invisible="sab_commission_picker_id or sab_commission_pending_qty == 0"
+                        confirm="Die Kommissionierung der gesamten zugehörigen Gesamtstückliste übernehmen?"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_warehouse_commissioning_search" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.warehouse.search</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="arch" type="xml">
+            <search string="Kommissionieren">
+                <field name="project_id"/>
+                <field name="source_cabinet_bom_id" string="Verteiler" domain="[('bom_scope','=','cabinet'),('state','=','released')]"/>
+                <field name="odoo_product_id"/>
+                <filter name="open" string="Offene Pakete" domain="[('bom_id.picking_state','!=','done')]"/>
+                <separator/>
+                <filter name="mine" string="Mir zugewiesen" domain="[('bom_id.picking_user_id','=',uid)]"/>
+                <group>
+                    <filter name="by_project" string="Projekt" context="{'group_by':'project_id'}"/>
+                    <filter name="by_cabinet" string="Verteiler" context="{'group_by':'source_cabinet_bom_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_sab_warehouse_commissioning" model="ir.actions.act_window">
+        <field name="name">Kommissionieren</field>
+        <field name="res_model">sab.purchase.requirement</field>
+        <field name="view_mode">list</field>
+        <field name="view_id" ref="view_sab_warehouse_commissioning_list"/>
+        <field name="search_view_id" ref="view_sab_warehouse_commissioning_search"/>
+        <field name="domain">[('bom_id.bom_scope','=','procurement'), ('bom_id.sab_prepick_state','not in',('open','review')), ('bom_id.state','=','released'), ('bom_id.purchase_release_state','=','released'), ('state','!=','cancel'), ('optional','=',False), ('bom_line_id.sab_material_removed','=',False)]</field>
+        <field name="context">{'create': False, 'search_default_open': 1, 'search_default_by_project': 1, 'search_default_by_cabinet': 2}</field>
+    </record>
+    <record id="action_sab_standard_receipts" model="ir.actions.act_window">
+        <field name="domain">[('sab_is_suite_receipt','=',True), ('picking_type_id.code','=','incoming'), '|', ('state','=','done'), ('sab_receipt_dispatch_ready','=',True)]</field>
+        <field name="context">{'create': False, 'search_default_open': 1}</field>
+    </record>
+    <record id="view_sab_warehouse_receipt_search" model="ir.ui.view">
+        <field name="name">stock.picking.sab.warehouse.receipt.search</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_sab_standard_receipt_search"/>
+        <field name="arch" type="xml">
+            <field name="sab_project_ids" position="after">
+                <field name="sab_source_cabinet_bom_ids" string="Verteiler"/>
+            </field>
+        </field>
+    </record>
+    <record id="view_sab_warehouse_receipt_dispatch_form" model="ir.ui.view">
+        <field name="name">stock.picking.sab.warehouse.receipt.dispatch</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="view_sab_standard_receipt_form"/>
+        <field name="arch" type="xml">
+            <field name="sab_receipt_partial_entry" position="after">
+                <field name="sab_receipt_dispatch_ready" invisible="1"/>
+            </field>
+            <xpath expr="(//header/button[@name='button_validate' and contains(@invisible, 'sab_receipt_partial_entry')])[1]" position="attributes">
+                <attribute name="invisible" add="not sab_receipt_dispatch_ready" separator=" or "/>
+                <attribute name="groups">sab_project.group_sab_warehouse,base.group_system</attribute>
+            </xpath>
+            <xpath expr="(//header/button[@name='button_validate' and contains(@invisible, 'sab_receipt_partial_entry')])[2]" position="attributes">
+                <attribute name="invisible" add="not sab_receipt_dispatch_ready" separator=" or "/>
+                <attribute name="groups">sab_project.group_sab_warehouse,base.group_system</attribute>
+            </xpath>
+        </field>
     </record>
 
     <menuitem id="sab_standard_commissioning_menu"
@@ -85,7 +180,7 @@
               parent="sab_stock_root_menu"
               action="action_sab_standard_commissionings"
               sequence="40"
-              groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing"/>
+              groups="sab_project.group_sab_warehouse,base.group_system"/>
 
     <record id="view_sab_project_bom_form_standard_commissioning" model="ir.ui.view">
         <field name="name">sab.project.bom.form.standard.commissioning</field>
@@ -94,25 +189,25 @@
         <field name="priority">520</field>
         <field name="arch" type="xml">
             <button name="action_complete_picking" position="attributes">
-                <attribute name="groups">sab_project.group_sab_warehouse,sab_project.group_sab_purchasing</attribute>
+                <attribute name="groups">sab_project.group_sab_warehouse,base.group_system</attribute>
             </button>
             <xpath expr="//form/header" position="inside">
                 <button name="action_view_odoo_commissioning_pickings"
                         type="object"
                         string="Odoo-Kommissionierungen"
                         invisible="bom_scope != 'procurement' or odoo_commissioning_picking_count == 0"
-                        groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing"/>
+                        groups="sab_project.group_sab_warehouse,base.group_system"/>
             </xpath>
             <field name="picking_state" position="after">
                 <field name="odoo_commissioning_picking_count"
                        readonly="1"
                        invisible="bom_scope != 'procurement'"
-                       groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing"/>
+                       groups="sab_project.group_sab_warehouse,base.group_system"/>
             </field>
             <xpath expr="//sheet/notebook" position="inside">
                 <page name="sab_odoo_commissionings"
                       string="Odoo-Kommissionierungen"
-                      groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing"
+                      groups="sab_project.group_sab_warehouse,base.group_system"
                       invisible="bom_scope != 'procurement' or odoo_commissioning_picking_count == 0">
                     <field name="odoo_commissioning_picking_ids" nolabel="1" readonly="1">
                         <list create="0" delete="0">

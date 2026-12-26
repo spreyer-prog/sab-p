@@ -100,4 +100,8 @@ class SabProjectBomProcurementReleaseWithoutEmployeeGate(models.Model):
                         }
                     )
 
+        # Creating a handover is not a buyer opening the package. Avoid a
+        # second reservation and the premature "Geöffnet" acknowledgement.
+        if self.sab_cabinet_first:
+            return {"type": "ir.actions.client", "tag": "reload"}
         return self.action_open_procurement_workspace()

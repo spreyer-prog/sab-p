@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_technical_queue" model="ir.ui.view">
+        <field name="name">sab.project.bom.technical.queue</field>
+        <field name="model">sab.project.bom</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <list string="Stücklistenübersicht" default_order="sab_handed_over asc,create_date desc,id desc"
+                  create="0" delete="0" decoration-muted="sab_handed_over"
+                  decoration-bf="not sab_handed_over and bom_scope == 'procurement'">
+                <header>
+                    <button name="action_sab_open_technical_matrix" type="object" string="Mengenmatrix öffnen"
+                            groups="project.group_project_manager,base.group_system"/>
+                    <button name="action_combine_released_cabinets" type="object" string="Verteiler zusammenfassen"
+                            groups="project.group_project_manager,base.group_system"/>
+                </header>
+                <field name="sab_handed_over" column_invisible="True"/>
+                <field name="sab_cabinet_first" column_invisible="True"/>
+                <field name="sab_dashboard_project_reference"/>
+                <field name="sab_dashboard_project_name"/>
+                <field name="order_id" string="Auftrag"/>
+                <field name="name"/>
+                <field name="bom_scope"/>
+                <field name="sab_engineering_status" widget="badge" decoration-success="sab_handed_over"
+                       decoration-warning="not sab_handed_over"/>
+                <field name="procurement_reference" string="MA-Nr."/>
+                <field name="sab_handover_package_id" optional="hide"/>
+                <field name="state" optional="hide"/>
+                <field name="purchase_release_state" optional="hide"/>
+                <button name="action_sab_open_technical_matrix" type="object" string="Mengenmatrix"
+                        groups="project.group_project_manager,base.group_system"
+                        invisible="bom_scope != 'cabinet' or not sab_cabinet_first"/>
+                <button name="action_sab_open_package_matrix" type="object" string="Verteiler"
+                        groups="project.group_project_manager,base.group_system"
+                        invisible="bom_scope != 'procurement' or not sab_cabinet_first"/>
+                <button name="action_review_purchase_costs" type="object" string="Kosten prüfen und übergeben"
+                        class="btn-primary" groups="sab_project.group_sab_purchase_approver,base.group_system"
+                        invisible="bom_scope != 'procurement' or state != 'released' or sab_handed_over or not sab_cabinet_first"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_technical_queue_search" model="ir.ui.view">
+        <field name="name">sab.project.bom.technical.queue.search</field>
+        <field name="model">sab.project.bom</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <search string="Stücklistenübersicht">
+                <field name="name"/>
+                <field name="project_id"/>
+                <field name="order_id"/>
+                <field name="procurement_reference"/>
+                <filter name="waiting" string="Übergabe offen" domain="[('sab_handed_over','=',False)]"/>
+                <filter name="released" string="An Einkauf übergeben" domain="[('sab_handed_over','=',True)]"/>
+                <separator/>
+                <filter name="individual" string="Verteiler" domain="[('bom_scope','=','cabinet')]"/>
+                <filter name="packages" string="Gesamtstücklisten" domain="[('bom_scope','=','procurement')]"/>
+                <group>
+                    <filter name="by_project" string="Projekt" context="{'group_by':'project_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_sab_technical_queue" model="ir.actions.act_window">
+        <field name="name">Stücklistenübersicht</field>
+        <field name="res_model">sab.project.bom</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_technical_queue"/>
+        <field name="search_view_id" ref="view_sab_technical_queue_search"/>
+        <field name="domain">[('state','!=','cancel')]</field>
+    </record>
+
+    <record id="view_sab_material_route_form" model="ir.ui.view">
+        <field name="name">sab.project.bom.purchasing.routes</field>
+        <field name="model">sab.project.bom</field>
+        <field name="inherit_id" ref="view_sab_purchase_cost_review_bom"/>
+        <field name="priority">990</field>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_sab_review_order_costs']" position="before">
+                <field name="sab_prepick_state" invisible="1"/>
+                <field name="sab_has_orders" invisible="1"/>
+                <button name="action_sab_start_prepick" type="object" string="Vorkommissionierung starten"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="not sab_cabinet_first or bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released' or sab_prepick_state != 'none' or sab_has_orders"/>
+                <button name="action_sab_review_order_costs" type="object" string="Fehlmengen bestellen" class="btn-primary"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="sab_prepick_state != 'done' or purchase_release_state != 'released'"/>
+            </xpath>
+            <xpath expr="//header/button[@name='action_sab_review_order_costs'][last()]" position="attributes">
+                <attribute name="string">Direkt bestellen</attribute>
+                <attribute name="invisible" add="sab_prepick_state != 'none'" separator=" or "/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_sab_requirement_cost_check" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.cost.check</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="view_sab_purchase_requirement_list_bulk_visible"/>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_create_standard_purchase_orders_from_selection']" position="attributes">
+                <attribute name="name">action_sab_review_order_costs</attribute>
+            </xpath>
+            <xpath expr="//list/button[@name='action_create_standard_purchase_orders_from_selection']" position="attributes">
+                <attribute name="name">action_sab_review_order_costs</attribute>
+            </xpath>
+        </field>
+    </record>
+</odoo>

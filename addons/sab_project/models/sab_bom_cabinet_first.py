@@ -174,8 +174,8 @@ class BomCabinetFirst(models.Model):
     sab_handover_package_id = fields.Many2one('sab.project.bom', string='Enthalten in Gesamtstückliste',
                                               readonly=True, copy=False, ondelete='restrict', index=True)
     sab_engineering_status = fields.Selection([
-        ('editing', 'In technischer Bearbeitung'), ('ready', 'Zur Bestellung freigegeben'),
-        ('combined', 'In Gesamtstückliste enthalten'), ('handed_over', 'An Einkauf übergeben'),
+        ('editing', 'In technischer Bearbeitung'), ('ready', 'Technisch freigegeben'),
+        ('combined', 'Übergabe an Einkauf offen'), ('handed_over', 'An Einkauf übergeben'),
         ('legacy', 'Altbestand / bisheriger Ablauf')], compute='_compute_engineering_status',
         string='Bearbeitungsstand')
     sab_material_summary = fields.Html(string='Material gesamt', compute='_compute_material_summary',

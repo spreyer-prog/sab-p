@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Technical project management and release approvers also work on
+         pending packages. Purchasing and warehouse roles alone do not. -->
+    <record id="sab_handover_rule_sab_project_bom" model="ir.rule">
+        <field name="name">Übergabe an Einkauf und Lager · Stücklisten</field>
+        <field name="model_id" ref="model_sab_project_bom"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing')), (4, ref('group_sab_warehouse'))]"/>
+        <field name="domain_force">[] if user.has_group('base.group_system') or user.has_group('project.group_project_manager') or user.has_group('sab_project.group_sab_purchase_approver') else [('sab_handed_over', '=', True)]</field>
+    </record>
+    <record id="sab_handover_rule_sab_project_bom_line" model="ir.rule">
+        <field name="name">Übergabe an Einkauf und Lager · Positionen</field>
+        <field name="model_id" ref="model_sab_project_bom_line"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing')), (4, ref('group_sab_warehouse'))]"/>
+        <field name="domain_force">[] if user.has_group('base.group_system') or user.has_group('project.group_project_manager') or user.has_group('sab_project.group_sab_purchase_approver') else [('bom_id.sab_handed_over', '=', True)]</field>
+    </record>
+    <record id="sab_handover_rule_sab_purchase_requirement" model="ir.rule">
+        <field name="name">Übergabe an Einkauf und Lager · Materialbedarf</field>
+        <field name="model_id" ref="model_sab_purchase_requirement"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing')), (4, ref('group_sab_warehouse'))]"/>
+        <field name="domain_force">[] if user.has_group('base.group_system') or user.has_group('project.group_project_manager') or user.has_group('sab_project.group_sab_purchase_approver') else [('bom_id.sab_handed_over', '=', True)]</field>
+    </record>
+    <record id="sab_handover_rule_sab_bom_material_group" model="ir.rule">
+        <field name="name">Übergabe an Einkauf und Lager · Artikel</field>
+        <field name="model_id" ref="model_sab_bom_material_group"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing')), (4, ref('group_sab_warehouse'))]"/>
+        <field name="domain_force">[] if user.has_group('base.group_system') or user.has_group('project.group_project_manager') or user.has_group('sab_project.group_sab_purchase_approver') else [('bom_id.sab_handed_over', '=', True)]</field>
+    </record>
+    <record id="sab_handover_rule_sab_bom_material_change" model="ir.rule">
+        <field name="name">Übergabe an Einkauf und Lager · Änderungen</field>
+        <field name="model_id" ref="model_sab_bom_material_change"/>
+        <field name="groups" eval="[(4, ref('group_sab_purchasing')), (4, ref('group_sab_warehouse'))]"/>
+        <field name="domain_force">[] if user.has_group('base.group_system') or user.has_group('project.group_project_manager') or user.has_group('sab_project.group_sab_purchase_approver') else [('bom_id.sab_handed_over', '=', True)]</field>
+    </record>
+</odoo>

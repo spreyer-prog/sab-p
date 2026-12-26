@@ -17,6 +17,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
                 "email": "einkauf-wareneingang@example.invalid",
                 "mobile_access": False,
                 "purchasing_access": True,
+                "warehouse_access": True,
             }
         )
         cls.purchasing_profile.action_create_or_update_user()
@@ -63,7 +64,7 @@ class TestSabStandardReceiptSecurity(TransactionCase):
             }
         )
 
-    def _create_receipt(self, items=None):
+    def _create_receipt(self, items=None, *, dispatched=True):
         items = items if items is not None else [(self.product, 2.0, 20.0)]
         order = self.env["purchase.order"].create(
             {
@@ -88,6 +89,10 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         )
         order.with_user(self.purchasing_user).button_confirm()
         order.with_user(self.approver_user).button_approve()
+        if dispatched:
+            order._sab_dispatch_write({
+                "sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now(),
+            })
         receipt = order.picking_ids.filtered(
             lambda picking: picking.picking_type_id.code == "incoming"
             and picking.state != "cancel"
@@ -96,6 +101,31 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         receipt.invalidate_recordset()
         self.assertTrue(receipt.sab_is_suite_receipt)
         return receipt
+
+    def test_incoming_requires_successful_dispatch_and_warehouse_role(self):
+        receipt = self._create_receipt(dispatched=False)
+        order = receipt.move_ids.purchase_line_id.order_id
+        receipt.write({"sab_supplier_delivery_note_number": "SYN-DISPATCH",
+                       "sab_supplier_delivery_note_date": fields.Date.today()})
+        receipt.move_ids.quantity = receipt.move_ids.product_uom_qty
+        for state in ("pending", "failed", "sent"):
+            order._sab_dispatch_write({"sab_order_dispatch_state": state, "sab_order_sent_at": False})
+            self.assertFalse(receipt.sab_receipt_dispatch_ready)
+            for method in ("button_validate", "_action_done"):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    getattr(receipt.with_user(self.warehouse_user), method)()
+            self.assertNotEqual(receipt.state, "done")
+        order._sab_dispatch_write({"sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now()})
+        self.assertTrue(receipt.sab_receipt_dispatch_ready)
+        buyer = self.env["res.users"].with_context(no_reset_password=True).create({
+            "name": "Nur Einkauf", "login": "test-nur-einkauf-we@example.invalid",
+            "group_ids": [Command.set([self.env.ref("base.group_user").id,
+                                       self.env.ref("sab_project.group_sab_purchasing").id])],
+        })
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            receipt.with_user(buyer).button_validate()
+        receipt.with_user(self.warehouse_user).button_validate()
+        self.assertEqual(receipt.state, "done")
 
     def test_receipt_entry_mixed_partial_rest_and_duplicate(self):
         other, last = [self.env["product.product"].create(
