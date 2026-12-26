@@ -440,6 +440,11 @@ class SabProjectBomNativeExtra(models.Model):
                 "views": [(False, "form")]}
 
 
+def _extra_delivery_at(article, requested_delivery_at):
+    return requested_delivery_at or fields.Datetime.now() + timedelta(
+        days=max(article.delivery_time_days or 0, 0))
+
+
 class SabNativeStockExtra(models.TransientModel):
     _name = "sab.native.stock.extra"
     _description = "SAB-P Lagerartikel zu Bestellentwurf ergänzen"
@@ -467,6 +472,8 @@ class SabNativeStockExtra(models.TransientModel):
     reason = fields.Char(string="Begründung")
     quantity = fields.Float(string="Zusätzliche Bestellmenge", required=True, default=1, digits=(16, 3))
     price_unit = fields.Float(string="Netto-EK je Einheit", required=True, default=0.0, digits=(16, 4))
+    requested_delivery_at = fields.Datetime(string="Gewünschter Liefertermin", copy=False,
+        help="Leer lassen: Lieferzeit des Lieferantenartikels verwenden. Ein ausdrücklich gewählter Termin wird exakt übernommen.")
     result_line_id = fields.Many2one("purchase.order.line", readonly=True, copy=False, ondelete="set null")
     result_requirement_id = fields.Many2one("sab.purchase.requirement", readonly=True, copy=False,
                                             ondelete="set null")
@@ -595,10 +602,10 @@ class SabNativeStockExtra(models.TransientModel):
                 "order_id": order.id, "product_id": product.id, "product_uom_id": product.uom_id.id,
                 "product_qty": quantity, "price_unit": self.price_unit, "discount": 0.0,
                 "name": description,
-                "date_planned": fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
+                "date_planned": _extra_delivery_at(article, self.requested_delivery_at),
                 "sab_free_stock_article_id": article.id,
             })
-            line = consolidate_new_free_stock_line(line)
+            line = consolidate_new_free_stock_line(line, same_timestamp=bool(self.requested_delivery_at))
             _check_extra_order_material_identity(order, line)
             super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
         return {"type": "ir.actions.act_window_close"}
@@ -688,7 +695,7 @@ class SabNativeStockExtra(models.TransientModel):
             'order_id': order.id, 'product_id': product.id, 'product_uom_id': product.uom_id.id,
             'product_qty': quantity, 'price_unit': self.price_unit, 'discount': 0.0,
             'name': requirement._sab_native_supplier_line_description(order.partner_id),
-            'date_planned': fields.Datetime.now() + timedelta(days=max(article.delivery_time_days or 0, 0)),
+            'date_planned': _extra_delivery_at(article, self.requested_delivery_at),
             'sab_purchase_requirement_id': requirement.id,
         })
 

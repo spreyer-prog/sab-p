@@ -1679,6 +1679,30 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(normal.order_line.product_id, product)
         self.assertEqual(normal.order_line.product_qty, 2)
 
+    def test_free_purchase_explicit_delivery_timestamps(self):
+        order = self.env['purchase.order'].browse(
+            self.supplier.action_sab_create_free_purchase_order()['res_id'])
+        morning = fields.Datetime.now().replace(hour=9, minute=0, second=0, microsecond=0) + timedelta(days=10)
+        afternoon = morning + timedelta(hours=4)
+        lines = []
+        for quantity, planned in ((2, morning), (3, afternoon), (4, morning)):
+            wizard = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+            wizard.write({'article_id': self.supplier_product.id, 'usage': 'stock',
+                          'quantity': quantity, 'price_unit': 25,
+                          'requested_delivery_at': planned})
+            wizard.action_add()
+            wizard.action_add()
+            self.assertEqual(wizard.result_line_id.date_planned, planned)
+            lines.append(wizard.result_line_id)
+        self.assertEqual(len(order.order_line), 2)
+        self.assertEqual(lines[0], lines[2])
+        self.assertNotEqual(lines[0], lines[1])
+        self.assertEqual(lines[0].product_qty, 6)
+        self.assertEqual(lines[1].product_qty, 3)
+        self.assertFalse(order.sab_project_ids or order.sab_procurement_bom_ids)
+        self.assertFalse(order.picking_ids or order.invoice_ids)
+        self.assertEqual(order.state, 'draft')
+
     def test_free_stock_source_and_atomic_extra(self):
         from unittest.mock import patch
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields

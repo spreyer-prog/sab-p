@@ -739,6 +739,9 @@
                     <field name="reason" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed"/>
                     <field name="quantity" readonly="completed"/>
                     <field name="price_unit" readonly="completed"/>
+                    <field name="requested_delivery_at" invisible="not order_id" readonly="completed"
+                           placeholder="Standard gemäß Lieferantenartikel"/>
+                    <div class="text-muted" colspan="2" invisible="not order_id or requested_delivery_at">Ohne Eingabe gilt die hinterlegte Lieferzeit des Lieferantenartikels.</div>
                 </group>
                 <footer>
                     <button name="action_add" type="object" string="Artikel übernehmen" class="btn-primary" invisible="completed or catalog_mode == 'blocked' or (not source_package_id and not usage) or (source_package_id and not package_usage)"/>

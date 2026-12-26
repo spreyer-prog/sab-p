@@ -853,7 +853,11 @@ class TestMaterialControl(TransactionCase):
         package.invalidate_recordset()
         self.assertFalse(purchase.sab_project_ids or purchase.sab_procurement_bom_ids or purchase.order_line)
         self.assertEqual(package.purchase_requirement_ids, original)
-        wizard.reason = 'SYN interner Mehrbedarf aus freier Bestellung'
+        from odoo import fields
+        from datetime import timedelta
+        requested = fields.Datetime.now() + timedelta(days=7)
+        wizard.write({'reason': 'SYN interner Mehrbedarf aus freier Bestellung',
+                      'requested_delivery_at': requested})
         wizard.action_add()
         wizard.action_add()
         req = package.purchase_requirement_ids - original
@@ -865,6 +869,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(purchase.sab_procurement_bom_ids, package)
         self.assertEqual(wizard.result_line_id.sab_extra_material_usage, 'internal')
         self.assertEqual(wizard.result_line_id.product_qty, 2)
+        self.assertEqual(wizard.result_line_id.date_planned, requested)
         self.assertTrue(wizard.result_line_id._sab_check_persisted_material_allocations())
         self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
         self.assertEqual(package.sab_material_current_ek, current + 20)

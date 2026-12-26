@@ -478,3 +478,8 @@ Auf dem ersten Ausdruck sind die Ist-Felder zum handschriftlichen Eintragen frei
 Wenn sich der Preis oder die Preisquelle während der Bearbeitung geändert hat, bleibt der neuere Stand erhalten. Den alten Dialog schließen und den Preis am Artikel erneut öffnen. Die Prüfung umfasst auch den Fixpreis.
 
 Die sieben internen Modelle für Buchungssperren, Versandnachweise, Mindestbestandsplanung und Materialzuordnung haben ausdrückliche ACL-Einträge ohne Lese-, Schreib-, Anlage- und Löschrechte. Die internen Abläufe greifen weiter über ihre Fachaktionen zu. Odoo addiert gewährte Rechte. Weitere ACLs mit positiven Rechten würden den direkten Zugriff ermöglichen und sind deshalb für diese Modelle im Test ausgeschlossen.
+
+
+### 26.12.2026 – Liefertermin bei freier Bestellung (19.0.5.178.380)
+
+Im Bestellentwurf über **Artikel ergänzen** kann jetzt der gewünschte Liefertermin je Artikelposition direkt gewählt werden. Ohne Eingabe gilt unverändert die Lieferzeit des Lieferantenartikels. Bei ausdrücklich gewähltem Termin dürfen Lagerpositionen nur mit exakt übereinstimmendem Lieferzeitpunkt zusammengefasst werden. Auch der nachträglich zugeordnete Projektmehrbedarf übernimmt den ausgewählten Termin. Keine Änderung bestätigter Bestellungen oder Lagerbuchungen.

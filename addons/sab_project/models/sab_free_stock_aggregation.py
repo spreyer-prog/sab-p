@@ -23,8 +23,8 @@ def _key(line):
             or not all(isfinite(value) for value in (line.product_qty, line.price_unit, line.discount))
             or line.product_qty <= 0):
         return None
-    # The new wizard row has an automatically calculated delivery DAY, no
-    # time input. Retain the existing row's exact delivery timestamp on merge.
+    # The default wizard uses a calculated delivery day. Explicit timestamps
+    # are protected separately by the same_timestamp option on consolidation.
     return (line.order_id, line.sab_free_stock_article_id, line.product_id,
             line.product_uom_id, line.name, line.price_unit, line.discount,
             line.date_planned.date(),
@@ -74,7 +74,7 @@ def consolidate_new_free_stock_line(new_line, *, same_timestamp=False):
 
     Never merge project material or orders with dispatch/booking history.
     Ordinary additions require one unambiguous existing delivery timestamp.
-    During explicit draft relocation the exact delivery timestamp is required;
+    For an explicit delivery timestamp or draft relocation, exact agreement is required;
     consolidate the complete compatible group, including existing duplicates.
     If native computation changes commercial terms, roll back only the merge.
     """

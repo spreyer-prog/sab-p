@@ -20,11 +20,12 @@ def load_methods():
     tree = ast.parse((ROOT / 'sab_native_stock_extra.py').read_text(encoding='utf-8'))
     methods = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                and node.name in ('_check_extra_order_material_identity', '_check_extra_usage',
-                                 '_check_project_extra_target')]
+                                 '_check_project_extra_target', '_extra_delivery_at')]
     methods += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
                 and cls.name == 'SabNativeStockExtra' for node in cls.body
                 if isinstance(node, ast.FunctionDef) and node.name in (
-                    'action_add', '_sab_attach_project_package', '_add_draft_material')]
+                    'action_add', '_sab_attach_project_package', '_add_draft_material',
+                    '_sab_add_project_purchase_extra')]
     namespace = dict(ValidationError=ValidationError, _=lambda s: s,
         isfinite=isfinite, timedelta=timedelta,
         fields=NS(Datetime=NS(now=lambda: datetime(2026, 12, 21, 8))),
@@ -32,10 +33,11 @@ def load_methods():
         _check_stock_source=lambda *a: 'SYN-1', _exact_quantity=lambda q: q,
         acquire_company_product_gates=lambda *a: None,
         _stock_supplier_line_description=lambda *a: 'SYN article',
-        consolidate_new_free_stock_line=lambda line: line.order_id.consolidate(line))
+        consolidate_new_free_stock_line=lambda line, **kwargs: line.order_id.consolidate(line, **kwargs))
     exec(compile(ast.Module(body=methods, type_ignores=[]), '<draft addition>', 'exec'), namespace)
     namespace['SabNativeStockExtra'] = Wizard
-    return namespace['action_add'], namespace['_sab_attach_project_package'], namespace['_add_draft_material']
+    return (namespace['action_add'], namespace['_sab_attach_project_package'],
+            namespace['_add_draft_material'], namespace['_sab_add_project_purchase_extra'])
 
 
 class Lines(list):
@@ -86,17 +88,19 @@ class Order:
         self.sab_procurement_bom_ids.append(self.package)
         return True
 
-    def create_line(self):
+    def create_line(self, vals):
         assert self.locked
         self.creations += 1
         line = NS(id=10 + self.creations, order_id=self,
-                  valid=True, bound=True, sab_material_allocation_tracked=self.new_tracked)
+                  valid=True, bound=True, sab_material_allocation_tracked=self.new_tracked,
+                  date_planned=vals['date_planned'])
         self.order_line.append(line)
         if self.corrupt_after_add:
             self.order_line[0].valid = False
         return line
 
-    def consolidate(self, line):
+    def consolidate(self, line, *, same_timestamp=False):
+        self.consolidate_exact_time = same_timestamp
         if self.absorb_invalid:
             self.order_line[:] = [row for row in self.order_line if row.valid]
         return line
@@ -136,6 +140,7 @@ class Wizard(Parent):
         self.product_id = NS(id=6, uom_id=NS(id=7))
         self.price_unit = 25.0
         self.quantity = 3.0
+        self.requested_delivery_at = False
         self.completed = False
         self.result_line_id = False
         self.env = NS(company=self.order_id.company_id, user=NS(lang='de_DE'),
@@ -143,7 +148,7 @@ class Wizard(Parent):
         class Env(NS):
             def __getitem__(self, key):
                 assert key == 'purchase.order.line'
-                return NS(create=lambda vals: self.order.create_line())
+                return NS(create=self.order.create_line)
         self.env = Env(**vars(self.env), order=self.order_id)
 
     def ensure_one(self):
@@ -155,8 +160,8 @@ class Wizard(Parent):
     def invalidate_recordset(self):
         pass
 
-    def _sab_add_project_purchase_extra(self, *args):
-        return self.order_id.create_line()
+    def _sab_add_project_material_requirement(self, *args, **kwargs):
+        return NS(id=99, _sab_native_supplier_line_description=lambda partner: 'SYN project article')
 
     @contextmanager
     def savepoint(self):
@@ -178,7 +183,8 @@ class Wizard(Parent):
             raise
 
 
-Wizard.action_add, Wizard._sab_attach_project_package, Wizard._add_draft_material = load_methods()
+(Wizard.action_add, Wizard._sab_attach_project_package, Wizard._add_draft_material,
+ Wizard._sab_add_project_purchase_extra) = load_methods()
 
 
 class DraftAdditionProvenanceTests(unittest.TestCase):
@@ -187,6 +193,19 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
         wizard.order_id.order_line.append(NS(id=8, order_id=wizard.order_id,
             valid=valid, bound=bound, sab_material_allocation_tracked=True))
         return wizard
+
+    def test_explicit_and_default_delivery_dates_reach_native_line_creation(self):
+        for usage in ('stock', 'project_internal', 'project_ntg'):
+            for explicit in (False, datetime(2026, 12, 31, 14, 30)):
+                with self.subTest(usage=usage, explicit=explicit):
+                    wizard = self.setup_wizard(usage)
+                    wizard.requested_delivery_at = explicit
+                    wizard.article_id.delivery_time_days = 4
+                    wizard.action_add()
+                    self.assertEqual(wizard.order_id.order_line[-1].date_planned,
+                                     explicit or datetime(2026, 12, 25, 8))
+                    if usage == 'stock':
+                        self.assertEqual(wizard.order_id.consolidate_exact_time, bool(explicit))
 
     def test_invalid_absorbed_stock_row_rejected_before_creation(self):
         wizard = self.setup_wizard('stock', valid=False)
