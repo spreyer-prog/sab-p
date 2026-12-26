@@ -46,13 +46,14 @@
     <template id="report_sab_missing_parts_studio_page">
         <div class="page" name="sab_missing_parts_studio_page" t-translation="off" style="margin:0; padding:0;">
             <div style="width:297mm; padding:24.8mm 22mm 0 19.8mm; font-family:Arial,Helvetica,sans-serif; color:#000; box-sizing:border-box;">
+                <!-- wkhtmltopdf rounds sub-pixel borders down to zero at 77 dpi. -->
                 <style>
                     .sab-missing-parts-grid { border-collapse:collapse; table-layout:fixed; width:100%; font-size:9pt; line-height:1.08; }
-                    .sab-missing-parts-grid td, .sab-missing-parts-grid th { border:0.22mm solid #000; padding:0.35mm 0.8mm; vertical-align:middle; word-wrap:break-word; }
+                    .sab-missing-parts-grid td, .sab-missing-parts-grid th { border:1px solid #000; padding:0.35mm 0.8mm; vertical-align:middle; word-wrap:break-word; }
                     .sab-missing-parts-grid th { text-align:left; font-size:8pt; background:#d0d0d0; }
                     .sab-missing-parts-grid .sab-refs td { text-align:center; font-weight:bold; border:0; padding:1mm 0.5mm; }
                 </style>
-                <div style="font-size:18pt; font-weight:bold; text-align:center; line-height:7mm; border:0.4mm solid #000;">Bestellung Fehlteile</div>
+                <div style="font-size:18pt; font-weight:bold; text-align:center; line-height:7.6mm; border:0.4mm solid #000;">Bestellung Fehlteile</div>
                 <div style="height:5mm; background:#00f10a; border:0.4mm solid #000; border-top:0;"></div>
                 <table class="sab-missing-parts-grid" style="margin-top:6mm;">
                     <colgroup><col style="width:37mm;"/><col style="width:113mm;"/><col style="width:73mm;"/><col style="width:32mm;"/></colgroup>
@@ -63,10 +64,10 @@
                     </tr>
                     <tr><th>Verteiler</th><th>Artikelnummer / Artikeltext</th><th>Bemerkung</th><th>Erledigt/Datum</th></tr>
                     <t t-foreach="range(21)" t-as="i">
-                        <tr style="height:5.7mm;">
+                        <tr style="height:5.9mm;">
                             <td><span t-if="i == 0" t-out="doc.cabinet_instance_label or doc.cabinet_name or ''"/></td>
                             <td></td><td></td>
-                            <td><div style="width:2.5mm; height:2.5mm; border:0.22mm solid #000;"></div></td>
+                            <td><div style="width:2.5mm; height:2.5mm; border:1px solid #000; box-sizing:border-box;"></div></td>
                         </tr>
                     </t>
                 </table>
