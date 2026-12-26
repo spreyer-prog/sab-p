@@ -1424,6 +1424,14 @@ class TestCabinetFirstBom(TransactionCase):
         third = new_wizard()
         row(third, 'UV1').write({'quantity': 1, 'product_id': finished.id})
         row(third, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        before_generations = [p.sab_dispatch_draft_generation for p in productions]
+        with self.assertRaisesRegex(ValidationError, 'Fertigproduktbestand'):
+            third.action_create_and_reserve_delivery()
+        self.assertFalse(third.picking_id)
+        self.assertEqual([p.sab_dispatch_draft_generation for p in productions], before_generations)
+        self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
+        self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
         third_picking = self.env['stock.picking'].browse(third.action_create_delivery_draft()['res_id'])
         with self.assertRaisesRegex(ValidationError, 'Fertigproduktbestand'), self.env.cr.savepoint():
             third_picking.action_sab_reserve_cabinets()
@@ -1431,7 +1439,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(third_picking.move_line_ids)
         self.assertEqual(sum(own_quant.mapped('reserved_quantity')), 2)
         Quant._update_available_quantity(finished, warehouse.lot_stock_id, 1)
-        third_picking.action_sab_reserve_cabinets()
+        third.action_create_and_reserve_delivery()
+        self.assertEqual(third.picking_id, third_picking)
         self.assertEqual(third_picking.state, 'assigned')
         self.assertEqual(len(third_picking.move_ids), 2)
         self.assertEqual(set(third_picking.move_ids.mapped('sab_dispatch_cabinet_label')), {'UV1', 'UV3'})
@@ -1462,8 +1471,10 @@ class TestCabinetFirstBom(TransactionCase):
         # Genuine native posting and a separately booked full correction.
         final = new_wizard()
         row(final, 'UV1').write({'quantity': 2, 'product_id': finished.id})
-        outgoing = self.env['stock.picking'].browse(final.action_create_delivery_draft()['res_id'])
-        outgoing.action_sab_reserve_cabinets()
+        outgoing = self.env['stock.picking'].browse(final.action_create_and_reserve_delivery()['res_id'])
+        self.assertEqual(outgoing.state, 'assigned')
+        self.assertFalse(outgoing.sab_dispatch_booked_at)
+        self.assertEqual(final.action_create_and_reserve_delivery()['res_id'], outgoing.id)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             outgoing.button_validate()
         self.assertFalse(outgoing.move_ids.move_dest_ids)

@@ -1508,6 +1508,19 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             raise ValidationError(str(exc)) from exc
 
 
+    def action_create_and_reserve_delivery(self):
+        """Explicitly create and reserve together; never post the delivery."""
+        self.ensure_one()
+        self.check_access('write')
+        self._check_scope()
+        # A failed reservation must not leave a new draft consuming the
+        # approved cabinet quantity. Existing drafts remain unchanged.
+        with self.env.cr.savepoint():
+            self.action_create_delivery_draft()
+            self.picking_id.action_sab_reserve_cabinets()
+            return self._open_picking()
+
+
 class SabCabinetDeliveryWizardLine(models.TransientModel):
     _name = 'sab.cabinet.delivery.wizard.line'
     _description = 'SAB-P Lieferentwurf Verteiler'

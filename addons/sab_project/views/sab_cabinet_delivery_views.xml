@@ -16,7 +16,7 @@
                     <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
                 </group>
                 <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
-                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Lagerbestand wird erst durch die separate Reservierungsaktion reserviert. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
+                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Die Auswahl kann mit oder ohne sofortige native Reservierung vorbereitet werden. Scheitert die sofortige Reservierung, entsteht kein neuer Lieferentwurf. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
                 <div class="alert alert-warning" role="alert" invisible="not reload_notice">
                     <field name="reload_notice" nolabel="1" readonly="1"/>
                 </div>
@@ -50,7 +50,8 @@
                     <field name="selected_stock_overview" nolabel="1" colspan="2" readonly="1"/>
                 </group>
                 <footer>
-                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids"/>
+                    <button name="action_create_and_reserve_delivery" type="object" string="Lieferentwurf erstellen und reservieren" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids" confirm="Die ausgewählten Fertigprodukte jetzt nativ reservieren? Die Auslieferung wird noch nicht gebucht."/>
+                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-secondary" invisible="not order_id or not eligible_picking_type_ids"/>
                     <button special="cancel" string="Schließen" class="btn-secondary"/>
                 </footer>
             </form>
