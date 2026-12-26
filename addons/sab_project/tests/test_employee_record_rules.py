@@ -1,5 +1,5 @@
 from lxml import etree
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -114,3 +114,38 @@ class TestSabEmployeeRecordRules(TransactionCase):
             entry.write({"state": "draft"})
         self.assertEqual(entry.state, "confirmed")
         self.assertAlmostEqual(self.project.sab_required_hours, 3.5)
+
+    def test_completed_work_remains_available_for_own_explicit_time_booking(self):
+        step = self.step_a.with_user(self.employee_a)
+        active_action = step.action_open_time_entry()
+        self.assertEqual(active_action["context"]["default_activity_type"], "mechanical")
+        step.action_start()
+        step.action_done()
+        (self.production.step_ids - self.step_a).action_skip()
+        self.production.action_mark_done()
+        finished_at = self.step_a.finished_at
+        time_model = self.env["sab.time.entry"].with_user(self.employee_a)
+        original = time_model.search([("production_step_id", "=", step.id)])
+        action = step.action_open_time_entry()
+        context = action["context"]
+        self.assertEqual(context["default_project_id"], self.project.id)
+        self.assertEqual(context["default_production_step_id"], step.id)
+        self.assertEqual(context["default_user_id"], self.employee_a.id)
+        self.assertEqual(context["default_activity_type"], "mechanical")
+        self.assertTrue(context["default_work_date"])
+        self.assertEqual(time_model.search([("production_step_id", "=", step.id)]), original)
+        entry = time_model.with_context(**context).create({"hours": 1.25})
+        self.assertEqual(entry.state, "draft")
+        self.assertEqual(entry.production_step_id, step)
+        self.assertEqual(entry.activity_type, "mechanical")
+        entry.action_confirm()
+        self.assertAlmostEqual(self.project.sab_required_hours, 1.25)
+        history = step.action_open_my_completed_step_times()
+        self.assertEqual(set(time_model.search(history["domain"]).ids), set((original | entry).ids))
+        self.assertEqual(self.step_a.state, "done")
+        self.assertEqual(self.step_a.finished_at, finished_at)
+        self.assertEqual(self.production.state, "done")
+        with self.assertRaises(AccessError):
+            self.step_a.with_user(self.employee_b).action_open_time_entry()
+        with self.assertRaises(AccessError):
+            self.step_a.with_user(self.employee_b).action_open_my_completed_step_times()
