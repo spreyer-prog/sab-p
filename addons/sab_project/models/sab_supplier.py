@@ -1,4 +1,5 @@
-from odoo import fields, models
+from odoo import fields, models, _
+from odoo.exceptions import AccessError, ValidationError
 
 
 class SabSupplier(models.Model):
@@ -30,3 +31,44 @@ class SabSupplier(models.Model):
     )
     website = fields.Char(string="Website")
     note = fields.Text(string="Interne Hinweise")
+
+    def action_sab_create_free_purchase_order(self):
+        """Start a real native draft without fabricating a project or a BOM."""
+        self.ensure_one()
+        if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sab_project.group_sab_purchasing')):
+            raise AccessError(_('Neue Bestellungen sind dem Einkauf vorbehalten.'))
+        self.check_access('read')
+        company = self.env.company
+        partner = self.partner_id
+        if (not self.active or not partner or not partner.active
+                or (partner.company_id and partner.company_id != company)):
+            raise ValidationError(_('Bitte einen aktiven Lieferanten mit gültigem Kontakt der aktiven Firma auswählen.'))
+        partner.check_access('read')
+        preferred_currency = partner.with_company(company).property_purchase_currency_id
+        if preferred_currency and preferred_currency != company.currency_id:
+            raise ValidationError(_('Abweichende Bestellwährung des Lieferanten bitte vor der Bestellung klären.'))
+        # Do not inherit caller-supplied defaults (lines, project, state, route).
+        Purchase = self.env['purchase.order'].with_context({}, allowed_company_ids=[company.id])
+        with self.env.cr.savepoint():
+            order = Purchase.create({
+                'company_id': company.id,
+                'partner_id': partner.id,
+                'currency_id': company.currency_id.id,
+                'sab_is_suite_order': True,
+                'sab_supplier_id': self.id,
+                'state': 'draft',
+                'user_id': self.env.user.id,
+            })
+            picking_type = order.picking_type_id
+            warehouse = picking_type.warehouse_id
+            if (not warehouse or warehouse.company_id != company
+                    or picking_type.code != 'incoming' or order.dest_address_id
+                    or picking_type.default_location_dest_id != warehouse.lot_stock_id
+                    or order.currency_id != company.currency_id):
+                raise ValidationError(_('Freie Lagerbestellungen benötigen einen direkten Lieferanteneingang ins eigene Lager in Firmenwährung.'))
+            order._sab_check_purchase_action_user()
+        return {'type': 'ir.actions.act_window', 'name': _('Neue Bestellung'),
+                'res_model': 'purchase.order', 'res_id': order.id,
+                'views': [(self.env.ref('purchase.purchase_order_form').id, 'form')],
+                'view_mode': 'form', 'target': 'current', 'context': {'create': False}}

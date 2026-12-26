@@ -2063,11 +2063,15 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
         # The lower-id draft is the merge target. Move a real requirement-bound
         # line first, then exercise the existing stock/receipt/return path.
-        target = self.env["purchase.order"].create({
-            "partner_id": self.supplier.partner_id.id,
-            "sab_supplier_id": self.supplier.id,
-            "sab_is_suite_order": True,
-        })
+        action = self.supplier.action_sab_create_free_purchase_order()
+        self.assertEqual(action["res_model"], "purchase.order")
+        target = self.env["purchase.order"].browse(action["res_id"])
+        self.assertTrue(target.sab_is_suite_order)
+        self.assertEqual(target.sab_supplier_id, self.supplier)
+        self.assertEqual(target.partner_id, self.supplier.partner_id)
+        self.assertEqual(target.state, "draft")
+        self.assertFalse(target.sab_project_ids or target.sab_procurement_bom_ids)
+        self.assertFalse(target.order_line or target.picking_ids or target.invoice_ids)
         _cabinet, _total, _package, requirement, purchase_order = self._create_standard_purchase_order()
         header = {name: getattr(purchase_order[name], "id", purchase_order[name]) or False
                   for name in _sab_merge_header_fields(purchase_order)}
@@ -2343,6 +2347,36 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 10)
         self.assertEqual(template.sab_stock_on_hand, ledger_before + 10)
         self.assertFalse(purchase_order.invoice_ids)
+
+        # Free order from the supplier selection: no dummy customer project,
+        # explicit usage, native approval and two separate receipt bookings.
+        independent = self.env["purchase.order"].browse(
+            self.supplier.action_sab_create_free_purchase_order()["res_id"])
+        dialog = self.env["sab.native.stock.extra"].browse(
+            independent.action_sab_add_material()["res_id"])
+        self.assertFalse(dialog.usage)
+        dialog.write({"usage": "stock", "article_id": self.supplier_product.id,
+                      "quantity": 2, "price_unit": 25})
+        dialog.action_add()
+        self.assertFalse(independent.sab_project_ids or independent.sab_procurement_bom_ids)
+        self.assertEqual(independent.order_line.sab_material_usage_state, "stock")
+        independent.button_approve()
+        self.assertEqual(independent.state, "purchase")
+        for idx in (1, 2):
+            entry = self.env["sab.receipt.entry"].browse(
+                independent.action_sab_receipt_entry()["res_id"])
+            entry.delivery_note = "SYN-INDEPENDENT-%s" % idx
+            self.assertEqual(len(entry.line_ids), 1)
+            entry.line_ids.delivery_qty = 1
+            entry.action_book()
+            self.assertFalse(independent.invoice_ids)
+        self.assertEqual(independent.order_line.qty_received, 2)
+        product.invalidate_recordset()
+        template.invalidate_recordset()
+        self.assertEqual(product.with_context(location=location.id).qty_available, native_before + 12)
+        self.assertEqual(template.sab_stock_on_hand, ledger_before + 12)
+        self.assertFalse(independent.sab_project_ids)
+
 
     def test_receipt_entry_combines_classified_project_and_free_stock(self):
         self._exercise_mixed_project_free_stock_receipt()
