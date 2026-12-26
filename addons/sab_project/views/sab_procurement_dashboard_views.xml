@@ -93,6 +93,12 @@
                 </header>
                 <field name="project_id"/>
                 <field name="name" string="Gesamtstückliste"/>
+                <field name="procurement_reference" string="MA-Nr."/>
+                <field name="purchase_released_at" string="Freigabe an Einkauf"/>
+                <field name="sab_order_overview" string="Zugehörige Bestellungen"/>
+                <field name="sab_has_orders" column_invisible="True"/>
+                <button name="action_sab_open_linked_orders" type="object" string="Bestellungen" icon="fa-external-link"
+                        invisible="not sab_has_orders" groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <field name="order_id" string="Auftrag" optional="hide"/>
                 <field name="purchase_release_state" string="Beschaffungsstatus" optional="hide" widget="badge"/>
                 <field name="purchase_requirement_count" string="Materialpositionen"/>
@@ -152,6 +158,7 @@
         <field name="name">Beschaffungs-Dashboard</field>
         <field name="res_model">sab.project.bom</field>
         <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_open_demand': 1}</field>
         <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
         <field name="domain">[('state','=','released'),('bom_scope','=','procurement'),('purchase_release_state','=','released')]</field>
         <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>

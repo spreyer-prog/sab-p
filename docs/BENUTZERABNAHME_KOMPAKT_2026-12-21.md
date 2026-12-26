@@ -765,3 +765,7 @@ Ausgang `923802ba0b7cf05a7efb8251b84f1c9604ce6b53`: Schnelltests 51911938138 und
 ## 26.12.2026 – .352: neue freie Bestellung aus Einkauf/Lager
 
 Direkter nativer Bestellentwurf mit geprüftem Lieferanten, expliziter Lagerverwendung im bestehenden Artikel-Dialog, Bestellnummer absteigend und Bestelldatum. Sieben isolierte Methodenprüfungen sowie Fragment-Syntax bestanden. Unabhängigen Sammelimport .351 im neuen Parent erhalten. Native Regression erweitert, Kandidaten-CI und Odoo.sh-GUI offen. Angeheftete dispositionsabhängige Stücklisten, gemeinsame Bestellübersicht und freie interne/Projektzuordnung noch offen. [Funktionsnachweis](FREE_PURCHASE_ENTRY_19.0.5.178.352.md).
+
+## 26.12.2026 – .361: Arbeitsvorrat und Bestellübersicht
+
+Offene Vorgänge als Standardfilter, Bestellnummer absteigend; Materiallisten mit Übergabedatum/MA-Nr. und verknüpften Bestellungen, Excel-Export wieder sichtbar. Fehlerhafte isolierte .360-Fixtures für Übergabe/Versand/Lagerrolle korrigiert und Negativfälle ergänzt. Gemeinsame angeheftete Arbeitsliste und aktuelle GUI-Abnahme weiterhin offen. [Nachweis](ORDER_WORKLIST_CI_REPAIR_19.0.5.178.361.md).

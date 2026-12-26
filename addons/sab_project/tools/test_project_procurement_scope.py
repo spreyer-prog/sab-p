@@ -21,9 +21,9 @@ class Records(list):
         return Records({row.id: row for row in [*self, *other]}.values())
 
 
-def requirement(identifier, order, scope, *, state='open', optional=False, bom_state='released'):
+def requirement(identifier, order, scope, *, state='open', optional=False, bom_state='released', purchase_release='released'):
     return NS(id=identifier, order_id=NS(id=order), state=state, optional=optional,
-              bom_id=NS(bom_scope=scope, state=bom_state))
+              bom_id=NS(bom_scope=scope, state=bom_state, purchase_release_state=purchase_release))
 
 
 path = Path(__file__).resolve().parents[1] / 'models' / 'sab_procurement_package.py'
@@ -65,6 +65,11 @@ class TestProjectProcurementScope(unittest.TestCase):
                                        requirement(2, 10, 'total', optional=True),
                                        requirement(3, 10, 'cabinet'),
                                        requirement(4, 20, 'total')), [4])
+
+    def test_not_handed_over_is_not_purchasing_demand(self):
+        self.assertEqual(self.selected(requirement(1, 10, 'procurement', purchase_release='draft'),
+                                       requirement(2, 10, 'total'),
+                                       requirement(3, 20, 'total', purchase_release='draft')), [2])
 
     def test_empty_and_legacy_only(self):
         self.assertEqual(self.selected(), [])

@@ -57,7 +57,8 @@ class ProjectProgress(unittest.TestCase):
         self.req = Requirement(odoo_product_id=self.product, bom_id=bom,
                                bom_line_id=N(id=20, bom_id=bom), check_access=Mock())
         self.line = N(display_type=False, product_id=self.product,
-                      sab_purchase_requirement_id=self.req, order_id=N(state='purchase', check_access=Mock()),
+                      sab_purchase_requirement_id=self.req, order_id=N(state='purchase', check_access=Mock(), sab_is_suite_order=True,
+                                                         sab_order_dispatch_state='sent', sab_order_sent_at=True),
                       check_access=Mock(),
                       qty_received_method='manual', product_qty=6, qty_received=2,
                       error=None, quantities=(6, 2),
@@ -100,6 +101,20 @@ class ProjectProgress(unittest.TestCase):
                 self.assertIn('nicht vollständig einsehbar', issue)
                 self.line._sab_check_current_material_identity.assert_not_called()
                 record.check_access.side_effect = None
+        self.assertEqual(self.check(), (4, 2, False))
+
+    def test_approved_but_not_dispatched_does_not_count_as_ordered(self):
+        order = self.line.order_id
+        for state, sent_at in [('pending', False), ('failed', False), ('sent', False)]:
+            with self.subTest(state=state):
+                order.sab_order_dispatch_state, order.sab_order_sent_at = state, sent_at
+                self.assertEqual(self.check(), (0, 2, False))
+        order.sab_order_dispatch_state, order.sab_order_sent_at = 'sent', True
+        self.assertEqual(self.check(), (4, 2, False))
+
+    def test_non_suite_order_keeps_native_progress(self):
+        self.line.order_id.sab_is_suite_order = False
+        self.line.order_id.sab_order_sent_at = False
         self.assertEqual(self.check(), (4, 2, False))
 
     def test_draft(self):

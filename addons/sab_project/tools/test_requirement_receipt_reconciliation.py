@@ -60,7 +60,8 @@ class Line:
     def __init__(self,req,unit,ordered,reported,moves=(),method='stock_moves'):
         self.sab_purchase_requirement_id=req;self.display_type=False;self.product_id=req.odoo_product_id
         self.product_uom_id=unit;self.product_qty=ordered;self.qty_received=reported;self.moves=moves;self.qty_received_method=method
-        self.order_id=N(state='purchase',check_access=lambda op: None);req.odoo_purchase_line_id=self
+        self.order_id=N(state='purchase',check_access=lambda op: None, sab_is_suite_order=True,
+                        sab_order_dispatch_state='sent', sab_order_sent_at=True);req.odoo_purchase_line_id=self
         req.odoo_purchase_state='purchase'
     def check_access(self,operation): assert operation=='read'
     def _sab_check_current_material_identity(self):
