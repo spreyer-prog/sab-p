@@ -449,9 +449,7 @@ class SabSupplierAssignmentWizard(models.TransientModel):
                 choice = Choice.create(choice_values)
                 if self.cost_review_scope:
                     choice._resume_cost_review(self.cost_review_scope)
-                action = {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
-                    'res_model': choice._name, 'res_id': choice.id, 'view_mode': 'form',
-                    'target': 'new', 'context': context}
+                action = choice._choice_action(_('Lieferant und Einkaufspreis prüfen'), context)
             elif review_material:
                 if len(groups) == 1:
                     action = self._open_material_review(groups, selected, company)

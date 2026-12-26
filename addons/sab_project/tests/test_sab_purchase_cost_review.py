@@ -95,6 +95,9 @@ class TestSabPurchaseCostReview(TransactionCase):
         _, missing, requirements = self._package(source_values={'supplier_product_id': False})
         action = missing.action_sab_review_order_costs()
         self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_supplier_choice_wizard_form').id, 'form')])
+        self.assertEqual(action['target'], 'new')
+        self.assertEqual(action['context']['sab_requirement_ids'], requirements.ids)
         self.assertTrue(self.env[action['res_model']].browse(action['res_id']).review_only)
         self.assertFalse(requirements.odoo_purchase_line_id)
 
@@ -113,6 +116,7 @@ class TestSabPurchaseCostReview(TransactionCase):
         action = order.action_sab_matrix_order_requirements()
         scope = self.env['sab.purchase.requirement'].with_context(**action['context'], active_domain=action['domain'])
         supplier_action = scope.action_sab_matrix_prepare_order()
+        self.assertEqual(supplier_action['views'], [(self.env.ref('sab_project.view_sab_supplier_choice_wizard_form').id, 'form')])
         choice = self.env[supplier_action['res_model']].browse(supplier_action['res_id'])
         self.assertEqual(choice.line_ids.requirement_id, reqs.filtered(lambda r: not r.supplier_product_id))
         review_action = choice.action_apply_without_order()

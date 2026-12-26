@@ -344,13 +344,38 @@ test("unlock requires confirmation and only opens the chosen cabinet until disca
     assert.equal(Object.keys(matrix.state.edits).length, 0);
 });
 
-test("purchasing reuses the technical grid and submits one reviewed cabinet with extra material", async () => {
+function buyerComponents() {
     const js = ["technical_matrix", "buyer_matrix"].map(name =>
         readFileSync(new URL("../static/src/js/" + name + ".js", import.meta.url), "utf8")
             .replace(/^import .*;$/gm, "").replace(/^export /gm, "")).join("\n");
     const { BuyerMatrix, TechnicalMatrix } = vm.runInNewContext(js + "\n({BuyerMatrix, TechnicalMatrix})", {
         ...scope, clearTimeout, HoldToUnlock: class {}, window: { confirm: () => true },
     });
+    return { BuyerMatrix, TechnicalMatrix };
+}
+
+test("buyer actions from direct ORM calls provide views before Odoo maps them", async () => {
+    const { BuyerMatrix } = buyerComponents();
+    const matrix = new BuyerMatrix();
+    matrix.state = { edits: {}, rows: [] };
+    matrix.ids = [7];
+    const dialog = { type: "ir.actions.act_window", view_mode: "form", target: "new", res_id: 3 };
+    const opens = [];
+    matrix.action = { doAction: (action, options) => opens.push([action.views.map(v => [...v]), options]) };
+    matrix.orm = { call: async () => ({ ...dialog, view_id: [38, "SYN"] }) };
+    await matrix.open("action_sab_review_order_costs");
+    assert.deepEqual(JSON.parse(JSON.stringify(opens[0][0])), [[38, "form"]]);
+    assert.equal(typeof opens[0][1].onClose, "function");
+    matrix.orm.call = async () => ({ ...dialog, views: [[41, "form"]] });
+    await matrix.open("action_sab_review_order_costs");
+    assert.deepEqual(opens[1][0], [[41, "form"]]);
+    matrix.orm.call = async () => ({ type: "ir.actions.act_window", view_mode: "list,form" });
+    await matrix.open("action_open_procurement_workspace");
+    assert.deepEqual(JSON.parse(JSON.stringify(opens[2][0])), [[false, "list"], [false, "form"]]);
+});
+
+test("purchasing reuses the technical grid and submits one reviewed cabinet with extra material", async () => {
+    const { BuyerMatrix, TechnicalMatrix } = buyerComponents();
     assert.equal(BuyerMatrix.template, TechnicalMatrix.template);
     const grid = {
         version: "v1", currency: "EUR", columns: [1, 2].map(id =>

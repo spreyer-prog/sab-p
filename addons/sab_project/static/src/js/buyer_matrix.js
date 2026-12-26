@@ -278,6 +278,13 @@ export class BuyerMatrix extends TechnicalMatrix {
         } finally {
             this.state.busy = false;
         }
+        // Direct ORM calls skip Odoo's call_button view generation. Keep explicit
+        // views intact and handle older actions with only view_mode and view_id.
+        if (action?.type === "ir.actions.act_window" && !action.views?.length && action.view_mode) {
+            const id = Array.isArray(action.view_id) ? action.view_id[0] : action.view_id;
+            const modes = action.view_mode.split(",");
+            action.views = modes.map(mode => [modes.length === 1 ? id || false : false, mode.trim()]);
+        }
         if (action?.type === "ir.actions.act_window" && action.target === "new") {
             await this.action.doAction(action, { onClose: async (info) => {
                 if (!info?.noReload) {

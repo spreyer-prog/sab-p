@@ -29,9 +29,7 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
             return assignment._open(requirements=self, ask_confirmation=False, resume_order=True, review_only=True)
         context = {'active_ids': self.ids, 'sab_requirement_ids': self.ids}
         wizard = self.env['sab.supplier.choice.wizard'].with_context(**context).create({'review_only': True})
-        return {'type': 'ir.actions.act_window', 'name': _('Lieferant und Einkaufspreis prüfen'),
-                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
-                'target': 'new', 'context': context}
+        return wizard._choice_action(_('Lieferant und Einkaufspreis prüfen'), context)
 
     def action_create_standard_purchase_orders_from_selection(self):
         """Create native Odoo purchase orders only for explicitly selected rows.
@@ -127,15 +125,7 @@ class SabPurchaseRequirementStandardOrderSelection(models.Model):
             # Persist the server snapshots before displaying the dialog. A
             # default-only action would capture them too late, on confirmation.
             wizard = self.env['sab.supplier.choice.wizard'].with_context(**context).create({})
-            return {
-                "type": "ir.actions.act_window",
-                "name": _("Lieferant auswählen"),
-                "res_model": "sab.supplier.choice.wizard",
-                "res_id": wizard.id,
-                "view_mode": "form",
-                "target": "new",
-                "context": context,
-            }
+            return wizard._choice_action(_('Lieferant auswählen'), context)
         with self.env.cr.savepoint():
             # Validate the complete selection before any legacy auto-choice;
             # failures in later order creation must not leave partial changes.

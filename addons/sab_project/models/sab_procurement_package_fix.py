@@ -38,6 +38,7 @@ class SabProjectBomProcurementPackageFix(models.Model):
             % (self.procurement_reference or self.project_id.display_name),
             "res_model": "sab.purchase.requirement",
             "view_mode": "list,form",
+            "views": [(False, "list"), (False, "form")],
             "domain": [
                 ("bom_id", "=", self.id),
                 ("state", "!=", "cancel"),

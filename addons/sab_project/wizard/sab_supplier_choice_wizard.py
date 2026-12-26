@@ -43,6 +43,17 @@ class SabSupplierChoiceWizard(models.TransientModel):
     review_only = fields.Boolean(string='Nur EK-Prüfung', readonly=True, copy=False, default=False)
     cost_review_scope = fields.Json(readonly=True, copy=False)
 
+    def _choice_action(self, title, context):
+        # The matrix calls the ORM directly, without call_button's action cleanup.
+        self.ensure_one()
+        view = self.env.ref('sab_project.view_sab_supplier_choice_wizard_form')
+        return {
+            'type': 'ir.actions.act_window', 'name': title,
+            'res_model': self._name, 'res_id': self.id,
+            'view_mode': 'form', 'views': [(view.id, 'form')],
+            'target': 'new', 'context': context,
+        }
+
     def _resume_cost_review(self, ids):
         self.ensure_one()
         return super().write({'cost_review_scope': ids})

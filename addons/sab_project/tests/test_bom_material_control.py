@@ -4739,6 +4739,7 @@ class TestMaterialControl(TransactionCase):
         assignment.line_ids.existing_supplier_product_id = supplier
         action = assignment.action_apply()
         self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_supplier_choice_wizard_form').id, 'form')])
         wizard = self.env[action['res_model']].browse(action['res_id'])
         self.assertTrue(wizard.review_only)
         self.assertTrue(wizard.can_apply_without_order)
