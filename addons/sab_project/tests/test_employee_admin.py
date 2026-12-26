@@ -66,3 +66,21 @@ class TestSabEmployeeAdmin(TransactionCase):
         self.profile.action_activate()
         self.assertTrue(self.profile.active)
         self.assertTrue(user.active)
+
+    def test_wallboard_permission_is_explicit_and_independent(self):
+        self.profile.action_create_or_update_user()
+        user = self.profile.user_id
+        group = self.env.ref("sab_project.group_sab_production_wallboard")
+        self.assertNotIn(group, user.group_ids)
+        with self.assertRaises(AccessError):
+            self.profile.with_user(self.regular_user).action_grant_wallboard_access()
+        self.profile.action_grant_wallboard_access()
+        self.assertIn(group, user.group_ids)
+        self.assertTrue(self.profile.wallboard_access)
+        self.profile.action_apply_permissions()
+        self.assertIn(group, user.group_ids)
+        with self.assertRaises(AccessError):
+            self.profile.with_user(self.regular_user).action_revoke_wallboard_access()
+        self.profile.action_revoke_wallboard_access()
+        self.assertNotIn(group, user.group_ids)
+        self.assertFalse(self.profile.wallboard_access)

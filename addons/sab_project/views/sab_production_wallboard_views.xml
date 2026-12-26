@@ -6,5 +6,5 @@
         <field name="target">current</field>
     </record>
     <menuitem id="sab_production_wallboard_menu" name="Fertigungsmonitor" parent="sab_project_root_menu"
-              action="action_sab_production_wallboard" sequence="45" groups="sab_project.group_sab_production_wallboard"/>
+              action="action_sab_production_wallboard" sequence="45" groups="sab_project.group_sab_production_wallboard,base.group_system"/>
 </odoo>

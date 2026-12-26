@@ -19,8 +19,9 @@ class ProductionWallboard(models.Model):
     def sab_wallboard_snapshot(self):
         """Fixed, minimal projection for an explicitly authorized internal display."""
         user = self.env.user
-        if not (user.has_group('base.group_user') and
-                user.has_group('sab_project.group_sab_production_wallboard')):
+        if not (user.has_group('base.group_user') and (
+                user.has_group('base.group_system') or
+                user.has_group('sab_project.group_sab_production_wallboard'))):
             raise AccessError(_('Keine Berechtigung für den Fertigungsmonitor.'))
         # Resolve the company BEFORE elevation. No caller-supplied domain, ids,
         # fields, or company arguments. The role grants this projection only.

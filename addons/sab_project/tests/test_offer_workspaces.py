@@ -1,6 +1,9 @@
+import base64
+
 from lxml import etree
 
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Command
 from odoo.tests.common import TransactionCase
 
 
@@ -53,6 +56,38 @@ class TestSabOfferCalculationWorkspaces(TransactionCase):
             view_id=self.env.ref("sale.view_order_form").id, view_type="form",
         )
         return etree.fromstring(result["arch"].encode())
+
+    def test_optional_original_lv_is_copied_and_frozen(self):
+        order = self._order()
+        self.assertFalse(order.sab_original_lv_file)
+        self._add_material(order)
+        data = base64.b64encode(b'%PDF-1.4 SYN original LV')
+        order.write({'sab_original_lv_file': data, 'sab_original_lv_filename': 'SYN-LV.pdf'})
+        revision = self.env['sale.order'].browse(order.action_create_sab_revision()['res_id'])
+        self.assertEqual(revision.sab_original_lv_filename, 'SYN-LV.pdf')
+        self.assertEqual(base64.b64decode(revision.with_context(bin_size=False).read(['sab_original_lv_file'])[0]['sab_original_lv_file']),
+                         base64.b64decode(data))
+        revision.write({'sab_original_lv_file': base64.b64encode(b'SYN revision'), 'sab_original_lv_filename': 'SYN-Revision.pdf'})
+        self.assertEqual(order.sab_original_lv_filename, 'SYN-LV.pdf')
+        self.assertEqual(base64.b64decode(order.with_context(bin_size=False).read(['sab_original_lv_file'])[0]['sab_original_lv_file']),
+                         base64.b64decode(data))
+        order.action_sab_release_offer()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.write({'sab_original_lv_file': False})
+        self.assertTrue(self._combined_arch().xpath("//field[@name='sab_original_lv_file']"))
+
+    def test_original_lv_cannot_be_streamed_by_portal_even_with_sudo_record(self):
+        order = self._order()
+        order.write({'sab_original_lv_file': base64.b64encode(b'SYN LV'), 'sab_original_lv_filename': 'SYN-LV.pdf'})
+        portal = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN LV portal', 'login': 'syn-lv-portal@example.invalid',
+            'partner_id': self.partner.id,
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set([self.env.company.id])],
+            'group_ids': [Command.set([self.env.ref('base.group_portal').id])],
+        })
+        with self.assertRaises(AccessError):
+            self.env['ir.binary'].with_user(portal)._record_to_stream(order.sudo(), 'sab_original_lv_file')
 
     def test_material_workspace_keeps_one_canonical_record_and_total(self):
         order = self._order()

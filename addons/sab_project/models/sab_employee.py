@@ -34,7 +34,36 @@ class SabEmployeeProfile(models.Model):
     mobile_access = fields.Boolean(string="Mitarbeiter-App", default=True, tracking=True)
     customer_release_access = fields.Boolean(string="Kundenfreigaben", default=False, tracking=True)
     project_manager_access = fields.Boolean(string="Projektleiter", default=False, tracking=True)
+    wallboard_access = fields.Boolean(
+        string="Fertigungsmonitor (Anzeigerolle)", compute="_compute_wallboard_access",
+        groups="project.group_project_manager",
+    )
     note = fields.Text(string="Hinweis")
+
+    @api.depends("user_id.group_ids")
+    def _compute_wallboard_access(self):
+        group = self.env.ref("sab_project.group_sab_production_wallboard")
+        for record in self:
+            record.wallboard_access = bool(record.user_id and group in record.user_id.sudo().group_ids)
+
+    def _set_wallboard_access(self, enabled):
+        self.ensure_one()
+        self._check_employee_admin()
+        self.check_access("write")
+        user = self.user_id.sudo()
+        if not user or user.share or (enabled and (not self.active or not user.active)):
+            raise ValidationError(_("Bitte zuerst einen aktiven internen Odoo-Zugang anlegen."))
+        group = self.env.ref("sab_project.group_sab_production_wallboard")
+        command = Command.link(group.id) if enabled else Command.unlink(group.id)
+        user.write({"group_ids": [command]})
+        self.invalidate_recordset(["wallboard_access"])
+        return True
+
+    def action_grant_wallboard_access(self):
+        return self._set_wallboard_access(True)
+
+    def action_revoke_wallboard_access(self):
+        return self._set_wallboard_access(False)
 
     _login_unique = models.Constraint("UNIQUE(login)", "Der Mitarbeiter-Login muss eindeutig sein.")
     _user_unique = models.Constraint("UNIQUE(user_id)", "Ein Odoo-Benutzer darf nur einem SAB-P Mitarbeiter zugeordnet sein.")

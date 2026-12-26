@@ -1118,7 +1118,20 @@ class TestCabinetFirstBom(TransactionCase):
         with self.assertRaises(AccessError):
             production.with_user(reader).check_access('write')
         snapshot = Production.with_user(reader).sab_wallboard_snapshot()
+        admin = Users.create({
+            'name': 'SYN Monitor Administrator', 'login': 'syn-wallboard-admin@example.invalid',
+            'company_id': self.env.company.id,
+            'company_ids': [Command.set([self.env.company.id])],
+            'group_ids': [Command.set([internal.id, self.env.ref('base.group_system').id])],
+        })
+        menu = self.env.ref('sab_project.sab_production_wallboard_menu')
+        Menu = self.env['ir.ui.menu']
+        self.assertIn(menu.id, Menu.with_user(admin)._visible_menu_ids())
+        self.assertIn(menu.id, Menu.with_user(reader)._visible_menu_ids())
+        self.assertNotIn(menu.id, Menu.with_user(outsider)._visible_menu_ids())
         cabinet_ids = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet').ids
+        admin_rows = [r for r in Production.with_user(admin).sab_wallboard_snapshot()['rows'] if r['key'] in cabinet_ids]
+        self.assertEqual(admin_rows, [r for r in snapshot['rows'] if r['key'] in cabinet_ids])
         rows = {r['cabinet']: r for r in snapshot['rows'] if r['key'] in cabinet_ids}
         self.assertEqual(set(rows), {'MON-UV1', 'MON-UV2'})
         self.assertEqual(rows['MON-UV1']['production'], 'Geplant')

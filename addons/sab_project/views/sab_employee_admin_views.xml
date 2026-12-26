@@ -16,6 +16,11 @@
             <group col="4"><field name="name"/><field name="active" readonly="1"/><field name="login"/><field name="email"/><field name="user_id" readonly="1"/><field name="user_state" readonly="1"/><field name="last_login" readonly="1"/></group>
             <group string="Arbeitsbereiche"><field name="work_area_ids" widget="many2many_tags" options="{'no_create': True}"/></group>
             <group string="Berechtigungen" col="4"><field name="mobile_access"/><field name="project_manager_access"/><field name="customer_release_access"/></group>
+            <group string="Fertigungsmonitor" groups="project.group_project_manager">
+                <field name="wallboard_access" readonly="1"/>
+                <button name="action_grant_wallboard_access" type="object" string="Fertigungsmonitor freigeben" class="btn-primary" invisible="not active or not user_id or wallboard_access"/>
+                <button name="action_revoke_wallboard_access" type="object" string="Monitorzugang entziehen" invisible="not user_id or not wallboard_access"/>
+            </group>
             <group string="Interner Hinweis"><field name="note"/></group>
         </sheet><chatter/></form></field>
     </record>

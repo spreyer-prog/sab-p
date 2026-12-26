@@ -5,6 +5,14 @@
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sab_project.sab_sale_order_form_inherit"/>
         <field name="arch" type="xml">
+            <xpath expr="//page[@name='sab_calculation']/separator[@name='sab_calculation_heading']" position="before">
+                <group string="Original-Leistungsverzeichnis (optional)" groups="base.group_user"
+                       invisible="not sab_project_id or (sab_calculation_source != 'lv' and not sab_original_lv_file)">
+                    <field name="sab_original_lv_filename" invisible="1"/>
+                    <field name="sab_original_lv_file" filename="sab_original_lv_filename"
+                           readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                </group>
+            </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='parent_section_id']" position="after">
                 <field name="lv_position_locked" column_invisible="1"/>
             </xpath>
