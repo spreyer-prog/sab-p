@@ -1107,6 +1107,36 @@ class TestCabinetFirstBom(TransactionCase):
             return wizard
         def row(wizard, name):
             return wizard.line_ids.filtered(lambda line: line.cabinet_name == name)
+        focused_action = productions[0].action_sab_prepare_cabinet_delivery()
+        focused = self.env[focused_action['res_model']].browse(focused_action['res_id'])
+        self.assertEqual(focused.production_fixed_id, productions[0])
+        self.assertTrue(focused.order_fixed)
+        self.assertEqual(focused.order_id, order)
+        self.assertEqual(focused.line_ids.production_id, productions[0])
+        self.assertEqual(len(focused.line_ids), 1)
+        self.assertFalse(any(focused.line_ids.mapped('quantity')))
+        self.assertFalse(focused.picking_id)
+        focused.action_reload_cabinets()
+        self.assertEqual(focused.line_ids.production_id, productions[0])
+        with self.assertRaisesRegex(ValidationError, 'feste Verteiler'), self.env.cr.savepoint():
+            focused.production_fixed_id = productions[2]
+        with self.assertRaisesRegex(ValidationError, 'freigegebener Verteiler'), self.env.cr.savepoint():
+            productions[1].action_sab_prepare_cabinet_delivery()
+        focused.picking_type_id = warehouse.out_type_id
+        with self.assertRaisesRegex(ValidationError, 'ausschließlich'), self.env.cr.savepoint():
+            focused.line_ids = [Command.create({
+                'production_id': productions[2].id, 'cabinet_line_id': boms[2].cabinet_line_id.id,
+                'cabinet_name': 'UV3', 'quantity': 1, 'product_id': finished.id,
+            })]
+            focused.action_create_delivery_draft()
+        self.assertEqual(focused.line_ids.production_id, productions[0])
+        self.assertFalse(focused.picking_id)
+        full_action = focused.action_sab_open_full_order()
+        full = self.env[full_action['res_model']].browse(full_action['res_id'])
+        self.assertFalse(full.production_fixed_id)
+        self.assertEqual(set(full.line_ids.mapped('cabinet_name')), {'UV1', 'UV2', 'UV3'})
+        self.assertFalse(any(full.line_ids.mapped('quantity')))
+        self.assertFalse(full.picking_id)
         first = new_wizard()
         first.picking_type_id = warehouse.in_type_id
         first.action_reload_cabinets()
@@ -1237,6 +1267,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(uv3_documents['target'], 'current')
         self.assertEqual(set(documents(uv1_documents).ids), {picking.id, second_picking.id})
         self.assertEqual(documents(uv3_documents), picking)
+        self.assertEqual(documents(productions[2].action_sab_view_dispatch_documents()), picking)
+        self.assertFalse(documents(productions[1].action_sab_view_dispatch_documents()))
         self.assertFalse(documents(row(overview, 'UV2').action_sab_view_cabinet_documents()))
         self.assertEqual(set(picking.sab_dispatch_cabinet_overview.split(', ')), {'1 × UV1', '1 × UV3'})
         self.assertEqual(second_picking.sab_dispatch_cabinet_overview, '2 × UV1')
@@ -1370,6 +1402,17 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(second_picking.move_line_ids)
         Quant._update_available_quantity(finished, warehouse.lot_stock_id, 3)
         self.assertEqual(second_picking._sab_cabinet_stock_readiness()[0]['free'], 3)
+        stock_wizard = new_wizard()
+        stock_row = row(stock_wizard, 'UV1')
+        stock_row.product_id = finished
+        stock_action = stock_row.action_sab_view_finished_stock()
+        self.assertEqual(stock_action['res_model'], 'stock.quant')
+        self.assertFalse(stock_action['context']['inventory_mode'])
+        stock_rows = Quant.search(stock_action['domain'])
+        self.assertEqual(sum(stock_rows.mapped('quantity')), 3)
+        self.assertFalse(stock_rows.owner_id or stock_rows.package_id or stock_rows.lot_id)
+        self.assertFalse(stock_wizard.picking_id)
+        self.assertFalse(stock_row.quantity)
         Quant._update_reserved_quantity(finished, warehouse.lot_stock_id, 2)
         try:
             expected = {'product_id': finished.id, 'product': finished.display_name,
@@ -1468,8 +1511,11 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 3)
         self.assertEqual(row(new_wizard(), 'UV3').available_quantity, 1)
 
-        # Genuine native posting and a separately booked full correction.
-        final = new_wizard()
+        # Genuine native posting from the production order's focused dialog and a separately booked full correction.
+        final_action = productions[0].action_sab_prepare_cabinet_delivery()
+        final = self.env[final_action['res_model']].browse(final_action['res_id'])
+        self.assertEqual(final.line_ids.production_id, productions[0])
+        final.picking_type_id = warehouse.out_type_id
         row(final, 'UV1').write({'quantity': 2, 'product_id': finished.id})
         outgoing = self.env['stock.picking'].browse(final.action_create_and_reserve_delivery()['res_id'])
         self.assertEqual(outgoing.state, 'assigned')

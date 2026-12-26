@@ -9,11 +9,13 @@
                     <field name="project_id"/>
                     <field name="company_id" invisible="1"/>
                     <field name="order_fixed" invisible="1"/>
+                    <field name="production_fixed_id" readonly="1" invisible="not production_fixed_id"/>
                     <field name="picking_id" invisible="1"/>
                     <field name="order_id" required="1" readonly="order_fixed or picking_id" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
                     <field name="eligible_picking_type_ids" invisible="1"/>
                     <field name="picking_type_id" required="order_id and eligible_picking_type_ids" readonly="not order_id" domain="[('id', 'in', eligible_picking_type_ids)]" options="{'no_create': True}"/>
                     <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
+                    <button name="action_sab_open_full_order" type="object" string="Gesamten Auftrag öffnen (Sammellieferung)" invisible="not production_fixed_id or picking_id" confirm="Die aktuelle Auswahl wird nicht übernommen. Gesamten Auftrag öffnen?"/>
                 </group>
                 <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
                 <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Die Auswahl kann mit oder ohne sofortige native Reservierung vorbereitet werden. Scheitert die sofortige Reservierung, entsteht kein neuer Lieferentwurf. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
@@ -42,6 +44,7 @@
                         <field name="eligible_product_ids" column_invisible="True"/>
                         <field name="product_selection_hint" optional="show"/>
                         <field name="product_id" readonly="available_quantity == 0 or review or not eligible_product_ids" domain="[('id', 'in', eligible_product_ids)]" options="{'no_create': True, 'no_open': True}"/>
+                        <button name="action_sab_view_finished_stock" type="object" icon="fa-cubes" string="Lagerbestand" help="Physischen Firmenbestand und Reservierungen dieses Fertigprodukts im gewählten Auslieferungslager öffnen" invisible="not product_id or review or not parent.picking_type_id or parent.picking_id"/>
                         <field name="quantity" readonly="available_quantity == 0 or review or not product_id or product_id not in eligible_product_ids"/>
                     </list>
                 </field>
@@ -55,6 +58,21 @@
                     <button special="cancel" string="Schließen" class="btn-secondary"/>
                 </footer>
             </form>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_finished_quant_list" model="ir.ui.view">
+        <field name="name">sab.cabinet.finished.quant.list</field>
+        <field name="model">stock.quant</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list string="Fertigproduktbestand im Auslieferungslager" create="0" edit="0" delete="0" import="0" duplicate="0">
+                <field name="product_id" readonly="1"/>
+                <field name="location_id" readonly="1"/>
+                <field name="quantity" string="Physisch vorhanden" readonly="1"/>
+                <field name="reserved_quantity" string="Reserviert" readonly="1"/>
+                <field name="available_quantity" string="Frei (netto)" readonly="1"/>
+                <field name="product_uom_id" readonly="1"/>
+            </list>
         </field>
     </record>
     <record id="view_sab_cabinet_return_wizard_form" model="ir.ui.view">

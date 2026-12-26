@@ -1162,6 +1162,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
     project_id = fields.Many2one('project.project', required=True, readonly=True)
     order_id = fields.Many2one('sale.order', string='Kundenauftrag')
     order_fixed = fields.Boolean(string='Fester Kundenauftrag', readonly=True, copy=False)
+    production_fixed_id = fields.Many2one('sab.production.order', string='Fester Fertigungsauftrag',
+        readonly=True, copy=False, ondelete='cascade')
     reload_notice = fields.Text(string='Auswahlprüfung', readonly=True)
     company_id = fields.Many2one(related='order_id.company_id')
     picking_type_id = fields.Many2one('stock.picking.type', string='Auslieferung aus Lager')
@@ -1182,6 +1184,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         if 'picking_id' in vals:
             raise ValidationError(_('Lieferentwurf kann nicht geändert werden.'))
         for wizard in self:
+            if 'production_fixed_id' in vals and (vals['production_fixed_id'] or False) != (wizard.production_fixed_id.id or False):
+                raise ValidationError(_('Der feste Verteiler kann nicht geändert werden.'))
             if ('project_id' in vals and vals['project_id'] != wizard.project_id.id
                     or 'order_fixed' in vals and bool(vals['order_fixed']) != wizard.order_fixed):
                 raise ValidationError(_('Projekt und Auftragsbindung des Lieferdialogs können nicht geändert werden.'))
@@ -1201,6 +1205,17 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 or self.order_id.sab_purchase_ntg_review):
             raise ValidationError(_('Nur ein verbindlicher Kundenauftrag dieses Projekts und der aktiven Firma ist zulässig.'))
 
+        fixed = self.production_fixed_id
+        if fixed:
+            fixed.check_access('read')
+            if (not self.order_fixed or fixed.order_id != self.order_id or fixed.project_id != self.project_id
+                    or fixed.bom_id.bom_scope != 'cabinet'
+                    or fixed.bom_id.cabinet_line_id.order_id != self.order_id):
+                raise ValidationError(_('Der feste Verteiler gehört nicht zum gewählten Kundenauftrag.'))
+            if self.line_ids.filtered(lambda line: line.production_id != fixed
+                                      or line.cabinet_line_id != fixed.bom_id.cabinet_line_id):
+                raise ValidationError(_('In diesem Lieferdialog ist ausschließlich der feste Verteiler zulässig.'))
+
     def _has_unlinked_customer_delivery(self):
         self.ensure_one()
         return _has_unlinked_customer_delivery(self.env, self.order_id)
@@ -1209,8 +1224,11 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         if not self.order_id:
             return [Command.clear()]
         self._check_scope()
-        productions = self.env['sab.production.order'].search([('order_id', '=', self.order_id.id),
-            ('project_id', '=', self.project_id.id), ('bom_id.bom_scope', '=', 'cabinet')], order='id')
+        domain = [('order_id', '=', self.order_id.id), ('project_id', '=', self.project_id.id),
+                  ('bom_id.bom_scope', '=', 'cabinet')]
+        if self.production_fixed_id:
+            domain.append(('id', '=', self.production_fixed_id.id))
+        productions = self.env['sab.production.order'].search(domain, order='id')
         result = [Command.clear()]
         history_review = self._has_unlinked_customer_delivery()
         for production in productions:
@@ -1229,6 +1247,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
                 'reserved_quantity': reserved, 'delivered_quantity': delivered, **display,
                 'product_id': products.id if len(products) == 1 else False}))
+        if self.production_fixed_id:
+            return result
         # The commissioned cabinet headers remain the source even if the
         # BOM or production order has not yet been created.
         cabinets = self.order_id.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
@@ -1309,6 +1329,14 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                               if discarded else False)
         return self._open()
 
+    def action_sab_open_full_order(self):
+        self.ensure_one()
+        self.check_access('read')
+        self._check_scope()
+        if not self.production_fixed_id or self.picking_id:
+            raise ValidationError(_('Nur eine noch nicht gebuchte Verteiler-Auswahl kann erweitert werden.'))
+        return self.order_id.action_sab_create_order_cabinet_delivery()
+
     def _open(self):
         return {'type': 'ir.actions.act_window', 'name': _('Lieferschein erstellen (Entwurf)'),
             'res_model': self._name, 'view_mode': 'form',
@@ -1320,8 +1348,9 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         self.picking_id.check_access('read')
         if (self.picking_id.sab_dispatch_order_id != self.order_id
                 or self.picking_id.sab_dispatch_project_id != self.project_id
-                or self.picking_id.company_id != self.env.company):
-            raise ValidationError(_('Der vorhandene Lieferentwurf gehört nicht zum gewählten Auftrag und Projekt.'))
+                or self.picking_id.company_id != self.env.company
+                or (self.production_fixed_id and self.picking_id.move_ids.sab_dispatch_production_id != self.production_fixed_id)):
+            raise ValidationError(_('Der vorhandene Lieferentwurf gehört nicht zum gewählten Auftrag, Projekt und Verteiler.'))
         return {'type': 'ir.actions.act_window', 'name': _('SAB-P Lieferentwurf'), 'res_model': 'stock.picking',
             'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
             'res_id': self.picking_id.id, 'target': 'current'}
@@ -1392,6 +1421,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         order.check_access('read')
         production.check_access('read')
         if (production.order_id != order or production.project_id != self.project_id
+                or (self.production_fixed_id and production != self.production_fixed_id)
                 or dispatch_state(production) != 'released'):
             return Product
         material = production.bom_id.line_ids.mapped('odoo_product_id') | production.bom_id.line_ids.mapped('product_id.odoo_product_id')
@@ -1545,6 +1575,32 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
                                            compute_sudo=False, string='Zulässige Fertigprodukte')
     product_selection_hint = fields.Char(compute='_compute_eligible_product_ids',
                                          compute_sudo=False, string='Produktauswahl')
+
+    def action_sab_view_finished_stock(self):
+        """Inspect the same native stock scope as the reservation preview, without writing stock."""
+        self.ensure_one()
+        self.check_access('read')
+        wizard, product = self.wizard_id, self.product_id
+        wizard.check_access('read')
+        wizard._check_scope()
+        ptype = wizard.picking_type_id
+        ptype.check_access('read')
+        if not _cabinet_delivery_type_eligible(ptype, wizard.company_id):
+            raise ValidationError(_('Bitte ein zulässiges direktes Auslieferungslager wählen.'))
+        if (wizard.picking_id or self.review or not product or wizard._has_unlinked_customer_delivery()
+                or product not in wizard._eligible_finished_products(self.production_id)):
+            raise ValidationError(_('Bitte einen gültigen freigegebenen Verteiler und dessen Fertigprodukt wählen.'))
+        source = ptype.default_location_src_id
+        product.check_access('read')
+        source.check_access('read')
+        self.env['stock.quant'].with_context({}, allowed_company_ids=[wizard.company_id.id]).check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Fertigproduktbestand – %s') % product.display_name,
+                'res_model': 'stock.quant', 'view_mode': 'list', 'target': 'current',
+                'views': [(self.env.ref('sab_project.view_sab_cabinet_finished_quant_list').id, 'list')],
+                'domain': [('product_id', '=', product.id), ('location_id', 'child_of', source.id),
+                           *_cabinet_quant_eligibility(wizard.company_id.id)],
+                'context': {'allowed_company_ids': [wizard.company_id.id], 'inventory_mode': False,
+                            'create': False, 'edit': False, 'delete': False}}
 
     def action_sab_open_cabinet_source(self):
         """Open the real upstream work item without creating or releasing anything."""
@@ -1713,6 +1769,43 @@ class SabCabinetReturnWizardLine(models.TransientModel):
         return super().write(vals)
 
 
+class ProductionOrderCabinetDelivery(models.Model):
+    _inherit = 'sab.production.order'
+
+    sab_can_open_dispatch = fields.Boolean(compute='_compute_sab_can_open_dispatch', compute_sudo=False)
+
+    @api.depends_context('uid')
+    def _compute_sab_can_open_dispatch(self):
+        allowed = self.env['project.project']._sab_has_cabinet_delivery_role()
+        for production in self:
+            production.sab_can_open_dispatch = allowed
+
+    def _sab_check_dispatch_navigation(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.env['project.project']._sab_has_cabinet_delivery_role():
+            raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
+        order, project, bom = self.order_id, self.project_id, self.bom_id
+        if (not order or not project or bom.bom_scope != 'cabinet'
+                or bom.cabinet_line_id.order_id != order or order.sab_project_id != project
+                or order.company_id != self.env.company):
+            raise ValidationError(_('Nur ein Verteiler eines Kundenauftrags der aktiven Firma ist zulässig.'))
+        for record in (order, project, bom, bom.cabinet_line_id):
+            record.check_access('read')
+        return order
+
+    def action_sab_prepare_cabinet_delivery(self):
+        order = self._sab_check_dispatch_navigation()
+        return self.project_id._sab_open_cabinet_delivery_wizard(order=order, production=self)
+
+    def action_sab_view_dispatch_documents(self):
+        order = self._sab_check_dispatch_navigation()
+        action = order.action_sab_view_order_cabinet_documents()
+        action['domain'].append(('move_ids.sab_dispatch_production_id', '=', self.id))
+        action['name'] = _('Lieferscheine / Rücknahmen – %s') % self.display_name
+        return action
+
+
 class SaleOrderCabinetDelivery(models.Model):
     _inherit = 'sale.order'
 
@@ -1765,7 +1858,7 @@ class ProjectCabinetDelivery(models.Model):
     def action_sab_create_cabinet_delivery_draft(self):
         return self._sab_open_cabinet_delivery_wizard()
 
-    def _sab_open_cabinet_delivery_wizard(self, order=None):
+    def _sab_open_cabinet_delivery_wizard(self, order=None, production=None):
         self.ensure_one()
         self.check_access('read')
         if not self._sab_has_cabinet_delivery_role():
@@ -1783,8 +1876,17 @@ class ProjectCabinetDelivery(models.Model):
             if not orders:
                 raise ValidationError(_('Kein verbindlicher Kundenauftrag für dieses Projekt vorhanden.'))
             order = orders if len(orders) == 1 else self.env['sale.order']
+        if production is not None:
+            production.ensure_one()
+            production.check_access('read')
+            if (not fixed_order or production.order_id != order or production.project_id != self
+                    or production.bom_id.bom_scope != 'cabinet'
+                    or production.bom_id.cabinet_line_id.order_id != order
+                    or dispatch_state(production) != 'released'):
+                raise ValidationError(_('Nur ein freigegebener Verteiler dieses Kundenauftrags ist zulässig.'))
         wizard = self.env['sab.cabinet.delivery.wizard'].with_context({}, allowed_company_ids=[self.env.company.id]).create({
-            'project_id': self.id, 'order_id': order.id if order else False, 'order_fixed': fixed_order})
+            'project_id': self.id, 'order_id': order.id if order else False, 'order_fixed': fixed_order,
+            'production_fixed_id': production.id if production else False})
         if wizard.order_id:
             wizard._sab_select_delivery_picking_type()
             wizard.line_ids = wizard._line_commands()
