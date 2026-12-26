@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.OrderDashboardList" t-inherit="web.ListView" t-inherit-mode="primary">
+        <xpath expr="//t[@t-component='props.Renderer']" position="before">
+            <SabProcurementWorklist t-if="props.context.sab_show_procurement_worklist" context="props.context"/>
+        </xpath>
+    </t>
+    <t t-name="sab_project.ProcurementWorklist">
+        <section class="o_sab_procurement_worklist flex-shrink-0 w-100 border-bottom p-3"
+                 aria-label="Offener Einkaufsarbeitsvorrat">
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                <h5 class="mb-0">Freigegebene Materiallisten – Einkaufsbedarf offen</h5>
+                <span t-if="!state.error and !state.loading" class="text-muted" t-esc="state.total"/>
+                <button class="btn btn-sm btn-secondary ms-auto" t-on-click="() => this.refresh()"
+                        t-att-disabled="state.loading or state.opening">Aktualisieren</button>
+            </div>
+            <div t-if="state.error" class="alert alert-warning mb-2" role="alert">
+                Arbeitsvorrat konnte nicht geladen werden. Bitte aktualisieren. Die Bestellliste bleibt nutzbar.
+            </div>
+            <div t-elif="state.loading and !state.rows.length" class="text-muted" role="status">Arbeitsvorrat wird geladen …</div>
+            <div t-elif="!state.rows.length" class="text-muted" role="status">Keine offenen freigegebenen Materiallisten.</div>
+            <div t-else="" class="table-responsive" style="max-height: 28vh; overflow-y: auto;">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr><th>Projekt</th><th>MA-Nr. / Gesamtstückliste</th><th>Freigabe</th>
+                            <th>Verteiler</th><th>Bearbeitungsstatus</th><th>Ungedeckte Positionen</th>
+                            <th>Zugehörige Bestellungen</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        <tr t-foreach="state.rows" t-as="row" t-key="row.id">
+                            <td><span t-esc="row.sab_dashboard_project_reference or ''"/>
+                                <span t-esc="row.sab_dashboard_project_name or '–'"/></td>
+                            <td><strong t-esc="row.procurement_reference or '–'"/><div t-esc="row.name"/></td>
+                            <td class="text-nowrap" t-esc="dateLabel(row.purchase_released_at)"/>
+                            <td t-esc="row.source_cabinet_count"/>
+                            <td t-esc="row.procurement_acknowledged ? 'In Bearbeitung' : 'Neu im Einkauf'"/>
+                            <td t-esc="row.uncovered_lines === null ? 'Prüfen' : row.uncovered_lines"/>
+                            <td><button t-if="row.sab_has_orders" class="btn btn-sm btn-link text-start p-0"
+                                        t-att-disabled="state.opening" t-on-click="() => this.openOrders(row.id)"
+                                        t-esc="row.sab_order_overview"/>
+                                <span t-else="" t-esc="row.sab_order_overview or '–'"/></td>
+                            <td><button class="btn btn-sm btn-primary" t-att-disabled="state.opening"
+                                        t-on-click="() => this.openPackage(row.id)">Bearbeiten</button></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div t-if="!state.error and state.total > state.page_size" class="d-flex align-items-center justify-content-end gap-2 mt-2">
+                <button class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.offset === 0"
+                        t-on-click="previousPage">Zurück</button>
+                <span t-esc="state.offset + 1"/>–<span t-esc="state.offset + state.rows.length"/> / <span t-esc="state.total"/>
+                <button class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.offset + state.page_size >= state.total"
+                        t-on-click="nextPage">Weiter</button>
+            </div>
+            <h6 class="mt-3 mb-0">Bestellungen</h6>
+        </section>
+    </t>
+</templates>

@@ -1,6 +1,7 @@
 from lxml import etree
 
 from odoo.fields import Command
+from odoo.exceptions import AccessError
 from odoo.tests.common import TransactionCase
 
 
@@ -212,6 +213,8 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             self.assertIn(name, names)
         self.assertTrue(arch.xpath("./button[@name='action_open_procurement_workspace']"))
 
+        order_queue = self.env["purchase.order"]
+        self.assertNotIn(package.id, [row["id"] for row in order_queue.sab_procurement_worklist()["rows"]])
         workspace_action = package.action_release_for_purchase()
         self.assertEqual(package.purchase_release_state, "released")
         self.assertEqual(workspace_action["res_model"], "sab.purchase.requirement")
@@ -221,6 +224,10 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             and not requirement.optional
         )
         self.assertEqual(len(requirements), 1)
+        queue_row = next(row for row in order_queue.sab_procurement_worklist()["rows"] if row["id"] == package.id)
+        self.assertEqual(queue_row["procurement_reference"], package.procurement_reference)
+        self.assertEqual(queue_row["uncovered_lines"], 1)
+        self.assertFalse(queue_row["procurement_acknowledged"])
         requirement = requirements[0]
         requirement._sab_prepare_order_quantities(force=True)
         self.assertGreater(requirement.quantity_to_order, 0)
@@ -237,6 +244,11 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         )
         self.assertEqual(len(product_lines), 1)
         self.assertEqual(product_lines.sab_purchase_requirement_id, requirement)
+        queue_row = next(row for row in order_queue.sab_procurement_worklist()["rows"] if row["id"] == package.id)
+        self.assertEqual(queue_row["uncovered_lines"], 1)
+        self.assertIn(purchase_orders.name, queue_row["sab_order_overview"])
+        self.assertTrue(queue_row["sab_has_orders"])
+        self.assertFalse(package.sab_buy_done)
 
         # A warehouse user may read the package without being invited into a
         # private project. The additional columns must neither crash nor leak.
@@ -250,6 +262,8 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
                 self.env.ref("sab_project.group_sab_warehouse").id,
             ])],
         })
+        with self.assertRaises(AccessError):
+            order_queue.with_user(viewer).sab_procurement_worklist()
         columns = ["sab_dashboard_project_reference", "sab_dashboard_project_name"]
         self.project.write({"privacy_visibility": "employees"})
         visible = package.with_user(viewer).read(columns)[0]

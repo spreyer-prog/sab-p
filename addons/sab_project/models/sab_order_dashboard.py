@@ -1,5 +1,6 @@
 """Operational order status based on SAB-P's existing stock-unit checks."""
 from odoo import _, api, fields, models
+from odoo.exceptions import AccessError
 
 
 class PurchaseOrderDashboard(models.Model):
@@ -86,3 +87,38 @@ class PurchaseOrderDashboard(models.Model):
         action["domain"] = [*action["domain"], ("sab_receipt_line_status", "in", ("open", "partial"))]
         action["name"] = _("Offene Positionen – %s") % self.name
         return action
+
+    @api.model
+    def sab_procurement_worklist(self, offset=0):
+        """Independent, read-only work queue above the native order list."""
+        if not (self.env.is_superuser() or self.env.user.has_group('base.group_system')
+                or self.env.user.has_group('sab_project.group_sab_purchasing')
+                or self.env.user.has_group('sab_project.group_sab_purchase_approver')):
+            raise AccessError(_("Kein Zugriff auf den Einkaufsarbeitsvorrat."))
+        self.check_access('read')
+        packages = self.env['sab.project.bom']
+        domain = [('state', '=', 'released'), ('bom_scope', '=', 'procurement'),
+                  ('purchase_release_state', '=', 'released'), ('sab_buy_done', '=', False),
+                  ('order_id.company_id', 'in', self.env.companies.ids)]
+        page_size = 20
+        total = packages.search_count(domain)
+        offset = offset if type(offset) is int else 0
+        offset = min(max(offset, 0), max(0, ((total - 1) // page_size) * page_size))
+        rows = []
+        for package in packages.search(domain, order='purchase_released_at desc,id desc',
+                                       offset=offset, limit=page_size):
+            row = package.read(['name', 'procurement_reference', 'purchase_released_at',
+                                'sab_dashboard_project_reference', 'sab_dashboard_project_name',
+                                'source_cabinet_count', 'procurement_acknowledged',
+                                'sab_order_overview', 'sab_has_orders'])[0]
+            # Count material positions, not quantities in incompatible units.
+            # Use the same disposition rule as the existing worklist filter.
+            try:
+                demands = package.purchase_requirement_ids.filtered(
+                    lambda req: not req.optional and req.state != 'cancel')
+                row['uncovered_lines'] = (sum(not package._sab_demand_covered(req) for req in demands)
+                                          if demands else None)
+            except AccessError:
+                row['uncovered_lines'] = None
+            rows.append(row)
+        return {'rows': rows, 'total': total, 'offset': offset, 'page_size': page_size}
