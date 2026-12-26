@@ -1032,6 +1032,9 @@ class TestCabinetFirstBom(TransactionCase):
             self.assertEqual(row.open_quantity_display, str(quantity))
             self.assertEqual(row.delivery_status, 'Keine sichtbare Einzelstückliste')
             self.assertEqual(row.available_quantity, 0)
+            source_action = row.action_sab_open_cabinet_source()
+            self.assertEqual((source_action['res_model'], source_action['res_id']), ('sale.order', order.id))
+        self.assertFalse(wizard.picking_id)
         boms = self.cabinets(order)
         boms.action_release()
         production = self.env['sab.production.order'].browse(
@@ -1041,6 +1044,11 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(rows['UV1'].production_id, production)
         self.assertEqual(rows['UV2'].delivery_status, 'Kein sichtbarer Fertigungsauftrag')
         self.assertFalse(rows['UV2'].eligible_product_ids)
+        uv1_source = rows['UV1'].action_sab_open_cabinet_source()
+        uv2_source = rows['UV2'].action_sab_open_cabinet_source()
+        self.assertEqual((uv1_source['res_model'], uv1_source['res_id']), ('sab.production.order', production.id))
+        self.assertEqual((uv2_source['res_model'], uv2_source['res_id']), ('sab.project.bom', boms[1].id))
+        self.assertFalse(wizard.picking_id)
         with self.assertRaisesRegex(ValidationError, 'Fertigungsauftrag'), self.env.cr.savepoint():
             rows['UV2'].quantity = 1
             wizard.action_create_delivery_draft()
@@ -1143,6 +1151,12 @@ class TestCabinetFirstBom(TransactionCase):
         stale = new_wizard()
         row(first, 'UV1').write({'quantity': 1, 'product_id': finished.id})
         row(first, 'UV3').write({'quantity': 1, 'product_id': finished.id})
+        self.assertEqual(first._sab_selected_stock_readiness(), [
+            {'product_id': finished.id, 'product': finished.display_name,
+             'demand': 2, 'free': 0, 'shortage': 2}])
+        self.assertIn('Bedarf 2 Stk. | frei 0 Stk. | Fehlmenge 2 Stk.', first.selected_stock_overview)
+        self.assertFalse(first.picking_id)
+        self.assertFalse(self.env['stock.quant'].search([('product_id', '=', finished.id)]))
         picking = self.env['stock.picking'].browse(first.action_create_delivery_draft()['res_id'])
         self.assertEqual(first.action_create_delivery_draft()['res_id'], picking.id)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():

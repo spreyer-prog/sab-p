@@ -55,6 +55,33 @@ def whole_free_cabinet_quantity(quantity, reserved):
     return max(0, math.floor(Decimal(str(quantity)) - Decimal(str(reserved))))
 
 
+def _cabinet_stock_readiness_rows(env, company, source, products, demands):
+    """One read-only firm-owned free-stock result for each selected product."""
+    source.check_access('read')
+    products.check_access('read')
+    Quant = env['stock.quant'].with_context({}, allowed_company_ids=[company.id])
+    Quant.check_access('read')
+    grouped = Quant._read_group([
+        ('product_id', 'in', products.ids), ('location_id', 'child_of', source.id),
+        *_cabinet_quant_eligibility(company.id),
+    ], ['product_id'], ['quantity:sum', 'reserved_quantity:sum'])
+    try:
+        available = {product.id: whole_free_cabinet_quantity(quantity or 0, reserved or 0)
+                     for product, quantity, reserved in grouped}
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    return [{'product_id': product.id, 'product': product.display_name,
+             'demand': demands[product.id], 'free': available.get(product.id, 0),
+             'shortage': max(demands[product.id] - available.get(product.id, 0), 0)}
+            for product in products.sorted('id')]
+
+
+def _cabinet_stock_readiness_text(rows):
+    return '\n'.join(
+        _('%(product)s: Bedarf %(demand)s Stk. | frei %(free)s Stk. | Fehlmenge %(shortage)s Stk.') % row
+        for row in rows)
+
+
 def draft_totals(approved, entries):
     """Count only actual linked native movements, never infer historical delivery."""
     reserved = delivered = 0
@@ -530,23 +557,7 @@ class StockPickingCabinetDelivery(models.Model):
         products.check_access('read')
         for move in self.move_ids:
             demands[move.product_id.id] += dispatch_quantity(move.product_uom_qty)
-        # The same eligible stock is used during native reservation. No sudo,
-        # no quant update, no native reservation or procurement in this read.
-        Quant = self.env['stock.quant'].with_context({}, allowed_company_ids=[self.company_id.id])
-        Quant.check_access('read')
-        grouped = Quant._read_group([
-            ('product_id', 'in', products.ids), ('location_id', 'child_of', source.id),
-            *_cabinet_quant_eligibility(self.company_id.id),
-        ], ['product_id'], ['quantity:sum', 'reserved_quantity:sum'])
-        try:
-            available = {product.id: whole_free_cabinet_quantity(quantity or 0, reserved or 0)
-                         for product, quantity, reserved in grouped}
-        except ValueError as exc:
-            raise ValidationError(str(exc)) from exc
-        return [{'product_id': product.id, 'product': product.display_name,
-                 'demand': demands[product.id], 'free': available.get(product.id, 0),
-                 'shortage': max(demands[product.id] - available.get(product.id, 0), 0)}
-                for product in products.sorted('id')]
+        return _cabinet_stock_readiness_rows(self.env, self.company_id, source, products, demands)
 
     @api.depends_context('uid', 'company')
     @api.depends('state', 'sab_dispatch_order_id', 'location_id', 'picking_type_id',
@@ -558,9 +569,7 @@ class StockPickingCabinetDelivery(models.Model):
                 continue
             try:
                 rows = picking._sab_cabinet_stock_readiness()
-                picking.sab_dispatch_stock_overview = '\n'.join(
-                    _('%(product)s: Bedarf %(demand)s Stk. | frei %(free)s Stk. | Fehlmenge %(shortage)s Stk.') % row
-                    for row in rows)
+                picking.sab_dispatch_stock_overview = _cabinet_stock_readiness_text(rows)
             except AccessError:
                 picking.sab_dispatch_stock_overview = _('Keine Lagerleseberechtigung.')
             except ValidationError as exc:
@@ -1160,6 +1169,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         'stock.picking.type', compute='_compute_eligible_delivery_picking_types',
         compute_sudo=False, string='Zulässige direkte Auslieferungslager')
     line_ids = fields.One2many('sab.cabinet.delivery.wizard.line', 'wizard_id', string='Verteiler')
+    selected_stock_overview = fields.Text(string='Fertigproduktbestand der Auswahl', compute='_compute_selected_stock_overview', compute_sudo=False)
     picking_id = fields.Many2one('stock.picking', readonly=True, copy=False)
 
     @api.model_create_multi
@@ -1316,6 +1326,50 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
             'res_id': self.picking_id.id, 'target': 'current'}
 
+    def _sab_selected_stock_readiness(self):
+        """Preview the complete selected delivery, not each cabinet separately."""
+        self.ensure_one()
+        self._check_scope()
+        ptype = self.picking_type_id
+        ptype.check_access('read')
+        if not _cabinet_delivery_type_eligible(ptype, self.company_id):
+            raise ValidationError(_('Bitte ein zulässiges direktes Auslieferungslager wählen.'))
+        selected = self.line_ids.filtered(lambda line: line.quantity != 0)
+        if not selected:
+            return []
+        demands = defaultdict(int)
+        products = self.env['product.product']
+        seen = set()
+        for line in selected:
+            quantity = dispatch_quantity(line.quantity)
+            production, product = line.production_id, line.product_id
+            if (not quantity or not production or not product or line.review
+                    or production.id in seen or quantity > line.available_quantity
+                    or product not in self._eligible_finished_products(production)):
+                raise ValidationError(_('Bitte gültige freigegebene Verteiler, Fertigprodukte und Liefermengen wählen.'))
+            seen.add(production.id)
+            demands[product.id] += quantity
+            products |= product
+        return _cabinet_stock_readiness_rows(self.env, self.company_id,
+            ptype.default_location_src_id, products, demands)
+
+    @api.depends_context('uid', 'company')
+    @api.depends('order_id', 'project_id', 'picking_type_id', 'picking_id',
+                 'line_ids.product_id', 'line_ids.quantity', 'line_ids.available_quantity', 'line_ids.review')
+    def _compute_selected_stock_overview(self):
+        for wizard in self:
+            wizard.selected_stock_overview = False
+            if not wizard.order_id or not wizard.picking_type_id or wizard.picking_id:
+                continue
+            if not any(wizard.line_ids.mapped('quantity')):
+                continue
+            try:
+                wizard.selected_stock_overview = _cabinet_stock_readiness_text(wizard._sab_selected_stock_readiness())
+            except AccessError:
+                wizard.selected_stock_overview = _('Keine Lagerleseberechtigung.')
+            except ValidationError as exc:
+                wizard.selected_stock_overview = str(exc)
+
     def _eligible_finished_products(self, production):
         """Read candidates only for a released cabinet of the actual wizard order."""
         self.ensure_one()
@@ -1471,6 +1525,42 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
                                            compute_sudo=False, string='Zulässige Fertigprodukte')
     product_selection_hint = fields.Char(compute='_compute_eligible_product_ids',
                                          compute_sudo=False, string='Produktauswahl')
+
+    def action_sab_open_cabinet_source(self):
+        """Open the real upstream work item without creating or releasing anything."""
+        self.ensure_one()
+        self.check_access('read')
+        wizard, cabinet, production = self.wizard_id, self.cabinet_line_id, self.production_id
+        wizard.check_access('read')
+        wizard._check_scope()
+        cabinet.check_access('read')
+        if not cabinet or cabinet.order_id != wizard.order_id or cabinet.line_type != 'cabinet':
+            raise ValidationError(_('Verteiler gehört nicht zum gewählten Kundenauftrag.'))
+        if production:
+            production.check_access('read')
+            if (production.order_id != wizard.order_id or production.project_id != wizard.project_id
+                    or production.bom_id.bom_scope != 'cabinet' or production.bom_id.cabinet_line_id != cabinet):
+                raise ValidationError(_('Fertigungsauftrag gehört nicht zum gewählten Verteiler.'))
+            model, view, record = 'sab.production.order', 'sab_project.view_sab_production_order_form', production
+        else:
+            domain = [('order_id', '=', wizard.order_id.id), ('project_id', '=', wizard.project_id.id),
+                      ('bom_scope', '=', 'cabinet'), ('cabinet_line_id', '=', cabinet.id)]
+            boms = self.env['sab.project.bom'].search(domain, limit=2)
+            if len(boms) > 1:
+                return {'type': 'ir.actions.act_window', 'name': _('Einzelstücklisten – %s') % cabinet.description,
+                        'res_model': 'sab.project.bom', 'view_mode': 'list,form', 'target': 'current',
+                        'views': [(self.env.ref('sab_project.view_sab_project_bom_list').id, 'list'),
+                                  (self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')],
+                        'domain': domain, 'context': {'create': False}}
+            if boms:
+                model, view, record = 'sab.project.bom', 'sab_project.view_sab_project_bom_form', boms
+            else:
+                model, view, record = 'sale.order', False, wizard.order_id
+        record.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Verteiler – %s') % cabinet.description,
+                'res_model': model, 'res_id': record.id, 'view_mode': 'form', 'target': 'current',
+                'views': [(self.env.ref(view).id if view else False, 'form')],
+                'context': {'create': False}}
 
     def action_sab_view_cabinet_documents(self):
         """Find the exact drafts, deliveries and returns behind this row, including canceled ones."""

@@ -27,6 +27,8 @@
                         <field name="cabinet_name" string="Verteiler" force_save="1"/>
                         <field name="production_id" string="Fertigungsauftrag" optional="show" force_save="1" options="{'no_open': True}"/>
                         <field name="delivery_status" force_save="1"/>
+                        <button name="action_sab_open_cabinet_source" type="object" icon="fa-external-link"
+                                string="Arbeitsstand" help="Fertigung, Einzelstückliste oder beauftragtes Angebot dieses Verteilers öffnen" invisible="not cabinet_line_id"/>
                         <button name="action_sab_view_cabinet_documents" type="object" icon="fa-files-o"
                                 string="Belege" help="Lieferentwürfe, Lieferscheine und Rücknahmen dieses Verteilers öffnen" invisible="not production_id"/>
                         <field name="ordered_quantity" force_save="1"/>
@@ -43,6 +45,10 @@
                         <field name="quantity" readonly="available_quantity == 0 or review or not product_id or product_id not in eligible_product_ids"/>
                     </list>
                 </field>
+                <group string="Fertigproduktbestand der Auswahl" invisible="not selected_stock_overview">
+                    <div class="text-muted" colspan="2">Gemeinsamer Bedarf aller ausgewählten Verteiler je Fertigprodukt. Nur freier Firmenbestand im ausgewählten Lager. Noch keine Reservierung oder Auslieferungsbuchung. Verteiler neu laden aktualisiert die Bestandsanzeige.</div>
+                    <field name="selected_stock_overview" nolabel="1" colspan="2" readonly="1"/>
+                </group>
                 <footer>
                     <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids"/>
                     <button special="cancel" string="Schließen" class="btn-secondary"/>
