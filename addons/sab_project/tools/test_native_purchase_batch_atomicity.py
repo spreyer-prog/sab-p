@@ -64,6 +64,7 @@ class Scenario:
         self.suppliers = {}
         for i in (1, 2):
             partner = NS(id=i + 10, property_purchase_currency_id=False)
+            partner.commercial_partner_id = NS(property_supplier_payment_term_id=NS(id=i + 20))
             partner.with_company = lambda company, partner=partner: partner
             supplier = NS(id=i, partner_id=partner)
             supplier._sab_ensure_partner = lambda i=i: self.events.append(('partner', i))
@@ -186,6 +187,7 @@ class TestNativePurchaseBatchAtomicity(unittest.TestCase):
         result = scenario.run()
         self.assertEqual(result['domain'], [('id', 'in', [100, 101])])
         self.assertEqual([o['sab_supplier_id'] for o in scenario.orders], [1, 2])
+        self.assertEqual([o['payment_term_id'] for o in scenario.orders], [21, 22])
         self.assertEqual([o['picking_type_id'] for o in scenario.orders], [7, 7])
         self.assertEqual([o['order_line'][0]['product_qty'] for o in scenario.orders], [3, 2])
         self.assertEqual(scenario.links, {1: 100, 2: 101})
