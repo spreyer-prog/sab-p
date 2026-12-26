@@ -114,6 +114,9 @@
                 <button name="action_sab_choose_order" type="object" string="Bestellen"
                         groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"
                         invisible="sab_vendor_link_error or state == 'cancel' or sab_order_sent_at or sab_order_dispatch_state in ('pending','sent')"/>
+                <field name="sab_dashboard_material_count" string="Positionen" optional="show"/>
+                <field name="sab_dashboard_full_lines" string="Vollständig" optional="show"
+                       invisible="state != 'purchase' or sab_receipt_has_quantity_issue"/>
                 <field name="sab_dashboard_open_lines" invisible="state != 'purchase' or sab_receipt_has_quantity_issue"/>
                 <button name="action_sab_dashboard_open_lines" type="object" string="Offene Positionen"
                         invisible="not sab_dashboard_open_lines or sab_order_dispatch_state != 'sent' or not sab_order_sent_at"
@@ -123,6 +126,7 @@
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <field name="date_planned" string="Liefertermin" optional="show"/>
                 <field name="sab_receipt_recovery_needed" string="Rest-WE fehlt" optional="hide"/>
+                <field name="sab_dashboard_usage_code" optional="show" decoration-warning="sab_dashboard_usage_code == 'review'"/>
                 <field name="sab_project_ids" widget="many2many_tags" string="Projekte" optional="show"/>
                 <field name="sab_supplier_confirmation_state" string="AB-Status" widget="badge" optional="hide"/>
                 <field name="date_order" string="Bestelldatum" optional="show"/>
@@ -147,6 +151,10 @@
                        filter_domain="[('sab_procurement_bom_ids','any',[('state','=','released'),('purchase_release_state','=','released'),('procurement_reference','ilike',self)])]"/>
                 <field name="sab_project_ids"/>
                 <field name="sab_dashboard_status_code"/>
+                <field name="sab_dashboard_usage_code"/>
+                <separator/>
+                <filter name="order_date" string="Bestelldatum" date="date_order"/>
+                <filter name="planned_date" string="Liefertermin" date="date_planned"/>
                 <separator/>
                 <filter name="active_work" string="Offene Vorgänge" domain="[('sab_dashboard_closed','=',False)]"/>
                 <separator/>
@@ -165,6 +173,7 @@
                 <group>
                     <filter name="group_supplier" string="Lieferant" context="{'group_by':'sab_supplier_id'}"/>
                     <filter name="group_delivery_status" string="Bestell- und Lieferstatus" context="{'group_by':'sab_dashboard_status_code'}"/>
+                    <filter name="group_usage" string="Materialverwendung" context="{'group_by':'sab_dashboard_usage_code'}"/>
                     <filter name="group_project" string="Projekt" context="{'group_by':'sab_project_ids'}"/>
                 </group>
             </search>

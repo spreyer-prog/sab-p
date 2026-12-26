@@ -483,3 +483,8 @@ Die sieben internen Modelle für Buchungssperren, Versandnachweise, Mindestbesta
 ### 26.12.2026 – Liefertermin bei freier Bestellung (19.0.5.178.380)
 
 Im Bestellentwurf über **Artikel ergänzen** kann jetzt der gewünschte Liefertermin je Artikelposition direkt gewählt werden. Ohne Eingabe gilt unverändert die Lieferzeit des Lieferantenartikels. Bei ausdrücklich gewähltem Termin dürfen Lagerpositionen nur mit exakt übereinstimmendem Lieferzeitpunkt zusammengefasst werden. Auch der nachträglich zugeordnete Projektmehrbedarf übernimmt den ausgewählten Termin. Keine Änderung bestätigter Bestellungen oder Lagerbuchungen.
+
+
+### 26.12.2026 – Bestelldashboard: Verwendung und Positionsfortschritt (19.0.5.178.381)
+
+Projektmaterial, freier Lagerbedarf und gemischte Bestellungen sind aus den realen Materialzuordnungen filter- und sortierbar. Fehlende/unklare Zuordnungen bleiben als Prüfstatus sichtbar. Anzahl der Artikelpositionen, exakt vollständig gelieferte und offene Positionen getrennt; keine Mengenaddition über verschiedene Einheiten. Bestell- und Liefertermin sind als Datumsfilter verfügbar. Der obere Arbeitsvorrat und alle bestehenden Buchungs-/Rechtepfade bleiben unverändert. Kein Nachweis der Enterprise-GUI; siehe aktuelle kompakte Benutzerabnahme.

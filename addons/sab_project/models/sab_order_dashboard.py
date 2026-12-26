@@ -1,6 +1,18 @@
 """Operational order status based on SAB-P's existing stock-unit checks."""
 from odoo import _, api, fields, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
+
+
+def _dashboard_usage_key(usages):
+    """Classify actual material positions, not header/project links."""
+    usages = set(usages)
+    if not usages:
+        return "empty"
+    if not usages <= {"project", "projects", "stock", "mixed"}:
+        return "review"
+    project = bool(usages & {"project", "projects", "mixed"})
+    stock = bool(usages & {"stock", "mixed"})
+    return "mixed" if project and stock else "project" if project else "stock"
 
 
 class PurchaseOrderDashboard(models.Model):
@@ -12,6 +24,21 @@ class PurchaseOrderDashboard(models.Model):
     sab_dashboard_open_lines = fields.Integer(
         string="Offene Positionen", compute="_compute_sab_order_dashboard", store=True,
     )
+    sab_dashboard_full_lines = fields.Integer(
+        string="Vollständig gelieferte Positionen", compute="_compute_sab_order_dashboard", store=True,
+        help="Anzahl exakt vollständig erhaltener nativer Bestellpositionen; keine Addition unterschiedlicher Einheiten.",
+    )
+    sab_dashboard_material_count = fields.Integer(
+        string="Artikelpositionen", compute="_compute_sab_dashboard_usage", store=True,
+    )
+    sab_dashboard_usage_code = fields.Selection([
+        ("empty", "Noch keine Artikel"),
+        ("project", "Projektmaterial"),
+        ("stock", "Freier Lagerbedarf"),
+        ("mixed", "Projekt und freier Lagerbedarf"),
+        ("review", "Verwendung prüfen"),
+    ], string="Materialverwendung", compute="_compute_sab_dashboard_usage",
+        store=True, index=True, readonly=True, copy=False)
     sab_dashboard_partial = fields.Boolean(
         string="Teillieferung erfolgt", compute="_compute_sab_order_dashboard", store=True,
     )
@@ -36,6 +63,24 @@ class PurchaseOrderDashboard(models.Model):
         string="MA-Nr.", compute="_compute_sab_dashboard_material_refs",
     )
 
+    @api.depends("sab_is_suite_order", "sab_supplier_id", "sab_project_ids", "sab_procurement_bom_ids",
+                 "order_line.product_id", "order_line.display_type", "order_line.sab_purchase_requirement_id",
+                 "order_line.sab_free_stock_article_id", "order_line.sab_material_allocation_grouped",
+                 "order_line.product_qty", "order_line.product_uom_id", "order_line.sab_material_usage_state")
+    def _compute_sab_dashboard_usage(self):
+        for order in self:
+            if not order.sab_is_suite_order:
+                order.sab_dashboard_material_count = 0
+                order.sab_dashboard_usage_code = False
+                continue
+            lines = order.order_line.filtered(lambda line: not line.display_type and line.product_id)
+            order.sab_dashboard_material_count = len(lines)
+            try:
+                order.sab_dashboard_usage_code = _dashboard_usage_key(lines.mapped("sab_material_usage_state"))
+            except ValidationError:
+                # A malformed grouped allocation is a review case, never a guess.
+                order.sab_dashboard_usage_code = "review"
+
     @api.depends("state", "sab_is_suite_order", "receipt_status", "sab_receipt_has_open_qty",
                  "sab_receipt_has_quantity_issue", "order_line.sab_receipt_line_status")
     def _compute_sab_order_dashboard(self):
@@ -44,6 +89,7 @@ class PurchaseOrderDashboard(models.Model):
             statuses = order.order_line.mapped("sab_receipt_line_status") if confirmed else []
             remaining = sum(s in ("open", "partial") for s in statuses)
             order.sab_dashboard_open_lines = remaining
+            order.sab_dashboard_full_lines = sum(s == "full" for s in statuses)
             order.sab_dashboard_partial = bool(
                 remaining and any(s in ("partial", "full", "over") for s in statuses)
             )

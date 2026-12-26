@@ -1682,6 +1682,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
     def test_free_purchase_explicit_delivery_timestamps(self):
         order = self.env['purchase.order'].browse(
             self.supplier.action_sab_create_free_purchase_order()['res_id'])
+        self.assertEqual(order.sab_dashboard_usage_code, 'empty')
+        self.assertEqual(order.sab_dashboard_material_count, 0)
         morning = fields.Datetime.now().replace(hour=9, minute=0, second=0, microsecond=0) + timedelta(days=10)
         afternoon = morning + timedelta(hours=4)
         lines = []
@@ -1699,6 +1701,11 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertNotEqual(lines[0], lines[1])
         self.assertEqual(lines[0].product_qty, 6)
         self.assertEqual(lines[1].product_qty, 3)
+        self.assertEqual(order.sab_dashboard_usage_code, 'stock')
+        self.assertEqual(order.sab_dashboard_material_count, 2)
+        self.assertEqual(order.sab_dashboard_full_lines, 0)
+        self.assertIn(order, self.env['purchase.order'].search([
+            ('id', '=', order.id), ('sab_dashboard_usage_code', '=', 'stock')]))
         self.assertFalse(order.sab_project_ids or order.sab_procurement_bom_ids)
         self.assertFalse(order.picking_ids or order.invoice_ids)
         self.assertEqual(order.state, 'draft')
@@ -2140,6 +2147,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         template = product.product_tmpl_id
         ledger_before = template.sab_stock_on_hand
         self.assertEqual(purchase_order.order_line.sab_material_usage_state, "project")
+        self.assertEqual(purchase_order.sab_dashboard_usage_code, 'project')
         manual = self.env["purchase.order.line"].create({
             "order_id": purchase_order.id, "product_id": product.id,
             "product_uom_id": product.uom_id.id, "product_qty": 2.0,
@@ -2147,6 +2155,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             "date_planned": fields.Datetime.now(),
         })
         self.assertEqual(manual.sab_material_usage_state, "unclassified")
+        self.assertEqual(purchase_order.sab_dashboard_usage_code, 'review')
         with self.assertRaisesRegex(ValidationError, "Materialverwendung ungeklärt"), self.env.cr.savepoint():
             purchase_order.button_approve()
         self.assertEqual(purchase_order.state, "draft")
@@ -2157,6 +2166,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             "name": "SYN Zusatzmaterial",
         })
         self.assertFalse(section.sab_material_usage_state)
+        self.assertEqual(purchase_order.sab_dashboard_usage_code, 'project')
+        self.assertEqual(purchase_order.sab_dashboard_material_count, 1)
         section.unlink()
         action = purchase_order.action_sab_add_free_stock()
         extra = self.env["sab.native.stock.extra"].browse(action["res_id"])
@@ -2462,6 +2473,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             self.assertEqual(free.sab_material_usage_state, 'stock')
             self.assertLess(bound.id, free.id)
         native_count = len(lines)
+        self.assertEqual(order.sab_dashboard_usage_code, 'mixed')
+        self.assertEqual(order.sab_dashboard_material_count, native_count)
+        self.assertEqual(order.sab_dashboard_full_lines, 0)
         product = requirement.odoo_product_id
         template = product.product_tmpl_id
         location = order.picking_type_id.warehouse_id.lot_stock_id
@@ -2550,6 +2564,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(sum(lines.mapped('qty_received')), 0)
         entry.action_book()
         check_received(2, 1)
+        self.assertEqual(order.sab_dashboard_full_lines, 0 if merged else 1)
+        self.assertEqual(order.sab_dashboard_open_lines, 1)
         self.assertEqual(requirement.project_reserved_quantity, 2)
         self.assertFalse(order.invoice_ids)
         entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
@@ -2562,6 +2578,8 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         entry.delivery_note = 'SYN-MIXED-2'
         entry.action_book()
         check_received(2, 5)
+        self.assertEqual(order.sab_dashboard_full_lines, native_count)
+        self.assertEqual(order.sab_dashboard_open_lines, 0)
         requirement.invalidate_recordset()
         product.invalidate_recordset()
         template.invalidate_recordset()
@@ -2591,6 +2609,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(picking.move_ids.purchase_line_id, free)
         self.assertFalse(picking.move_ids.mapped('sab_purchase_requirement_id'))
         check_received(2, 4)
+        self.assertEqual(order.sab_dashboard_full_lines, 0 if merged else 1)
+        self.assertEqual(order.sab_dashboard_open_lines, 1)
+        self.assertEqual(order.sab_dashboard_usage_code, 'mixed')
         requirement.invalidate_recordset()
         product.invalidate_recordset()
         template.invalidate_recordset()
