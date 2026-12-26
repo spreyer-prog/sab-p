@@ -225,6 +225,66 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(order.sab_bom_ids.filtered(lambda b: b.bom_scope != 'cabinet'))
         self.assertEqual(boms[0].line_ids.quantity, 6)
 
+    def test_technical_grid_saves_drafts_then_releases_only_reviewed_selection(self):
+        order = self.order()
+        action = order.action_generate_sab_cabinet_boms()
+        self.assertEqual((action['type'], action['tag']), ('ir.actions.client', 'sab_project.technical_matrix'))
+        boms = order.sab_bom_ids.sorted('id')
+        self.assertEqual(set(action['params']['bom_ids']), set(boms.ids))
+        first, second = boms
+        baseline = boms.mapped('sab_material_baseline')
+        grid = boms.action_sab_technical_grid()
+        row, = grid['rows']
+        self.assertEqual(row['cells'][str(first.id)][0]['qty'], 6)
+        product = self.replacement.odoo_product_id
+        add_key = 'odoo:%s:pcs:0' % product.id
+        results = boms.action_sab_technical_search(product.name)
+        self.assertIn(add_key, [entry['key'] for entry in results])
+        changes = [
+            {'bom_id': first.id, 'key': row['key'], 'line_id': first.line_ids.id, 'qty': 8},
+            {'bom_id': second.id, 'key': add_key, 'line_id': 0, 'qty': 2},
+        ]
+        saved = boms.action_sab_technical_save(grid['version'], changes)
+        self.assertNotEqual(saved['version'], grid['version'])
+        self.assertEqual(first.line_ids.quantity, 8)
+        self.assertEqual(second.line_ids.filtered(lambda l: l.odoo_product_id == product).quantity, 2)
+        cells = {entry['key']: entry['cells'] for entry in saved['rows']}
+        self.assertEqual(cells[row['key']][str(second.id)][0]['qty'], 6)
+        self.assertEqual(cells[add_key][str(second.id)][0]['qty'], 2)
+        self.assertEqual(boms.mapped('sab_material_baseline'), baseline)
+        review = boms.action_sab_technical_review(saved['version'])
+        by_id = {entry['id']: entry for entry in review['cabinets']}
+        self.assertEqual(by_id[first.id]['offer'], 60)
+        self.assertEqual(by_id[first.id]['current'], 80)
+        self.assertEqual(by_id[first.id]['delta'], 20)
+        change, = by_id[first.id]['changes']
+        self.assertEqual((change['before'], change['after'], change['delta']), (6, 8, 20))
+        self.assertEqual(by_id[second.id]['delta'], 34)
+        self.assertEqual(set(boms.mapped('state')), {'draft'})
+        released = boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'])
+        self.assertEqual((first.state, second.state), ('released', 'draft'))
+        self.assertEqual({col['id']: col['editable'] for col in released['columns']},
+                         {first.id: False, second.id: True})
+        self.assertEqual(first.sab_material_release_ek, 80)
+        self.assertFalse(boms.mapped('purchase_requirement_ids'))
+
+    def test_technical_grid_rejects_misdirected_lines_and_stale_changes(self):
+        boms = self.cabinets(self.order())
+        first, second = boms
+        grid = boms.action_sab_technical_grid()
+        change = {'bom_id': first.id, 'key': grid['rows'][0]['key'],
+                  'line_id': first.line_ids.id, 'qty': 9}
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms.action_sab_technical_save(grid['version'], [dict(change, bom_id=second.id)])
+        review = boms.action_sab_technical_review(grid['version'])
+        first.line_ids.write({'quantity': 7})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms.action_sab_technical_save(grid['version'], [change])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms.action_sab_technical_release(grid['version'], first.ids, False, review['review_ids'])
+        self.assertEqual((first.line_ids.quantity, second.line_ids.quantity), (7, 6))
+        self.assertEqual(set(boms.mapped('state')), {'draft'})
+
     def test_regeneration_preserves_all_technical_edits_and_record_ids(self):
         order = self.order(); boms = self.cabinets(order)
         row = boms[0].line_ids

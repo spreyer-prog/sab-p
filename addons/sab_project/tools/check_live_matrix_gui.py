@@ -401,6 +401,43 @@ def exercise_direct_removal(page, context, expect, evidence, fixture, package):
     print('LIVE_MATRIX_GUI_REMOVAL_PASS: UV2 removed, UV1=84 UV3=80, offer=180 current=164, UV3 technical=90')
 
 
+def exercise_technical_matrix(page, context, expect, evidence, fixture):
+    """Use the final disposable fixture. UV3 is already handed over and must stay locked."""
+    page.locator('button[name="action_sab_open_technical_matrix"]:visible').click()
+    grid = page.locator('.sab_tm_grid')
+    expect(grid.locator('thead th')).to_have_count(7)
+    expect(grid.locator('thead th').first).to_have_text('Artikel')
+    expect(grid).not_to_contain_text('Angebots-EK')
+    row = grid.locator('tbody tr').filter(has_text=ADDITION_NAME)
+    expect(row.locator('.sab_tm_sum')).to_have_text('4')
+    expect(row.locator('.sab_tm_quantity input')).to_have_count(2)
+    row.locator('.sab_tm_quantity input').nth(1).fill('3')
+    expect(row.locator('.sab_tm_sum')).to_have_text('5')
+    page.locator('#sab_tm_search').fill(ADDITION_NAME)
+    page.locator('.sab_tm_results button').filter(has_text=ADDITION_NAME).click()
+    expect(row).to_have_count(1)
+    page.screenshot(path=str(evidence / 'technical-matrix-draft.png'), full_page=True)
+    page.locator('.sab_tm_toolbar .btn-primary').click()
+    reviews = page.locator('.sab_tm_review')
+    expect(reviews).to_have_count(2)
+    uv2 = reviews.filter(has_text='UV2')
+    expect(uv2).to_contain_text(ADDITION_NAME)
+    expect(uv2).to_contain_text(re.compile(r'39[.,]00'))
+    release = page.locator('.sab_tm_toolbar .btn-primary')
+    expect(release).to_be_disabled()
+    uv2.locator('input[type="checkbox"]').check()
+    page.screenshot(path=str(evidence / 'technical-matrix-review.png'), full_page=True)
+    release.click()
+    expect(row.locator('.sab_tm_quantity input')).to_have_count(1)
+    ids = [r['bom'] for r in fixture['rows']]
+    data = read(context.request, 'sab.project.bom', ids,
+                ['state', 'sab_material_release_ek', 'sab_material_calculated_ek'])
+    assert [data[i]['state'] for i in ids] == ['draft', 'released', 'released']
+    assert [data[i]['sab_material_release_ek'] for i in ids[1:]] == [39, 90]
+    assert all(data[i]['sab_material_calculated_ek'] == 60 for i in ids)
+    print('LIVE_TECHNICAL_MATRIX_PASS: quantity, draft, cost review, explicit UV2 release, UV3 locked')
+
+
 def run_browser(base, fixture_path, evidence):
     require_disposable()
     base = local_url(base)
@@ -679,6 +716,7 @@ def run_browser(base, fixture_path, evidence):
             exercise_direct_removal(page, context, expect, evidence, fixture, package)
             from check_live_matrix_multi_add import exercise_multi_add
             exercise_multi_add(page, context, expect, evidence, fixture, package, read, ADDITION_NAME)
+            exercise_technical_matrix(page, context, expect, evidence, fixture)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

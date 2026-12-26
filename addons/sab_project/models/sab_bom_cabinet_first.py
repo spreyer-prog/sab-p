@@ -102,7 +102,13 @@ class SaleOrderCabinetFirst(models.Model):
                     })
                 finally:
                     _FLOW_WRITE.reset(token)
-        return {'type': 'ir.actions.act_window', 'name': _('Einzelstücklisten – technisch bearbeiten'),
+        # New engineering drafts open directly in the editable quantity grid.
+        # Historical documents and users without engineering rights keep the list.
+        if (result and all(result.mapped('sab_cabinet_first'))
+                and (self.env.is_superuser() or self.env.user.has_group('project.group_project_manager')
+                     or self.env.user.has_group('base.group_system'))):
+            return result.action_sab_open_technical_matrix()
+        return {'type': 'ir.actions.act_window', 'name': _('Einzelstücklisten'),
                 'res_model': 'sab.project.bom', 'view_mode': 'list,form',
                 'domain': [('id', 'in', result.ids)], 'target': 'current'}
 
@@ -133,8 +139,8 @@ class SaleOrderCabinetFirst(models.Model):
             raise ValidationError(_(
                 'Für diesen Auftrag wurden noch keine Einzelstücklisten erzeugt. '
                 'Bitte zuerst „Einzelstücklisten erzeugen / öffnen“ verwenden. '
-                'Danach muss die Technik die Schrankstücklisten bearbeiten und '
-                'mit „Technik abschließen und freigeben“ freigeben.'
+                'In der Matrix „Änderungen und Kosten prüfen“ wählen, Verteiler markieren '
+                'und mit „Auswahl technisch freigeben“ bestätigen.'
             ))
         available = cabinets.filtered(
             lambda b: b.state == 'released' and not b.sab_handover_package_id)
@@ -148,8 +154,8 @@ class SaleOrderCabinetFirst(models.Model):
                 raise ValidationError(_(
                     'Noch keine Einzelstückliste ist für die Zusammenfassung freigegeben. '
                     'In technischer Bearbeitung: %s.\n\n'
-                    'Bitte über „Einzelstücklisten erzeugen / öffnen“ die Stücklisten '
-                    'bearbeiten und anschließend „Technik abschließen und freigeben“ verwenden.'
+                    'In der Matrix „Änderungen und Kosten prüfen“ wählen und die Auswahl technisch freigeben. '
+                    'In der Einzelansicht steht „Technik abschließen und freigeben“ zur Verfügung.'
                 ) % names)
             raise ValidationError(_(
                 'Alle vorhandenen Einzelstücklisten sind bereits in einer Gesamtstückliste enthalten. '

@@ -10,6 +10,14 @@
             <xpath expr="//button[@name='action_generate_sab_bom']" position="attributes">
                 <attribute name="name">action_generate_sab_cabinet_boms</attribute>
                 <attribute name="string">Einzelstücklisten erzeugen / öffnen</attribute>
+                <attribute name="help">Öffnet die technische Mengenmatrix und legt fehlende Einzelstücklisten an.</attribute>
+                <attribute name="invisible" add="sab_bom_count and sab_bom_cabinet_first" separator=" or "/>
+            </xpath>
+            <xpath expr="//button[@name='action_generate_sab_cabinet_boms']" position="after">
+                <button name="action_generate_sab_cabinet_boms" type="object" class="btn-primary"
+                        string="Einzelstücklisten technisch bearbeiten"
+                        invisible="not sab_project_id or state not in ('sale', 'done') or not sab_bom_count or not sab_bom_cabinet_first"
+                        groups="project.group_project_manager,base.group_system"/>
             </xpath>
             <xpath expr="//button[@name='action_open_procurement_package_wizard']" position="attributes">
                 <attribute name="string">Freigegebene Einzelstücklisten zusammenfassen</attribute>
@@ -28,6 +36,9 @@
             </xpath>
             <xpath expr="//list" position="inside">
                 <header>
+                    <button name="action_sab_open_technical_matrix" type="object"
+                            string="Einzelstücklisten technisch bearbeiten" class="btn-primary"
+                            groups="project.group_project_manager,base.group_system"/>
                     <button name="action_combine_released_cabinets" type="object"
                             string="Markierte Einzelstücklisten zusammenfassen"
                             groups="project.group_project_manager,base.group_system"/>
@@ -60,6 +71,12 @@
                 <attribute name="invisible">state != 'released' or bom_scope != 'procurement' or (sab_cabinet_first and purchase_release_state != 'released')</attribute>
             </xpath>
             <xpath expr="//header" position="inside">
+                <button name="action_sab_open_technical_matrix" type="object" string="Mengenmatrix öffnen"
+                        invisible="bom_scope != 'cabinet' or not sab_cabinet_first"
+                        groups="project.group_project_manager,base.group_system"/>
+                <button name="action_sab_open_package_matrix" type="object" string="Verteilermengen anzeigen"
+                        invisible="bom_scope != 'procurement' or not sab_cabinet_first"
+                        groups="project.group_project_manager,base.group_system"/>
                 <button name="action_release" type="object" string="Technik abschließen und freigeben"
                         class="btn-primary" invisible="state != 'draft' or bom_scope != 'cabinet'"
                         confirm="Ist die Einzelstückliste technisch fertig geprüft? Der freigegebene Stand bleibt als Kostenreferenz erhalten. Weitere Materialoptimierungen erfolgen im Einkauf."/>

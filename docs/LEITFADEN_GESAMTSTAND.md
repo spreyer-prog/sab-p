@@ -365,3 +365,9 @@ Bei SAB-P LV-Angeboten ist das unveränderte Original-Leistungsverzeichnis optio
 **Letzter separater Entwicklungsschritt, erst nach fachlicher Gesamtumsetzung:** nächtliche KI-Auswertung der archivierten Original-LV-Texte gegen freigegebene Kalkulationsartikel-Zuordnungen. Bestätigte Zuordnungen und manuelle Korrekturen projektübergreifend lernbar machen; neue LV-Angebote mit Vorschlägen unterstützen, unklare Positionen ausdrücklich zur menschlichen Prüfung vorlegen. Keine KI-Verarbeitung, automatische Preis-/Artikeländerung oder externe Datenübermittlung in diesem Paket.
 
 Fertigungsmonitor muss für Systemadministratoren direkt sichtbar sein; weitere interne Anzeigezugänge einzeln in der Mitarbeiterverwaltung freigeben oder entziehen. Kein pauschales Freischalten aller Mitarbeiter, keine zusätzlichen Projekt-/Lager-Schreibrechte. Details und Nachweis: [Original-LV und Monitorzugang](ORIGINAL_LV_MONITOR_ACCESS_19.0.5.178.356.md).
+
+## 26.12.2026 – Einzelstücklisten technisch bearbeiten
+
+Im bestätigten Schaltplanauftrag öffnet die Technik die Mengenmatrix direkt in Odoo. Die Vorlage ist das Blatt Bst01 mit je einer Spalte pro Verteiler. Links stehen Artikel, Gesamtmenge, Artikelnummer und Lieferant. Die Zeile am Ende durchsucht den Materialstamm. Mengenänderungen, neue Zuordnungen und bestätigte Entfernungen werden je Verteiler in den Entwurf geschrieben. Mehrere Ursprungspositionen in derselben Zelle bleiben getrennt bearbeitbar. Gesperrte Verteiler bleiben sichtbar.
+
+Erst nach der Mengenbearbeitung prüft der Techniker die Abweichungen zur unveränderlichen Angebotsbasis einschließlich Material-EK je Änderung und Verteiler sowie in Summe. Fehlende Preise erfordern eine bewusste Bestätigung. Er gibt die ausgewählten Einzelstücklisten ausdrücklich frei. Die Übergabe an den Einkauf bleibt ein eigener Schritt. Preis-, Liefer-, Bestell- und Lagerinformationen sowie der Excel-Export bleiben in den separaten Detailansichten verfügbar.
