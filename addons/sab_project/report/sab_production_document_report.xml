@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_report_sab_production_documents" model="ir.actions.report">
+        <field name="name">Fertigungsblätter</field>
+        <field name="model">sab.production.document</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">sab_project.report_sab_production_document</field>
+        <field name="report_file">sab_project.report_sab_production_document</field>
+        <!-- Dieser technische Rueckfallbericht darf nicht im normalen
+             Drucken-Menue erscheinen. Ein Bericht auf mehreren Datensaetzen
+             kann nur ein Papierformat besitzen und wuerde dadurch die
+             individuellen Druckprofile der Fertigungsblaetter umgehen. -->
+        <field name="binding_model_id" eval="False"/>
+    </record>
+
+    <!-- Die einzige Basisarchitektur dieses bestehenden Report-XMLID steht in
+         sab_production_document_report_exact.xml. Eine alte Zwischenfassung
+         hier würde beim Upgrade sofort gegen bereits installierte XPath-
+         Erweiterungen validiert und deren Ziele vorübergehend entfernen. -->
+
+    <!-- wkhtmltopdf must receive an explicit HTTP content type. The regular
+         HTML5 charset marker is not sufficient on every Odoo.sh image and
+         otherwise UTF-8 text can be decoded as Latin-1. -->
+    <template id="report_sab_utf8_head" inherit_id="web.report_layout" priority="99">
+        <xpath expr="//head" position="inside">
+            <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+        </xpath>
+    </template>
+
+    <!-- Bootstrap begrenzt <main class="container"> sonst auf eine feste
+         Bildschirmbreite. Dieser Reset gibt millimetergenauen Vorlagen die
+         gesamte vom jeweiligen Papierformat bereitgestellte Fläche. -->
+    <template id="report_sab_studio_pdf_reset">
+        <style>
+            html, body, #wrapwrap, main.container {
+                width: 100% !important;
+                max-width: none !important;
+                min-width: 0 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            * {
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+        </style>
+    </template>
+</odoo>

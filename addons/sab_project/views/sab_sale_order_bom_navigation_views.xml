@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="sab_sale_order_form_bom_navigation" model="ir.ui.view">
+        <field name="name">sale.order.form.sab.bom.navigation</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sab_project.sab_sale_order_form_inherit"/>
+        <field name="priority">250</field>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_generate_sab_bom']" position="after">
+                <button name="action_view_sab_boms"
+                        type="object"
+                        string="Stücklisten öffnen"
+                        class="btn-secondary"
+                        invisible="sab_bom_count == 0"/>
+                <button name="action_open_sab_material_matrix" type="object"
+                        string="Materialmatrix öffnen" class="btn-secondary"
+                        invisible="sab_bom_count == 0 or not sab_bom_cabinet_first"/>
+            </xpath>
+            <xpath expr="//field[@name='sab_project_id']" position="after">
+                <field name="sab_bom_count" invisible="1"/>
+                <field name="sab_bom_cabinet_first" invisible="1"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="sab_sale_order_material_matrix_form" model="ir.ui.view">
+        <field name="name">sale.order.sab.material.matrix.form</field>
+        <field name="model">sale.order</field>
+        <field name="priority">200</field>
+        <field name="arch" type="xml">
+            <form string="Materialmatrix" create="0" edit="0" delete="0" duplicate="0">
+                <header>
+                    <button name="action_sab_matrix_open_order" type="object"
+                            string="Auftrag öffnen" class="btn-secondary" groups="base.group_user"/>
+                    <button name="action_sab_matrix_order_packages" type="object"
+                            string="Einkaufspakete und Freigabe" class="btn-secondary"
+                            groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
+                    <button name="action_sab_matrix_order_requirements" type="object"
+                            string="Offene Bestellpositionen" class="btn-primary"
+                            groups="sab_project.group_sab_purchasing,base.group_system"/>
+                    <button name="action_sab_matrix_add_material" type="object"
+                            string="Material ergänzen (Technik)" class="btn-primary"
+                            groups="project.group_project_manager,base.group_system"/>
+                    <button name="action_sab_matrix_add_multiple" type="object"
+                            string="Material mehreren Verteilern hinzufügen" class="btn-secondary"
+                            groups="project.group_project_manager,base.group_system"/>
+                    <button name="action_sab_export_material_matrix" type="object"
+                            string="Materialmatrix als Excel" class="btn-secondary"
+                            groups="base.group_user"/>
+                    <button name="action_sab_print_material_matrix" type="object"
+                            string="Materialmatrix drucken" class="btn-secondary" groups="base.group_user"/>
+                    <button name="action_open_procurement_package_wizard" type="object"
+                            string="Freigegebene Einzelstücklisten zusammenfassen"
+                            groups="project.group_project_manager,base.group_system"/>
+                </header>
+                <sheet>
+                    <group>
+                        <field name="sab_offer_reference"/>
+                        <field name="sab_project_id"/>
+                        <field name="partner_id"/>
+                    </group>
+                    <separator string="Materialmatrix – aktueller Stand aller Einzelstücklisten"/>
+                    <field name="sab_material_matrix_html" widget="sab_material_matrix" nolabel="1" readonly="1"/>
+                    <div class="text-muted">Optionales Material ist getrennt. Unbekannte EK werden nicht als Null dargestellt. Mengen in technischen Entwürfen anklicken, um die zugehörigen Originalpositionen zu bearbeiten oder zu entfernen. Neue Artikel über „Material ergänzen (Technik)“. Freigegebene Verteiler werden im Einkauf bearbeitet. Artikel bzw. Lieferant in der Matrix anklicken. Bei mehreren Einkaufspaketen wird die Materialzuordnung ausdrücklich ausgewählt. „Einkaufspakete und Freigabe“ zeigt beide EK-Referenzen und die Freigabe der Pakete dieses Auftrags. „Offene Bestellpositionen“ öffnet ausschließlich seine noch bestellbaren Einzelbedarfe.</div>
+                    <separator string="Einzelstücklisten – Technik"/>
+                    <field name="sab_matrix_cabinet_ids" nolabel="1" readonly="1">
+                        <list create="0" edit="0" delete="0">
+                            <field name="name"/>
+                            <field name="state"/>
+                            <field name="sab_material_currency_id" column_invisible="1"/>
+                            <field name="sab_material_calculated_ek"/>
+                            <field name="sab_material_current_ek"/>
+                            <field name="sab_material_delta"/>
+                            <button name="action_sab_matrix_open_bom" type="object" string="Stückliste öffnen" icon="fa-pencil"/>
+                            <button name="action_review_material_costs" type="object"
+                                    string="Technik prüfen und freigeben" invisible="state != 'draft'"
+                                    groups="project.group_project_manager,base.group_system"/>
+                        </list>
+                    </field>
+                    <separator string="Gesamtstücklisten – Einkauf"/>
+                    <field name="sab_matrix_package_ids" nolabel="1" readonly="1">
+                        <list create="0" edit="0" delete="0">
+                            <field name="name"/>
+                            <field name="purchase_release_state"/>
+                            <button name="action_sab_matrix_open_bom" type="object" string="Gesamtstückliste öffnen" icon="fa-list"/>
+                            <button name="action_open_material_groups" type="object" string="Material bearbeiten" icon="fa-pencil"
+                                    groups="sab_project.group_sab_purchasing,base.group_system"/>
+                            <button name="action_review_purchase_costs" type="object" string="Für Einkauf freigeben"
+                                    invisible="purchase_release_state == 'released'"
+                                    groups="sab_project.group_sab_purchase_approver,base.group_system"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="sab_project_matrix_package_list" model="ir.ui.view">
+        <field name="name">sab.project.bom.project.matrix.package.list</field>
+        <field name="model">sab.project.bom</field>
+        <field name="arch" type="xml">
+            <list string="Projekt: Einkaufspakete und Freigabe" create="0" edit="0" delete="0" default_order="order_id,id">
+                <field name="order_id"/>
+                <field name="name"/>
+                <field name="purchase_release_state" widget="badge"/>
+                <field name="sab_material_currency_id" column_invisible="1"/>
+                <field name="sab_material_comparison_known" string="Angebotsbasis erfasst" optional="show"/>
+                <field name="sab_material_technical_known" string="Technikbasis erfasst" optional="show"/>
+                <field name="sab_material_zero_price_count" string="Positionen ohne EK" decoration-warning="sab_material_zero_price_count &gt; 0"/>
+                <field name="sab_material_calculated_ek" string="Angebots-EK" invisible="not sab_material_comparison_known"/>
+                <field name="sab_material_technical_ek" string="Technik-EK" invisible="not sab_material_technical_known"/>
+                <field name="sab_material_current_ek" string="Aktueller EK" invisible="sab_material_zero_price_count &gt; 0"/>
+                <field name="sab_material_delta" string="Δ Angebot" invisible="not sab_material_comparison_known or sab_material_zero_price_count &gt; 0"
+                       decoration-danger="sab_material_delta &gt; 0" decoration-success="sab_material_delta &lt; 0"/>
+                <field name="sab_material_technical_delta" string="Δ Technik" invisible="not sab_material_technical_known or sab_material_zero_price_count &gt; 0"
+                       decoration-danger="sab_material_technical_delta &gt; 0" decoration-success="sab_material_technical_delta &lt; 0"/>
+                <button name="action_sab_matrix_open_bom" type="object" string="Gesamtstückliste öffnen" icon="fa-list"/>
+                <button name="action_open_material_groups" type="object" string="Material bearbeiten" icon="fa-pencil"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_review_purchase_costs" type="object" string="Für Einkauf freigeben"
+                        invisible="purchase_release_state == 'released'"
+                        groups="sab_project.group_sab_purchase_approver,base.group_system"/>
+            </list>
+        </field>
+    </record>
+    <record id="sab_project_matrix_order_requirement_list" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.project.matrix.order.list</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="arch" type="xml">
+            <list string="Projekt: Offene Bestellpositionen" create="0" edit="0" delete="0" default_order="order_id,bom_id,sequence,id">
+                <header>
+                    <button name="action_sab_matrix_review_supplier" type="object"
+                            string="Lieferant / EK für markierte Positionen prüfen" class="btn-secondary"
+                            groups="sab_project.group_sab_purchasing,base.group_system"/>
+                    <button name="action_create_standard_purchase_orders_from_selection" type="object"
+                            string="Bestellvorschlag aus markierten Positionen" class="btn-primary"
+                            groups="sab_project.group_sab_purchasing,base.group_system"/>
+                </header>
+                <field name="order_id"/>
+                <field name="bom_id" string="Einkaufspaket"/>
+                <field name="source_cabinet_bom_id" string="Verteiler"/>
+                <field name="odoo_product_id"/>
+                <field name="quantity" string="Bedarf"/>
+                <field name="unit"/>
+                <field name="project_reserved_quantity" string="Reserviert"/>
+                <field name="shortage_quantity" string="Fehlmenge"/>
+                <field name="quantity_to_order" string="Bestellmenge"/>
+                <field name="supplier_id" string="Lieferant"/>
+                <button name="action_sab_matrix_review_supplier" type="object" string="Lieferant / EK prüfen" icon="fa-truck"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <field name="unit_purchase_price" string="Netto-EK je Einheit"/>
+                <field name="sab_purchase_signal" string="Artikel-Ampel" widget="badge"
+                       decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                <field name="sab_purchase_max_quantity" invisible="sab_purchase_signal != 'yellow'"/>
+                <field name="odoo_purchase_order_id" string="Odoo-Bestellung" optional="show"/>
+            </list>
+        </field>
+    </record>
+    <record id="sab_project_material_matrix_form" model="ir.ui.view">
+        <field name="name">project.project.sab.material.matrix.form</field>
+        <field name="model">project.project</field>
+        <field name="priority">200</field>
+        <field name="arch" type="xml">
+            <form string="Projektmaterialmatrix" create="0" edit="0" delete="0" duplicate="0">
+                <header>
+                    <button name="action_sab_matrix_add_multiple" type="object"
+                            string="Material mehreren Projektverteilern hinzufügen" class="btn-primary"
+                            groups="project.group_project_manager,base.group_system" invisible="sab_project_matrix_problem"/>
+                    <button name="action_sab_matrix_project_packages" type="object"
+                            string="Einkaufspakete und Freigabe" class="btn-secondary"
+                            groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"
+                            invisible="sab_project_matrix_problem"/>
+                    <button name="action_sab_matrix_project_order_requirements" type="object"
+                            string="Offene Bestellpositionen" class="btn-primary"
+                            groups="sab_project.group_sab_purchasing,base.group_system" invisible="sab_project_matrix_problem"/>
+                    <button name="action_sab_matrix_project_purchase_groups" type="object"
+                            string="Projektmaterial im Einkauf bearbeiten" class="btn-primary"
+                            groups="sab_project.group_sab_purchasing,base.group_system" invisible="sab_project_matrix_problem"/>
+                    <button name="action_sab_matrix_project_bulk_edit" type="object"
+                            string="Projektmaterial gemeinsam ändern" class="btn-secondary"
+                            groups="project.group_project_manager,base.group_system" invisible="sab_project_matrix_problem"/>
+                    <button name="action_sab_export_material_matrix" type="object"
+                            string="Projektmaterialmatrix als Excel" class="btn-primary"
+                            groups="base.group_user" invisible="sab_project_matrix_problem"/>
+                    <button name="action_sab_print_material_matrix" type="object"
+                            string="Projektmaterialmatrix drucken" class="btn-secondary"
+                            groups="base.group_user" invisible="sab_project_matrix_problem"/>
+                </header>
+                <sheet>
+                    <group><field name="name" readonly="1"/></group>
+                    <div class="text-muted">Sichtbare bestätigte Aufträge der aktiven Firma. Mengen eines Verteilers anklicken, um die zugehörigen technischen oder Einkaufspositionen direkt zu bearbeiten. Technische Freigabe und Einkaufsübergabe beziehen sich auf den jeweiligen Verteiler. Neue Artikel über „Material ergänzen“ am gewünschten Verteiler. „Lieferant (Paket)“ öffnet die Lieferantenzuordnung der eindeutig zugehörigen Artikelgruppe; sie gilt für das Einkaufspaket. Neue Artikel können auch mehreren ausdrücklich gewählten Projektverteilern gleichzeitig hinzugefügt werden. „Projektmaterial gemeinsam ändern“ öffnet die Auswahl für Mengenänderung, Austausch oder Entfernung von Zuordnungen desselben Artikels über mehrere technische Aufträge. Im Einkauf: Artikel oder Lieferant anklicken. Bei mehreren Einkaufspaketen zuerst die gewünschten Pakete ausdrücklich auswählen; die Liste zeigt Kundenauftrag, Verteilerzuordnung, beide EK-Vergleiche und die vorhandenen Aktionen für Lieferanten, Material und Bestellvorschläge. Technische Entwürfe sind nicht in dieser Einkaufsauswahl. „Einkaufspakete und Freigabe“ zeigt die zugehörigen Gesamtstücklisten mit ihrem Freigabestatus und öffnet für Berechtigte die vorhandene EK-Prüfung vor der Einkaufsfreigabe. „Offene Bestellpositionen“ zeigt die noch unbestellten Einzelbedarfe freigegebener Einkaufspakete; erst die ausdrückliche Auswahl und der vorhandene Lieferantendialog erzeugen Bestellvorschläge. Offene Nachtragsentwürfe sind keine bestätigten Aufträge.</div>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_project_matrix_problem">
+                        <field name="sab_project_matrix_problem" nolabel="1" readonly="1"/>
+                    </div>
+                    <field name="sab_project_material_matrix_html" widget="sab_material_matrix" nolabel="1" readonly="1"
+                           invisible="sab_project_matrix_problem"/>
+                    <separator string="Auftragsmatrix öffnen"/>
+                    <field name="sab_project_matrix_order_ids" nolabel="1" readonly="1">
+                        <list create="0" edit="0" delete="0">
+                            <field name="name"/>
+                            <field name="sab_offer_reference"/>
+                            <field name="state"/>
+                            <field name="sab_bom_count"/>
+                            <field name="sab_bom_cabinet_first" column_invisible="1"/>
+                            <button name="action_open_sab_material_matrix" type="object"
+                                    string="Material bearbeiten"
+                                    invisible="sab_bom_count == 0 or not sab_bom_cabinet_first"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,16 @@
+# 17.12.2026 – Lieferantenstatus und dauerhafte Zuordnung in der Materialmatrix
+
+Ausgang: ea887886f8bb7e64c4ada5e2c9775c2d27da71a4, Modul 19.0.5.178.163, ausschließlich agent/leitfaden-gesamtstand.
+
+Tatsächlich gelesen: GitHub Schnelltests [50068927280](https://github.com/spreyer-prog/sab-p/actions/runs/50068927280) success (1515 Python-Tests insgesamt), Community [50068927265](https://github.com/spreyer-prog/sab-p/actions/runs/50068927265) success (398 reguläre native Tests, 5 PostgreSQL-Prüfungen, 2 Mindestbestandsproben PASS). Live-Matrix-Mengenänderung, Technikfreigabe, Einkaufsübergabe, direkter Lieferantendialog mit Verwerfen sowie Einkaufsänderung 60/90/100 EUR PASS. Beide separaten nativen Aggregationsproben weiterhin KNOWN_FAIL_7_INSTEAD_OF_3 und KNOWN_FAIL_2_INSTEAD_OF_1. Keine vollständige Abnahme.
+
+## Operative Änderung
+Die bisherige Matrix gab den Namen des verknüpften Lieferanten auch dann aus, wenn die Zuordnung im bestehenden Lieferantenauswahlprozess nicht mehr gültig/auswählbar war. Für bearbeitbare Einkaufsgruppen wird der Name beibehalten, aber fehlende Zuordnung, nicht auswählbare Zuordnung und nicht erfasste Gültigkeit werden getrennt und mit dem bestehenden direkten Lieferantendialog verbunden. Dieselbe vorhandene Kandidatenprüfung wie im Zuordnungsdialog wird verwendet (pro Produkt/Firma innerhalb einer Matrixauswertung zwischengespeichert); kein neuer Schreibpfad, kein Stammdaten- oder Buchungseingriff, keine neue ACL. Bei Zugriffsgrenze keine Behauptung, dass ein Lieferant fehlt.
+
+## Abnahme
+8 isolierte lokale Prüfungen der Kandidatenhelfer mit synthetischen Testdoppeln/HTML-Escaping erfolgreich. Zusätzliche reguläre Renderer- und native Rollenregression ergänzt. Der tatsächliche Community-GUI-Test verlangt jetzt zusätzlich die ausdrückliche Zuordnung eines neuen Lieferantenartikels mit Preis 8, danach die Übernahme im vorhandenen Material-EK-Dialog. Soll UV3 10 Stück: Angebots-EK 60, Technik-EK 90, aktueller EK 80; UV1/UV2 unverändert, Einkaufspaket bleibt auf bisheriger Freigabestufe, keine Bestellung. Nach Reload dauerhafte Verknüpfung und sichtbarer Lieferant. Neuer Abschlussmarker LIVE_MATRIX_GUI_SUPPLIER_APPLY_PASS; der bestehende verpflichtende Browserlauf bricht bei Fehlern ab. Kandidaten-CI und GUI-Nachweis noch offen; lokale Prüfung ist keine Odoo-Laufzeit.
+
+GitHub-API verfügbar; direkter Git-Checkout und HTTP-DNS für github.com/www.odoo.sh fehlgeschlagen. Chromium 144.0.7559.96 tatsächlich lokal gesteuert; Odoo.sh-Navigation net::ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Sitzung, Build-ID oder Enterprise-Logs; keine lokale Odoo-/PostgreSQL-Laufzeit. Der Commitstatus am Ausgang enthält keine Odoo.sh-Statusmeldung. Offener PR #1 unangetastet. Keine historischen/produktiven Daten, kein Merge/Force-Push.
+
+## Offene Kernanforderungen
+Die native Mehrfachallokation ist nicht durch diese Anzeige implementiert. Die operative Bestellerzeugung legt weiterhin je Bedarf eine purchase.order.line an. Der bestätigte 1:1-Vertrag in Bestellzeile, Bedarfsrücklink, Lagerbewegung, Mindestbestandsplanung, Rechnung und Fortschritt muss gemeinsam umgestellt und durch beide bestehenden Lifecycle-Proben belegt werden. Revisionsübergreifende verbindliche Abrechnung und Enterprise-Gesamtabnahme ebenfalls offen.

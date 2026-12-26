@@ -5,6 +5,26 @@
         <field name="model">project.project</field>
         <field name="inherit_id" ref="project.edit_project"/>
         <field name="arch" type="xml">
+            <xpath expr="//form/header" position="inside">
+                <button name="action_open_sab_controlling" type="object" string="Nachkalkulation öffnen" groups="project.group_project_manager"/>
+                <button name="action_view_sab_dispatch_releases" type="object" string="Auslieferungsfreigaben" groups="project.group_project_manager"/>
+                <field name="sab_can_create_cabinet_delivery" invisible="1"/>
+                <button name="action_sab_create_cabinet_delivery_draft" type="object" string="Lieferschein erstellen (Entwurf)" groups="project.group_project_manager" invisible="not sab_can_create_cabinet_delivery"/>
+                <button name="action_sab_view_cabinet_delivery_drafts" type="object" string="Lieferscheine / Rücknahmen" groups="stock.group_stock_user"/>
+                <button name="action_create_sab_quotation"
+                        type="object"
+                        string="Neues Angebot"
+                        class="btn-primary"/>
+                <button name="action_view_sab_quotations"
+                        type="object"
+                        string="Angebote"
+                        invisible="sab_sale_order_count == 0"/>
+                <button name="action_assign_sab_project_reference"
+                        type="object"
+                        string="Projektnummer vergeben"
+                        invisible="sab_project_reference"/>
+            </xpath>
+
             <xpath expr="//field[@name='name']" position="before">
                 <field name="sab_project_reference"
                        readonly="1"
@@ -12,6 +32,7 @@
                 <field name="sab_status"
                        widget="statusbar"
                        statusbar_visible="offer_open,customer_awarded,won,lost"/>
+                <field name="sab_sale_order_count" invisible="1"/>
             </xpath>
 
             <xpath expr="//sheet" position="inside">
@@ -54,6 +75,28 @@
                         </group>
                     </page>
 
+                    <page string="Angebote" name="sab_quotations">
+                        <button name="action_create_sab_quotation"
+                                type="object"
+                                string="Neues Angebot anlegen"
+                                class="btn-primary"/>
+                        <div class="text-muted">Interne technische Nachtragsentwürfe enthalten kopierte Altpositionen und werden nicht in die Projekt-Angebotssumme und kalkulierten Stunden eingerechnet. Sie sind keine verbindliche Abrechnungsgrundlage.</div>
+                        <field name="sab_sale_order_ids" readonly="1" nolabel="1">
+                            <list decoration-muted="sab_purchase_ntg_review">
+                                <field name="sab_offer_reference" string="Angebots-Nr."/>
+                                <field name="date_order" string="Datum"/>
+                                <field name="partner_id" string="Kunde"/>
+                                <field name="state" string="Status"/>
+                                <field name="sab_purchase_ntg_review" string="Interner NTG-Entwurf" readonly="1"/>
+                                <field name="sab_revision_of_id" string="Ursprung" readonly="1" optional="show"/>
+                                <field name="sab_purchase_ntg_pending_billing" string="Nachträge offen" readonly="1" optional="show"/>
+                                <field name="sab_purchase_ntg_no_bill_current" string="Nichtabrechnung entschieden" readonly="1" optional="hide"/>
+                                <field name="amount_total" string="Angebotssumme"/>
+                                <field name="sab_calculated_hours" string="Kalk. Stunden" optional="show"/>
+                            </list>
+                        </field>
+                    </page>
+
                     <page string="Projektdaten" name="sab_project_data">
                         <group>
                             <group string="Projekt">
@@ -85,6 +128,11 @@
                     </page>
 
                     <page string="Bestellung / Abrechnung" name="sab_order_billing">
+                        <div groups="account.group_account_invoice,base.group_system" class="mb-3">
+                            <button name="action_sab_open_project_ntg_billing" type="object" string="Nachtragsabrechnung öffnen" class="btn-primary me-2"/>
+                            <button name="action_sab_open_project_ntg_billing_history" type="object" string="Abrechnungshistorie öffnen" class="btn-secondary"/>
+                            <div class="text-muted mt-2">Auftragsbezogene Nachträge, verbindliche Belege und offene Entscheidungen. Die Historie umfasst die eindeutig verknüpften Nachtragsaufträge dieses Projekts; sie ist kein Zahlungssaldo.</div>
+                        </div>
                         <group>
                             <group string="Bestelldaten">
                                 <field name="sab_customer_order_reference"/>

@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_cabinet_delivery_wizard_form" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.wizard.form</field>
+        <field name="model">sab.cabinet.delivery.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Lieferschein erstellen (Entwurf)">
+                <group>
+                    <field name="project_id"/>
+                    <field name="company_id" invisible="1"/>
+                    <field name="order_fixed" invisible="1"/>
+                    <field name="production_fixed_id" readonly="1" invisible="not production_fixed_id"/>
+                    <field name="picking_id" invisible="1"/>
+                    <field name="order_id" required="1" readonly="order_fixed or picking_id" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
+                    <field name="eligible_picking_type_ids" invisible="1"/>
+                    <field name="picking_type_id" required="order_id and eligible_picking_type_ids" readonly="not order_id" domain="[('id', 'in', eligible_picking_type_ids)]" options="{'no_create': True}"/>
+                    <button name="action_reload_cabinets" type="object" string="Verteiler neu laden" invisible="not order_id"/>
+                    <button name="action_sab_open_full_order" type="object" string="Gesamten Auftrag öffnen (Sammellieferung)" invisible="not production_fixed_id or picking_id" confirm="Die aktuelle Auswahl wird nicht übernommen. Gesamten Auftrag öffnen?"/>
+                </group>
+                <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
+                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Die Auswahl kann mit oder ohne sofortige native Reservierung vorbereitet werden. Scheitert die sofortige Reservierung, entsteht kein neuer Lieferentwurf. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
+                <div class="alert alert-warning" role="alert" invisible="not reload_notice">
+                    <field name="reload_notice" nolabel="1" readonly="1"/>
+                </div>
+                <field name="line_ids" nolabel="1">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="available_quantity == 0 and not review" decoration-danger="review">
+                        <field name="company_id" column_invisible="True"/>
+                        <field name="cabinet_line_id" column_invisible="True" force_save="1"/>
+                        <field name="cabinet_name" string="Verteiler" force_save="1"/>
+                        <field name="production_id" string="Fertigungsauftrag" optional="show" force_save="1" options="{'no_open': True}"/>
+                        <field name="delivery_status" force_save="1"/>
+                        <button name="action_sab_open_cabinet_source" type="object" icon="fa-external-link"
+                                string="Arbeitsstand" help="Fertigung, Einzelstückliste oder beauftragtes Angebot dieses Verteilers öffnen" invisible="not cabinet_line_id"/>
+                        <button name="action_sab_view_cabinet_documents" type="object" icon="fa-files-o"
+                                string="Belege" help="Lieferentwürfe, Lieferscheine und Rücknahmen dieses Verteilers öffnen" invisible="not production_id"/>
+                        <field name="ordered_quantity" force_save="1"/>
+                        <field name="approved_quantity" force_save="1"/>
+                        <field name="reserved_quantity" string="In Lieferentwürfen gebunden" force_save="1" invisible="review"/>
+                        <field name="delivered_quantity" string="Netto geliefert (verknüpft)" force_save="1" invisible="review"/>
+                        <field name="open_quantity_display" force_save="1"/>
+                        <field name="available_quantity" force_save="1"/>
+                        <field name="review" force_save="1"/>
+                        <field name="review_reason" force_save="1" optional="show"/>
+                        <field name="eligible_product_ids" column_invisible="True"/>
+                        <field name="product_selection_hint" optional="show"/>
+                        <field name="product_id" readonly="available_quantity == 0 or review or not eligible_product_ids" domain="[('id', 'in', eligible_product_ids)]" options="{'no_create': True, 'no_open': True}"/>
+                        <button name="action_sab_view_finished_stock" type="object" icon="fa-cubes" string="Lagerbestand" help="Physischen Firmenbestand und Reservierungen dieses Fertigprodukts im gewählten Auslieferungslager öffnen" invisible="not product_id or review or not parent.picking_type_id or parent.picking_id"/>
+                        <field name="quantity" readonly="available_quantity == 0 or review or not product_id or product_id not in eligible_product_ids"/>
+                    </list>
+                </field>
+                <group string="Fertigproduktbestand der Auswahl" invisible="not selected_stock_overview">
+                    <div class="text-muted" colspan="2">Gemeinsamer Bedarf aller ausgewählten Verteiler je Fertigprodukt. Nur freier Firmenbestand im ausgewählten Lager. Noch keine Reservierung oder Auslieferungsbuchung. Verteiler neu laden aktualisiert die Bestandsanzeige.</div>
+                    <field name="selected_stock_overview" nolabel="1" colspan="2" readonly="1"/>
+                </group>
+                <footer>
+                    <button name="action_create_and_reserve_delivery" type="object" string="Lieferentwurf erstellen und reservieren" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids" confirm="Die ausgewählten Fertigprodukte jetzt nativ reservieren? Die Auslieferung wird noch nicht gebucht."/>
+                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-secondary" invisible="not order_id or not eligible_picking_type_ids"/>
+                    <button special="cancel" string="Schließen" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_finished_quant_list" model="ir.ui.view">
+        <field name="name">sab.cabinet.finished.quant.list</field>
+        <field name="model">stock.quant</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list string="Fertigproduktbestand im Auslieferungslager" create="0" edit="0" delete="0" import="0" duplicate="0">
+                <field name="product_id" readonly="1"/>
+                <field name="location_id" readonly="1"/>
+                <field name="quantity" string="Physisch vorhanden" readonly="1"/>
+                <field name="reserved_quantity" string="Reserviert" readonly="1"/>
+                <field name="available_quantity" string="Frei (netto)" readonly="1"/>
+                <field name="product_uom_id" readonly="1"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_return_wizard_form" model="ir.ui.view">
+        <field name="name">sab.cabinet.return.wizard.form</field>
+        <field name="model">sab.cabinet.return.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Teilrücknahme vorbereiten">
+                <group><field name="original_id"/></group>
+                <div class="alert alert-info" role="status">Nur tatsächlich zurückgekommene Schaltanlagen auswählen. Erst die separate Rücknahmebuchung korrigiert Bestand und Liefermenge.</div>
+                <field name="line_ids" nolabel="1">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="remaining_quantity == 0">
+                        <field name="origin_move_id" column_invisible="True" force_save="1"/>
+                        <field name="cabinet_label"/>
+                        <field name="delivered_quantity" string="Ursprünglich geliefert"/>
+                        <field name="remaining_quantity" force_save="1"/>
+                        <field name="quantity" readonly="remaining_quantity == 0"/>
+                    </list>
+                </field>
+                <footer>
+                    <button name="action_prepare_return" type="object" string="Rücknahme vorbereiten" class="btn-primary"/>
+                    <button special="cancel" string="Schließen" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_delivery_picking_form" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.picking.form</field>
+        <field name="model">stock.picking</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <form string="SAB-P Lieferentwurf" create="0" edit="0" delete="0" duplicate="0">
+                <header>
+                    <field name="sab_can_reserve_cabinets" invisible="1"/>
+                    <button name="action_sab_reserve_cabinets" type="object" string="Fertigprodukte reservieren" class="btn-primary" invisible="state != 'draft' or not sab_can_reserve_cabinets"/>
+                    <button name="action_sab_book_cabinets" type="object" string="Auslieferung buchen" class="btn-primary" invisible="state != 'assigned' or return_id or not sab_can_reserve_cabinets" confirm="Sind alle ausgewählten Schaltanlagen tatsächlich ausgeliefert?"/>
+                    <button name="action_sab_book_cabinets" type="object" string="Rücknahme buchen" class="btn-primary" invisible="state != 'assigned' or not return_id or not sab_can_reserve_cabinets" confirm="Sind alle ausgewählten Schaltanlagen tatsächlich zurückgekommen?"/>
+                    <button name="action_sab_view_cabinet_returns" type="object" string="Rücknahmen anzeigen" groups="stock.group_stock_user" invisible="state != 'done' or return_id"/>
+                    <button name="action_sab_open_original_cabinet_delivery" type="object" string="Ursprünglichen Lieferschein öffnen" groups="stock.group_stock_user" invisible="not return_id"/>
+                    <button name="action_sab_open_partial_cabinet_return" type="object" string="Teilrücknahme vorbereiten" invisible="state != 'done' or return_id or not sab_dispatch_booked_at or not sab_can_reserve_cabinets"/>
+                    <button name="action_sab_prepare_cabinet_return" type="object" string="Rest vollständig zurücknehmen" invisible="state != 'done' or return_id or not sab_dispatch_booked_at or not sab_can_reserve_cabinets"/>
+                    <button name="action_sab_print_cabinet_delivery_draft" type="object" string="Lieferschein / Rücknahmeschein drucken" invisible="state not in ('draft', 'assigned', 'done')"/>
+                    <button name="action_cancel" type="object" string="Entwurf stornieren" invisible="state not in ('draft', 'assigned')" confirm="Lieferentwurf stornieren und Mengen sowie Lagerreservierung wieder freigeben?"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,assigned,done,cancel"/>
+                </header>
+                <sheet>
+                    <div class="alert alert-warning" role="alert" invisible="state == 'done'">Noch keine tatsächliche Lagerbuchung. Erst die ausdrückliche Buchung bestätigt die Lieferung bzw. Rücknahme.</div>
+                    <div class="alert alert-success" role="status" invisible="state != 'done'">Native Lagerbuchung abgeschlossen.</div>
+                    <group>
+                        <field name="name"/>
+                        <field name="return_id"/>
+                        <field name="sab_dispatch_booked_at"/>
+                        <field name="sab_dispatch_booked_by_id"/>
+                        <field name="sab_dispatch_project_id"/>
+                        <field name="sab_dispatch_order_id"/>
+                        <field name="partner_id" string="Lieferadresse"/>
+                        <field name="scheduled_date"/>
+                        <field name="picking_type_id"/>
+                    </group>
+                    <div class="alert alert-info" role="status" invisible="state != 'assigned' or return_id">Fertigprodukte sind nativ reserviert. Noch nicht ausgeliefert oder gebucht.</div>
+                    <div class="alert alert-info" role="status" invisible="state != 'assigned' or not return_id">Rücknahme der ausgewählten Mengen vorbereitet, noch nicht gebucht.</div>
+                    <group string="Fertigproduktbestand" invisible="state != 'draft'" groups="stock.group_stock_user">
+                        <div class="text-muted" colspan="2">Firmenbestand im gewählten Auslieferungslager, abzüglich nativer Reservierungen. Andere Lieferentwürfe reservieren keinen Bestand. Die Anzeige ist keine Lagerfreigabe.</div>
+                        <field name="sab_dispatch_stock_overview" nolabel="1" colspan="2" readonly="1"/>
+                        <button name="action_sab_refresh_cabinet_stock" type="object" string="Bestand aktualisieren" class="btn-secondary"/>
+                    </group>
+                    <field name="move_ids" readonly="1">
+                        <list create="0" delete="0">
+                            <field name="sab_dispatch_cabinet_label"/>
+                            <field name="product_id"/>
+                            <field name="product_uom_qty" string="Liefermenge im Entwurf"/>
+                            <field name="quantity" string="Nativ erfasste Menge"/>
+                            <field name="product_uom"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_delivery_picking_search" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.picking.search</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <search string="SAB-P Lieferscheine / Rücknahmen">
+                <field name="name" string="Belegnummer / Verteiler" filter_domain="['|', ('name', 'ilike', self), ('move_ids.sab_dispatch_cabinet_label', 'ilike', self)]"/>
+                <field name="sab_dispatch_order_id" string="Kundenauftrag"/>
+                <field name="partner_id" string="Lieferadresse"/>
+                <filter name="sab_dispatch_draft" string="Noch zu reservieren" domain="[('state', '=', 'draft')]"/>
+                <filter name="sab_dispatch_assigned" string="Bereit zur Buchung" domain="[('state', '=', 'assigned')]"/>
+                <filter name="sab_dispatch_done" string="Gebucht" domain="[('state', '=', 'done')]"/>
+                <filter name="sab_dispatch_cancelled" string="Storniert" domain="[('state', '=', 'cancel')]"/>
+                <separator/>
+                <filter name="sab_dispatch_outgoing" string="Lieferscheine" domain="[('return_id', '=', False)]"/>
+                <filter name="sab_dispatch_returns" string="Rücknahmen" domain="[('return_id', '!=', False)]"/>
+                <group>
+                    <filter name="sab_dispatch_group_order" string="Kundenauftrag" context="{'group_by': 'sab_dispatch_order_id'}"/>
+                    <filter name="sab_dispatch_group_state" string="Status" context="{'group_by': 'state'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="view_sab_cabinet_delivery_picking_list" model="ir.ui.view">
+        <field name="name">sab.cabinet.delivery.picking.list</field>
+        <field name="model">stock.picking</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list string="SAB-P Lieferscheine / Rücknahmen" create="0" edit="0" delete="0"
+                  default_order="id desc" decoration-muted="state == 'cancel'"
+                  decoration-warning="state == 'draft'" decoration-info="state == 'assigned'"
+                  decoration-success="state == 'done'">
+                <field name="name"/>
+                <field name="sab_dispatch_project_id"/>
+                <field name="sab_dispatch_order_id"/>
+                <field name="sab_dispatch_cabinet_overview" optional="show"/>
+                <field name="partner_id"/>
+                <field name="scheduled_date"/>
+                <field name="sab_dispatch_booked_at" string="Tatsächlich gebucht"/>
+                <field name="return_id" string="Rücknahme zu" optional="show"/>
+                <field name="state" widget="badge"/>
+                <button name="action_sab_print_cabinet_delivery_draft" type="object" icon="fa-print"
+                        string="Lieferschein / Rücknahmeschein drucken"
+                        invisible="state not in ('draft', 'assigned', 'done')" groups="stock.group_stock_user"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_order_cabinet_documents" model="ir.ui.view">
+        <field name="name">sale.order.form.sab.cabinet.documents</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sab_project.sab_sale_order_form_inherit"/>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_generate_sab_bom']" position="after">
+                <field name="sab_can_create_order_cabinet_delivery" invisible="1"/>
+                <button name="action_sab_create_order_cabinet_delivery" type="object" string="Lieferschein erstellen"
+                        groups="stock.group_stock_user" class="btn-secondary"
+                        invisible="not sab_can_create_order_cabinet_delivery"/>
+                <button name="action_sab_view_order_cabinet_documents" type="object" string="Lieferscheine / Rücknahmen"
+                        groups="stock.group_stock_user" class="btn-secondary"
+                        invisible="not sab_project_id or state not in ('sale', 'done', 'cancel') or sab_purchase_ntg_review"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_report_sab_cabinet_delivery_draft" model="ir.actions.report">
+        <field name="name">SAB-P Lieferschein / Rücknahmeschein</field>
+        <field name="model">stock.picking</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="print_report_name">('Gesperrt' if object.sab_cabinet_report_review_reason() else ('Ruecknahmeschein' if object.return_id else 'Lieferschein') + ('' if object.state == 'done' else '_ENTWURF')) + '_' + (object.name or '').replace('/', '-')</field>
+        <field name="report_name">sab_project.report_sab_cabinet_delivery_draft</field>
+        <field name="report_file">sab_project.report_sab_cabinet_delivery_draft</field>
+    </record>
+    <template id="report_sab_cabinet_delivery_draft">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.external_layout">
+                    <div class="page">
+                        <t t-set="review_reason" t-value="o.sab_cabinet_report_review_reason()"/>
+                        <t t-if="not review_reason">
+                            <t t-if="o.state == 'done'">
+                                <h2 t-if="o.return_id">Rücknahmeschein</h2><h2 t-else="">Lieferschein</h2>
+                                <p>Beleg-Nr.: <span t-field="o.name"/><br/>Gebucht: <span t-field="o.sab_dispatch_booked_at"/><br/>Auftrag: <span t-field="o.sab_dispatch_document_order"/><br/>Projekt: <span t-field="o.sab_dispatch_document_project"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_document_reference"/></p>
+                                <p t-if="o.return_id">Ursprünglicher Lieferschein: <span t-field="o.return_id.name"/></p>
+                                <div style="white-space: pre-line"><span t-field="o.sab_dispatch_document_address"/></div>
+                            </t>
+                            <t t-else="">
+                                <h2 t-if="o.return_id">Rücknahme – ENTWURF</h2><h2 t-else="">Lieferschein – ENTWURF</h2>
+                                <p><strong>Keine Auslieferungsbestätigung, keine Lagerbuchung.</strong></p>
+                                <p t-if="o.state == 'assigned' and not o.return_id">Fertigprodukte nativ reserviert.</p>
+                                <p>Entwurf-Nr.: <span t-field="o.name"/><br/>Erstellt: <span t-field="o.create_date"/><br/>Auftrag: <span t-field="o.sab_dispatch_order_id.name"/><br/>Projekt-Nr.: <span t-field="o.sab_dispatch_project_id.sab_project_reference"/><br/>Projekt: <span t-field="o.sab_dispatch_project_id.name"/><br/>Kundenreferenz: <span t-field="o.sab_dispatch_order_id.client_order_ref"/></p>
+                                <div t-field="o.partner_id" t-options="{'widget': 'contact', 'fields': ['name', 'address'], 'no_marker': True}"/>
+                            </t>
+                            <table class="table table-sm mt-4">
+                                <thead><tr><th>Verteiler / Schaltanlage</th><th class="text-end">Menge</th><th>Einheit</th></tr></thead>
+                                <tbody><tr t-foreach="o.move_ids.filtered(lambda m: m.state != 'cancel')" t-as="move">
+                                    <td><span t-field="move.sab_dispatch_cabinet_label"/></td>
+                                    <td class="text-end"><span t-field="move.product_uom_qty"/></td>
+                                    <td><span t-field="move.product_uom"/></td>
+                                </tr></tbody>
+                            </table>
+                        </t>
+                        <t t-else=""><p><strong>Entwurf gesperrt: </strong><span t-out="review_reason"/></p></t>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

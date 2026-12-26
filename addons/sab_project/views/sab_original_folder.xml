@@ -1,0 +1,25 @@
+<odoo>
+    <record id="sab_original_company_form" model="ir.ui.view">
+        <field name="name">res.company.sab.original.folder</field>
+        <field name="model">res.company</field>
+        <field name="inherit_id" ref="base.view_company_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <group string="SAB-P Fertigungsmappe" groups="base.group_system">
+                    <field name="sab_original_folder" options="{'accepted_file_extensions': '.zip'}"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+    <record id="sab_original_document_form" model="ir.ui.view">
+        <field name="name">sab.production.document.original.folder</field>
+        <field name="model">sab.production.document</field>
+        <field name="inherit_id" ref="sab_project.view_sab_production_document_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/header" position="inside">
+                <button name="action_sab_original_folder" type="object" string="Originalmappe (Excel)"
+                        groups="base.group_user" help="Fünf Excel-Dateien für diesen Schrank mit abgeschlossenen Prüfdaten und bestätigten Bestellpositionen."/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

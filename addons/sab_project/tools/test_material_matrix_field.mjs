@@ -1,0 +1,253 @@
+// Exercise the actual widget's dispatch logic without claiming an Odoo GUI test.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import test from "node:test";
+
+const source = readFileSync(new URL("../static/src/js/material_matrix_field.js", import.meta.url), "utf8")
+    .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+const scope = {
+    Component: class {}, markup: x => x, standardFieldProps: {}, _t: x => x,
+    registry: { category: () => ({ add: () => {} }) },
+};
+vm.runInNewContext(source + "\nthis.parse = parseMatrixLink; this.Widget = SabMaterialMatrixField; this.matches = matrixRowMatches; this.filter = filterMatrixTables;", scope);
+
+function event(href) {
+    return { prevented: false, stopped: false,
+        target: { closest: () => href === null ? null : { getAttribute: () => href } },
+        preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+}
+function fixture(dirty = false) {
+    const calls = [];
+    const record = { resId: 7, resModel: "sale.order", data: {}, isDirty: async () => dirty };
+    record.model = { root: record, load: async () => calls.push("reload") };
+    const widget = new scope.Widget();
+    Object.assign(widget, { props: { record }, pending: false,
+        orm: { call: async (...args) => { calls.push(args); return { target: "new" }; } },
+        action: { doAction: async (action, opts) => { calls.push(action); await opts.onClose(); } },
+        notification: { add: () => calls.push("warning") } });
+    return { widget, record, calls };
+}
+
+test("strict typed selectors", () => {
+    for (const [href, ok] of [
+        ["#sab-matrix/technical/3/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-add/3/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-add/0/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-all/0/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-all/3/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-replace/3/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-replace/0/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-replace/3/sab:11:pcs:0", false],
+        ["#sab-matrix/technical-remove/3/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-remove/0/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-remove/3/sab:11:pcs:0", false],
+        ["#sab-matrix/technical-replace-all/0/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-replace-all/3/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-replace-all/0/sab:11:pcs:0", false],
+        ["#sab-matrix/technical-remove-all/0/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-remove-all/3/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-remove-all/0/sab:11:pcs:0", false],
+        ["#sab-matrix/technical-quantity/3/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-quantity/0/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-quantity/3/sab:11:pcs:0", false],
+        ["#sab-matrix/technical-quantity-all/0/odoo:11:pcs:0", true],
+        ["#sab-matrix/technical-quantity-all/3/odoo:11:pcs:0", false],
+        ["#sab-matrix/technical-quantity-all/0/sab:11:pcs:0", false],
+        ["#sab-matrix/purchase/0/sab:11:m:1", true],
+        ["#sab-matrix/supplier/0/odoo:1:kg:0", true],
+        ["#sab-matrix/technical/0/odoo:1:kg:0", false],
+        ["#sab-matrix/purchase/3/odoo:1:kg:0", false],
+        ["#sab-matrix/purchase-details/0/odoo:1:kg:0", true],
+        ["#sab-matrix/purchase-details/3/odoo:1:kg:0", false],
+        ["#sab-matrix/purchase-cabinet/3/odoo:1:kg:0", true],
+        ["#sab-matrix/purchase-cabinet/0/odoo:1:kg:0", false],
+        ["javascript:alert(1)", false],
+        ["#sab-matrix/technical/9007199254740992/odoo:1:kg:0", false],
+        ["#sab-matrix/technical/1/odoo:1:x:0", false],
+    ]) assert.equal(Boolean(scope.parse(href)), ok, href);
+});
+
+test("exact record and cabinet passed to native action; reload on close", async () => {
+    const { widget, calls } = fixture();
+    const click = event("#sab-matrix/technical/3/odoo:11:pcs:0");
+    await widget.onClick(click);
+    assert.equal(JSON.stringify(calls), JSON.stringify([
+        ["sale.order", "action_sab_matrix_cell", [[7], "technical", 3, "odoo:11:pcs:0"]],
+        { target: "new" }, "reload"]));
+    assert.ok(click.prevented && click.stopped);
+    assert.equal(widget.pending, false);
+});
+
+test("unsaved parent changes and pending actions are not overwritten", async () => {
+    const { widget, calls } = fixture(true);
+    await widget.onClick(event("#sab-matrix/technical/3/odoo:11:pcs:0"));
+    assert.deepEqual(calls, ["warning"]);
+    widget.pending = true;
+    await widget.onClick(event("#sab-matrix/technical/3/odoo:11:pcs:0"));
+    assert.deepEqual(calls, ["warning"]);
+});
+
+test("unknown links and ordinary text do not call the server", async () => {
+    const { widget, calls } = fixture();
+    for (const href of [null, "#other", "#sab-matrix/purchase/9/odoo:11:pcs:0"]) {
+        const click = event(href);
+        await widget.onClick(click);
+        assert.equal(click.prevented, false);
+    }
+    assert.deepEqual(calls, []);
+});
+
+test("zero cell opens a distinct add action with exact target cabinet", async () => {
+    const { widget, calls } = fixture();
+    await widget.onClick(event("#sab-matrix/technical-add/3/odoo:11:pcs:0"));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "technical-add", 3, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+});
+
+test("technical bulk action uses exact order and no implicit cabinet", async () => {
+    const { widget, calls } = fixture();
+    await widget.onClick(event("#sab-matrix/technical-all/0/odoo:11:pcs:0"));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "technical-all", 0, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+});
+
+test("direct replacement sends one cabinet, reloads matrix and excludes purchasing form", async () => {
+    const { widget, record, calls } = fixture();
+    const href = "#sab-matrix/technical-replace/3/odoo:11:pcs:0";
+    await widget.onClick(event(href));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "technical-replace", 3, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+    record.resModel = "sab.project.bom";
+    await widget.onClick(event(href));
+    assert.equal(calls.length, 3);
+});
+
+test("direct removal sends one cabinet, reloads matrix and excludes purchasing form", async () => {
+    const { widget, record, calls } = fixture();
+    const href = "#sab-matrix/technical-remove/3/odoo:11:pcs:0";
+    await widget.onClick(event(href));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "technical-remove", 3, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+    record.resModel = "sab.project.bom";
+    await widget.onClick(event(href));
+    assert.equal(calls.length, 3);
+});
+
+test("direct all actions use explicit full scope and exclude the purchasing form", async () => {
+    for (const kind of ["technical-replace-all", "technical-remove-all", "technical-quantity-all"]) {
+        const { widget, record, calls } = fixture();
+        const href = "#sab-matrix/" + kind + "/0/odoo:11:pcs:0";
+        await widget.onClick(event(href));
+        assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+            "sale.order", "action_sab_matrix_cell", [[7], kind, 0, "odoo:11:pcs:0"]]));
+        assert.equal(calls[2], "reload");
+        record.resModel = "sab.project.bom";
+        await widget.onClick(event(href));
+        assert.equal(calls.length, 3);
+    }
+});
+
+test("direct quantity sends one cabinet and excludes purchasing form", async () => {
+    const { widget, record, calls } = fixture();
+    const href = "#sab-matrix/technical-quantity/3/odoo:11:pcs:0";
+    await widget.onClick(event(href));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "technical-quantity", 3, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+    record.resModel = "sab.project.bom";
+    await widget.onClick(event(href));
+    assert.equal(calls.length, 3);
+});
+
+test("purchasing cabinet cell sends only the selected cabinet", async () => {
+    const { widget, calls } = fixture();
+    await widget.onClick(event("#sab-matrix/purchase-cabinet/3/odoo:11:pcs:0"));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_cell", [[7], "purchase-cabinet", 3, "odoo:11:pcs:0"]]));
+    assert.equal(calls[2], "reload");
+});
+
+test("handover uses only the explicitly selected cabinet and order", async () => {
+    const { widget, calls } = fixture();
+    await widget.onClick(event("#sab-matrix/handover/3"));
+    assert.equal(JSON.stringify(calls[0]), JSON.stringify([
+        "sale.order", "action_sab_matrix_handover", [[7], 3]]));
+    assert.equal(calls[2], "reload");
+});
+
+test("handover ignores invalid ids, other models and dirty forms", async () => {
+    const { widget, record, calls } = fixture();
+    for (const href of ["#sab-matrix/handover/0", "#sab-matrix/handover/03",
+        "#sab-matrix/handover/9007199254740992", "#sab-matrix/handover/3/x"]) {
+        await widget.onClick(event(href));
+    }
+    record.resModel = "sab.project.bom";
+    await widget.onClick(event("#sab-matrix/handover/3"));
+    assert.deepEqual(calls, []);
+    const dirty = fixture(true);
+    await dirty.widget.onClick(event("#sab-matrix/handover/3"));
+    assert.deepEqual(dirty.calls, ["warning"]);
+});
+
+const base={Artikel:'Schütz',Artikelnummer:'1SL1920A00',Gesamtmenge:'4',Lieferant:'ABB',Fehlmenge:'2','Aktueller EK':'100.00 EUR','Artikel-Ampel':'Gelb – Bestellgrenze 5 pcs',BMK:'-K1',Bestellung:'P00130','LV / NTG':'1.1'};
+test('multi-token search and clearing preserves reference rows',()=>{assert.equal(scope.matches(base,'1sl1920a00 abb -k1','all'),true);assert.equal(scope.matches(base,'1sl1921','all'),false);assert.equal(scope.matches({...base,Gesamtmenge:'0'},'','active'),false);assert.equal(scope.matches({...base,Gesamtmenge:'0'},'','all'),true);});
+test('quantity and unknown shortages are distinct',()=>{for(const [v,a,b] of [['1.5',true,false],['1,5',true,false],['0',false,false],['Nicht erfasst',false,true],['Mengenprüfung erforderlich',false,true],['Nicht disponiert',false,false]]){assert.equal(scope.matches({...base,Fehlmenge:v},'','shortage'),a);assert.equal(scope.matches({...base,Fehlmenge:v},'','unclear'),b);}});
+test('unresolved supplier and signal are visible without inferring approval',()=>{assert.equal(scope.matches(base,'','supplier'),false);for(const v of ['Nicht zugeordnet','ABB\nLieferant nicht auswählbar – prüfen','Gültigkeit nicht erfasst','–'])assert.equal(scope.matches({...base,Lieferant:v},'','supplier'),true);for(const v of ['Rot','Gelb – Bestellgrenze 5 pcs','Nicht erfasst'])assert.equal(scope.matches({...base,'Artikel-Ampel':v},'','signal'),true);assert.equal(scope.matches({...base,'Artikel-Ampel':'Grün'},'','signal'),false);assert.equal(scope.matches({...base,'Aktueller EK':'Nicht erfasst'},'','cost'),true);});
+test('only actual matrix rows are hidden, fixed header identity and filter reset',()=>{const headings=['Pos.','Artikel','LV / NTG','Optional','Einheit','Gesamtmenge','Angebots-EK','Aktueller EK','Δ Angebot','Technik-EK','Δ Technik','Bemerkung','Artikelnummer','Lieferant','Voraussichtlicher Liefertermin','Fehlmenge','Bestellung','Artikel-Ampel','Angebotsmenge','Ø Angebots-EK/Einheit','Ø aktueller EK/Einheit','Technikmenge','Ø Technik-EK/Einheit','Δ Angebot (%)','Δ Technik (%)','BMK','Artikel'];const row=(values)=>({cells:headings.map((h,i)=>({textContent:i===26?'Fake Cabinet':values[h]??''})),hidden:false});const rows=[row(base),row({...base,Artikel:'Sicherung',Artikelnummer:'ABC',Fehlmenge:'0'})];const table={querySelectorAll:s=>s.includes('thead')?headings.map(textContent=>({textContent})):rows};const root={querySelectorAll:s=>{assert.equal(s,'.sab_material_matrix_table');return [table];}};assert.equal(scope.filter(root,'','shortage').visible,1);assert.deepEqual(rows.map(r=>r.hidden),[false,true]);assert.equal(scope.filter(root,'fake cabinet','all').visible,0);assert.equal(scope.filter(root,'','all').visible,2);assert.deepEqual(rows.map(r=>r.hidden),[false,false]);});
+
+test("project matrix add and supplier selectors dispatch to the exact project and cabinet", async () => {
+    for (const [href, method, args] of [
+        ["#sab-matrix/add/3", "action_sab_matrix_add_for_cabinet", [[7], 3]],
+        ["#sab-matrix/supplier-cabinet/3/odoo:11:pcs:0", "action_sab_matrix_cell",
+            [[7], "supplier-cabinet", 3, "odoo:11:pcs:0"]],
+    ]) {
+        const { widget, record, calls } = fixture();
+        record.resModel = "project.project";
+        await widget.onClick(event(href));
+        assert.equal(JSON.stringify(calls), JSON.stringify([
+            ["project.project", method, args], { target: "new" }, "reload"]));
+        assert.equal(widget.pending, false);
+        for (const model of ["sale.order", "sab.project.bom"]) {
+            record.resModel = model;
+            await widget.onClick(event(href));
+            assert.equal(calls.length, 3);
+        }
+        const dirty = fixture(true);
+        dirty.record.resModel = "project.project";
+        await dirty.widget.onClick(event(href));
+        assert.deepEqual(dirty.calls, ["warning"]);
+    }
+});
+
+test("project matrix add and supplier selectors reject invalid identities", async () => {
+    const { widget, record, calls } = fixture();
+    record.resModel = "project.project";
+    for (const href of ["#sab-matrix/add/0", "#sab-matrix/add/03",
+        "#sab-matrix/add/9007199254740992", "#sab-matrix/supplier-cabinet/0/odoo:11:pcs:0",
+        "#sab-matrix/supplier-cabinet/3/odoo:11:invalid:0"]) {
+        await widget.onClick(event(href));
+    }
+    assert.deepEqual(calls, []);
+});
+
+test("project matrix routes article-level purchase actions but not technical-wide actions", async () => {
+    for (const kind of ["purchase", "supplier", "purchase-details"]) {
+        const {widget, record, calls} = fixture();
+        record.resModel = "project.project";
+        await widget.onClick(event("#sab-matrix/" + kind + "/0/odoo:11:pcs:0"));
+        assert.equal(JSON.stringify(calls), JSON.stringify([
+            ["project.project", "action_sab_matrix_cell", [[7], kind, 0, "odoo:11:pcs:0"]],
+            {target: "new"}, "reload"]));
+    }
+    const {widget, record, calls} = fixture();
+    record.resModel = "project.project";
+    for (const kind of ["technical-all", "technical-replace-all", "technical-quantity-all"]) {
+        await widget.onClick(event("#sab-matrix/" + kind + "/0/odoo:11:pcs:0"));
+    }
+    assert.deepEqual(calls, []);
+});

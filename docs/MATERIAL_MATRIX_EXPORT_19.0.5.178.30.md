@@ -1,0 +1,19 @@
+# 19.0.5.178.30 – Excel-Export der operativen Materialmatrix (11.12.2026)
+
+Basis `56bfad94aa263471a0c2190d66de9a627adffe32`, Modul 19.0.5.178.29, ausschließlich agent/leitfaden-gesamtstand. Ausgangs-Schnelltests 48829627491 und Community 48829627318 abgeschlossen/success. Gelesene Jobs 150140181813 und 150140181419: 661 isolierte Python-Tests, 2 übersprungen; 294 echte Odoo-Tests ohne Fehler (einschließlich der korrigierten Lieferantenauswahl), 5 PostgreSQL-Paralleltests erfolgreich. Separate native Sollproben bleiben rot: zwei Mindestbestandstests 20 statt 15, Bestellaggregation 7 statt 3. Keine Gesamtabnahme.
+
+## Operative Funktion
+
+In der vorhandenen Auftrags-/Projektmatrix und im Bereich „Material gesamt“ der aktiven Einkaufs-Gesamtstückliste ist „Materialmatrix als Excel“ als Downloadaktion angebunden. Ein authentifizierter interner Benutzer erhält eine echte XLSX-Datei mit den beiden Tabellen „Material“ und „Verteiler-EK“, dynamischen Verteilerspalten, allen vorhandenen Beschaffungsreferenzen, Summen, optionalen Zeilen und den Kostenvergleichen. Mengen und angezeigte gerundete Währungswerte sind numerische Excel-Zellen; Artikelnummern einschließlich führender Nullen und unbekannte Preise bleiben Text. Keine eigenständige Mengen-/Preisberechnung, keine ungewollte Formelausführung oder automatische Hyperlinks. Filter, fixierte Kopfzeile und erste zwei Spalten, Querformat und Druckbereich; rote/grüne Differenzen. Bei sehr breiten Matrizen muss die Druckskalierung praktisch geprüft werden; kein eigenständiger PDF-Report.
+
+Der Export liest die bereits vorhandenen, im aktuellen Benutzerkontext berechneten serverseitigen HTML-Matrixfelder, niemals vom Browser übermittelte Tabelleninhalte. Das Tabellenformat wird gegen die erwarteten Spalten geprüft; Warnungs-/Altübersichten werden nicht als leere gültige Arbeitsmappe ausgegeben. Kein sudo, kein Attachment, keine Cache-Freigabe, keine Bestell-, Lager-, Angebots- oder Rechnungsänderung. Der HTTP-Endpunkt lässt nur zwei explizite Modellbereiche zu und prüft die interne Rolle sowie Record-Zugriff erneut. Unberechtigte Zugriffe liefern keine Datei. Native Rollen- und HTTP-/GUI-Abnahme offen.
+
+## Nachweise
+
+Vier isolierte lokale Tests mit echten XLSX-Dateien (XlsxWriter 3.2.9, openpyxl 3.1.5) erfolgreich, inklusive Zahlen, Text-/Formelsicherheit, unbekannter Werte, führender Nullen, dynamischer Spalten, fixierter Kopfzeile und Druckkopf, fehlerhafter/alter Matrix und Zelllängen. Syntaxprüfung der lokalen Export- und Testdatei erfolgreich. Git-Blobs entsprechen exakt den lokal getesteten Dateien: Export 4a7cbc021a13ed4778b49fd3833a51a9af11d9e5, Test 33a7ee958866558581c121d780aebf7d5f44f544. Native Regression für beide echten Matrixmodelle, berechnete EK/Mengen, Downloadaktion, öffentliche Rolle und unveränderte Referenz ergänzt; neue CI-Ausführung erforderlich. Keine lokale Odoo-Runtime oder vollständiger Git-Checkout. Schnelltestabhängigkeiten explizit ergänzt.
+
+GitHub-API verfügbar. Git-Checkout/DNS fehlgeschlagen; Chromium tatsächlich gestartet, Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Sitzung, Build-ID oder Odoo.sh-Logs. Ausgangscommit ohne kombinierten Commitstatus. Isolierter SHA-basierter Arbeitsstand. Frühere parallele Entwicklungsautomation deaktiviert, bestehender PR unangetastet. Kein Merge, Force-Push, Zugriff auf Produktivdaten oder Änderung historischer Buchungen.
+
+## Offen
+
+Operative Bestellaggregation, gemeinsame Mindestbestandsauffüllung, direkte Matrixbearbeitung, eindeutige BMK-Datenquelle, NTG/Nachtrags- und Revisionsworkflow, Kundenlieferscheine, verbleibende Wareneingangs-/Korrekturanforderungen und vollständige native/GUI-/Rollenabnahme. Nächster Schritt: tatsächliche Mehrfachallokation der Bestellzeilen samt Lager-/Retourenpfad oder sichere direkte Technikbearbeitung an vorhandenen Originalzeilen; keine kosmetische Exportarbeit als Ersatz der Kernprozesse.
