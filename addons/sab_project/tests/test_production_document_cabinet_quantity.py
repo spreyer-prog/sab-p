@@ -169,7 +169,10 @@ class TestSabProductionDocumentCabinetQuantity(TransactionCase):
             group = docs.filtered(lambda d: d.cabinet_instance_no == plate.cabinet_instance_no)
             evidence = group.filtered(lambda d: d.document_type != "commissioning")
             self.assertEqual(set(evidence.mapped("sab_cabinet_serial")), {plate.sab_cabinet_serial})
-            self.assertFalse(group.filtered(lambda d: d.document_type == "commissioning").sab_cabinet_serial)
+            commission = group.filtered(lambda d: d.document_type == "commissioning")
+            self.assertFalse(commission.sab_cabinet_serial)
+            self.assertEqual(commission._sab_original_serial(group), plate.sab_cabinet_serial)
+            self.assertEqual(plate._sab_original_serial(group), plate.sab_cabinet_serial)
         original = first.sab_cabinet_serial
         first.action_assign_cabinet_serial()
         self.assertEqual(first.sab_cabinet_serial, original)

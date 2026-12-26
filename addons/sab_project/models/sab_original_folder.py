@@ -35,23 +35,51 @@ class ProductionDocument(models.Model):
                     url='/sab/original-folder/%d' % self.id)
 
     def _sab_original_material(self):
+        self.ensure_one()
+        self.check_access('read')
+        cabinet = self.cabinet_bom_id
+        if not cabinet or cabinet.order_id != self.order_id or cabinet.bom_scope != 'cabinet':
+            raise UserError('Materialliste: Verteiler und Kundenauftrag sind nicht eindeutig zugeordnet.')
         items = []
         seen = set()
-        needs = self.env['sab.purchase.requirement'].search([
+        # Resolve the full cabinet-specific set, then enforce the caller's read rights.
+        needs = self.env['sab.purchase.requirement'].sudo().search([
             ('order_id', '=', self.order_id.id),
             ('odoo_purchase_line_id.order_id.state', 'in', ['purchase', 'done']),
-        ], order='sequence,id')
+            '|', ('bom_id', '=', cabinet.id), ('source_cabinet_bom_id', '=', cabinet.id),
+        ], order='sequence,id').with_env(self.env)
+        needs.check_access('read')
         for need in needs:
-            if need.bom_id != self.cabinet_bom_id and need.source_cabinet_bom_id != self.cabinet_bom_id:
-                continue
             line = need.odoo_purchase_line_id
+            line.check_access('read')
+            line.order_id.check_access('read')
+            if (not line.order_id.sab_is_suite_order or line.order_id.company_id != self.order_id.company_id
+                    or line.display_type or need.odoo_product_id != line.product_id
+                    or need not in line._sab_material_requirements()):
+                raise UserError('Materialliste: Bestellposition und Verteilerbedarf sind nicht eindeutig zugeordnet.')
             if line.id in seen:
                 continue
             seen.add(line.id)
             product = line.product_id
-            items.append((product.default_code, need.supplier_product_id.supplier_article_number,
+            # Never substitute a later supplier master number for the actual order reference.
+            reference = line.sab_ordered_supplier_article_number or 'Nicht eindeutig – Bestellbeleg prüfen'
+            items.append((product.default_code, reference,
                           line.name, line.order_id.partner_id.name, getattr(product, 'website_url', False)))
         return items
+
+    def _sab_original_serial(self, docs):
+        self.ensure_one()
+        labels = docs.filtered(lambda d: d.document_type == 'nameplate')
+        if len(labels) > 1:
+            raise UserError('Fertigungsmappe: Typenschild nicht eindeutig zugeordnet.')
+        if self.document_type == 'commissioning':
+            # Commissioning sheets deliberately have no individual cabinet serial.
+            if not labels and docs.filtered(lambda d: d.state == 'completed'):
+                raise UserError('Fertigungsmappe: Typenschild für den abgeschlossenen Prüfstand fehlt.')
+            return labels.sab_cabinet_serial if labels else False
+        if labels and self.sab_cabinet_serial != labels.sab_cabinet_serial:
+            raise UserError('Fertigungsmappe: Seriennummer und Typenschild stimmen nicht überein.')
+        return self.sab_cabinet_serial
 
     def _sab_original_export(self):
         self.ensure_one()
@@ -63,11 +91,14 @@ class ProductionDocument(models.Model):
         data = company.sudo().with_context(bin_size=False, bin_size_sab_original_folder=False).sab_original_folder
         if not data:
             raise UserError('Zuerst die Originalvorlagen unter Einstellungen → Unternehmen hinterlegen.')
-        docs = self.search([
+        docs = self.sudo().search([
             ('production_order_id', '=', self.production_order_id.id),
             ('cabinet_bom_id', '=', self.cabinet_bom_id.id),
             ('cabinet_instance_no', '=', self.cabinet_instance_no),
-        ], order='sab_protocol_revision desc, id desc')
+            ('document_type', 'in', ['production_test', 'final_inspection', 'nameplate']),
+        ], order='sab_protocol_revision desc, id desc').with_env(self.env)
+        docs.check_access('read')
+        expected_serial = self._sab_original_serial(docs)
         identity = {name: self[name] for name in
                     ('project_reference', 'project_name', 'customer_name', 'cabinet_name')}
         checks = {}
@@ -83,7 +114,7 @@ class ProductionDocument(models.Model):
             if (not doc.sab_protocol_completed_at or not doc.sab_protocol_completed_by_id
                     or not protocol_matches_print_identity(doc.sab_protocol_header_snapshot,
                                                            identity, doc.sab_cabinet_serial,
-                                                           self.sab_cabinet_serial)):
+                                                           expected_serial)):
                 raise UserError('Der abgeschlossene Prüfstand gehört nicht eindeutig zum aktuellen Dokumentkopf. '
                                 'Bitte Prüfstand und Schrankzuordnung prüfen; keine fremden Prüfergebnisse exportieren.')
             doc._sab_check_production_test_completion()

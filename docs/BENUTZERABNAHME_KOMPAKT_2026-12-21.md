@@ -818,3 +818,8 @@ Ausgang `0788171891dcad29ded22b817e47d6f28099d699`; GitHub-Schnelltests [5199968
 ### 19.0.5.178.383 – Punkt 9 / Einkaufsarbeitsvorrat
 
 Direkte native Bestellformulare je verknüpfter Nummer und direkte Liste ungedeckter Positionen aus der oberen Arbeitsliste. Bestehende Matrix und Deckungslogik erhalten. Ausgang .382 native CI grün; neue native Regression und Enterprise-GUI noch nicht nachgewiesen. Fertigprodukteinlagerung/Herstellkosten und interne Verbrauchsbestellung weiter offen. [Nachweis](ORDER_WORKLIST_DRILLDOWN_19.0.5.178.383.md).
+
+
+### 26.12.2026 – 19.0.5.178.384: Original-Fertigungsmappe
+
+Bestätigte native Bestellreferenzen und eindeutige Verteilerzuordnung statt aktueller Lieferantenstammdaten; Kommissionierblatt verwendet den Serienbezug des eigenen Typenschilds. Neun isolierte Kandidatenprüfungen erfolgreich, native Kandidaten-CI und tatsächlicher Excel-/Odoo.sh-Export offen. Ausgang .383 beide CI grün (557 native Tests). Fertigprodukteinlagerung/Herstellkosten und interne Verbrauchsbestellung bleiben offen. [Nachweis](ORIGINAL_FOLDER_ORDER_REFERENCE_19.0.5.178.384.md).

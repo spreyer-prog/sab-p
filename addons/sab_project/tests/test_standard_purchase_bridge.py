@@ -1196,6 +1196,25 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         with self.assertRaises(ValidationError):
             requirement.action_create_standard_purchase_orders()
 
+    def test_original_folder_material_keeps_confirmed_supplier_reference(self):
+        cabinet, total, _package, _requirement, order = self._confirm_standard_purchase_order()
+        production = self.env['sab.production.order'].sudo().create({
+            'name': 'SYN Originalmappe', 'bom_id': total.id,
+        })
+        doc = self.env['sab.production.document'].sudo().create({
+            'production_order_id': production.id, 'cabinet_bom_id': cabinet.id,
+            'document_type': 'nameplate',
+        }).with_env(self.env)
+        before = order.order_line.name
+        rows = doc._sab_original_material()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][1], 'SUP-STD-100')
+        self.supplier_product.with_context(skip_sab_supplierinfo_sync=True).write({
+            'supplier_article_number': 'SYN-SPAETER-GEAENDERT',
+        })
+        self.assertEqual(order.order_line.name, before)
+        self.assertEqual(doc._sab_original_material(), rows)
+
     def test_native_receipt_reservation_scope_cannot_release_another_project(self):
         cabinet, _total, _package, requirement, purchase = self._confirm_standard_purchase_order()
         self._receive_full_purchase_order(purchase, 'SYN-SCOPE')
@@ -3887,6 +3906,19 @@ class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
         self.assertEqual(order.sab_requirement_count, 7)
         self.assertEqual(set(order.sab_source_cabinet_bom_ids.ids), set(cabinets.ids))
         self.assertEqual(set(order._sab_confirmation_lines().ids), set(lines.ids))
+        production = self.env['sab.production.order'].sudo().create({
+            'name': 'SYN Originalmappe Aggregation', 'bom_id': total.id,
+        })
+        for cabinet, expected_codes in zip(cabinets, (
+                {'SYN-1SL1920A00', 'SYN-1SL1921A00', 'SYN-1SL1931A00'},
+                {'SYN-1SL1920A00', 'SYN-1SL1931A00'})):
+            document = self.env['sab.production.document'].sudo().create({
+                'production_order_id': production.id, 'cabinet_bom_id': cabinet.id,
+                'document_type': 'nameplate',
+            }).with_env(self.env)
+            rows = document._sab_original_material()
+            self.assertEqual(len(rows), len(expected_codes))
+            self.assertEqual({row[1] for row in rows}, expected_codes)
         # A direct stock.picking form must show the same three articles as
         # the PO while all seven project allocations remain separately usable.
         from lxml import html
