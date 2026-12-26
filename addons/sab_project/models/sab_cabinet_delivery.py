@@ -1337,6 +1337,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         selected = self.line_ids.filtered(lambda line: line.quantity != 0)
         if not selected:
             return []
+        if self._has_unlinked_customer_delivery():
+            raise ValidationError(_('Native Kundenbewegungen ohne eindeutige Verteilerzuordnung vorhanden. Lieferhistorie prüfen.'))
         demands = defaultdict(int)
         products = self.env['product.product']
         seen = set()
@@ -1347,6 +1349,11 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                     or production.id in seen or quantity > line.available_quantity
                     or product not in self._eligible_finished_products(production)):
                 raise ValidationError(_('Bitte gültige freigegebene Verteiler, Fertigprodukte und Liefermengen wählen.'))
+            moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
+            available, review = _cabinet_history_totals(
+                production, moves, production.sab_dispatch_approved_quantity)[2:]
+            if review or quantity > available:
+                raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
             seen.add(production.id)
             demands[product.id] += quantity
             products |= product

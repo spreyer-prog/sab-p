@@ -1175,6 +1175,10 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertTrue(all(not move.quantity and move.state == 'draft' for move in picking.move_ids))
         self.assertEqual(productions[0].sab_dispatch_draft_generation, 1)
         row(stale, 'UV1').write({'quantity': 3, 'product_id': finished.id})
+        # A stale wizard must no longer preview quantities already bound by another draft.
+        with self.assertRaisesRegex(ValidationError, 'Freigabeumfang'):
+            stale._sab_selected_stock_readiness()
+        self.assertIn('Freigabeumfang', stale.selected_stock_overview)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             stale.action_create_delivery_draft()
         stale.action_reload_cabinets()
