@@ -1,22 +1,82 @@
 import base64
 import csv
 import io
+import os
+import re
 import zipfile
 
-from odoo import fields, models
-from odoo.exceptions import UserError
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, UserError
 
 
 class SabBatchImport(models.TransientModel):
     _name = "sab.batch.import"
     _description = "SAB-P Sammelimport"
 
-    file_ids = fields.Many2many("ir.attachment", string="Importdateien", required=True)
+    file_ids = fields.Many2many("ir.attachment", string="Importdateien")
     supplier_id = fields.Many2one("sab.supplier", string="Lieferant für DATANORM")
     update_existing = fields.Boolean(string="Bestehende Kunden und Lieferanten aktualisieren")
     result_text = fields.Text(string="Ergebnis", readonly=True)
     pending_name = fields.Char(readonly=True)
     pending_data = fields.Binary(attachment=False, readonly=True)
+
+    allow_test_data = fields.Boolean(compute="_compute_allow_test_data")
+
+    def _can_load_test_data(self):
+        return (
+            os.environ.get("ODOO_STAGE") == "development"
+            and bool(re.fullmatch(
+                r"spreyer-prog-sab-p-agent-leitfaden-gesamtstand-[0-9]+",
+                self.env.cr.dbname,
+            ))
+            and self.env.user.has_group("base.group_system")
+            and self.env.user.has_group("project.group_project_manager")
+        )
+
+    @api.depends_context("uid")
+    def _compute_allow_test_data(self):
+        allowed = self._can_load_test_data()
+        for wizard in self:
+            wizard.allow_test_data = allowed
+
+    def action_load_test_data(self):
+        self.ensure_one()
+        self.check_access("write")
+        if not self._can_load_test_data():
+            raise AccessError("Testdaten sind nur im freigegebenen Entwicklungsbuild zulässig.")
+        if self.file_ids or self.result_text or self.supplier_id or self.pending_data:
+            raise UserError("Bitte einen leeren Sammelimport öffnen.")
+        from .sab_synthetic_data import build_payloads
+
+        # No uploaded files, caller-supplied supplier or external connections.
+        self = self.with_context({}, bin_size=False, tracking_disable=True,
+                                 mail_create_nosubscribe=True, mail_notify_force_send=False)
+        results = []
+        for kind, filename, raw in build_payloads():
+            values = {"file_data": base64.b64encode(raw)}
+            values["filename" if kind == "calculation" else "file_name"] = filename
+            if kind in ("supplier", "customer"):
+                values.update(import_bank_data=False, update_existing=False)
+            if kind == "datanorm":
+                supplier = self.env["sab.supplier"].search([
+                    ("supplier_number", "=", "SABP-SYN-L01"),
+                ], limit=2)
+                if len(supplier) != 1 or supplier.name != "SABP-SYN Testlieferant":
+                    raise UserError("Der Testlieferant ist nicht eindeutig. Import abgebrochen.")
+                values["supplier_id"] = supplier.id
+            wizard = self.env["sab.%s.import" % kind].create(values)
+            if kind == "calculation":
+                wizard.action_check_file()
+            if kind == "datanorm":
+                wizard._prepare_import()
+                wizard.action_process_chunk()
+                if wizard.import_state != "done" or wizard.error_records or wizard.synced_odoo != 3:
+                    raise UserError(wizard.last_error or "DATANORM-Testimport unvollständig.")
+            else:
+                wizard.action_import()
+            results.append(wizard.workbook_info if kind == "calculation" else wizard.result_text)
+        self.result_text = "\n\n".join(results)
+        return self._reopen()
 
     @staticmethod
     def _kind(name, raw):

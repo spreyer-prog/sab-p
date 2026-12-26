@@ -1,7 +1,9 @@
 import base64
+from unittest.mock import patch
 
 from lxml import etree
 
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -63,3 +65,30 @@ class TestSabSupplierImport(TransactionCase):
         buttons = arch.xpath("//header/button[@string='Lieferanten importieren']")
         self.assertEqual(len(buttons), 1)
         self.assertEqual(buttons[0].get("display"), "always")
+
+    def test_datev_distinct_accounts_repeat_and_ambiguous_name(self):
+        data = (
+            '"EXTF";700;16\r\n'
+            'Konto;Name (Adressattyp Unternehmen);Ort\r\n'
+            '009901;SYN Testgeräte;Nord\r\n'
+            '009902;SYN Testgeräte;Süd\r\n'
+        ).encode("cp1252")
+        Supplier = self.env["sab.supplier"]
+        for _run in range(2):
+            self.env["sab.supplier.import"].create({
+                "file_data": base64.b64encode(data), "import_bank_data": False,
+            }).action_import()
+            records = Supplier.search([("name", "=", "SYN Testgeräte")])
+            self.assertEqual(len(records), 2)
+            self.assertEqual(len(records.partner_id), 2)
+            self.assertEqual({r.supplier_number: r.partner_id.city for r in records},
+                             {"009901": "Nord", "009902": "Süd"})
+        with self.assertRaises(ValidationError):
+            self._import([{"Lieferant": "SYN Testgeräte", "Ort": "West"}])
+
+    def test_synthetic_action_rejects_non_development(self):
+        wizard = self.env["sab.batch.import"].create({})
+        for stage in ("production", "staging", ""):
+            with patch.dict("os.environ", {"ODOO_STAGE": stage}):
+                with self.assertRaises(AccessError):
+                    wizard.action_load_test_data()

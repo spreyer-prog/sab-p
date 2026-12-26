@@ -17,6 +17,7 @@
                 <sheet>
                     <p invisible="result_text">Kunden-CSV, DATEV-Lieferanten, Kalkulationsdatenbank und DATANORM gemeinsam auswählen. Pro Art eine Datei. Bankdaten bleiben ausgenommen. Artikel und Kalkulationsdaten werden nach den Regeln der Einzelimporte aktualisiert.</p>
                     <group>
+                        <field name="allow_test_data" invisible="1"/>
                         <field name="file_ids" widget="many2many_binary" readonly="result_text"/>
                         <field name="update_existing" invisible="result_text"/>
                         <field name="pending_name" invisible="1"/>
@@ -27,6 +28,9 @@
                 <footer>
                     <button name="action_import" type="object" string="Sammelimport starten" class="btn-primary" invisible="result_text"/>
                     <button name="action_continue" type="object" string="DATANORM fortsetzen" class="btn-primary" invisible="not pending_name"/>
+                    <button name="action_load_test_data" type="object" string="Testdaten laden"
+                            groups="base.group_system" invisible="not allow_test_data or file_ids or result_text or supplier_id"
+                            confirm="Synthetische Kunden, Lieferanten, Kalkulationspositionen und Artikel in diesem Entwicklungsbuild anlegen?"/>
                     <button string="Schließen" special="cancel"/>
                 </footer>
             </form>

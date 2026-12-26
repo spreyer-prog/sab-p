@@ -70,15 +70,19 @@ class SabSupplierImport(models.TransientModel):
         Supplier = self.env["sab.supplier"].sudo().with_context(active_test=False)
         number = self._supplier_number(row)
         name = self._supplier_name(row)
+        # A supplied account is authoritative, even for identical company names.
         if number:
-            supplier = Supplier.search([("supplier_number", "=", number)], limit=1)
-            if supplier:
-                return supplier
-        if name:
+            matches = Supplier.search([("supplier_number", "=", number)], limit=2)
+        elif name:
             matches = Supplier.search([("name", "=", name)], limit=2)
-            if len(matches) == 1:
-                return matches
-        return Supplier
+        else:
+            return Supplier
+        if len(matches) > 1:
+            raise ValidationError(_(
+                "Lieferant nicht eindeutig. Bitte Kreditorennummer und vorhandene "
+                "Lieferanten prüfen. Der Import wurde abgebrochen."
+            ))
+        return matches
 
     def _vat(self, row):
         direct = self._value(row, "USt-IdNr.", "USt-ID", "Umsatzsteuer-ID")
