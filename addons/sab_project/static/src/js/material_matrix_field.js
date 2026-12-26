@@ -226,7 +226,13 @@ export class SabMaterialMatrixField extends Component {
                     ? await this.orm.call(record.resModel, "action_sab_matrix_handover", [[record.resId], handoverCabinet])
                     : await this.orm.call(record.resModel, "action_sab_matrix_cell", [[record.resId], ...args]);
             await this.action.doAction(result, {
-                onClose: async () => {
+                onClose: async (closeInfo) => {
+                    // Handover navigates to the new package. Odoo waits for
+                    // this callback before removing the dialog, but a reload
+                    // on the outgoing form may never settle after unmount.
+                    if (closeInfo?.noReload) {
+                        return;
+                    }
                     // A closed editor must show committed costs, quantities and
                     // links again, not a stale HTML snapshot.
                     if (record.model.root === record && !(await record.isDirty())) {

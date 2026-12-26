@@ -104,4 +104,4 @@ class SabProjectBomProcurementReleaseWithoutEmployeeGate(models.Model):
         # second reservation and the premature "Geöffnet" acknowledgement.
         if self.sab_cabinet_first:
             return {"type": "ir.actions.client", "tag": "reload"}
-        return self.action_open_procurement_workspace()
+        return self._sab_procurement_requirements_action()

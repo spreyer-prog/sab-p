@@ -247,10 +247,7 @@
                 <attribute name="optional">hide</attribute>
             </field>
             <field name="name" position="after">
-                <field name="source_cabinet_count" string="Schaltschränke"/>
-                <button name="action_sab_open_source_cabinets" type="object"
-                        string="Verteiler" icon="fa-th-large"
-                        invisible="source_cabinet_count == 0"/>
+                <field name="source_cabinet_count" string="Verteiler"/>
                 <field name="procurement_acknowledged" string="Geöffnet" optional="hide" readonly="1"/>
                 <field name="picking_user_id" string="Kommissionierung" optional="hide"/>
                 <field name="picking_state" widget="badge" optional="hide"/>

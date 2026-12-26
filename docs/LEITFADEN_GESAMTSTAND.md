@@ -376,12 +376,12 @@ Erst nach der Mengenbearbeitung prüft der Techniker die Abweichungen zur unver�
 
 **Technik → Stücklistenübersicht** zeigt offene Stücklisten oben. Nach der technischen Kostenprüfung fasst das System die ausgewählten Verteiler zusammen. „Kosten prüfen und übergeben“ führt die berechtigte Person zur ausdrücklichen Einkaufsfreigabe. Erst danach erhält der Einkauf Zugriff. Die MA-Nummer bezeichnet eine Materialanforderung. „Materialmatrix als Excel“ steht bei aktiven Gesamtstücklisten zur Verfügung.
 
-**Einkauf → Freigegebene Materiallisten** zeigt zu jeder MA die verknüpften Bestellungen. Der Einkauf prüft Artikel, Mengen, Lieferanten und die Abweichung vom Angebots- und Technik-EK. Es gibt zwei Wege.
+**Einkauf → Freigegebene Stücklisten** zeigt zu jeder MA die verknüpften Bestellungen. Der Einkauf prüft Artikel, Mengen, Lieferanten und die Abweichung vom Angebots- und Technik-EK. Es gibt zwei Wege.
 
 1. „Direkt bestellen“ nutzt die bereits reservierte Menge. Bei 500 Stück Bedarf und 100 reservierten Stück beträgt der Vorschlag 400 Stück. Die 100 Stück liegen bis zur tatsächlichen Entnahme im Lager.
 2. „Vorkommissionieren“ öffnet eine Lageraufgabe. Unter **Lager → Vorkommissionierung** bestätigt das Lager die tatsächliche Entnahme pro Projekt und Verteiler. Bei 90 gefundenen Stück bleiben 10 bis zur Nachzählung gesperrt. Bestätigt die Zählung den Fehlbestand, bietet „Fehlmengen bestellen“ 410 Stück an. Die Bestellvorbereitung ist während der aktiven Lageraufgabe gesperrt.
 
-Im Kostenvergleich kann der Einkauf die Auffüllung des Mindestbestands je Artikel gesondert auswählen. „Bestellen“ erstellt Entwürfe je Lieferant. **Einkauf → Bestellungen** enthält die verbindliche Versandaktion für einzelne oder mehrere Bestellungen. Die bestehenden Bestellfreigaberechte gelten weiter. Nur ein erfolgreicher Versand mit Zeitstempel öffnet den Wareneingang. Bei älteren Bestellungen ohne Versandnachweis muss der tatsächliche Versand vor einer Weiterbearbeitung geklärt werden. Keine automatische Nachsendung.
+Im Kostenvergleich kann der Einkauf die Auffüllung des Mindestbestands je Artikel gesondert auswählen. „Bestellen“ erstellt Entwürfe je Lieferant. **Einkauf → Beschaffungs-Dashboard** enthält die verbindliche Versandaktion für einzelne oder mehrere Bestellungen. Die bestehenden Bestellfreigaberechte gelten weiter. Nur ein erfolgreicher Versand mit Zeitstempel öffnet den Wareneingang. Bei älteren Bestellungen ohne Versandnachweis muss der tatsächliche Versand vor einer Weiterbearbeitung geklärt werden. Keine automatische Nachsendung.
 
 **Lager → Lagerartikel** zeigt dieselben Produkte und Bestände wie die Kalkulationsdatenbank. „Bestand zählen“ erfasst die gezählte Gesamtmenge am ausgewählten Lagerort für einfache lagergeführte Einzelartikel in Stück, Meter oder Kilogramm ohne Chargen oder Seriennummern. Die Kalkulationszeiten bleiben in der Kalkulationsdatenbank.
 
@@ -407,9 +407,9 @@ Auf dem Entwicklungszweig verwendet der Bestellversand ausschließlich den unter
 3. „Kommissionierliste drucken“ erzeugt die Druckanforderung für ein A4-PDF mit getrennten Projekten und Verteilern. Die Suite kann den Papierauswurf am Drucker nicht bestätigen. Bei Bedarf „Erneut drucken“ wählen.
 4. Material entnehmen, tatsächliche Mengen prüfen und Abweichungen unter „Ist“ eintragen. 0 bedeutet keine Entnahme. „Entnahmen gemeinsam buchen“ mit der geprüften Auswahl bestätigen. Die Lagerbelege bleiben je Beschaffungspaket und Lager getrennt. Jede Bewegung gehört zu ihrer ursprünglichen Projektposition. Ein Fehler stoppt die gesamte Buchung. Restmengen stehen anschließend wieder zur Auswahl.
 
-**Einkauf → Freigegebene Materiallisten → Direkt bestellen** funktioniert auch ohne reservierbaren Bestand. In der Auftragsmatrix öffnet „Offene Bestellpositionen → Bestellung vorbereiten“ die markierten Positionen oder ohne Markierung alle offenen Positionen der gefilterten Auftragsliste. Fehlende Lieferanten zuerst zuordnen und „Übernehmen und Kosten prüfen“ wählen. Der Kostenvergleich umfasst die ursprüngliche Auswahl. Beim erstmaligen Zuordnen eines Lieferanten zu einem unveränderten Artikel darf bereits ein Fertigungsauftrag bestehen. Die Sperre für technische Änderungen bleibt bestehen.
+**Einkauf → Freigegebene Stücklisten → Bearbeiten → Bestellung vorbereiten** funktioniert auch ohne reservierbaren Bestand. In der Auftragsmatrix öffnet „Offene Bestellpositionen → Bestellung vorbereiten“ die markierten Positionen oder ohne Markierung alle offenen Positionen der gefilterten Auftragsliste. Fehlende Lieferanten zuerst zuordnen und „Übernehmen und Kosten prüfen“ wählen. Der Kostenvergleich umfasst die ursprüngliche Auswahl. Beim erstmaligen Zuordnen eines Lieferanten zu einem unveränderten Artikel darf bereits ein Fertigungsauftrag bestehen. Die Sperre für technische Änderungen bleibt bestehen.
 
-„Bestellen“ im Kostenvergleich erstellt Entwürfe je Lieferant. „Bestellungen zum Auftrag“ zeigt verknüpfte Bestellungen. Freigabe und Versand erfolgen gesondert unter **Einkauf → Bestellungen**. Ein Fertigungsauftrag löst keine Lieferantenbestellung aus.
+„Bestellen“ im Kostenvergleich erstellt Entwürfe je Lieferant. „Bestellungen zum Auftrag“ zeigt verknüpfte Bestellungen. Freigabe und Versand erfolgen gesondert unter **Einkauf → Beschaffungs-Dashboard**. Ein Fertigungsauftrag löst keine Lieferantenbestellung aus.
 
 ### Artikelzeilen in der technischen Matrix ab Version 19.0.5.178.365
 
@@ -421,9 +421,9 @@ Unter **Einzelstücklisten – technisch bearbeiten** entfernt der Papierkorb li
 
 **Technik → Stücklistenübersicht** und **Auftrag → Stücklisten öffnen** führen bei den neuen Einzel- und Gesamtstücklisten zur Materialmatrix. Sie zeigt Artikel, Artikelnummer, Einheit, Gesamtmenge und die Mengen je Verteiler. Entfallene Angebotspositionen bleiben in der Kostenhistorie. Die aktuelle Materialliste zeigt nur tatsächlichen Bedarf. „Details“ öffnet die vollständige Ansicht. Die Kostenprüfung zur Freigabe und die vollständigen Druck- und Excel-Ausgaben bleiben erhalten.
 
-**Einkauf → Freigegebene Materiallisten → Bearbeiten** öffnet die kompakte Matrix mit Angebots-EK, aktuellem EK, Abweichung und Lieferant. „Alle Spalten und Kostenvergleiche“ zeigt zusätzliche Angaben und den Technikvergleich.
+**Einkauf → Freigegebene Stücklisten → Bearbeiten** öffnet die Bearbeitungsmatrix mit Preisen. Weitere Angaben und Kostenvergleiche stehen unter „Details“.
 
-**Einkauf → Bestellungen → Bestellen** öffnet für eine oder mehrere Bestellungen eine Auswahl. Das Öffnen und Abbrechen lösen keine Freigabe und keinen Versand aus.
+**Einkauf → Beschaffungs-Dashboard → Bestellen** öffnet für eine oder mehrere Bestellungen eine Auswahl. Das Öffnen und Abbrechen lösen keine Freigabe und keinen Versand aus.
 
 - „Manuell freigeben“ gibt die ausgewählten Entwürfe intern frei. Es gibt keinen Versandnachweis. Die Bestellung ist unter „Freigegeben, Versand offen“ zu finden. Wareneingang und automatische Liefererinnerungen bleiben bis zum bestätigten Versand gesperrt.
 - „Per E-Mail bestellen“ zeigt die Empfänger und erfordert eine Bestätigung. Für offene Entwürfe sind zusätzlich Freigaberechte erforderlich. Jede Bestellung geht mit ihrem PDF einzeln in die Warteschlange. Im Entwicklungsbetrieb gilt die konfigurierte Testadresse. Erst der erfolgreiche Versand setzt das Versanddatum.
@@ -444,3 +444,15 @@ Im **Wareneingang aus der Bestellung** zeigt der Reiter „Artikel“ bei mehrfa
 Unter **Lager → Kommissionieren** prüft die Liste vor der Buchung die Summe aller ausgewählten Ist-Mengen pro Artikel am Entnahmelagerort. Die Projektreservierung in der Suite allein garantiert keinen freien Odoo-Bestand. Ein Hinweis nennt benötigte, freie und fehlende Mengen sowie sichtbare reservierende Lagerbelege. Bei einer Abweichung die Reservierungen und den Lagerplatz prüfen. Nach dem Druck die tatsächlich entnommene Menge je Verteiler unter „Ist“ eintragen. 0 bedeutet keine Entnahme. „Entnahmen gemeinsam buchen“ prüft erneut und bucht die Auswahl gemeinsam. Bei einem Fehler bleibt die gesamte Liste offen. Nach einer Teilbuchung lassen sich Restmengen später auswählen.
 
 Bei neuen Schaltplan-Projektaufträgen laufen direkte Materialartikel im Verteiler über die Stückliste und die Entnahme. Beim Bestätigen des Auftrags entsteht dafür keine zusätzliche Kundenlieferung. Reguläre Verkaufszeilen behalten ihre Lieferungen. Bestehende Lagerbelege werden nicht automatisch storniert oder entsperrt.
+
+### Einkaufsmatrix ab Version 19.0.5.178.368
+
+Unter **Einkauf → Beschaffungs-Dashboard** stehen offene Stücklisten über den Bestellungen. Über **Einkauf → Freigegebene Stücklisten** erreicht der Einkauf auch bereits bearbeitete Listen. „Bearbeiten“ öffnet für übergebene Verteiler die gleiche Matrix wie in der Technik. Eine Übergabe alleine markiert die Liste noch nicht als vom Einkauf geöffnet.
+
+Der Einkauf sieht zusätzlich den kalkulierten und den aktuellen Netto-EK je Einheit sowie die aktuellen Kosten der Artikelzeile. Bei verschiedenen Einkaufspreisen steht der jeweilige Preis bei der Verteilermenge. Der kalkulierte Preis je Einheit ist bei mehreren Angebotspreisen der mengengewichtete Mittelwert. Ein Strich kennzeichnet einen fehlenden Vergleichswert.
+
+1. Das Schloss am Verteiler oder Artikel kurz gedrückt halten. Bei mehreren möglichen Verteilern einen auswählen.
+2. Mengen und Netto-EK ändern. Über den Stift beim Lieferanten lässt sich die Zuordnung bearbeiten. Papierkorb oder Menge 0 entfernt die Zuordnung im ausgewählten Verteiler.
+3. Über „Zeile hinzufügen“ nach Artikel oder Nummer suchen. Für Zusatzmaterial Menge und Verwendung wählen. Interne Mehrkosten bleiben im Projekt. Ein Nachtrag durchläuft die gesonderte Nachtragsprüfung.
+4. Über „Änderungen und Kosten prüfen“ die Änderungen und Abweichungen prüfen, begründen und mit „Kosten freigeben“ bestätigen. Damit werden die Einzelstückliste des gewählten Verteilers, die Gesamtstückliste und der zugehörige Bedarf gemeinsam aktualisiert. Angebot, erster Technikstand und andere Verteiler bleiben unverändert.
+5. Die Matrix sperrt sich wieder. Bereits gebundene Positionen bleiben geschützt. „Bestellung vorbereiten“ startet die gesonderte Bestellprüfung. Die Kostenfreigabe selbst legt keine Bestellung an und versendet keine E-Mail.

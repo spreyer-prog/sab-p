@@ -27,6 +27,11 @@ class SabProjectBomProcurementPackageFix(models.Model):
                     "procurement_acknowledged_by_id": self.env.user.id,
                 }
             )
+        return self._sab_procurement_requirements_action()
+
+    def _sab_procurement_requirements_action(self):
+        """Return the legacy list without treating a release as a buyer visit."""
+        self.ensure_one()
         return {
             "type": "ir.actions.act_window",
             "name": _("Einkaufsbearbeitung – %s")

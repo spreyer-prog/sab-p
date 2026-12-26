@@ -287,7 +287,7 @@ class SabProjectBomProcurementPackage(models.Model):
                             ),
                         }
                     )
-        return self.action_open_procurement_workspace()
+        return self._sab_procurement_requirements_action()
 
     def _check_picking_operator(self):
         self.ensure_one()

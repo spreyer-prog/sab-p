@@ -726,8 +726,16 @@ class TestCabinetFirstBom(TransactionCase):
                       'sab_material_available_percent', 'sab_material_missing_percent'):
             self.assertEqual(columns.count(field), 1, field)
         self.assertEqual(dashboard.xpath('./field[@name="name"]/@optional'), ['hide'])
+        self.assertEqual(self.env.ref('sab_project.sab_procurement_dashboard_menu').name,
+                         'Freigegebene Stücklisten')
+        self.assertEqual((dashboard.get('action'), dashboard.get('type')),
+                         ('action_sab_open_buyer_matrix', 'object'))
+        self.assertEqual(dashboard.xpath('./button/@name'),
+                         ['action_sab_open_buyer_matrix', 'action_open_procurement_workspace'])
+        self.assertTrue(dashboard.xpath('./header/button[@name="action_sab_review_order_costs"]'))
         buttons = dashboard.xpath('./button[@name="action_open_procurement_workspace"]')
         self.assertEqual(len(buttons), 1)
+        self.assertEqual(buttons[0].get('string'), 'Details')
         self.assertEqual(buttons[0].get('context'), "{'sab_open_procurement_matrix': True}")
         for name in ('action_sab_procurement_dashboard', 'action_sab_procurement_new_boms'):
             action = self.env.ref('sab_project.' + name)

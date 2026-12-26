@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.BuyerToolbar">
+        <header class="sab_tm_toolbar">
+            <h4 class="mb-0 me-auto">Einzelstücklisten – Einkauf <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
+            <t t-if="state.correction">
+                <strong><i class="fa fa-unlock me-2"/><t t-esc="state.correction.name"/></strong>
+                <button class="btn btn-secondary" t-on-click="cancelCorrection" t-att-disabled="state.busy">Verwerfen</button>
+                <button class="btn btn-primary" t-on-click="review" t-att-disabled="state.busy || !dirty">Änderungen und Kosten prüfen</button>
+            </t>
+            <t t-else="">
+                <button class="btn btn-secondary" t-on-click="() => this.open('action_open_procurement_workspace')" t-att-disabled="state.busy">Details</button>
+                <button t-if="state.scope.has_orders" class="btn btn-secondary" t-on-click="() => this.open('action_sab_open_linked_orders')" t-att-disabled="state.busy">Bestellungen</button>
+                <button t-if="state.scope.prepick === 'none' &amp;&amp; !state.scope.has_orders" class="btn btn-secondary" t-on-click="() => this.open('action_sab_start_prepick')" t-att-disabled="state.busy">Vorkommissionieren</button>
+                <button t-if="['none', 'done'].includes(state.scope.prepick) &amp;&amp; !(state.scope.covered &amp;&amp; state.scope.has_orders)"
+                        class="btn btn-primary" t-on-click="() => this.open('action_sab_review_order_costs')" t-att-disabled="state.busy">
+                    <t t-if="state.scope.prepick === 'done'">Fehlmengen prüfen</t>
+                    <t t-else="">Bestellung vorbereiten</t>
+                </button>
+            </t>
+        </header>
+    </t>
+    <t t-name="sab_project.BuyerReview">
+        <t t-set="review" t-value="state.review"/>
+        <t t-set="cab" t-value="review.cabinet"/>
+        <header class="sab_tm_toolbar">
+            <h4 class="mb-0 me-auto">Kosten prüfen · <t t-esc="cab.name"/></h4>
+            <button class="btn btn-secondary" t-on-click="() => this.state.review = null" t-att-disabled="state.busy">Zurück</button>
+            <button class="btn btn-primary" t-on-click="apply"
+                    t-att-disabled="state.busy || !state.reason.trim() || !state.acknowledge">Kosten freigeben</button>
+        </header>
+        <section class="sab_tm_scroll p-3">
+            <div class="sab_tm_costs">
+                <strong class="me-auto">Gesamtstückliste ohne optionale Positionen</strong>
+                <span>Bisher <b t-esc="money(review.previous)"/></span>
+                <span>Neu <b t-esc="money(review.current)"/></span>
+                <span>Δ Angebot <b t-esc="difference(review.current, review.offer)"/></span>
+                <span>Δ Technik <b t-esc="difference(review.current, review.technical)"/></span>
+            </div>
+            <table class="table table-sm text-end">
+                <thead><tr><th class="text-start">Artikel</th><th>Menge bisher</th><th>Menge neu</th>
+                    <th>EK bisher</th><th>EK neu</th><th>Differenz</th></tr></thead>
+                <tbody>
+                    <tr t-foreach="cab.changes" t-as="item" t-key="item_index">
+                        <td class="text-start"><t t-esc="item.name"/> <small t-esc="item.label"/>
+                            <small t-if="item.optional"> · optional</small></td>
+                        <td t-esc="qty(item.before)"/><td t-esc="qty(item.after)"/>
+                        <td t-esc="money(item.before_cost)"/><td t-esc="money(item.after_cost)"/>
+                        <td t-esc="money(item.delta)"/>
+                    </tr>
+                </tbody>
+            </table>
+            <p t-if="cab.unknown" class="alert alert-warning">Fehlende Preise sind mit einem Strich gekennzeichnet. Die Kosten sind unvollständig.</p>
+            <label class="fw-bold" for="sab_bm_reason">Änderungsgrund</label>
+            <input id="sab_bm_reason" type="text" class="form-control mt-1 mb-3" maxlength="500" t-model="state.reason" t-att-disabled="state.busy"/>
+            <label><input class="form-check-input me-2" type="checkbox" t-model="state.acknowledge" t-att-disabled="state.busy"/>
+                Ich habe die Zuordnung, Mengen und Preise geprüft und gebe die Kosten frei. <strong>Keine Bestellung wird ausgelöst.</strong></label>
+        </section>
+    </t>
+    <t t-name="sab_project.BuyerPrices">
+        <t t-set="cell" t-value="activeCell"/>
+        <div t-foreach="cell.lines" t-as="line" t-key="line.id" class="sab_bm_line">
+            <small t-if="cell.lines.length > 1" t-esc="line.label || ('#' + line.id)"/>
+            <input type="text" inputmode="decimal" autocomplete="off" t-att-value="line.priceText"
+                   t-on-input="(ev) => this.priceInput(cell, line, ev)" t-on-focus="(ev) => ev.target.select()"
+                   t-att-disabled="props.busy || line.value === 0" t-att-aria-invalid="line.ek === null ? 'true' : 'false'"
+                   t-att-class="{'sab_tm_changed': line.ek !== line.price}"
+                   t-att-aria-label="'EK je Einheit · ' + props.row.name + ' · ' + cell.column.name"/>
+        </div>
+    </t>
+    <t t-name="sab_project.BuyerUsage">
+        <small t-esc="line.supplier"/>
+        <select class="form-select form-select-sm" aria-label="Verwendung des Zusatzmaterials"
+                t-att-disabled="props.busy" t-on-change="(ev) => this.usageInput(cell, line, ev)">
+            <option value="">Verwendung …</option>
+            <option value="project_internal" t-att-selected="line.usage === 'project_internal'">Interne Mehrkosten</option>
+            <option value="project_ntg" t-att-selected="line.usage === 'project_ntg'">Nachtrag</option>
+        </select>
+    </t>
+</templates>

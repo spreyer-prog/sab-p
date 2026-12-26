@@ -96,6 +96,9 @@
                 <attribute name="name">action_review_purchase_costs</attribute>
             </xpath>
             <xpath expr="//header" position="inside">
+                <button name="action_sab_open_buyer_matrix" type="object" string="Materialmatrix bearbeiten"
+                        class="btn-primary" groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released'"/>
                 <button name="action_open_material_groups" type="object" string="Gesamtmaterial bearbeiten"
                         invisible="bom_scope != 'procurement' or not sab_cabinet_first or purchase_release_state != 'released'"/>
                 <button name="action_sab_print_material_matrix" type="object" string="Materialmatrix drucken"

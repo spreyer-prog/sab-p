@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
     <t t-name="sab_project.TechnicalMatrix">
-        <div class="o_action sab_technical_matrix" t-att-aria-busy="state.busy">
+        <div class="o_action sab_technical_matrix" t-att-class="{'sab_buyer_matrix': purchasing}" t-att-aria-busy="state.busy">
             <div t-if="!ids.length" class="alert alert-warning m-3" role="alert">
                 Die Verteilerauswahl fehlt. Bitte die Mengenmatrix über den Auftrag erneut öffnen.
             </div>
             <t t-elif="!state.review">
-                <header class="sab_tm_toolbar">
+                <t t-if="purchasing" t-call="sab_project.BuyerToolbar"/>
+                <header t-else="" class="sab_tm_toolbar">
                     <h4 class="mb-0 me-auto">Einzelstücklisten – technisch bearbeiten <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
                     <t t-if="state.correction">
                         <strong class="text-warning">Korrektur · <t t-esc="state.correction.name"/></strong>
@@ -53,17 +54,24 @@
                                 <th scope="col" class="text-end">Gesamtmenge</th>
                                 <th scope="col">Artikelnummer</th>
                                 <th scope="col">Lieferant</th>
+                                <t t-if="purchasing">
+                                    <th scope="col" class="text-end sab_bm_money" title="Kalkulierter Einkaufspreis je Einheit im Angebot, bei mehreren Preisen gewichtet">Kalk. EK/Einheit</th>
+                                    <th scope="col" class="text-end sab_bm_money">EK/Einheit</th>
+                                    <th scope="col" class="text-end sab_bm_money">EK gesamt</th>
+                                </t>
                                 <th t-foreach="state.columns" t-as="col" t-key="col.id" scope="col"
                                     class="sab_tm_cabinet" t-att-title="col.name">
                                     <small>Teil <t t-esc="col_index + 1"/>
-                                        <button t-if="col.correctable" type="button" class="btn btn-link py-1 px-2"
+                                        <button t-if="col.correctable &amp;&amp; !purchasing" type="button" class="btn btn-link py-1 px-2"
                                                 t-on-click="() => this.unlock(col)" t-att-disabled="state.busy"
                                                 t-att-aria-label="'Stückliste korrigieren · ' + col.name" title="Stückliste korrigieren">
                                             <i class="fa fa-lock me-1" aria-hidden="true"/>Korrigieren
                                         </button>
-                                        <i t-elif="!col.editable" class="fa fa-lock ms-1" title="Schreibgeschützt" aria-label="Schreibgeschützt"/>
+                                        <i t-elif="!col.editable &amp;&amp; !col.correctable" class="fa fa-lock ms-1" title="Schreibgeschützt" aria-label="Schreibgeschützt"/>
                                     </small>
-                                    <span t-esc="col.name"/>
+                                    <HoldToUnlock t-if="purchasing &amp;&amp; col.correctable" label="col.name"
+                                                  onUnlock="() => this.unlock(col)" disabled="state.busy"/>
+                                    <span t-else="" t-esc="col.name"/>
                                     <small t-if="col.editable &amp;&amp; state.correction" class="text-warning">In Korrektur</small>
                                     <small t-elif="col.state === 'released'" class="text-success">
                                         Technisch freigegeben
@@ -77,7 +85,7 @@
                         </thead>
                         <tbody>
                             <TechnicalRow t-foreach="state.rows" t-as="row" t-key="row.key"
-                                          row="row" onEdit.bind="onEdit" onRemove.bind="removeRow" onUnlock.bind="unlockRow" busy="state.busy"/>
+                                          t-props="rowOptions()" row="row" onEdit.bind="onEdit" onRemove.bind="removeRow" onUnlock.bind="unlockRow" busy="state.busy"/>
                         </tbody>
                     </table>
                     <div t-if="!state.rows.length" class="p-3 text-muted">Noch kein Material zugeordnet.</div>
@@ -86,12 +94,12 @@
                     <div class="sab_tm_results" t-if="state.query.trim()">
                         <div t-if="state.searching" class="p-2 text-muted">Artikelsuche …</div>
                         <div t-elif="!state.matches.length" class="p-2 text-muted">Kein passender Artikel gefunden.</div>
-                        <button t-foreach="state.matches" t-as="match" t-key="match.key"
+                        <button t-foreach="state.matches" t-as="match" t-key="match.article_id || match.key"
                                 t-on-click="() => this.add(match)" t-att-disabled="state.busy">
                             <strong t-esc="match.number || '–'"/>
                             <span t-esc="match.name"/>
                             <small t-esc="units[match.unit] || match.unit"/>
-                            <span t-esc="match.supplier || '–'"/>
+                            <span><t t-esc="match.supplier || '–'"/><strong t-if="purchasing" class="d-block" t-esc="unitPrice(match.price)"/></span>
                         </button>
                     </div>
                     <label class="m-0 fw-bold" for="sab_tm_search"><i class="fa fa-plus me-1"/>Zeile hinzufügen</label>
@@ -99,10 +107,16 @@
                            placeholder="Artikel oder Artikelnummer suchen …" autocomplete="off"
                            t-att-value="state.query" t-on-input="(ev) => this.search(ev.target.value)"
                            t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>
-                    <small t-if="state.correction" class="text-muted">Nur der geöffnete Verteiler wird geändert. 0 oder ein leeres Feld entfernt die Zuordnung.</small>
+                    <small t-if="purchasing" class="text-muted">Papierkorb oder Menge 0 entfernt den Artikel aus dem geöffneten Verteiler.</small>
+                    <small t-elif="state.correction" class="text-muted">Nur der geöffnete Verteiler wird geändert. 0 oder ein leeres Feld entfernt die Zuordnung.</small>
                     <small t-else="" class="text-muted">Papierkorb entfernt die ganze Zeile. Bei 0 oder leerem Feld in allen Verteilern entfällt die Zeile beim Speichern.</small>
                 </footer>
+                <footer t-elif="purchasing" class="sab_tm_add">
+                    <small t-if="state.columns.some(c => c.correctable)">Zum Bearbeiten das Schloss gedrückt halten.</small>
+                    <small t-else="">Schreibgeschützt · Folgebelege unter „Details“ prüfen.</small>
+                </footer>
             </t>
+            <t t-elif="purchasing" t-call="sab_project.BuyerReview"/>
             <t t-else="">
                 <header class="sab_tm_toolbar">
                     <h4 class="mb-0 me-auto">Änderungen und Kosten prüfen <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
@@ -175,7 +189,9 @@
         <tr t-att-data-row-key="props.row.key" t-att-class="{'sab_tm_removing': removing}">
             <th scope="row" t-att-title="props.row.name">
                 <div class="d-flex align-items-center gap-2">
-                    <button type="button" class="btn sab_tm_remove" t-att-title="removalLabel"
+                    <HoldToUnlock t-if="purchasing &amp;&amp; !props.editing" label="props.row.number || props.row.name"
+                                  compact="true" disabled="props.busy || !props.row.choices.length" onUnlock="() => props.onUnlock(props.row)"/>
+                    <button t-else="" type="button" class="btn sab_tm_remove" t-att-title="removalLabel"
                             t-att-aria-label="removalLabel" t-att-disabled="props.busy || (props.row.locked &amp;&amp; !unlockable)"
                             t-on-click="() => props.row.locked ? props.onUnlock(props.row) : props.onRemove(props.row)">
                         <i class="fa" t-att-class="props.row.locked ? 'fa-lock' : (removing ? 'fa-undo' : 'fa-trash-o')" aria-hidden="true"/>
@@ -190,9 +206,27 @@
             </th>
             <td class="sab_tm_sum" t-esc="sum(props.row.cells)"/>
             <td t-att-title="props.row.number" t-esc="props.row.number || '–'"/>
-            <td t-att-title="props.row.supplier" t-esc="props.row.supplier || '–'"/>
+            <td t-att-title="props.row.supplier">
+                <button t-if="purchasing &amp;&amp; props.editing &amp;&amp; activeCell &amp;&amp; activeCell.lines[0].id"
+                        class="btn btn-link p-0 text-truncate mw-100" t-att-disabled="props.busy || props.dirty"
+                        title="Artikel oder Lieferant bearbeiten" t-on-click="() => props.onArticle(props.row)">
+                    <i class="fa fa-pencil me-1"/><t t-esc="props.row.supplier || 'Auswählen'"/>
+                </button>
+                <t t-else="" t-esc="props.row.supplier || '–'"/>
+            </td>
+            <t t-if="purchasing">
+                <td class="text-end sab_bm_money" t-esc="props.unitPrice(props.row.offer_unit)"/>
+                <td class="text-end sab_bm_money">
+                    <t t-if="activeCell" t-call="sab_project.BuyerPrices"/>
+                    <t t-else="" t-esc="priceLabel"/>
+                </td>
+                <td class="text-end sab_bm_money" t-esc="props.money(currentCost)"/>
+            </t>
             <td t-foreach="props.row.cells" t-as="cell" t-key="cell.column.id" class="sab_tm_quantity">
-                <span t-if="!cell.editable" class="sab_tm_locked" t-esc="sum([cell])"/>
+                <span t-if="!cell.editable" class="sab_tm_locked">
+                    <t t-esc="purchasing &amp;&amp; !cell.lines[0].id ? '–' : sum([cell])"/>
+                    <small t-if="purchasing &amp;&amp; rates.length > 1" class="d-block" t-esc="cellPrice(cell)"/>
+                </span>
                 <details t-elif="cell.lines.length > 1">
                     <summary title="Einzelne Zuordnungen bearbeiten" t-esc="sum([cell])"/>
                     <label t-foreach="cell.lines" t-as="line" t-key="line.id">
@@ -203,6 +237,7 @@
                 <t t-else="">
                     <t t-set="line" t-value="cell.lines[0]"/>
                     <t t-call="sab_project.TechnicalInput"/>
+                    <t t-if="purchasing &amp;&amp; !line.id &amp;&amp; line.value > 0" t-call="sab_project.BuyerUsage"/>
                 </t>
             </td>
         </tr>

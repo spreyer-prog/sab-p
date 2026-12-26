@@ -180,6 +180,20 @@ test("handover uses only the explicitly selected cabinet and order", async () =>
     assert.equal(calls[2], "reload");
 });
 
+test("handover navigation closes the wizard without reloading the outgoing order", async () => {
+    const { widget, record } = fixture();
+    let closed = false;
+    widget.action.doAction = async (action, opts) => {
+        assert.equal(action.target, "new");
+        record.model.load = () => assert.fail("tried to reload an unmounted order");
+        await opts.onClose({ noReload: true });
+        closed = true;
+    };
+    await widget.onClick(event("#sab-matrix/handover/3"));
+    assert.ok(closed);
+    assert.equal(widget.pending, false);
+});
+
 test("handover ignores invalid ids, other models and dirty forms", async () => {
     const { widget, record, calls } = fixture();
     for (const href of ["#sab-matrix/handover/0", "#sab-matrix/handover/03",
@@ -328,4 +342,65 @@ test("unlock requires confirmation and only opens the chosen cabinet until disca
     assert.ok(matrix.state.rows[0].cells.every(c => !c.editable));
     assert.equal(matrix.state.rows[0].cells[1].lines[0].value, 3);
     assert.equal(Object.keys(matrix.state.edits).length, 0);
+});
+
+test("purchasing reuses the technical grid and submits one reviewed cabinet with extra material", async () => {
+    const js = ["technical_matrix", "buyer_matrix"].map(name =>
+        readFileSync(new URL("../static/src/js/" + name + ".js", import.meta.url), "utf8")
+            .replace(/^import .*;$/gm, "").replace(/^export /gm, "")).join("\n");
+    const { BuyerMatrix, TechnicalMatrix } = vm.runInNewContext(js + "\n({BuyerMatrix, TechnicalMatrix})", {
+        ...scope, clearTimeout, HoldToUnlock: class {}, window: { confirm: () => true },
+    });
+    assert.equal(BuyerMatrix.template, TechnicalMatrix.template);
+    const grid = {
+        version: "v1", currency: "EUR", columns: [1, 2].map(id =>
+            ({ id, name: "UV" + id, editable: false, correctable: true, can_add: true })),
+        rows: [{ key: "a", number: "AX", name: "Platte", can_add: false, offer_unit: 10, current: 60,
+            cells: { 1: [{ id: 8, qty: 4, price: 10, editable: true }],
+                     2: [{ id: 9, qty: 2, price: 10, editable: true }] } }],
+    };
+    const matrix = new BuyerMatrix();
+    matrix.state = {};
+    const calls = [];
+    matrix.notification = { add: () => {} };
+    matrix.rpc = async (...args) => {
+        calls.push(args);
+        return args[0] === "review" ? { token: "checked" } : grid;
+    };
+    matrix.setGrid(grid);
+    assert.equal(matrix.editable, false);
+    assert.equal(matrix.state.rows[0].cells[0].editable, false);
+    matrix.unlockRow(matrix.state.rows[0]);
+    assert.equal(matrix.state.choices.length, 2);
+    matrix.unlock(matrix.state.choices[0]);
+    const row = matrix.state.rows[0];
+    const cell = row.cells[0];
+    assert.equal(cell.editable, true);
+    assert.equal(row.cells[1].editable, false);
+    const editor = new BuyerMatrix.components.TechnicalRow();
+    editor.props = { row, onEdit: matrix.onEdit.bind(matrix), ...matrix.rowOptions(0) };
+    const event = value => ({ target: { value } });
+    editor.input(cell, cell.lines[0], event("5"));
+    editor.priceInput(cell, cell.lines[0], event("12,5"));
+    assert.equal(editor.currentCost, 82.5);
+    assert.equal(editor.priceLabel, "je Verteiler");
+    matrix.add({ article_id: 12, name: "Schiene", key: "b", unit: "pcs", price: 4.1234 });
+    editor.props.row = matrix.state.rows[1];
+    const extra = editor.props.row.cells[0];
+    editor.input(extra, extra.lines[0], event("3"));
+    await matrix.review();
+    assert.equal(calls.length, 0);
+    editor.usageInput(extra, extra.lines[0], event("project_internal"));
+    await matrix.review();
+    await matrix.apply();
+    assert.equal(calls.length, 1);
+    matrix.state.reason = "SYN Prüfung";
+    matrix.state.acknowledge = true;
+    await matrix.apply();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[1])), ["apply", "v1", 1, [
+        { key: "a", bom_id: 1, line_id: 8, qty: 5, price: 12.5 },
+        { key: "b", bom_id: 1, line_id: 0, qty: 3, price: 4.1234, article_id: 12, usage: "project_internal" },
+    ], "checked", "SYN Prüfung", true]);
+    assert.equal(matrix.editable, false);
+    assert.equal(matrix.dirty, false);
 });

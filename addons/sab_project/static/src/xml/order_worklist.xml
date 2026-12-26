@@ -9,7 +9,7 @@
         <section class="o_sab_procurement_worklist flex-shrink-0 w-100 border-bottom p-3"
                  aria-label="Offener Einkaufsarbeitsvorrat">
             <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
-                <h5 class="mb-0">Freigegebene Materiallisten – Einkaufsbedarf offen</h5>
+                <h5 class="mb-0">Freigegebene Stücklisten – Einkaufsbedarf offen</h5>
                 <span t-if="!state.error and !state.loading" class="text-muted" t-esc="state.total"/>
                 <button class="btn btn-sm btn-secondary ms-auto" t-on-click="() => this.refresh()"
                         t-att-disabled="state.loading or state.opening">Aktualisieren</button>
@@ -18,7 +18,7 @@
                 Arbeitsvorrat konnte nicht geladen werden. Bitte aktualisieren. Die Bestellliste bleibt nutzbar.
             </div>
             <div t-elif="state.loading and !state.rows.length" class="text-muted" role="status">Arbeitsvorrat wird geladen …</div>
-            <div t-elif="!state.rows.length" class="text-muted" role="status">Keine offenen freigegebenen Materiallisten.</div>
+            <div t-elif="!state.rows.length" class="text-muted" role="status">Keine offenen freigegebenen Stücklisten.</div>
             <div t-else="" class="table-responsive" style="max-height: 28vh; overflow-y: auto;">
                 <table class="table table-sm table-hover align-middle mb-0">
                     <thead>

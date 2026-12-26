@@ -228,6 +228,13 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         self.assertEqual(queue_row["procurement_reference"], package.procurement_reference)
         self.assertEqual(queue_row["uncovered_lines"], 1)
         self.assertFalse(queue_row["procurement_acknowledged"])
+        self.assertFalse(package.procurement_acknowledged_at)
+        self.assertFalse(package.procurement_acknowledged_by_id)
+        # A dual-role user only acknowledges the package by explicitly opening it.
+        self.assertEqual(package.action_open_procurement_workspace(), workspace_action)
+        self.assertTrue(package.procurement_acknowledged)
+        self.assertTrue(package.procurement_acknowledged_at)
+        self.assertEqual(package.procurement_acknowledged_by_id, self.env.user)
         requirement = requirements[0]
         requirement._sab_prepare_order_quantities(force=True)
         self.assertGreater(requirement.quantity_to_order, 0)

@@ -30,6 +30,7 @@ from .models import sab_material_matrix_edit
 from .models import sab_material_matrix_add
 from .models import sab_cabinet_components
 from .models import sab_technical_matrix
+from .models import sab_buyer_matrix
 from .models import sab_material_matrix_purchase_batch
 from .models import sab_native_purchase_material_validation
 from .models import sab_native_stock_extra

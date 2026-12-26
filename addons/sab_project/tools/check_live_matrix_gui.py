@@ -204,6 +204,54 @@ def approve_handover(browser, base, fixture, buyer_request, package_id, expect, 
         context.close()
 
 
+def exercise_buyer_matrix(page, expect, evidence):
+    """Unlock just UV3, discard an unsaved price and return via the real details action."""
+    entry = page.locator('button[name="action_sab_open_buyer_matrix"]:visible')
+    entry.click()
+    matrix = page.locator('.sab_buyer_matrix')
+    grid = matrix.locator('.sab_tm_grid')
+    expect(grid.locator('thead th:not(.sab_tm_cabinet)')).to_have_text([
+        'Artikel', 'Gesamtmenge', 'Artikelnummer', 'Lieferant',
+        'Kalk. EK/Einheit', 'EK/Einheit', 'EK gesamt'])
+    expect(grid.locator('thead .sab_tm_cabinet')).to_have_count(1)
+    lock = grid.locator('thead .sab_hold_to_unlock')
+    expect(lock).to_contain_text('UV3')
+    row = grid.locator('tbody tr').filter(has_text='SAB GUI material A')
+    expect(row.locator('.sab_tm_locked')).to_have_text('9')
+    costs = row.locator('.sab_bm_money')
+    expected_prices = [re.compile(rf'^{amount}[.,]00\s*\S+') for amount in (10, 10, 90)]
+    expect(costs).to_have_text(expected_prices)
+    inputs = row.locator('.sab_tm_quantity input, .sab_bm_line input')
+    expect(inputs).to_have_count(0)
+    # A short tap must leave the cabinet locked. Hold the actual pointer down
+    # until the component's 700 ms timer unlocks the selected cabinet.
+    lock.click()
+    expect(inputs).to_have_count(0)
+    lock.hover()
+    page.mouse.down()
+    try:
+        expect(inputs).to_have_count(2)
+    finally:
+        page.mouse.up()
+    expect(row.locator('.sab_tm_quantity input')).to_have_value('9')
+    price = row.locator('input[aria-label^="EK je Einheit"]')
+    expect(price).to_have_value('10')
+    expect(price).to_be_editable()
+    page.screenshot(path=str(evidence / 'matrix-gui-buyer-unlocked.png'), full_page=True)
+    price.fill('11')
+    expect(costs.last).to_contain_text(re.compile(r'^99[.,]00'))
+    expect(matrix.locator('#sab_tm_search')).to_be_visible()
+    page.once('dialog', lambda dialog: dialog.accept() if dialog.type == 'confirm'
+              and 'verwerfen' in dialog.message.lower() else dialog.dismiss())
+    matrix.get_by_role('button', name='Verwerfen', exact=True).click()
+    expect(inputs).to_have_count(0)
+    expect(costs).to_have_text(expected_prices)
+    expect(lock).to_be_visible()
+    matrix.get_by_role('button', name='Details', exact=True).click()
+    expect(entry).to_be_visible()
+    expect(page.locator('.o_field_widget[name="sab_material_summary"]')).to_be_visible()
+
+
 def exercise_supplier_picker(page, expect, evidence, *, discard=True):
     """Verify the actual nested selector, not only its underlying assignment."""
     picker = page.locator('.o_select_create_dialog_content:visible')
@@ -615,6 +663,8 @@ def run_browser(base, fixture_path, evidence):
             page.screenshot(path=str(evidence / 'matrix-gui-handover.png'), full_page=True)
             handover.locator('button[name="action_create_procurement_package"]:visible').click()
             expect(handover).to_have_count(0)
+            expect(page.locator('body.modal-open')).to_have_count(0)
+            expect(page.locator('.sab_technical_summary:visible')).to_contain_text('UV3')
             after = read(context.request, 'sab.project.bom', [r['bom'] for r in rows],
                          ['state', 'sab_handover_package_id', 'sab_material_release_ek'])
             assert not after[rows[0]['bom']]['sab_handover_package_id']
@@ -684,6 +734,16 @@ def run_browser(base, fixture_path, evidence):
                 material_ids = [rows[2]['line']] + package['line_ids']
                 material_fields = ['quantity', 'supplier_product_id', 'unit_purchase_price']
                 before_supplier = read(context.request, 'sab.project.bom.line', material_ids, material_fields)
+                exercise_buyer_matrix(buyer_page, expect, evidence)
+                assert read(context.request, 'sab.project.bom.line', material_ids, material_fields) == before_supplier
+                requirements = read(
+                    buyer_context.request, 'sab.purchase.requirement', package['purchase_requirement_ids'],
+                    ['quantity', 'unit_purchase_price', 'odoo_purchase_line_id'])
+                assert len(requirements) == 1
+                demand = requirements[package['purchase_requirement_ids'][0]]
+                assert demand['quantity'] == 9 and demand['unit_purchase_price'] == 10
+                assert not demand['odoo_purchase_line_id']
+                print('LIVE_BUYER_MATRIX_PASS: UV3 locked, hold to edit, discard price, unit EK=10, total=90')
                 # The actual filter must hide/show rows without dirtying the
                 # form or changing any durable material identity.
                 filters = buyer_page.locator('.sab_matrix_filters:visible')

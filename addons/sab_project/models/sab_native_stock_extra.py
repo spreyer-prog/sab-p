@@ -460,7 +460,7 @@ class SabNativeStockExtra(models.TransientModel):
     cabinet_id = fields.Many2one("sab.project.bom", string="Verteiler / Schaltschrank", ondelete="cascade")
     reason = fields.Char(string="Begründung")
     quantity = fields.Float(string="Zusätzliche Bestellmenge", required=True, default=1, digits=(16, 3))
-    price_unit = fields.Float(string="Netto-EK je Einheit", required=True, default=0.0, digits="Product Price")
+    price_unit = fields.Float(string="Netto-EK je Einheit", required=True, default=0.0, digits=(16, 4))
     result_line_id = fields.Many2one("purchase.order.line", readonly=True, copy=False, ondelete="set null")
     result_requirement_id = fields.Many2one("sab.purchase.requirement", readonly=True, copy=False,
                                             ondelete="set null")

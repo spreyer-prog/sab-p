@@ -32,7 +32,7 @@
         <field name="name">sab.project.bom.procurement.dashboard.kanban</field>
         <field name="model">sab.project.bom</field>
         <field name="arch" type="xml">
-            <kanban string="Beschaffungs-Dashboard"
+            <kanban string="Freigegebene Stücklisten" action="action_sab_open_buyer_matrix" type="object"
                     create="0"
                     delete="0"
                     default_group_by="purchase_release_state">
@@ -69,11 +69,14 @@
                         <div t-if="record.sab_expected_delivery_date.raw_value" class="small text-muted mt-1">
                             Spätester Liefertermin: <field name="sab_expected_delivery_date"/>
                         </div>
-                        <footer class="mt-3 gap-2">
+                        <footer class="mt-3 gap-2 flex-wrap">
+                            <button name="action_sab_open_buyer_matrix" type="object"
+                                    groups="sab_project.group_sab_purchasing,base.group_system"
+                                    class="btn btn-primary btn-sm">Bearbeiten</button>
                             <button name="action_open_procurement_workspace"
                                     type="object" context="{'sab_open_procurement_matrix': True}"
-                                    class="btn btn-primary btn-sm">
-                                Einkaufsbearbeitung
+                                    class="btn btn-secondary btn-sm">
+                                Details
                             </button>
                         </footer>
                     </t>
@@ -86,7 +89,7 @@
         <field name="name">sab.project.bom.procurement.dashboard.list</field>
         <field name="model">sab.project.bom</field>
         <field name="arch" type="xml">
-            <list string="Beschaffungs-Dashboard"
+            <list string="Freigegebene Stücklisten" action="action_sab_open_buyer_matrix" type="object"
                   create="0"
                   delete="0"
                   default_order="sab_buy_done asc,purchase_released_at desc,id desc"
@@ -98,34 +101,21 @@
                 <field name="project_id"/>
                 <field name="name" string="Gesamtstückliste"/>
                 <field name="procurement_reference" string="MA-Nr."/>
-                <field name="purchase_released_at" string="Freigabe an Einkauf"/>
-                <field name="sab_order_overview" string="Zugehörige Bestellungen"/>
-                <field name="sab_has_orders" column_invisible="True"/>
-                <button name="action_sab_open_linked_orders" type="object" string="Bestellungen" icon="fa-external-link"
-                        invisible="not sab_has_orders" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <field name="purchase_released_at" string="Freigabe an Einkauf" optional="hide"/>
+                <field name="sab_order_overview" string="Bestellungen"/>
                 <field name="order_id" string="Auftrag" optional="hide"/>
                 <field name="purchase_release_state" string="Beschaffungsstatus" optional="hide" widget="badge"/>
-                <field name="purchase_requirement_count" string="Materialpositionen"/>
+                <field name="purchase_requirement_count" string="Positionen" optional="hide"/>
                 <field name="sab_material_available_percent" string="Material vorhanden (%)" optional="hide" widget="progressbar"/>
-                <field name="sab_material_missing_percent" string="Fehlbestand (%)"/>
-                <field name="sab_expected_delivery_date" string="Spätester Liefertermin" optional="show"/>
-                <button name="action_open_procurement_workspace"
-                        type="object" context="{'sab_open_procurement_matrix': True}"
-                        string="Bearbeiten"
-                        icon="fa-pencil"
-                        class="btn-primary"/>
-                <field name="sab_cabinet_first" column_invisible="True"/>
+                <field name="sab_material_missing_percent" string="Fehlbestand (%)" optional="hide"/>
+                <field name="sab_expected_delivery_date" string="Spätester Liefertermin" optional="hide"/>
                 <field name="sab_buy_done" column_invisible="True"/>
-                <field name="sab_prepick_state" widget="badge"/>
-                <button name="action_sab_start_prepick" type="object" string="Vorkommissionieren"
-                        groups="sab_project.group_sab_purchasing,base.group_system"
-                        invisible="not sab_cabinet_first or sab_prepick_state != 'none' or sab_has_orders"/>
-                <button name="action_sab_review_order_costs" type="object" string="Direkt bestellen"
-                        groups="sab_project.group_sab_purchasing,base.group_system"
-                        invisible="not sab_cabinet_first or sab_prepick_state != 'none' or (sab_buy_done and sab_has_orders)"/>
-                <button name="action_sab_review_order_costs" type="object" string="Fehlmengen bestellen"
-                        groups="sab_project.group_sab_purchasing,base.group_system"
-                        invisible="not sab_cabinet_first or sab_prepick_state != 'done' or (sab_buy_done and sab_has_orders)"/>
+                <field name="sab_prepick_state" widget="badge" optional="show"/>
+                <button name="action_sab_open_buyer_matrix" type="object" string="Bearbeiten"
+                        class="btn-primary" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_open_procurement_workspace" type="object"
+                        context="{'sab_open_procurement_matrix': True}"
+                        string="Details" class="btn-secondary" help="Preise, Lieferanten und Bestellungen anzeigen"/>
             </list>
         </field>
     </record>
@@ -134,7 +124,7 @@
         <field name="name">sab.project.bom.procurement.dashboard.search</field>
         <field name="model">sab.project.bom</field>
         <field name="arch" type="xml">
-            <search string="Beschaffungs-Dashboard">
+            <search string="Freigegebene Stücklisten">
                 <field name="project_id"/>
                 <field name="name"/>
                 <field name="order_id"/>
@@ -159,7 +149,7 @@
     </record>
 
     <record id="action_sab_procurement_dashboard" model="ir.actions.act_window">
-        <field name="name">Beschaffungs-Dashboard</field>
+        <field name="name">Freigegebene Stücklisten</field>
         <field name="res_model">sab.project.bom</field>
         <field name="view_mode">list,form</field>
         <field name="context">{'search_default_open_demand': 1}</field>
@@ -189,7 +179,7 @@
               groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,project.group_project_manager"/>
 
     <menuitem id="sab_procurement_dashboard_menu"
-              name="Beschaffungs-Dashboard"
+              name="Freigegebene Stücklisten"
               parent="sab_stock_root_menu"
               action="action_sab_procurement_dashboard"
               sequence="6"

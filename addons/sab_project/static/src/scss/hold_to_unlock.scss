@@ -1,0 +1,56 @@
+.sab_hold_to_unlock.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 34px;
+    padding: 0 8px 0 0;
+    border: 1px solid var(--border-color, #bfc9cf);
+    color: inherit;
+    line-height: 1.15;
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+
+    &.is-compact {
+        flex: 0 0 34px;
+        width: 34px;
+        padding: 0;
+    }
+    &:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 1px;
+    }
+    &:hover, &.is-holding {
+        background: var(--warning-bg-subtle, #fff3cd);
+        color: var(--warning-text-emphasis, #664d03);
+    }
+    .sab_hold_icon {
+        display: inline-grid;
+        place-items: center;
+        position: relative;
+        flex: 0 0 32px;
+        height: 32px;
+        font-size: 16px;
+        pointer-events: none;
+    }
+    svg {
+        position: absolute;
+        inset: 0;
+        width: 32px;
+        height: 32px;
+        transform: rotate(-90deg);
+    }
+    circle {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.5;
+        stroke-dasharray: 100;
+        animation: sab_hold_progress linear forwards;
+    }
+}
+
+@keyframes sab_hold_progress {
+    from { stroke-dashoffset: 100; }
+    to { stroke-dashoffset: 0; }
+}

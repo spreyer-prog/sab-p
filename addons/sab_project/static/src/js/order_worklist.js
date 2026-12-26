@@ -75,7 +75,7 @@ export class SabProcurementWorklist extends Component {
     }
 
     openPackage(id) {
-        return this.openAction(id, "action_open_procurement_workspace", { sab_open_procurement_matrix: true });
+        return this.openAction(id, "action_sab_open_buyer_matrix");
     }
     openOrders(id) { return this.openAction(id, "action_sab_open_linked_orders"); }
 }

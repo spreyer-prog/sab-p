@@ -138,6 +138,9 @@
             <xpath expr="//header/button[@name='action_sab_review_order_costs']" position="before">
                 <field name="sab_prepick_state" invisible="1"/>
                 <field name="sab_has_orders" invisible="1"/>
+                <button name="action_sab_open_linked_orders" type="object" string="Bestellungen"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        invisible="not sab_has_orders"/>
                 <button name="action_sab_start_prepick" type="object" string="Vorkommissionierung starten"
                         groups="sab_project.group_sab_purchasing,base.group_system"
                         invisible="not sab_cabinet_first or bom_scope != 'procurement' or state != 'released' or purchase_release_state != 'released' or sab_prepick_state != 'none' or sab_has_orders"/>

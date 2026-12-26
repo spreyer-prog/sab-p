@@ -53,10 +53,11 @@ function isEmpty(row) {
 }
 
 // Keep keystrokes local to the row, even on a large order with many cabinets.
-class TechnicalRow extends Component {
+export class TechnicalRow extends Component {
     static template = "sab_project.TechnicalRow";
     static props = ["row", "onEdit", "onRemove", "onUnlock", "busy"];
     units = units;
+    purchasing = false;
 
     get removing() {
         const row = this.props.row;
@@ -114,6 +115,7 @@ export class TechnicalMatrix extends Component {
     static components = { TechnicalRow };
     static props = ["action", "*"];
     units = units;
+    purchasing = false;
 
     setup() {
         this.orm = useService("orm");
@@ -133,7 +135,7 @@ export class TechnicalMatrix extends Component {
         });
         useSetupAction({
             beforeLeave: () => !this.state.busy && (!this.dirty ||
-                window.confirm(_t("Ungespeicherte Mengenänderungen verwerfen?"))),
+                window.confirm(_t("Ungespeicherte Änderungen verwerfen?"))),
             beforeUnload: (ev) => {
                 if (this.dirty || this.state.busy) {
                     ev.preventDefault();
@@ -179,6 +181,10 @@ export class TechnicalMatrix extends Component {
         this.state.edits = {};
         this.state.review = null;
         this.search("");
+    }
+
+    rowOptions() {
+        return {};
     }
 
     get editable() {
@@ -440,8 +446,8 @@ export class TechnicalMatrix extends Component {
     async openHandover(pending) {
         const action = await this.rpc("handover", this.version, pending.id);
         await this.action.doAction(action, {
-            onClose: async () => {
-                if (this.dirty) {
+            onClose: async (info) => {
+                if (info?.noReload || this.dirty) {
                     return;
                 }
                 this.state.busy = true;

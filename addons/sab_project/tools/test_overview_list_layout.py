@@ -31,14 +31,31 @@ class TestOverviewActions(unittest.TestCase):
         self.assertEqual(dashboard.xpath('.//field[@name="project_id"][@position="attributes"]/attribute[@name="optional"]/text()'),
                          ['hide'])
         self.assertTrue(dashboard.xpath('.//field[@name="source_cabinet_count"]'))
-        # Both views are composed by Odoo. The base list already displays
-        # these columns. A second injection would duplicate them on screen.
+        # The base list and its inherited package view must not duplicate
+        # the overview columns or the two remaining row actions.
         base = tree.xpath('//record[@id="view_sab_procurement_dashboard_list"]//list')[0]
+        self.assertEqual((base.get('action'), base.get('type')), ('action_sab_open_buyer_matrix', 'object'))
+        self.assertEqual(base.xpath('./button/@string'), ['Bearbeiten', 'Details'])
         for tag, name in (('field', 'procurement_reference'), ('field', 'sab_order_overview'),
-                          ('field', 'sab_has_orders'), ('button', 'action_sab_open_linked_orders')):
+                          ('button', 'action_sab_open_buyer_matrix'), ('button', 'action_open_procurement_workspace')):
             xpath = f'{tag}[@name="{name}"]'
             self.assertEqual(len(base.xpath('./' + xpath)), 1, name)
             self.assertFalse(dashboard.xpath('.//' + xpath + '[not(@position)]'), name)
+        details, = base.xpath('./button[@name="action_open_procurement_workspace"]')
+        self.assertEqual(ast.literal_eval(details.get('context')), {'sab_open_procurement_matrix': True})
+
+        # The order shortcut moved into Details. It must still be unique
+        # and visible only for readable linked orders and the original roles.
+        routes = etree.parse(str(MODULE / 'views/sab_area_views.xml'))
+        form = routes.xpath('//record[@id="view_sab_material_route_form"]')[0]
+        for tag, name in (('field', 'sab_has_orders'), ('button', 'action_sab_open_linked_orders')):
+            xpath = f'{tag}[@name="{name}"]'
+            self.assertFalse(base.xpath('./' + xpath), name)
+            self.assertFalse(dashboard.xpath('.//' + xpath + '[not(@position)]'), name)
+            self.assertEqual(len(form.xpath('.//' + xpath)), 1, name)
+        linked, = form.xpath('.//button[@name="action_sab_open_linked_orders"]')
+        self.assertEqual(linked.get('invisible'), 'not sab_has_orders')
+        self.assertEqual(set(linked.get('groups').split(',')), {'sab_project.group_sab_purchasing', 'base.group_system'})
 
     def test_project_identity_and_action_group(self):
         tree = etree.parse(str(MODULE / 'views/sab_project_overview_views.xml'))
