@@ -383,10 +383,28 @@ class TestCabinetFirstBom(TransactionCase):
         current = boms.action_sab_technical_handover(boms.action_sab_technical_grid()['version'], package.id)
         self.env[current['res_model']].browse(current['res_id']).action_confirm()
         self.assertEqual(package.purchase_release_state, 'released')
+        grid = first.action_sab_technical_grid()
+        self.assertTrue(grid['columns'][0]['correctable'])
+        changes = [dict(changes[0], qty=0),
+                   {'bom_id': first.id, 'key': 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id,
+                    'line_id': 0, 'qty': 2}]
+        preview = first.action_sab_technical_correct(grid['version'], first.id, changes, True)
+        updated = first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'], True)
+        self.assertTrue(updated['updated_handover'])
+        self.assertTrue(updated['columns'][0]['correctable'])
+        self.assertFalse(updated['pending_packages'])
+        self.assertEqual(second._sab_material_rows(), other_rows)
+        current = package.purchase_requirement_ids.filtered(lambda r: r.state != 'cancel')
+        self.assertEqual(sorted(current.mapped('quantity')), [2, 6])
+        self.assertEqual(current.filtered(lambda r: r.quantity == 2).odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual(self.env['purchase.order'].search_count([]), before)
+
+        current.filtered(lambda r: r.quantity == 6).quantity_to_order = 3
         locked = first.action_sab_technical_grid()
-        changes[0].update(line_id=first.line_ids.id, qty=9)
+        self.assertFalse(locked['columns'][0]['correctable'])
+        change = dict(changes[1], line_id=first.line_ids.filtered(lambda l: not l.sab_material_removed).id, qty=4)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            first.action_sab_technical_correct(locked['version'], first.id, changes, True)
+            first.action_sab_technical_correct(locked['version'], first.id, [change], True)
 
     def test_technical_correction_replaces_only_its_own_part(self):
         boms = self.cabinets(self.order())

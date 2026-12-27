@@ -266,10 +266,17 @@ test("project matrix routes article-level purchase actions but not technical-wid
     assert.deepEqual(calls, []);
 });
 
+function technicalComponent(extra = {}) {
+    const js = ["hold_to_unlock", "technical_matrix"].map(name =>
+        readFileSync(new URL("../static/src/js/" + name + ".js", import.meta.url), "utf8")
+            .replace(/^import .*;$/gm, "").replace(/^export /gm, "")).join("\n");
+    return vm.runInNewContext(js + "\nTechnicalMatrix", {
+        ...scope, clearTimeout, ConfirmationDialog: class {}, window: { confirm: () => true }, ...extra,
+    });
+}
+
 test("technical row removal and undo preserve allocations, draft edits and locked rows", () => {
-    const js = readFileSync(new URL("../static/src/js/technical_matrix.js", import.meta.url), "utf8")
-        .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
-    const Matrix = vm.runInNewContext(js + "\nTechnicalMatrix", { ...scope, clearTimeout });
+    const Matrix = technicalComponent();
     const matrix = new Matrix();
     matrix.state = {};
     matrix.setGrid({
@@ -313,11 +320,7 @@ test("technical row removal and undo preserve allocations, draft edits and locke
 });
 
 test("unlock requires confirmation and only opens the chosen cabinet until discard", () => {
-    const js = readFileSync(new URL("../static/src/js/technical_matrix.js", import.meta.url), "utf8")
-        .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
-    const Matrix = vm.runInNewContext(js + "\nTechnicalMatrix", {
-        ...scope, clearTimeout, ConfirmationDialog: class {}, window: { confirm: () => true },
-    });
+    const Matrix = technicalComponent();
     let confirmation;
     const matrix = new Matrix();
     matrix.state = {};
@@ -342,6 +345,85 @@ test("unlock requires confirmation and only opens the chosen cabinet until disca
     assert.ok(matrix.state.rows[0].cells.every(c => !c.editable));
     assert.equal(matrix.state.rows[0].cells[1].lines[0].value, 3);
     assert.equal(Object.keys(matrix.state.edits).length, 0);
+});
+
+test("technical lock requests one confirmation for tap, hold and keyboard activation", () => {
+    let fire, requests = 0;
+    const Matrix = technicalComponent({
+        window: new EventTarget(), document: new EventTarget(), setTimeout(fn) { fire = fn; },
+        clearTimeout() { fire = null; }, useService: () => ({}), useState: value => value,
+        onWillUpdateProps() {}, onWillUnmount() {},
+    });
+    const lock = new Matrix.components.HoldToUnlock();
+    lock.props = { label: "UV1", onUnlock: () => requests++ };
+    lock.setup();
+    const pointer = { isPrimary: true, button: 0, pointerId: 7, clientX: 30, clientY: 40,
+        currentTarget: { setPointerCapture() {} } };
+    for (const hold of [false, true]) {
+        lock.pointerDown(pointer);
+        if (hold) fire();
+        lock.pointerEnd({ ...pointer, type: "pointerup" });
+        lock.click({ detail: 1 });
+        assert.equal(requests, hold ? 2 : 1);
+    }
+    const key = { key: "Enter", preventDefault() {} };
+    lock.keyDown(key);
+    lock.keyUp(key);
+    assert.equal(requests, 3);
+    lock.click({ detail: 0 });
+    assert.equal(requests, 4);
+    lock.props.disabled = true;
+    lock.click({ detail: 0 });
+    assert.equal(requests, 4);
+});
+
+test("handed-over correction affects only the allowed cabinet and never requests a second handover", async () => {
+    const Matrix = technicalComponent();
+    const matrix = new Matrix();
+    const calls = [], notices = [], dialogs = [];
+    const grid = {
+        version: "v1",
+        columns: [1, 2].map(id => ({
+            id, name: "UV" + id, editable: false, purchaseReleased: true, correctable: id === 2,
+        })),
+        rows: [{ key: "A", cells: { 1: [{ id: 11, qty: 2 }], 2: [{ id: 21, qty: 3 }] } }],
+    };
+    matrix.state = {};
+    matrix.dialog = { add: (_, options) => dialogs.push(options) };
+    matrix.notification = { add: text => notices.push(text) };
+    matrix.rpc = async (...args) => {
+        calls.push(args);
+        return calls.length === 1 ? { token: "checked", currency: "EUR", cabinets: [{ id: 2 }] }
+            : { ...grid, version: "v2", updated_handover: true };
+    };
+    matrix.setGrid(grid);
+    matrix.unlock(grid.columns[0]);
+    assert.equal(dialogs.length, 0);
+    matrix.unlockRow(matrix.state.rows[0]);
+    assert.equal(dialogs.length, 1);
+    assert.match(dialogs[0].body, /im Einkauf aktualisiert/);
+    assert.equal(matrix.editable, false);
+    dialogs[0].confirm();
+    const row = matrix.state.rows[0];
+    matrix.removeRow(row);
+    assert.equal(row.cells[0].lines[0].value, 2);
+    assert.equal(row.cells[1].lines[0].value, 0);
+    matrix.removeRow(row);
+    assert.equal(row.cells[1].lines[0].value, 3);
+    assert.equal(matrix.dirty, false);
+    const editor = new Matrix.components.TechnicalRow();
+    editor.props = { row, onEdit: matrix.onEdit.bind(matrix) };
+    editor.input(row.cells[1], row.cells[1].lines[0], { target: { value: "4" } });
+    await matrix.save(true);
+    await matrix.release();
+    const changes = [{ key: "A", bom_id: 2, line_id: 21, qty: 4 }];
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+        ["correct", "v1", 2, changes, true],
+        ["correct", "v1", 2, changes, true, "checked", false],
+    ]);
+    assert.match(notices[0], /im Einkauf wurde aktualisiert/);
+    assert.equal(matrix.editable, false);
+    assert.equal(matrix.dirty, false);
 });
 
 function buyerComponents() {

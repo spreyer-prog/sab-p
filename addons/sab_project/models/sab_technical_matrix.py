@@ -222,15 +222,73 @@ class TechnicalMatrix(models.Model):
                       context={'sab_matrix_handover': True})
         return action
 
+    def _sab_handover_correction_block(self, *, lock=False):
+        """Check the whole handed-over package. Reading it does not start purchasing."""
+        self.ensure_one()
+        self.check_access('read')
+        if (self.bom_scope != 'procurement' or not self.sab_cabinet_first or self.state != 'released'
+                or self.purchase_release_state != 'released' or not self.sab_handed_over
+                or not self.sab_material_handover_known or not self.purchase_released_at
+                or not self.purchase_released_by_id or self.order_id.company_id != self.env.company):
+            return _('Die Einkaufsübergabe ist nicht eindeutig. Bitte die Zuordnung und die aktive Firma prüfen.')
+        if self.sab_material_revision != self.sab_technical_package_revision:
+            return _('Die Gesamtstückliste wurde bereits bearbeitet. Bitte Änderungen mit dem Einkauf abstimmen.')
+        # Return only a reason, never records from purchasing or stock.
+        package = self.with_context({}, allowed_company_ids=[self.env.company.id]).sudo()
+        cabinets = package.source_cabinet_bom_ids
+        if not cabinets or any(c.sab_handover_package_id != package or c.order_id != package.order_id
+                               or c.project_id != package.project_id or c.state != 'released'
+                               or c.bom_scope != 'cabinet' for c in cabinets):
+            return _('Die Zuordnung zur Gesamtstückliste stimmt nicht mehr.')
+        reqs = package.purchase_requirement_ids
+        if lock:
+            reqs._sab_lock_material_ordering()
+        if (package.sab_prepick_state not in (False, 'none') or package.picking_state != 'not_assigned'
+                or reqs.sab_commission_batch_id or any(r.sab_prepick_line_state not in (False, 'none') for r in reqs)
+                or package.env['sab.production.order'].search_count([('bom_id', 'in', (package | cabinets).ids)])):
+            return _('Für diese Gesamtstückliste läuft bereits die Kommissionierung oder Fertigung.')
+        if (any(r.state not in ('open', 'cancel') or r.purchase_order_line_id or r.odoo_purchase_line_id
+                or r.stock_movement_id for r in reqs)
+                or any(m.movement_type not in ('reserve', 'release') for m in reqs.stock_movement_ids)
+                or package.env['stock.move'].search_count([
+                    ('sab_purchase_requirement_id', 'in', reqs.ids), ('state', '!=', 'cancel')])):
+            return _('Für diese Gesamtstückliste bestehen bereits Bestellungen oder Lagerbuchungen.')
+        if package._sab_worklist_scope_issue_ids() or any(
+                r.bom_line_id.bom_id != package or r.bom_line_id.source_cabinet_bom_id not in cabinets
+                or r.quantity_to_order_manual or r.include_minimum_stock_replenishment
+                or r.supplier_product_id != r.bom_line_id.supplier_product_id
+                or r.unit_purchase_price != r.bom_line_id.unit_purchase_price
+                or (r.note or '') != (r.bom_line_id.note or '')
+                or (r.state == 'cancel') != bool(r.bom_line_id.sab_material_removed or r.optional)
+                for r in reqs):
+            return _('Der Einkaufsbedarf wurde bereits geändert. Bitte Rücksprache mit dem Einkauf halten.')
+        return False
+
+    def _sab_grid_correction_blocks(self):
+        candidates = self.filtered(lambda b: b.state == 'released' and b.sab_cabinet_first)
+        packages = candidates.sab_handover_package_id.filtered(lambda p: p.purchase_release_state == 'released')
+        reasons = {p.id: p._sab_handover_correction_block() for p in packages}
+        production = set(self.env['sab.production.order'].sudo().search([
+            ('bom_id', 'in', candidates.ids)]).bom_id.ids) if candidates else set()
+        blocks = {}
+        for cabinet in candidates:
+            package = cabinet.sab_handover_package_id
+            if cabinet.id in production:
+                blocks[cabinet.id] = _('Für diesen Verteiler besteht bereits ein Fertigungsauftrag.')
+            elif package.id in reasons:
+                blocks[cabinet.id] = reasons[package.id]
+            elif cabinet.sab_handed_over or (package and package.purchase_release_state != 'not_released'):
+                blocks[cabinet.id] = _('Bitte die Übergabe an den Einkauf prüfen.')
+            else:
+                blocks[cabinet.id] = False
+        return blocks
+
     def action_sab_technical_grid(self):
         company, boms, editable, names, snapshots, version = self._sab_grid_state()
-        candidates = boms.filtered(lambda b: b.state == 'released' and not b.sab_handed_over)
-        in_production = self.env['sab.production.order'].sudo().search([
-            ('bom_id', 'in', candidates.ids)]).bom_id.ids if candidates else []
+        blocks = boms._sab_grid_correction_blocks()
         columns = [{'id': b.id, 'name': names[b.id], 'editable': b in editable,
-                    'correctable': b in candidates and b.id not in in_production and b.sab_cabinet_first
-                        and (not b.sab_handover_package_id
-                             or b.sab_handover_package_id.purchase_release_state == 'not_released'),
+                    'correctable': b.id in blocks and not blocks[b.id],
+                    'correctionBlockedReason': blocks.get(b.id) or '',
                     'state': b.state,
                     'purchaseReleased': b.sab_handover_package_id.purchase_release_state == 'released',
                     'packageReference': b.sab_handover_package_id.procurement_reference or ''}
@@ -268,7 +326,7 @@ class TechnicalMatrix(models.Model):
         order, editable = self._sab_grid_scope()
         if not isinstance(query, str) or not query.strip():
             return []
-        if not editable and not any(b.state == 'released' and not b.sab_handed_over for b in self):
+        if not editable and all(self._sab_grid_correction_blocks().values()):
             return []
         term = query.strip()[:120]
         company = order.company_id
@@ -404,18 +462,26 @@ class TechnicalMatrix(models.Model):
         scope = self | package
         scope._sab_lock_technical_boms()
         scope.invalidate_recordset(['line_ids', 'purchase_release_state', 'sab_handed_over',
-                                    'purchase_released_at', 'purchase_released_by_id', 'sab_material_handover_known'])
+                                    'purchase_released_at', 'purchase_released_by_id', 'sab_material_handover_known',
+                                    'sab_material_revision', 'sab_technical_package_revision', 'purchase_requirement_ids',
+                                    'sab_prepick_state', 'picking_state', 'source_cabinet_bom_ids', 'sab_source_package_ids'])
         scope.line_ids.invalidate_recordset()
+        handed_over = bool(package and package.purchase_release_state == 'released')
         if (self.state != 'released' or self.bom_scope != 'cabinet' or not self.sab_cabinet_first
-                or self.sab_source_package_ids != package or scope.filtered(lambda b:
-                    b.sab_handed_over or b.purchase_release_state != 'not_released'
+                or self.sab_source_package_ids != package or self.sab_handed_over != handed_over
+                or (self if handed_over else scope).filtered(lambda b:
+                    b.purchase_release_state != 'not_released'
                     or b.purchase_released_at or b.purchase_released_by_id or b.sab_material_handover_known
                     or b.sab_prepick_state not in (False, 'none') or b.picking_state != 'not_assigned')):
-            raise ValidationError(_('Eine Korrektur ist nur vor der Übergabe an den Einkauf möglich.'))
+            raise ValidationError(_('Der Freigabestand hat sich geändert. Bitte die Matrix neu öffnen.'))
         # Check existence only, even when the engineer cannot read the downstream documents.
+        check_boms = self if handed_over else scope
+        movements = [('source_cabinet_bom_id', '=', self.id)]
+        if handed_over:
+            movements.append(('movement_type', 'not in', ['reserve', 'release']))
         if (self.env['sab.production.order'].sudo().search_count([('bom_id', 'in', scope.ids)])
-                or self.env['sab.purchase.requirement'].sudo().search_count([('bom_id', 'in', scope.ids)])
-                or self.env['sab.stock.movement'].sudo().search_count([('source_cabinet_bom_id', '=', self.id)])):
+                or self.env['sab.purchase.requirement'].sudo().search_count([('bom_id', 'in', check_boms.ids)])
+                or self.env['sab.stock.movement'].sudo().search_count(movements)):
             raise ValidationError(_('Für diese Stückliste bestehen bereits Folgebelege. Bitte die Änderung abstimmen.'))
         if not package:
             return package, {}
@@ -423,6 +489,10 @@ class TechnicalMatrix(models.Model):
                 or package.order_id != self.order_id or package.project_id != self.project_id
                 or self not in package.source_cabinet_bom_ids):
             raise ValidationError(_('Die Zuordnung zur Gesamtstückliste stimmt nicht mehr.'))
+        if handed_over:
+            blocked = package._sab_handover_correction_block(lock=True)
+            if blocked:
+                raise ValidationError(blocked)
         active = self.line_ids.filtered(lambda line: not line.sab_material_removed)
         linked = package.line_ids.filtered(lambda line: line.source_cabinet_bom_id == self
                                             and not line.sab_material_removed)
@@ -493,7 +563,15 @@ class TechnicalMatrix(models.Model):
         lines = {line.id: line for line in cabinet.line_ids}
         Line = self.env['sab.project.bom.line'].with_context({
             k: v for k, v in self.env.context.items() if not k.startswith('default_')})
+        handed_over = bool(package and package.purchase_release_state == 'released')
+        changed = Line.browse([copies[lid].id for lid in updates] if package else [])
         with self.env.cr.savepoint(), _service():
+            if handed_over:
+                # Only reconcile the selected lines of the locked package. Engineers
+                # retain their normal BOM rights and cannot write arbitrary demands.
+                sync = package.with_context({}, allowed_company_ids=[company.id]).sudo()
+                affected = sync.env[Line._name].browse(changed.ids)
+                sync._sab_check_changeable_material(affected)._release_project_reservation()
             for lid, values in updates.items():
                 lines[lid]._sab_apply_controlled_values(values)
                 if package:
@@ -504,19 +582,28 @@ class TechnicalMatrix(models.Model):
                 source = Line._sab_create_controlled_values(dict(values, bom_id=cabinet.id, sequence=seq + 10*i))
                 source._sab_validate_material_values()
                 if package:
-                    Line._sab_create_controlled_values(dict(values, bom_id=package.id, sequence=pseq + 10*i,
+                    changed |= Line._sab_create_controlled_values(dict(values, bom_id=package.id, sequence=pseq + 10*i,
                         source_cabinet_bom_id=cabinet.id, source_cabinet_line_id=source.id))
             (cabinet | package)._sab_check_technical_content()
             for bom in cabinet | package:
                 old = before if bom == cabinet else prior
                 new = bom._sab_material_rows()
-                bom._sab_material_metadata({'sab_material_revision': bom.sab_material_revision + 1,
-                    'sab_material_reviewed_by_id': self.env.uid, 'sab_material_reviewed_at': fields.Datetime.now()})
+                metadata = {'sab_material_revision': bom.sab_material_revision + 1,
+                    'sab_material_reviewed_by_id': self.env.uid, 'sab_material_reviewed_at': fields.Datetime.now()}
+                if bom == package:
+                    metadata['sab_technical_package_revision'] = metadata['sab_material_revision']
+                bom._sab_material_metadata(metadata)
                 self.env['sab.bom.material.change'].sudo().create({
-                    'bom_id': bom.id, 'reason': _('Technische Korrektur vor Einkaufsübergabe freigegeben'),
+                    'bom_id': bom.id, 'reason': (_('Technische Korrektur vor Einkaufsbearbeitung freigegeben')
+                                                if handed_over else _('Technische Korrektur vor Einkaufsübergabe freigegeben')),
                     'changed_by_id': self.env.uid, 'cabinet_ids': [Command.set(cabinet.ids)],
                     'before_values': old, 'after_values': new,
                     'before_ek': totals(old)['normal'], 'after_ek': totals(new)['normal']})
             if package:
                 package._sab_sync_material_groups()
-        return dict(self.action_sab_technical_grid(), released_package_id=package.id)
+            if handed_over:
+                sync._sab_sync_changed_material_requirements(sync.env[Line._name].browse(changed.ids))
+                if sync._sab_worklist_scope_issue_ids():
+                    raise ValidationError(_('Der Einkaufsbedarf stimmt nicht mit der Korrektur überein.'))
+        return dict(self.action_sab_technical_grid(), released_package_id=package.id,
+                    updated_handover=handed_over)

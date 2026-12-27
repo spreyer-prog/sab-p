@@ -6,6 +6,7 @@ import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { useSetupAction } from "@web/search/action_hook";
 import { _t } from "@web/core/l10n/translation";
+import { HoldToUnlock } from "./hold_to_unlock";
 
 const units = { pcs: "Stk.", m: "m", kg: "kg", min: "min", h: "h", flat: "pauschal" };
 const displayQty = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 3, useGrouping: false });
@@ -34,7 +35,29 @@ export function parseTechnicalQuantity(text) {
     return Number.isSafeInteger(Math.round(number * 1000)) ? number : null;
 }
 
-function prepareRow(row, columns) {
+// A short tap and a completed hold both lead to the technical confirmation.
+// The buyer keeps the original hold gesture and its own review workflow.
+class TechnicalUnlock extends HoldToUnlock {
+    get title() {
+        return _t("Stückliste korrigieren · %s – Schloss antippen oder gedrückt halten.", this.props.label);
+    }
+
+    shortPress() {
+        this.cancel();
+        if (!this.props.disabled) {
+            this.props.onUnlock();
+        }
+    }
+
+    click(ev) {
+        // Assistive devices can send activation without a pointer or keyboard sequence.
+        if (ev.detail === 0 && !ev.pointerType && !this.press && !this.props.disabled) {
+            this.props.onUnlock();
+        }
+    }
+}
+
+function prepareRow(row, columns, correction = null) {
     const cells = columns.map((column) => {
         const entries = row.cells?.[column.id] || [];
         const editable = column.editable && (entries.length > 0 || row.can_add !== false);
@@ -44,12 +67,13 @@ function prepareRow(row, columns) {
         return { column, editable, lines };
     });
     const assigned = cells.filter((cell) => cell.lines.some((line) => line.id));
-    return { ...row, cells, persisted: assigned.length > 0,
-        locked: assigned.some((cell) => !cell.editable), previous: null };
+    const locked = correction ? assigned.length > 0 && !assigned.some(cell => cell.editable)
+        : assigned.some(cell => !cell.editable);
+    return { ...row, cells, persisted: assigned.length > 0, locked, correction, previous: null };
 }
 
-function isEmpty(row) {
-    return row.cells.every((cell) => cell.lines.every((line) => line.value === 0));
+function isEmpty(row, onlyEditable = false) {
+    return row.cells.every((cell) => (onlyEditable && !cell.editable) || cell.lines.every((line) => line.value === 0));
 }
 
 // Keep keystrokes local to the row, even on a large order with many cabinets.
@@ -61,7 +85,7 @@ export class TechnicalRow extends Component {
 
     get removing() {
         const row = this.props.row;
-        return !row.locked && (row.persisted || Boolean(row.previous)) && isEmpty(row);
+        return !row.locked && (row.persisted || Boolean(row.previous)) && isEmpty(row, true);
     }
 
     get unlockable() {
@@ -71,10 +95,14 @@ export class TechnicalRow extends Component {
     get removalLabel() {
         const article = this.props.row.number || this.props.row.name;
         if (this.props.row.locked && this.unlockable) {
-            return _t("%s vor der Übergabe korrigieren", article);
+            return _t("%s in einer freigegebenen Stückliste korrigieren", article);
         }
         if (this.props.row.locked) {
-            return _t("%s ist einem gesperrten Verteiler zugeordnet. Einzelne Entwurfsmengen bleiben bearbeitbar.", article);
+            return _t("%s ist einem gesperrten Verteiler zugeordnet.", article);
+        }
+        if (this.props.row.correction) {
+            return this.removing ? _t("Entfernen rückgängig machen für %s", article)
+                : _t("%s nur aus %s entfernen", article, this.props.row.correction.name);
         }
         return this.removing ? _t("Entfernen rückgängig machen für %s", article)
             : _t("Zeile entfernen für %s in allen angezeigten Verteilern", article);
@@ -112,7 +140,7 @@ export class TechnicalRow extends Component {
 
 export class TechnicalMatrix extends Component {
     static template = "sab_project.TechnicalMatrix";
-    static components = { TechnicalRow };
+    static components = { TechnicalRow, HoldToUnlock: TechnicalUnlock };
     static props = ["action", "*"];
     units = units;
     purchasing = false;
@@ -177,7 +205,7 @@ export class TechnicalMatrix extends Component {
             ...col, editable: col.id === correction.id, correctable: false,
         })) : grid.columns;
         this.state.columns = columns;
-        this.state.rows = grid.rows.map((row) => prepareRow(row, columns));
+        this.state.rows = grid.rows.map((row) => prepareRow(row, columns, this.purchasing ? null : correction));
         this.state.edits = {};
         this.state.review = null;
         this.search("");
@@ -208,7 +236,7 @@ export class TechnicalMatrix extends Component {
         if (this.state.busy || row.locked) {
             return;
         }
-        const undo = isEmpty(row);
+        const undo = isEmpty(row, true);
         if (undo && !row.persisted && !row.previous) {
             this.state.rows = this.state.rows.filter((item) => item.key !== row.key);
             return;
@@ -267,8 +295,8 @@ export class TechnicalMatrix extends Component {
     add(row) {
         const existing = this.state.rows.find((item) => item.key === row.key);
         if (!existing) {
-            this.state.rows.push(prepareRow(row, this.state.columns));
-        } else if ((existing.persisted || existing.previous) && isEmpty(existing)) {
+            this.state.rows.push(prepareRow(row, this.state.columns, this.purchasing ? null : this.state.correction));
+        } else if ((existing.persisted || existing.previous) && isEmpty(existing, true)) {
             this.removeRow(existing);
         } else {
             this.notification.add(_t("Artikel bereits vorhanden. Mengen in der vorhandenen Zeile bearbeiten."), { type: "info" });
@@ -299,7 +327,9 @@ export class TechnicalMatrix extends Component {
         this.state.choices = [];
         this.dialog.add(ConfirmationDialog, {
             title: _t("Technisch freigegebene Stückliste öffnen?"),
-            body: _t("Möchten Sie %s wirklich korrigieren? Nur dieser Verteiler wird bearbeitbar. Die Änderung gilt erst nach erneuter Prüfung und Freigabe.", column.name),
+            body: column.purchaseReleased
+                ? _t("Möchten Sie %s wirklich korrigieren? Nur dieser Verteiler wird bearbeitbar. Mit der erneuten technischen Freigabe wird auch die Stückliste im Einkauf aktualisiert.", column.name)
+                : _t("Möchten Sie %s wirklich korrigieren? Nur dieser Verteiler wird bearbeitbar. Die Änderung gilt erst nach erneuter Prüfung und Freigabe.", column.name),
             confirmLabel: _t("Zur Korrektur öffnen"),
             cancelLabel: _t("Abbrechen"),
             confirm: () => {
@@ -409,7 +439,9 @@ export class TechnicalMatrix extends Component {
                     this.state.acknowledge, this.state.review.review_ids);
             this.setGrid(grid);
             const pending = this.state.pending.find((p) => p.id === grid.released_package_id);
-            if (pending) {
+            if (grid.updated_handover) {
+                this.notification.add(_t("Korrektur freigegeben. Die Stückliste im Einkauf wurde aktualisiert."), { type: "success" });
+            } else if (pending) {
                 await this.openHandover(pending);
             } else {
                 this.notification.add(_t("Technisch freigegeben. Die Übergabe erfolgt über die vollständige Gesamtstückliste unter Technik → Stücklistenübersicht."), { type: "success" });

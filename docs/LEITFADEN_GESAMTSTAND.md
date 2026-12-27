@@ -498,3 +498,9 @@ Im Fertigungsauftrag stehen tatsächlicher nativer Materialwert und SAB-P-Journa
 ### Einkaufsarbeitsvorrat – direkter Einstieg (.383)
 
 Jede sichtbare Bestellnummer ist direkt anklickbar; mehrere Bestellungen lassen sich gemeinsam öffnen. Klick auf die Zahl ungedeckter Pflichtpositionen öffnet den bestehenden Einkaufsarbeitsbereich auf den tatsächlich ungedeckten Bedarf eingeschränkt. Bestehende Matrix, Disposition und Buchung bleiben unverändert. [Nachweis](ORDER_WORKLIST_DRILLDOWN_19.0.5.178.383.md).
+
+### Technische Korrektur nach Übergabe ab 19.0.5.178.393
+
+In der Mengenmatrix das Schloss am betroffenen Verteiler antippen oder gedrückt halten. „Zur Korrektur öffnen“ bestätigen, Material oder Mengen anpassen, „Korrektur prüfen“ wählen und „Korrektur technisch freigeben“. Erst die Bestätigung aktualisiert Einzelstückliste, Gesamtstückliste und bei bereits erfolgter Übergabe den offenen Bedarf mit seinen Reservierungen. Andere Verteiler und die ursprünglichen Vergleichskosten bleiben erhalten. Es entsteht keine Bestellung.
+
+Reines Öffnen im Einkauf sperrt die Technik noch nicht. Sobald der Einkauf die Gesamtstückliste geändert hat, eine Bestellung vorbereitet wurde oder die Kommissionierung bzw. Fertigung begonnen hat, bleibt die technische Korrektur gesperrt. Das gilt auch für ältere Revisionen, wenn die Herkunft einer Bearbeitung unklar ist. Bei paralleler Arbeit die zuvor geöffnete Matrix neu laden.

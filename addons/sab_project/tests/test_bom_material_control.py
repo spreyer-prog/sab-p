@@ -2622,7 +2622,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(line.unit_purchase_price, 9)
         self.assertEqual(line.supplier_product_id, supplier_product)
 
-    def test_47_nonadmin_engineer_can_edit_and_release_without_purchasing_role(self):
+    def _material_engineer(self):
         engineer = self.env['res.users'].with_context(no_reset_password=True).create({
             'name': 'Material engineer', 'login': 'sab-material-engineer',
             'company_id': self.env.company.id,
@@ -2636,6 +2636,10 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(engineer.has_group('base.group_system'))
         self.assertFalse(engineer.has_group('sab_project.group_sab_purchasing'))
         self.assertFalse(engineer.has_group('sab_project.group_sab_purchase_approver'))
+        return engineer
+
+    def test_47_nonadmin_engineer_can_edit_and_release_without_purchasing_role(self):
+        engineer = self._material_engineer()
         cabinet = self.cabinets(self.order(names=('UV1',))).with_user(engineer)
         cabinet.line_ids.write({'odoo_product_id': self.replacement.odoo_product_id.id, 'quantity': 8})
         action = cabinet.action_review_material_costs()
@@ -3467,7 +3471,7 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError):
             order.action_sab_matrix_handover(cabinets[2].id)
 
-    def test_buyer_matrix_corrects_only_reviewed_cabinet(self):
+    def _matrix_buyer(self):
         buyer = self.env['res.users'].with_context(no_reset_password=True).create({
             'name': 'SYN Einkauf Matrix', 'login': 'buyer-matrix@example.invalid',
             'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
@@ -3476,6 +3480,69 @@ class TestMaterialControl(TransactionCase):
         })
         self.assertFalse(buyer.has_group('project.group_project_manager'))
         self.assertFalse(buyer.has_group('sab_project.group_sab_purchase_approver'))
+        return buyer
+
+    def test_technical_correction_after_handover_until_buyer_edit(self):
+        engineer = self._material_engineer()
+        buyer = self._matrix_buyer()
+        self.receive(self.product, 20)
+        order = self.order()
+        cabinets = self.cabinets(order)
+        first, second = cabinets
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        requirements = package.purchase_requirement_ids
+        req = requirements.filtered(lambda r: r.source_cabinet_bom_id == first)
+        other = requirements - req
+        self.assertEqual((req.project_reserved_quantity, other.project_reserved_quantity), (6, 6))
+        other_rows = second._sab_material_rows()
+        other_movements = other.stock_movement_ids
+        initial_ek = package.sab_material_handover_ek
+
+        # A buyer viewing the package has not committed any changes.
+        matrix = package.with_user(buyer)
+        matrix.action_sab_open_buyer_matrix()
+        self.assertTrue(package.procurement_acknowledged)
+        tech = cabinets.with_user(engineer)
+        grid = tech.action_sab_technical_grid()
+        self.assertTrue(all(c['correctable'] for c in grid['columns']))
+        row, = grid['rows']
+        changes = [{'key': row['key'], 'bom_id': first.id, 'line_id': first.line_ids.id, 'qty': 4}]
+        review = tech.action_sab_technical_correct(grid['version'], first.id, changes, True)
+        self.assertEqual((req.quantity, req.project_reserved_quantity), (6, 6))
+        updated = tech.action_sab_technical_correct(grid['version'], first.id, changes, True, review['token'])
+        requirements.invalidate_recordset()
+        self.assertEqual(package.purchase_release_state, 'released')
+        self.assertEqual(package.purchase_requirement_ids, requirements)
+        self.assertEqual((first.line_ids.quantity, req.bom_line_id.quantity, req.quantity), (4, 4, 4))
+        self.assertEqual((req.project_reserved_quantity, req.quantity_to_order), (4, 0))
+        self.assertEqual((other.quantity, other.project_reserved_quantity), (6, 6))
+        self.assertEqual(other.stock_movement_ids, other_movements)
+        self.assertEqual(second._sab_material_rows(), other_rows)
+        self.assertEqual(package.sab_material_handover_ek, initial_ek)
+        self.assertEqual(package.sab_material_current_ek, 100)
+
+        # A price-only edit on UV1 closes the entire package, even a pending
+        # correction of UV2 whose own materials have not changed.
+        pending = [dict(changes[0], bom_id=second.id, line_id=second.line_ids.id)]
+        preview = tech.action_sab_technical_correct(updated['version'], second.id, pending, True)
+        purchase = matrix.action_sab_buyer_grid()
+        edit = [dict(changes[0], line_id=req.bom_line_id.id, price=11)]
+        cost = matrix.action_sab_buyer_review(purchase['version'], first.id, edit)
+        matrix.action_sab_buyer_apply(purchase['version'], first.id, edit, cost['token'], 'SYN EK UV1', True)
+        self.assertEqual(req.unit_purchase_price, 11)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            tech.action_sab_technical_correct(updated['version'], second.id, pending, True, preview['token'])
+        locked = tech.action_sab_technical_grid()
+        self.assertFalse(any(c['correctable'] for c in locked['columns']))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            tech.action_sab_technical_correct(locked['version'], second.id, pending, True)
+        self.assertEqual(second._sab_material_rows(), other_rows)
+        self.assertEqual(other.stock_movement_ids, other_movements)
+        self.assertFalse(requirements.odoo_purchase_line_id)
+
+    def test_buyer_matrix_corrects_only_reviewed_cabinet(self):
+        buyer = self._matrix_buyer()
         order = self.order()
         cabinets = self.cabinets(order)
         first, second = cabinets

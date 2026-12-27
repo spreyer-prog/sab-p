@@ -20,7 +20,8 @@ _SERVICE = ContextVar('sab_material_control_service', default=False)
 _PROTECTED = {'sab_material_baseline', 'sab_material_baseline_known',
               'sab_material_recheck', 'sab_material_release_ek', 'sab_material_release_known',
               'sab_material_release_rows', 'sab_material_release_rows_known',
-              'sab_material_revision', 'sab_material_reviewed_by_id', 'sab_material_reviewed_at',
+              'sab_material_revision', 'sab_technical_package_revision',
+              'sab_material_reviewed_by_id', 'sab_material_reviewed_at',
               'sab_material_handover_ek', 'sab_material_handover_known', 'sab_material_handover_at'}
 
 
@@ -111,6 +112,10 @@ class MaterialBom(models.Model):
     sab_material_handover_known = fields.Boolean(readonly=True, copy=False)
     sab_material_handover_at = fields.Datetime(string='Erste Einkaufsfreigabe', readonly=True, copy=False)
     sab_material_revision = fields.Integer(string='Materialrevision', readonly=True, copy=False)
+    # An acknowledgement is only a visit. Buying edits advance the material
+    # revision, but never this marker. Older edited packages fail closed.
+    sab_technical_package_revision = fields.Integer(
+        string='Letzte technische Revision der Gesamtstückliste', readonly=True, copy=False)
     sab_material_reviewed_by_id = fields.Many2one('res.users', string='Materialprüfung durch', readonly=True, copy=False)
     sab_material_reviewed_at = fields.Datetime(string='Materialprüfung am', readonly=True, copy=False)
     sab_material_recheck = fields.Boolean(string='Historischer technischer Prüfvermerk', readonly=True, copy=False)
@@ -294,6 +299,7 @@ class MaterialBom(models.Model):
         result = super().action_release_for_purchase()
         for bom in self.filtered(lambda b: b.sab_cabinet_first and not b.sab_material_handover_known):
             bom._sab_material_metadata({'sab_material_handover_ek': bom.sab_material_current_ek,
+                'sab_technical_package_revision': bom.sab_material_revision,
                 'sab_material_handover_known': True, 'sab_material_handover_at': fields.Datetime.now()})
         return result
 

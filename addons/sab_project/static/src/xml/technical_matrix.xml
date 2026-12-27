@@ -62,14 +62,9 @@
                                 <th t-foreach="state.columns" t-as="col" t-key="col.id" scope="col"
                                     class="sab_tm_cabinet" t-att-title="col.name">
                                     <small>Teil <t t-esc="col_index + 1"/>
-                                        <button t-if="col.correctable &amp;&amp; !purchasing" type="button" class="btn btn-link py-1 px-2"
-                                                t-on-click="() => this.unlock(col)" t-att-disabled="state.busy"
-                                                t-att-aria-label="'Stückliste korrigieren · ' + col.name" title="Stückliste korrigieren">
-                                            <i class="fa fa-lock me-1" aria-hidden="true"/>Korrigieren
-                                        </button>
-                                        <i t-elif="!col.editable &amp;&amp; !col.correctable" class="fa fa-lock ms-1" title="Schreibgeschützt" aria-label="Schreibgeschützt"/>
+                                        <i t-if="!col.editable &amp;&amp; !col.correctable" class="fa fa-lock ms-1" title="Schreibgeschützt" aria-label="Schreibgeschützt"/>
                                     </small>
-                                    <HoldToUnlock t-if="purchasing &amp;&amp; col.correctable" label="col.name"
+                                    <HoldToUnlock t-if="col.correctable" label="col.name"
                                                   onUnlock="() => this.unlock(col)" disabled="state.busy"/>
                                     <span t-else="" t-esc="col.name"/>
                                     <small t-if="col.editable &amp;&amp; state.correction" class="text-warning">In Korrektur</small>
@@ -80,6 +75,8 @@
                                             <t t-else=""> · Übergabe an Einkauf offen</t>
                                         </t>
                                     </small>
+                                    <small t-if="!purchasing &amp;&amp; !state.correction &amp;&amp; !col.correctable &amp;&amp; col.correctionBlockedReason"
+                                           class="text-warning" t-esc="col.correctionBlockedReason"/>
                                 </th>
                             </tr>
                         </thead>
@@ -108,12 +105,15 @@
                            t-att-value="state.query" t-on-input="(ev) => this.search(ev.target.value)"
                            t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>
                     <small t-if="purchasing" class="text-muted">Papierkorb oder Menge 0 entfernt den Artikel aus dem geöffneten Verteiler.</small>
-                    <small t-elif="state.correction" class="text-muted">Nur der geöffnete Verteiler wird geändert. 0 oder ein leeres Feld entfernt die Zuordnung.</small>
+                    <small t-elif="state.correction" class="text-muted">Papierkorb, Menge 0 oder ein leeres Feld entfernt die Zuordnung nur im geöffneten Verteiler.</small>
                     <small t-else="" class="text-muted">Papierkorb entfernt die ganze Zeile. Bei 0 oder leerem Feld in allen Verteilern entfällt die Zeile beim Speichern.</small>
                 </footer>
                 <footer t-elif="purchasing" class="sab_tm_add">
                     <small t-if="state.columns.some(c => c.correctable)">Zum Bearbeiten das Schloss gedrückt halten.</small>
                     <small t-else="">Schreibgeschützt · Folgebelege unter „Details“ prüfen.</small>
+                </footer>
+                <footer t-elif="state.columns.some(c => c.correctable)" class="sab_tm_add">
+                    <small>Zum Korrigieren das Schloss am Verteiler antippen oder gedrückt halten.</small>
                 </footer>
             </t>
             <t t-elif="purchasing" t-call="sab_project.BuyerReview"/>
