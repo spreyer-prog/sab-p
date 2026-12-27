@@ -25,8 +25,15 @@ class TestOfferWorkspaceTabOrder(unittest.TestCase):
         calc[0].addnext(deepcopy(material[0]))
         self.assertEqual([page.get("name") for page in notebook], [
             "sab_calculation", "sab_material_calculation",
-            "sab_purchase_ntg_reviews", "order_lines",
+            "sab_purchase_ntg_reviews", "sab_ntg_billing", "order_lines",
         ])
+        technical, = notebook.xpath("./page[@name='sab_purchase_ntg_reviews']")
+        billing, = notebook.xpath("./page[@name='sab_ntg_billing']")
+        self.assertFalse(technical.xpath(".//button[contains(@name,'invoice') or contains(@name,'bill')]"))
+        self.assertEqual(billing.get("invisible"), "sab_purchase_ntg_review or not sab_purchase_ntg_review_ids")
+        self.assertTrue(billing.xpath(".//button[@name='action_sab_ntg_commercial']"))
+        self.assertTrue(base.xpath("//header/button[@name='action_sab_send_ntg_offer']") or
+                        base.xpath("//xpath/button[@name='action_sab_send_ntg_offer']"))
 
 
 if __name__ == "__main__":
