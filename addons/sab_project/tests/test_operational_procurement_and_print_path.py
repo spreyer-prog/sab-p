@@ -254,7 +254,14 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             self.assertEqual(issue_row["scope_issue_count"], 1)
             self.assertIsNone(issue_row["available_percent"])
             self.assertIsNone(issue_row["missing_percent"])
-            self.assertEqual(package.action_sab_review_worklist_scope()["res_id"], package.id)
+            self.assertEqual(issue_row["uncovered_lines"], 0)
+            review_action = package.action_sab_review_worklist_scope()
+            self.assertEqual(review_action["res_id"], package.id)
+            self.assertEqual(review_action["views"], [
+                (self.env.ref("sab_project.view_sab_worklist_scope_review").id, "form")])
+            self.assertEqual(package.sab_worklist_issue_line_ids, probe.bom_line_id)
+            self.assertEqual(package.sab_worklist_issue_requirement_ids, probe)
+            self.assertFalse(probe.search(package.action_sab_open_uncovered_worklist()["domain"]))
             raise RuntimeError("rollback synthetic scope probe")
         self.assertEqual(package.sab_buy_scope_issue_count, 0)
         for query in (package.procurement_reference, self.project.sab_project_reference):

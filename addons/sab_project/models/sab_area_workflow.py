@@ -40,6 +40,14 @@ class MaterialHandover(models.Model):
     sab_buy_scope_issue_count = fields.Integer(
         string='Stücklisten-/Bedarfsabweichungen',
         compute='_compute_sab_buy_scope_issue_count', store=True, copy=False)
+    sab_worklist_issue_line_ids = fields.Many2many(
+        'sab.project.bom.line', 'sab_worklist_issue_bom_line_rel', 'bom_id', 'line_id',
+        string='Betroffene Stücklistenpositionen', compute='_compute_sab_worklist_issue_records',
+        groups='sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system')
+    sab_worklist_issue_requirement_ids = fields.Many2many(
+        'sab.purchase.requirement', 'sab_worklist_issue_bom_req_rel', 'bom_id', 'requirement_id',
+        string='Betroffene Einkaufsbedarfe', compute='_compute_sab_worklist_issue_records',
+        groups='sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system')
     sab_buy_done = fields.Boolean(
         string='Einkaufsbedarf gedeckt', compute='_compute_sab_buy_done', store=True, copy=False)
     sab_order_overview = fields.Char(
@@ -71,18 +79,36 @@ class MaterialHandover(models.Model):
                 p.state == 'released' and p.bom_scope in ('total', 'procurement')
                 and p.purchase_release_state == 'released' for p in sources)
 
+    def _sab_worklist_sources(self):
+        self.ensure_one()
+        self.line_ids.check_access('read')
+        self.purchase_requirement_ids.check_access('read')
+        source = self.line_ids.filtered(lambda line: not line.optional and not line.sab_material_removed)
+        demands = self.purchase_requirement_ids.filtered(lambda req: not req.optional and req.state != 'cancel')
+        return source, demands
+
     def _sab_worklist_scope_issue_ids(self):
         self.ensure_one()
         if (self.bom_scope != 'procurement' or self.state != 'released'
                 or self.purchase_release_state != 'released'):
             return set()
-        self.line_ids.check_access('read')
-        self.purchase_requirement_ids.check_access('read')
-        source = self.line_ids.filtered(lambda line: not line.optional and not line.sab_material_removed)
-        demands = self.purchase_requirement_ids.filtered(lambda req: not req.optional and req.state != 'cancel')
+        source, demands = self._sab_worklist_sources()
         return _worklist_scope_issue_ids(
             [(line.id, line.quantity) for line in source],
             [(req.bom_line_id.id, req.quantity) for req in demands])
+
+    @api.depends_context('uid', 'company')
+    @api.depends('bom_scope', 'state', 'purchase_release_state', 'line_ids.quantity',
+                 'line_ids.optional', 'line_ids.sab_material_removed',
+                 'purchase_requirement_ids.bom_line_id', 'purchase_requirement_ids.quantity',
+                 'purchase_requirement_ids.optional', 'purchase_requirement_ids.state')
+    def _compute_sab_worklist_issue_records(self):
+        for bom in self:
+            ids = bom._sab_worklist_scope_issue_ids()
+            bom.sab_worklist_issue_line_ids = bom.line_ids.filtered(lambda line: line.id in ids)
+            bom.sab_worklist_issue_requirement_ids = bom.purchase_requirement_ids.filtered(
+                lambda req: req.bom_line_id.id in ids)
+
 
     @api.depends('bom_scope', 'state', 'purchase_release_state', 'line_ids.quantity',
                  'line_ids.optional', 'line_ids.sab_material_removed',
@@ -170,21 +196,29 @@ class MaterialHandover(models.Model):
                 or self.purchase_release_state != 'released'
                 or self._sab_purchase_workflow_order().company_id not in self.env.companies):
             raise ValidationError(_('Bitte eine freigegebene Gesamtstückliste auswählen.'))
-        demands = self.purchase_requirement_ids.filtered(lambda req: not req.optional and req.state != 'cancel')
-        demands.check_access('read')
-        return demands, demands.filtered(lambda req: not self._sab_demand_covered(req))
+        source, demands = self._sab_worklist_sources()
+        issues = _worklist_scope_issue_ids(
+            [(line.id, line.quantity) for line in source],
+            [(req.bom_line_id.id, req.quantity) for req in demands])
+        return demands, demands.filtered(
+            lambda req: req.bom_line_id.id not in issues and not self._sab_demand_covered(req))
 
     def action_sab_open_uncovered_worklist(self):
+        self.ensure_one()
         self.env['purchase.order']._sab_check_procurement_worklist_access()
-        self._sab_worklist_uncovered()
-        action = self.action_open_procurement_workspace()
+        _demands, uncovered = self._sab_worklist_uncovered()
+        # Do not call the general workspace opener: for cabinet-first packages
+        # it returns the grouped material view, not a requirement list. This
+        # review must neither acknowledge handover nor regenerate reservations.
+        action = self._sab_procurement_requirements_action()
         if action.get('res_model') != 'sab.purchase.requirement':
             raise ValidationError(_('Der Einkaufsarbeitsbereich ist nicht eindeutig.'))
-        demands, uncovered = self._sab_worklist_uncovered()
         action['domain'] = [*action['domain'], ('id', 'in', uncovered.ids)]
         action['context'] = dict(action.get('context', {}))
         action['context'].pop('search_default_open', None)
         action['name'] = _('Ungedeckter Einkaufsbedarf – %s') % self.procurement_reference
+        action['views'] = [(self.env.ref('sab_project.view_sab_purchase_requirement_list').id, 'list'),
+                           (self.env.ref('sab_project.view_sab_purchase_requirement_form').id, 'form')]
         return action
 
     def action_sab_review_worklist_scope(self):
@@ -199,7 +233,7 @@ class MaterialHandover(models.Model):
             raise ValidationError(_('Die Stücklistenzuordnung ist inzwischen vollständig. Bitte aktualisieren.'))
         return {'type': 'ir.actions.act_window', 'name': _('Stückliste / Einkaufsbedarf prüfen'),
                 'res_model': 'sab.project.bom', 'view_mode': 'form', 'res_id': self.id,
-                'views': [(self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')],
+                'views': [(self.env.ref('sab_project.view_sab_worklist_scope_review').id, 'form')],
                 'target': 'current', 'context': {'create': False, 'edit': False, 'delete': False}}
 
 

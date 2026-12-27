@@ -335,6 +335,18 @@ class TestCabinetFirstBom(TransactionCase):
             skipped.action_confirm()
         self.assertEqual(package.purchase_requirement_ids, requirements)
         self.assertFalse(requirements.odoo_purchase_order_id)
+        # Cabinet-first opens a grouped workspace by default. The dashboard
+        # drilldown must instead open the exact native requirement list.
+        self.assertTrue(package.sab_cabinet_first)
+        before_ack = package.procurement_acknowledged
+        uncovered = package.action_sab_open_uncovered_worklist()
+        self.assertEqual(uncovered['res_model'], 'sab.purchase.requirement')
+        self.assertEqual(uncovered['views'][0],
+                         (self.env.ref('sab_project.view_sab_purchase_requirement_list').id, 'list'))
+        expected = requirements.filtered(lambda req: not package._sab_demand_covered(req))
+        self.assertEqual(self.env['sab.purchase.requirement'].search(uncovered['domain']), expected)
+        self.assertEqual(package.procurement_acknowledged, before_ack)
+        self.assertEqual(package.purchase_requirement_ids, requirements)
         self.assertEqual(self.env['purchase.order'].search_count([]), before)
 
     def test_technical_correction_before_handover_is_scoped(self):

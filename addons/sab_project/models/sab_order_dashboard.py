@@ -219,9 +219,10 @@ class PurchaseOrderDashboard(models.Model):
                 demands, uncovered = package._sab_worklist_uncovered()
                 scope_issues = package._sab_worklist_scope_issue_ids()
                 row['scope_issue_count'] = len(scope_issues)
+                source = package.line_ids.filtered(lambda line: not line.optional and not line.sab_material_removed)
+                row.update(material_lines=len(source), uncovered_lines=len(uncovered))
                 if demands:
                     demands.check_access('read')
-                    row.update(material_lines=len(demands), uncovered_lines=len(uncovered))
                     progress = package.read(['sab_material_available_percent',
                                              'sab_material_missing_percent', 'picking_user_id'])[0]
                     row['picking_user'] = progress['picking_user_id'][1] if progress['picking_user_id'] else None

@@ -42,7 +42,7 @@
                         <tr><th>Projekt</th><th>MA-Nr. / Gesamtstückliste</th><th>Freigabe</th>
                             <th>Verteiler</th><th>Materialpositionen</th><th>Kommissionierung</th>
                             <th title="Bestehende Materialdeckung: reserviert oder kommissioniert; bei vollständigen Preisen wertgewichtet, sonst Positionsmittel">Material gedeckt</th>
-                            <th>Physisch fehlend</th><th>Bearbeitungsstatus</th><th>Ungedeckte Positionen</th>
+                            <th>Physisch fehlend</th><th>Bearbeitungsstatus</th><th title="Nur in Menge und Herkunft eindeutig zugeordnete Bedarfe">Ungedeckte gültige Positionen</th>
                             <th>Zugehörige Bestellungen</th><th></th></tr>
                     </thead>
                     <tbody>
@@ -66,7 +66,7 @@
                                         title="Tatsächlich ungedeckte Pflichtpositionen öffnen"
                                         t-att-disabled="state.opening" t-on-click="() => this.openUncovered(row.id)"
                                         t-esc="row.uncovered_lines"/>
-                                <span t-else="" t-esc="row.uncovered_lines === null ? 'Prüfen' : row.uncovered_lines"/>
+                                <span t-else="" t-esc="row.uncovered_lines === null or row.scope_issue_count &gt; 0 ? 'Prüfen' : row.uncovered_lines"/>
                             </td>
                             <td>
                                 <t t-if="row.linked_orders and row.linked_orders.length">
