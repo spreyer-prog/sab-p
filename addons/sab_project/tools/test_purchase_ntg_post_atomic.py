@@ -59,6 +59,11 @@ class Records:
     def _sab_lock_bom_order(self):
         self.env.events.append(('order-lock', self.ids))
 
+    def _sab_check_offer_header_billing_total(self):
+        self.env.events.append(('header-total', self.ids))
+        if self and self.env.fail_header:
+            raise ValueError('synthetic header total failure')
+
     def _sab_require_purchase_ntg_review_complete(self):
         self.env.events.append(('invoice-review', self.ids))
 
@@ -76,7 +81,7 @@ class Environment:
     def __init__(self):
         self.cr = self
         self.events, self.gates, self.moves = [], [], []
-        self.fail_native = self.fail_guard = False
+        self.fail_native = self.fail_guard = self.fail_header = False
 
     def __getitem__(self, name):
         if name != 'sale.order':
@@ -156,6 +161,7 @@ class AtomicPostingTest(unittest.TestCase):
         self.post()
         self.assertEqual(self.env.gates, [1])
         self.assertIn(('refund-guard', 1), self.env.events)
+        self.assertIn(('header-total', []), self.env.events)
         self.assertEqual(row.state, 'posted')
 
     def test_native_failure_rolls_back_mixed_batch(self):
@@ -185,7 +191,23 @@ class AtomicPostingTest(unittest.TestCase):
         self.assertEqual(result.ids, [1, 2])
         self.assertEqual(self.env.gates, [1, 2])
         self.assertEqual(self.env.events.count(('native-post', False)), 1)
+        self.assertEqual(self.env.events.count(('header-total', [1])), 1)
+        self.assertLess(self.env.events.index(('billing-gate', [1, 2])),
+                        self.env.events.index(('header-total', [1])))
+        self.assertLess(self.env.events.index(('header-total', [1])),
+                        self.env.events.index(('native-post', False)))
         self.assertEqual([x.state for x in self.env.moves], ['posted', 'posted'])
+
+    def test_header_total_failure_rolls_back_mixed_batch(self):
+        first = self.move(1, kind='out_invoice')
+        second = self.move(2)
+        self.env.fail_header = True
+        with self.assertRaisesRegex(ValueError, 'header total failure'):
+            self.post(soft=False)
+        self.assertEqual([first.state, second.state], ['draft', 'draft'])
+        self.assertEqual(self.env.gates, [])
+        self.assertIn(('header-total', [1]), self.env.events)
+        self.assertNotIn(('native-post', False), self.env.events)
 
     def test_ordinary_and_future_posting_unchanged(self):
         ordinary = self.move(1, project=False)
