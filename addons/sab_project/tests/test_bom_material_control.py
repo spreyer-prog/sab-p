@@ -1392,6 +1392,110 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(AccessError):
             controlling.with_user(self.env.ref('base.public_user')).action_open_accounting_expense_lines()
 
+    def _ntg_invoice_accounts(self, order):
+        company = self.env.company
+        Account = self.env['account.account'].sudo().with_company(company)
+        income = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'income')], limit=1)
+        if not income:
+            income = Account.create({'name': 'SYN NTG Erlöse', 'code': 'SBP8401',
+                'account_type': 'income', 'company_ids': [Command.set(company.ids)]})
+        receivable = Account.search([('company_ids', 'in', company.ids),
+                                     ('account_type', '=', 'asset_receivable')], limit=1)
+        if not receivable:
+            receivable = Account.create({'name': 'SYN NTG Forderungen', 'code': 'SBP1411',
+                'account_type': 'asset_receivable', 'reconcile': True,
+                'company_ids': [Command.set(company.ids)]})
+        Journal = self.env['account.journal'].sudo().with_company(company)
+        if not Journal.search([('company_id', '=', company.id), ('type', '=', 'sale')], limit=1):
+            Journal.create({'name': 'SYN NTG Prüfentwürfe', 'code': 'SBND',
+                'type': 'sale', 'company_id': company.id, 'default_account_id': income.id})
+        order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
+        return income
+
+    def test_native_purchase_ntg_final_from_booked_delivery(self):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1',))
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        package.action_release_for_purchase()
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                     'article_id': self.supplier_product(self.replacement).id, 'quantity': 2,
+                     'price_unit': 19, 'reason': 'SYN zusätzliches Material zur Lieferung'})
+        extra.action_add()
+        source = extra.result_requirement_id.bom_line_id
+        review = order.sab_purchase_ntg_open_review_id
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN Nachtrag UV1 zur Lieferung', 'work_minutes': 15})
+        manual.action_apply()
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN beauftragter Nachtrag zur Lieferung'})
+        review.action_sab_purchase_ntg_approve_customer()
+        contract = order.order_line.filtered(lambda row: not row.display_type)
+        supplement = review.order_line.filtered(
+            lambda row: row.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id)
+        self.assertEqual(len(supplement), 1)
+        income = self._ntg_invoice_accounts(order)
+        (contract | supplement).product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        production = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+        production.step_ids.sorted('sequence')[0].action_done()
+        for step in production.step_ids.filtered(lambda row: row.state != 'done'):
+            step.action_skip()
+        production.action_mark_done()
+        production.action_sab_release_for_dispatch()
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', order.company_id.id), ('delivery_steps', '=', 'ship_only')], limit=1)
+        self.assertTrue(warehouse)
+        finished = self.env['product.product'].create({
+            'name': 'SYN fertige Verteilung mit NTG', 'type': 'consu', 'is_storable': True,
+            'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
+            'sab_is_finished_switchboard': True,
+        })
+        quant = self.env['stock.quant'].with_context(inventory_mode=True).create({
+            'product_id': finished.id, 'location_id': warehouse.lot_stock_id.id,
+        })
+        quant.inventory_quantity = 1
+        self.assertFalse(quant.action_apply_inventory())
+
+        # The revised offer must lead back to the original, not a second order.
+        self.assertTrue(review.sab_can_create_order_cabinet_delivery)
+        self.assertIn(('sab_dispatch_order_id', '=', order.id),
+                      review.action_sab_view_order_cabinet_documents()['domain'])
+        action = review.action_sab_create_order_cabinet_delivery()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        self.assertTrue(wizard.order_fixed)
+        self.assertEqual((wizard.order_id, wizard.line_ids.production_id), (order, production))
+        wizard.picking_type_id = warehouse.out_type_id
+        wizard.line_ids.write({'quantity': 1, 'product_id': finished.id})
+        picking = self.env['stock.picking'].browse(wizard.action_create_delivery_draft()['res_id'])
+        self.assertEqual(picking.sab_dispatch_order_id, order)
+        picking.action_sab_reserve_cabinets()
+        self.assertEqual(picking.state, 'assigned')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.action_sab_invoice_delivered_order()
+        picking.action_sab_book_cabinets()
+        self.assertEqual((picking.state, quant.quantity), ('done', 0))
+        self.assertFalse(order.invoice_ids or review.invoice_ids)
+        self.assertTrue(picking.sab_ntg_can_invoice)
+        self.assertFalse(picking.sab_ntg_delivery_notice)
+        action = picking.action_sab_invoice_delivered_order()
+        self.assertEqual(action['res_model'], 'account.move')
+        final = self.env['account.move'].browse(action['res_id'])
+        self.assertEqual((final.sab_purchase_ntg_final_origin_id, final.state), (order, 'draft'))
+        self.assertEqual(final.invoice_line_ids.sale_line_ids, contract | supplement)
+        self.assertAlmostEqual(final.amount_untaxed, order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
+        self.assertEqual(picking.action_sab_invoice_delivered_order()['res_id'], final.id)
+        self.assertEqual((order | review).invoice_ids, final)
+        self.assertEqual(self.env['sale.order'].search([('sab_project_id', '=', self.project.id)]), order | review)
+        self.assertFalse(review.sab_bom_ids)
+        # A return after preparation invalidates the previously checked delivery.
+        returned = self.env['stock.picking'].browse(picking.action_sab_prepare_cabinet_return()['res_id'])
+        self.assertEqual(returned.return_id, picking)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            final.action_sab_book_ntg_final()
+        self.assertEqual(final.state, 'draft')
+
     def test_native_purchase_ntg_correct_manual_time_before_customer_approval(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinet = self.cabinets(order)
@@ -1684,22 +1788,7 @@ class TestMaterialControl(TransactionCase):
         # Explicit native invoice review: the original sale lines and purchase
         # records must remain unchanged, and the draft is not yet postable.
         company = self.env.company
-        Account = self.env['account.account'].sudo().with_company(company)
-        income = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'income')], limit=1)
-        if not income:
-            income = Account.create({'name': 'SYN NTG Erlöse', 'code': 'SBP8401',
-                'account_type': 'income', 'company_ids': [Command.set(company.ids)]})
-        receivable = Account.search([('company_ids', 'in', company.ids),
-                                     ('account_type', '=', 'asset_receivable')], limit=1)
-        if not receivable:
-            receivable = Account.create({'name': 'SYN NTG Forderungen', 'code': 'SBP1411',
-                'account_type': 'asset_receivable', 'reconcile': True,
-                'company_ids': [Command.set(company.ids)]})
-        Journal = self.env['account.journal'].sudo().with_company(company)
-        if not Journal.search([('company_id', '=', company.id), ('type', '=', 'sale')], limit=1):
-            Journal.create({'name': 'SYN NTG Prüfentwürfe', 'code': 'SBND',
-                'type': 'sale', 'company_id': company.id, 'default_account_id': income.id})
-        order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
+        income = self._ntg_invoice_accounts(order)
         sale_row = revision.order_line.filtered(lambda row: row.sab_calculation_source_line_id == line)
         sale_row.product_id.product_tmpl_id.sudo().with_company(company).property_account_income_id = income
         action = revision.sudo().action_sab_prepare_ntg_invoice_draft()

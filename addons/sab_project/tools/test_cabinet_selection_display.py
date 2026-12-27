@@ -42,6 +42,11 @@ class TestCabinetSelectionDisplay(unittest.TestCase):
                 self.assertEqual(result['delivery_status'], label)
                 self.assertFalse(result['review'])
 
+    def test_finished_can_be_selected_without_an_existing_release(self):
+        result = self.display(release_state='ready', finished=True, available=3)
+        self.assertEqual(result['available_quantity'], 3)
+        self.assertEqual(result['delivery_status'], 'Fertig – Freigabe ausstehend')
+
     def test_all_open_capacity_bound_not_delivered(self):
         result = self.display(reserved=2, delivered=1, available=0)
         self.assertEqual(result['open_quantity_display'], '2')

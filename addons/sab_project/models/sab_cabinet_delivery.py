@@ -201,6 +201,17 @@ def _cabinet_history_totals(production, moves, approved):
     return reserved, delivered, 0 if invalid else available, review or invalid
 
 
+def _cabinet_selection_totals(production, moves, release_state):
+    """Preview selectable units without recording a dispatch approval."""
+    approved = production.sab_dispatch_approved_quantity if release_state == 'released' else 0
+    reserved, delivered, available, review = _cabinet_history_totals(production, moves, approved)
+    if release_state == 'ready':
+        # A first approval cannot legitimize pre-existing active movements.
+        review = review or any(move.state != 'cancel' for move in moves)
+        available = 0 if review else dispatch_quantity(production.sab_dispatch_ordered_quantity)
+    return approved, reserved, delivered, available, review
+
+
 def _cabinet_selection_display(ordered, release_state, finished, reserved, delivered,
                                available, history_review, unlinked_history, product_count):
     """Explain contract remainder and selectable release capacity separately."""
@@ -221,7 +232,7 @@ def _cabinet_selection_display(ordered, release_state, finished, reserved, deliv
                 'open_quantity_display': _('Ungeklärt'), 'delivery_status': _('Prüfung erforderlich')}
     remaining = count - delivered
     if release_state == 'ready':
-        status = _('Auslieferungsfreigabe fehlt')
+        status = _('Fertig – Freigabe ausstehend') if available else _('Auslieferungsfreigabe fehlt')
     elif release_state != 'released':
         status = _('Freigabevoraussetzungen fehlen') if finished else _('Fertigung nicht abgeschlossen')
     elif not remaining:
@@ -231,7 +242,7 @@ def _cabinet_selection_display(ordered, release_state, finished, reserved, deliv
     else:
         status = _('Freigegeben – auswählbar')
     return {'review': False, 'review_reason': False,
-            'available_quantity': available if release_state == 'released' else 0,
+            'available_quantity': available if release_state in ('ready', 'released') else 0,
             'open_quantity_display': str(remaining), 'delivery_status': status}
 
 
@@ -1171,8 +1182,18 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         'stock.picking.type', compute='_compute_eligible_delivery_picking_types',
         compute_sudo=False, string='Zulässige direkte Auslieferungslager')
     line_ids = fields.One2many('sab.cabinet.delivery.wizard.line', 'wizard_id', string='Verteiler')
+    has_ready_selection = fields.Boolean(compute='_compute_has_ready_selection', compute_sudo=False)
     selected_stock_overview = fields.Text(string='Fertigproduktbestand der Auswahl', compute='_compute_selected_stock_overview', compute_sudo=False)
     picking_id = fields.Many2one('stock.picking', readonly=True, copy=False)
+
+    @api.depends('picking_id', 'line_ids.quantity', 'line_ids.available_quantity', 'line_ids.approved_quantity')
+    def _compute_has_ready_selection(self):
+        # Use the visible selection, including unsaved edits in the inline list.
+        # The actual approval is checked separately on locked production rows.
+        for wizard in self:
+            wizard.has_ready_selection = not wizard.picking_id and any(
+                line.quantity > 0 and line.available_quantity > 0 and not line.approved_quantity
+                for line in wizard.line_ids)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -1234,8 +1255,8 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         for production in productions:
             moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
             release_state = dispatch_state(production)
-            approved = production.sab_dispatch_approved_quantity if release_state == 'released' else 0
-            reserved, delivered, available, review = _cabinet_history_totals(production, moves, approved)
+            approved, reserved, delivered, available, review = _cabinet_selection_totals(
+                production, moves, release_state)
             products = moves.filtered(lambda m: m.state != 'cancel').product_id
             display = _cabinet_selection_display(
                 production.sab_dispatch_ordered_quantity, release_state,
@@ -1375,12 +1396,12 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             quantity = dispatch_quantity(line.quantity)
             production, product = line.production_id, line.product_id
             if (not quantity or not production or not product or line.review
+                    or line.cabinet_line_id != production.bom_id.cabinet_line_id
                     or production.id in seen or quantity > line.available_quantity
                     or product not in self._eligible_finished_products(production)):
-                raise ValidationError(_('Bitte gültige freigegebene Verteiler, Fertigprodukte und Liefermengen wählen.'))
+                raise ValidationError(_('Bitte gültige fertiggestellte Verteiler, Fertigprodukte und Liefermengen wählen.'))
             moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
-            available, review = _cabinet_history_totals(
-                production, moves, production.sab_dispatch_approved_quantity)[2:]
+            available, review = _cabinet_selection_totals(production, moves, dispatch_state(production))[3:]
             if review or quantity > available:
                 raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
             seen.add(production.id)
@@ -1407,7 +1428,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 wizard.selected_stock_overview = str(exc)
 
     def _eligible_finished_products(self, production):
-        """Read candidates only for a released cabinet of the actual wizard order."""
+        """Only finished cabinets of this order can be prepared for delivery."""
         self.ensure_one()
         Product = self.env['product.product']
         order = self.order_id
@@ -1422,7 +1443,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         production.check_access('read')
         if (production.order_id != order or production.project_id != self.project_id
                 or (self.production_fixed_id and production != self.production_fixed_id)
-                or dispatch_state(production) != 'released'):
+                or dispatch_state(production) not in ('ready', 'released')):
             return Product
         material = production.bom_id.line_ids.mapped('odoo_product_id') | production.bom_id.line_ids.mapped('product_id.odoo_product_id')
         fixed = self.env['stock.move'].sudo().search([
@@ -1445,6 +1466,13 @@ class SabCabinetDeliveryWizard(models.TransientModel):
             raise ValidationError(_('Das Fertigprodukt des Verteilers ist bereits durch einen Lieferentwurf festgelegt.'))
 
     def action_create_delivery_draft(self):
+        return self._sab_create_delivery_draft(release_ready=False)
+
+    def action_sab_release_and_prepare_delivery(self):
+        """Explicitly approve selected finished cabinets and prepare one unreserved draft."""
+        return self._sab_create_delivery_draft(release_ready=True)
+
+    def _sab_create_delivery_draft(self, *, release_ready):
         self.ensure_one()
         self.check_access('write')
         self._check_scope()
@@ -1503,13 +1531,24 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                     production, product = line.production_id, line.product_id
                     production.check_access('read')
                     if (production.order_id != order or production.project_id != self.project_id
-                            or dispatch_state(production) != 'released'):
+                            or line.cabinet_line_id != production.bom_id.cabinet_line_id):
+                        raise ValidationError(_('Der gewählte Verteiler gehört nicht zum Kundenauftrag. Bitte neu laden.'))
+                    state = dispatch_state(production)
+                    if state != 'released' and not (release_ready and state == 'ready'):
                         raise ValidationError(_('Der gewählte Verteiler ist nicht zur Auslieferung freigegeben.'))
                     moves = env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
                     self._check_finished_product(production, product, moves)
-                    available, review = _cabinet_history_totals(production, moves, production.sab_dispatch_approved_quantity)[2:]
+                    available, review = _cabinet_selection_totals(production, moves, state)[3:]
                     if review or line.quantity > available:
                         raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
+                    if state == 'ready':
+                        if (line.ordered_quantity != production.sab_dispatch_ordered_quantity
+                                or line.cabinet_name != production.sab_dispatch_cabinet_name):
+                            raise ValidationError(_('Der freizugebende Verteiler hat sich geändert. Bitte neu laden.'))
+                        production.action_sab_release_for_dispatch()
+                        if (dispatch_state(production) != 'released'
+                                or production.sab_dispatch_approved_quantity != line.ordered_quantity):
+                            raise ValidationError(_('Die Auslieferungsfreigabe konnte nicht bestätigt werden.'))
                     label = production.sab_dispatch_approved_cabinet_name
                     vals = {'product_id': product.id, 'product_uom_qty': line.quantity, 'product_uom': product.uom_id.id,
                         'company_id': order.company_id.id, 'location_id': source.id, 'location_dest_id': destination.id,
@@ -1589,7 +1628,7 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
             raise ValidationError(_('Bitte ein zulässiges direktes Auslieferungslager wählen.'))
         if (wizard.picking_id or self.review or not product or wizard._has_unlinked_customer_delivery()
                 or product not in wizard._eligible_finished_products(self.production_id)):
-            raise ValidationError(_('Bitte einen gültigen freigegebenen Verteiler und dessen Fertigprodukt wählen.'))
+            raise ValidationError(_('Bitte einen gültigen fertiggestellten Verteiler und dessen Fertigprodukt wählen.'))
         source = ptype.default_location_src_id
         product.check_access('read')
         source.check_access('read')
@@ -1668,7 +1707,7 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
             if line.wizard_id and line.available_quantity > 0 and not line.review:
                 candidates = line.wizard_id._eligible_finished_products(line.production_id)
                 if not candidates:
-                    hint = _('Kein zulässiges Fertigprodukt für diesen Verteiler. Stammdaten bzw. bisherige Produktzuordnung prüfen.')
+                    hint = _('Kein zulässiges Fertigprodukt. Im Fertigungsauftrag „Fertigprodukt einlagern“ oder die Produktzuordnung prüfen. Danach Verteiler neu laden.')
                 elif line.product_id and line.product_id not in candidates:
                     hint = _('Das gewählte Fertigprodukt ist nicht mehr zulässig. Bitte neu auswählen.')
             line.eligible_product_ids = candidates
@@ -1913,8 +1952,8 @@ class ProjectCabinetDelivery(models.Model):
             if (not fixed_order or production.order_id != order or production.project_id != self
                     or production.bom_id.bom_scope != 'cabinet'
                     or production.bom_id.cabinet_line_id.order_id != order
-                    or dispatch_state(production) != 'released'):
-                raise ValidationError(_('Nur ein freigegebener Verteiler dieses Kundenauftrags ist zulässig.'))
+                    or dispatch_state(production) not in ('ready', 'released')):
+                raise ValidationError(_('Nur ein fertiggestellter und freigabefähiger oder bereits freigegebener Verteiler dieses Kundenauftrags ist zulässig.'))
         wizard = self.env['sab.cabinet.delivery.wizard'].with_context({}, allowed_company_ids=[self.env.company.id]).create({
             'project_id': self.id, 'order_id': order.id if order else False, 'order_fixed': fixed_order,
             'production_fixed_id': production.id if production else False})

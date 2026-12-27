@@ -123,9 +123,14 @@ class FinishedProductSelection(unittest.TestCase):
     def test_invalid_fixed_identity_not_replaced(self):
         self.moves.fixed = Records([self.product(11, uom_id=55)])
         self.assertFalse(self.wizard._eligible_finished_products(self.production))
-    def test_no_candidates_for_unreleased(self):
+    def test_finished_can_be_selected_before_explicit_approval(self):
         self.production.release_state = 'ready'
-        self.assertFalse(self.wizard._eligible_finished_products(self.production))
+        self.assertEqual(self.wizard._eligible_finished_products(self.production).ids, [6, 7])
+        self.assertEqual(self.production.release_state, 'ready')
+    def test_no_candidates_for_unfinished_or_stale(self):
+        for state in ('blocked', 'review'):
+            self.production.release_state = state
+            self.assertFalse(self.wizard._eligible_finished_products(self.production))
         self.assertFalse(self.moves.domains)
     def test_foreign_production(self):
         self.production.order_id = Record(id=99)

@@ -1516,6 +1516,93 @@ class TestCabinetFirstBom(TransactionCase):
         snapshot = Production.with_user(reader).sab_wallboard_snapshot()
         self.assertFalse(any(r['key'] in cabinet_ids for r in snapshot['rows']))
 
+    def test_native_cabinet_delivery_release_ready_and_full_billing_gate(self):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'))
+        boms = self.cabinets(order)
+        boms.action_release()
+        Production = self.env['sab.production.order']
+        first, second = [Production.browse(b.action_create_production_order()['res_id']) for b in boms]
+        warehouse = self.env['stock.warehouse'].search([
+            ('company_id', '=', order.company_id.id), ('delivery_steps', '=', 'ship_only')], limit=1)
+        self.assertTrue(warehouse)
+        finished = self.env['product.product'].create({
+            'name': 'SYN fertige Verteilung', 'type': 'consu', 'is_storable': True,
+            'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
+            'sab_is_finished_switchboard': True,
+        })
+        quant = self.env['stock.quant'].with_context(inventory_mode=True).create({
+            'product_id': finished.id, 'location_id': warehouse.lot_stock_id.id,
+        })
+        quant.inventory_quantity = 2
+        self.assertFalse(quant.action_apply_inventory())
+        Picking = self.env['stock.picking']
+        scope = [('sab_dispatch_order_id', '=', order.id)]
+
+        def finish(production):
+            production.step_ids.sorted('sequence')[0].action_done()
+            for step in production.step_ids.filtered(lambda row: row.state != 'done'):
+                step.action_skip()
+            production.action_mark_done()
+            self.assertEqual(production.sab_dispatch_state, 'ready')
+            self.assertFalse(production.sab_dispatch_approved_at)
+
+        def deliver(production, remaining):
+            previous = Picking.search(scope)
+            action = order.action_sab_create_order_cabinet_delivery()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            rows = {line.production_id: line for line in wizard.line_ids}
+            self.assertEqual(rows[production].available_quantity, 1)
+            self.assertEqual(rows[production].approved_quantity, 0)
+            self.assertIn(finished, rows[production].eligible_product_ids)
+            if production == first:
+                self.assertEqual(rows[second].available_quantity, 0)
+                self.assertFalse(rows[second].eligible_product_ids)
+            self.assertFalse(wizard.picking_id or production.sab_dispatch_approved_at)
+            self.assertFalse(any(wizard.line_ids.mapped('quantity')))
+            self.assertFalse(wizard.has_ready_selection)
+            self.assertEqual((quant.quantity, quant.reserved_quantity), (remaining, 0))
+            wizard.picking_type_id = warehouse.out_type_id
+            rows[production].write({'quantity': 1, 'product_id': finished.id})
+            self.assertTrue(wizard.has_ready_selection)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_create_delivery_draft()
+            self.assertFalse(wizard.picking_id or production.sab_dispatch_approved_at)
+            self.assertEqual(Picking.search(scope), previous)
+
+            picking = Picking.browse(wizard.action_sab_release_and_prepare_delivery()['res_id'])
+            self.assertEqual(wizard.action_sab_release_and_prepare_delivery()['res_id'], picking.id)
+            self.assertEqual(Picking.search(scope) - previous, picking)
+            self.assertEqual(production.sab_dispatch_state, 'released')
+            self.assertEqual(production.sab_dispatch_approved_by_id, self.env.user)
+            self.assertEqual((wizard.picking_id, picking.state), (picking, 'draft'))
+            self.assertEqual(picking.move_ids.sab_dispatch_production_id, production)
+            self.assertEqual(picking.move_ids.product_id, finished)
+            self.assertEqual((quant.quantity, quant.reserved_quantity), (remaining, 0))
+            picking.action_sab_reserve_cabinets()
+            self.assertEqual((picking.state, quant.reserved_quantity), ('assigned', 1))
+            picking.action_sab_book_cabinets()
+            self.assertEqual(picking.state, 'done')
+            self.assertEqual((quant.quantity, quant.reserved_quantity), (remaining - 1, 0))
+            self.assertEqual(set(order.sab_bom_ids.ids), set(boms.ids))
+            self.assertFalse(order.invoice_ids)
+            return picking
+
+        finish(first)
+        partial = deliver(first, 2)
+        self.assertTrue(partial._sab_ntg_full_delivery_problem())
+        self.assertEqual((second.state, second.sab_dispatch_state), ('planned', 'blocked'))
+        self.assertFalse(second.sab_dispatch_approved_at or second.sab_dispatch_draft_generation)
+        finish(second)
+        final = deliver(second, 1)
+        self.assertFalse(final._sab_ntg_full_delivery_problem())
+        self.assertFalse(partial._sab_ntg_full_delivery_problem())
+        pending = Picking.browse(partial.action_sab_prepare_cabinet_return()['res_id'])
+        self.assertEqual((pending.return_id, pending.state), (partial, 'assigned'))
+        self.assertTrue(partial._sab_ntg_full_delivery_problem())
+        self.assertFalse(order.invoice_ids)
+
     def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})

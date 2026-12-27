@@ -11,6 +11,7 @@
                     <field name="order_fixed" invisible="1"/>
                     <field name="production_fixed_id" readonly="1" invisible="not production_fixed_id"/>
                     <field name="picking_id" invisible="1"/>
+                    <field name="has_ready_selection" invisible="1"/>
                     <field name="order_id" required="1" readonly="order_fixed or picking_id" options="{'no_create': True}" domain="[('sab_project_id', '=', project_id), ('state', 'in', ['sale', 'done']), ('sab_purchase_ntg_review', '=', False)]"/>
                     <field name="eligible_picking_type_ids" invisible="1"/>
                     <field name="picking_type_id" required="order_id and eligible_picking_type_ids" readonly="not order_id" domain="[('id', 'in', eligible_picking_type_ids)]" options="{'no_create': True}"/>
@@ -18,7 +19,14 @@
                     <button name="action_sab_open_full_order" type="object" string="Gesamten Auftrag öffnen (Sammellieferung)" invisible="not production_fixed_id or picking_id" confirm="Die aktuelle Auswahl wird nicht übernommen. Gesamten Auftrag öffnen?"/>
                 </group>
                 <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
-                <div class="alert alert-warning" role="alert">Entwürfe belegen den Freigabeumfang. Die Auswahl kann mit oder ohne sofortige native Reservierung vorbereitet werden. Scheitert die sofortige Reservierung, entsteht kein neuer Lieferentwurf. Erst die ausdrückliche Auslieferungsbuchung bestätigt die Lieferung.</div>
+                <div class="alert alert-info" role="status" invisible="not order_id or not eligible_picking_type_ids or has_ready_selection">
+                    Fertigprodukt wählen und Liefermenge eintragen. Bei 0 bleibt der Verteiler unberücksichtigt.
+                    Der Entwurf bindet die gewählte Menge. Erst die Buchung bestätigt die Lieferung.
+                </div>
+                <div class="alert alert-warning" role="alert" invisible="not has_ready_selection">
+                    Die Freigabe gilt für die gesamte beauftragte Stückzahl der ausgewählten Verteiler.
+                    Nur die eingetragene Liefermenge kommt in den Entwurf. Reservieren und buchen können Sie anschließend.
+                </div>
                 <div class="alert alert-warning" role="alert" invisible="not reload_notice">
                     <field name="reload_notice" nolabel="1" readonly="1"/>
                 </div>
@@ -27,25 +35,25 @@
                         <field name="company_id" column_invisible="True"/>
                         <field name="cabinet_line_id" column_invisible="True" force_save="1"/>
                         <field name="cabinet_name" string="Verteiler" force_save="1"/>
-                        <field name="production_id" string="Fertigungsauftrag" optional="show" force_save="1" options="{'no_open': True}"/>
                         <field name="delivery_status" force_save="1"/>
+                        <field name="available_quantity" string="Auswählbar" force_save="1"/>
+                        <field name="eligible_product_ids" column_invisible="True"/>
+                        <field name="product_id" string="Fertigprodukt" readonly="available_quantity == 0 or review or not eligible_product_ids" domain="[('id', 'in', eligible_product_ids)]" options="{'no_create': True, 'no_open': True}"/>
+                        <field name="quantity" string="Liefermenge" readonly="available_quantity == 0 or review or not product_id or product_id not in eligible_product_ids"/>
+                        <field name="ordered_quantity" force_save="1"/>
+                        <field name="approved_quantity" force_save="1"/>
+                        <field name="production_id" string="Fertigungsauftrag" optional="show" force_save="1" options="{'no_open': True}"/>
                         <button name="action_sab_open_cabinet_source" type="object" icon="fa-external-link"
                                 string="Arbeitsstand" help="Fertigung, Einzelstückliste oder beauftragtes Angebot dieses Verteilers öffnen" invisible="not cabinet_line_id"/>
                         <button name="action_sab_view_cabinet_documents" type="object" icon="fa-files-o"
                                 string="Belege" help="Lieferentwürfe, Lieferscheine und Rücknahmen dieses Verteilers öffnen" invisible="not production_id"/>
-                        <field name="ordered_quantity" force_save="1"/>
-                        <field name="approved_quantity" force_save="1"/>
                         <field name="reserved_quantity" string="In Lieferentwürfen gebunden" force_save="1" invisible="review"/>
                         <field name="delivered_quantity" string="Netto geliefert (verknüpft)" force_save="1" invisible="review"/>
                         <field name="open_quantity_display" force_save="1"/>
-                        <field name="available_quantity" force_save="1"/>
                         <field name="review" force_save="1"/>
                         <field name="review_reason" force_save="1" optional="show"/>
-                        <field name="eligible_product_ids" column_invisible="True"/>
                         <field name="product_selection_hint" optional="show"/>
-                        <field name="product_id" readonly="available_quantity == 0 or review or not eligible_product_ids" domain="[('id', 'in', eligible_product_ids)]" options="{'no_create': True, 'no_open': True}"/>
                         <button name="action_sab_view_finished_stock" type="object" icon="fa-cubes" string="Lagerbestand" help="Physischen Firmenbestand und Reservierungen dieses Fertigprodukts im gewählten Auslieferungslager öffnen" invisible="not product_id or review or not parent.picking_type_id or parent.picking_id"/>
-                        <field name="quantity" readonly="available_quantity == 0 or review or not product_id or product_id not in eligible_product_ids"/>
                     </list>
                 </field>
                 <group string="Fertigproduktbestand der Auswahl" invisible="not selected_stock_overview">
@@ -53,8 +61,11 @@
                     <field name="selected_stock_overview" nolabel="1" colspan="2" readonly="1"/>
                 </group>
                 <footer>
-                    <button name="action_create_and_reserve_delivery" type="object" string="Lieferentwurf erstellen und reservieren" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids" confirm="Die ausgewählten Fertigprodukte jetzt nativ reservieren? Die Auslieferung wird noch nicht gebucht."/>
-                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-secondary" invisible="not order_id or not eligible_picking_type_ids"/>
+                    <button name="action_sab_release_and_prepare_delivery" type="object" string="Freigeben und Lieferschein erstellen" class="btn-primary"
+                            invisible="not order_id or not eligible_picking_type_ids or not has_ready_selection"
+                            confirm="Sind alle beauftragten Schränke der ausgewählten Verteiler fertig? Sie geben den gesamten Umfang dieser Verteiler zur Auslieferung frei. Der Lieferschein enthält nur die gewählten Mengen und bleibt ein Entwurf ohne Reservierung oder Buchung."/>
+                    <button name="action_create_and_reserve_delivery" type="object" string="Lieferentwurf erstellen und reservieren" class="btn-primary" invisible="not order_id or not eligible_picking_type_ids or has_ready_selection" confirm="Die ausgewählten Fertigprodukte jetzt nativ reservieren? Die Auslieferung wird noch nicht gebucht."/>
+                    <button name="action_create_delivery_draft" type="object" string="Lieferentwurf erstellen" class="btn-secondary" invisible="not order_id or not eligible_picking_type_ids or has_ready_selection"/>
                     <button special="cancel" string="Schließen" class="btn-secondary"/>
                 </footer>
             </form>

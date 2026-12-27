@@ -140,17 +140,19 @@ class DraftGuard(unittest.TestCase):
         path = ROOT / 'models/sab_cabinet_delivery.py'
         original = next(node for node in ast.parse(path.read_text(encoding='utf-8')).body
                         if isinstance(node, ast.ClassDef) and node.name == 'SabCabinetDeliveryWizard')
-        method = next(node for node in original.body if isinstance(node, ast.FunctionDef)
-                      and node.name == 'action_create_delivery_draft')
+        names = {'action_create_delivery_draft', 'action_sab_release_and_prepare_delivery', '_sab_create_delivery_draft'}
+        methods = [node for node in original.body if isinstance(node, ast.FunctionDef) and node.name in names]
         ns = {'ValidationError': Blocked, 'LockNotAvailable': LockNotAvailable, '_': lambda text: text}
-        exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
+        exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), ns)
         cr = SimpleNamespace(execute=lambda *args: None, fetchone=lambda: (1,), fetchall=lambda: [], savepoint=nullcontext)
         env = SimpleNamespace(cr=cr, flush_all=lambda: None, invalidate_all=lambda **kwargs: None)
         wizard = SimpleNamespace(env=env, id=1, ensure_one=lambda: None, check_access=lambda _: None,
                                  _check_scope=lambda: None, picking_id=False,
                                  line_ids=SimpleNamespace(filtered=lambda _: []))
-        with self.assertRaisesRegex(Blocked, 'positive ganze Liefermengen'):
-            ns['action_create_delivery_draft'](wizard)
+        wizard._sab_create_delivery_draft = ns['_sab_create_delivery_draft'].__get__(wizard)
+        for action in ('action_create_delivery_draft', 'action_sab_release_and_prepare_delivery'):
+            with self.subTest(action=action), self.assertRaisesRegex(Blocked, 'positive ganze Liefermengen'):
+                ns[action](wizard)
 
 
 

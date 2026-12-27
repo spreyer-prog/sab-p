@@ -524,3 +524,14 @@ Das PDF zeigt die ursprünglichen Positionen und die neuen NTG dieser Revision. 
 Der Versand verwendet die bestehende Revision und erzeugt keine neue Stückliste, keinen Auftrag, keine Bestellung und keine Rechnung. Eine offene Sendung sperrt den wiederholten Versand. Ändert sich nach dem Öffnen des Versanddialogs das Angebot oder die Zieladresse, den Versand neu vorbereiten. Außerhalb der Produktion gilt ausschließlich die konfigurierte Testadresse für Bestellungen. Fehlt diese, bleibt der Versand gesperrt.
 
 Die spätere kaufmännische Entscheidung findet am Hauptauftrag unter „Beauftragung und Abrechnung“ über „Kaufmännisch prüfen“ statt. Vorhandene Rechnungsentwürfe und gebuchte Belege bleiben beim Angebotsversand unverändert.
+
+### Lieferschein je fertigem Verteiler und Schlussrechnung ab 19.0.5.178.397
+
+Sobald die Fertigung einen Verteiler fertig gemeldet hat, kann die Projektleitung mit Lagerrechten den Lieferschein vorbereiten. Im Fertigungsauftrag „Lieferschein für Verteiler vorbereiten“ wählen. Für mehrere Verteiler im Hauptauftrag oder im aktualisierten Nachtragsangebot „Lieferschein erstellen“ öffnen. Die Revision verwendet dabei den bestehenden Auftrag und dessen Einzelstücklisten. Der Versand eines Angebots gilt nicht als Beauftragung.
+
+1. Fertigprodukt prüfen und die Liefermenge nur bei den gewünschten Verteilern eintragen. 0 lässt die Zeile aus. Das bereits zur Fertigung eingelagerte Produkt wird übernommen. Fehlt es, im Fertigungsauftrag „Fertigprodukt einlagern“ prüfen und die Verteiler neu laden.
+2. „Freigeben und Lieferschein erstellen“ bestätigt die Fertigstellung des gesamten beauftragten Umfangs der ausgewählten Verteiler. In den Entwurf kommt nur die eingegebene Menge. Bei schon freigegebenen Verteilern reicht „Lieferentwurf erstellen“. Unfertige Verteiler bleiben offen.
+3. Im Entwurf drucken und „Fertigprodukte reservieren“ wählen. Erst „Auslieferung buchen“ bestätigt den tatsächlichen Warenausgang.
+4. Bei Nachträgen die Beauftragung am Hauptauftrag unter „Beauftragung und Abrechnung“ dokumentieren. Wenn alle Verteiler vollständig geliefert sind, mit Rechnungsrechten im gebuchten Lieferschein „Schlussrechnung vorbereiten“ wählen. Die gemeinsame Rechnung berücksichtigt den Hauptauftrag und die beauftragten Nachträge einschließlich Aufschlag sowie bereits abgerechnete Beträge. Entwurf prüfen und gesondert buchen.
+
+Offene Lieferungen oder Rücknahmen und fehlende Restmengen sperren die gemeinsame Schlussrechnung bei laufender Auslieferung auch vor der Buchung. Ein erneuter Aufruf öffnet den vorhandenen Beleg. Für die technische Kalkulation und den Angebotsversand ist weiterhin keine Rechnungsfunktion erforderlich.
