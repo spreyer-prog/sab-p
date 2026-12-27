@@ -262,7 +262,7 @@ class SaleOrderPurchaseNtgReview(models.Model):
 
     def _sab_require_purchase_ntg_review_complete(self):
         if self.filtered('sab_purchase_ntg_review'):
-            raise ValidationError(_('Technischer Nachtragsentwurf: Kalkulation und Abrechnungsfreigabe sind noch offen. Versand, Auftrag und Abrechnung sind gesperrt.'))
+            raise ValidationError(_('Technischer Nachtragsentwurf. Zum Versand im Angebot „Angebot versenden“ wählen. Der Hauptauftrag besteht bereits.'))
 
     def action_sab_release_offer(self):
         self._sab_require_purchase_ntg_review_complete()

@@ -514,3 +514,13 @@ Eine manuell ausgelöste oder versendete Bestellung, eine angelaufene Kommission
 **Vertrieb.** Im Angebotsentwurf unter „Technische Nachträge“ führt „Kalkulationsartikel suchen“ in den gesamten nicht archivierten Katalog. Die Suche berücksichtigt Bezeichnung, Kalkulationsnummer, Artikelnummer, Angebotstext und Suchbegriffe. „Nur verknüpfte Artikel“ zeigt die bisherigen Materialtreffer. Bei eindeutiger Übereinstimmung die Kalkulation prüfen und als NTG übernehmen. Andernfalls dienen Text und Gesamtzeit der gewählten Vorlage als Vorschläge je Materialeinheit. Bei Baugruppen die Minuten je Einheit prüfen. Die ursprüngliche Vorlage bleibt erhalten.
 
 „Manuell nachkalkulieren“ öffnet dieselbe Eingabe ohne Vorlage. Minuten größer null reichen für die Vorschau aus. Bei null Minuten „Ohne Arbeitszeit kalkulieren“ ausdrücklich bestätigen. „In Kalkulation übernehmen“ legt einmalig einen neuen Kalkulationsartikel mit dem tatsächlichen Einkaufsprodukt an und fügt die Position im zugeordneten Verteiler des Nachtragsentwurfs ein. Menge, Netto-EK und Verteiler stammen aus der Einkaufsposition. Der ursprüngliche Kundenauftrag bleibt erhalten.
+
+### Aktualisiertes Angebot mit technischen Nachträgen ab 19.0.5.178.396
+
+Im Auftrag unter „Technische Nachträge“ die vorhandene Angebotsrevision öffnen. Je zusätzliche Position den passenden Kalkulationsartikel wählen oder manuell kalkulieren und in den zugeordneten Verteiler übernehmen. Dann oben „Angebot versenden“ wählen, das Gesamtangebot als PDF prüfen und mit „E-Mail senden“ in den Postausgang legen. Der Versand setzt weder einen Beauftragungsnachweis noch eine Abrechnungsfreigabe voraus.
+
+Das PDF zeigt die ursprünglichen Positionen und die neuen NTG dieser Revision. Der Nachtragsaufschlag bleibt in den Preisen enthalten. Der separat angezeigte Anteil der neuen NTG ist bereits in der Summe berücksichtigt. Bei mehr als 480 Minuten je Einheit erscheint ein Prüfhinweis. Vor dokumentierter Beauftragung lässt sich die Zeit unter „Technische Nachträge“ mit „Arbeitszeit korrigieren“ ändern. Die Preisvorschau vor der Übernahme prüfen.
+
+Der Versand verwendet die bestehende Revision und erzeugt keine neue Stückliste, keinen Auftrag, keine Bestellung und keine Rechnung. Eine offene Sendung sperrt den wiederholten Versand. Ändert sich nach dem Öffnen des Versanddialogs das Angebot oder die Zieladresse, den Versand neu vorbereiten. Außerhalb der Produktion gilt ausschließlich die konfigurierte Testadresse für Bestellungen. Fehlt diese, bleibt der Versand gesperrt.
+
+Die spätere kaufmännische Entscheidung findet am Hauptauftrag unter „Beauftragung und Abrechnung“ über „Kaufmännisch prüfen“ statt. Vorhandene Rechnungsentwürfe und gebuchte Belege bleiben beim Angebotsversand unverändert.

@@ -61,7 +61,7 @@
                         string="Neues Angebot erstellen"
                         help="Leeres Unterangebot im selben Projekt mit neuem Angebotskennzeichen erstellen. Kunde und gespeicherte Faktoren werden übernommen, Positionen nicht."
                         class="btn-secondary"
-                        invisible="not sab_project_id"/>
+                        invisible="not sab_project_id or sab_purchase_ntg_review"/>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']" position="after">
                 <page name="sab_material_calculation" string="Materialkalkulation" invisible="not sab_project_id">

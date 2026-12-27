@@ -1392,6 +1392,192 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(AccessError):
             controlling.with_user(self.env.ref('base.public_user')).action_open_accounting_expense_lines()
 
+    def test_native_purchase_ntg_correct_manual_time_before_customer_approval(self):
+        order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        package.action_release_for_purchase()
+        article = self.supplier_product(self.replacement)
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                     'article_id': article.id, 'quantity': 2, 'price_unit': 19,
+                     'reason': 'SYN Arbeitszeit im offenen Nachtrag korrigieren'})
+        extra.action_add()
+        source = extra.result_requirement_id.bom_line_id
+        review = order.sab_purchase_ntg_open_review_id
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN Nachtrag UV1', 'work_minutes': 18.5})
+        manual.action_apply()
+        line = source.sab_purchase_ntg_selected_line_id
+        item = line.calculation_item_id
+        components = line.component_snapshot_ids
+        original_prices = order.order_line.read(['product_uom_qty', 'price_unit'])
+        original_calc = order.sab_calculation_line_ids.read(['quantity', 'unit_total_minutes', 'recommended_net_price'])
+        before = line.unit_recommended_net_price
+
+        def correction():
+            action = source.action_sab_correct_ntg_time()
+            self.assertEqual(action['res_model'], 'sab.purchase.ntg.time.correction')
+            self.assertEqual(action['target'], 'new')
+            return self.env[action['res_model']].browse(action['res_id'])
+
+        wizard, outdated = correction(), correction()
+        self.assertEqual(wizard.work_minutes, 18.5)
+        outdated.work_minutes = 26
+        wizard.work_minutes = 0
+        self.assertFalse(wizard.preview_ready)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_apply()
+        wizard.confirm_time = True
+        self.assertTrue(wizard.preview_ready)
+        wizard.write({'work_minutes': 35, 'confirm_time': False})
+        self.assertTrue(wizard.preview_ready)
+        preview = wizard.preview_unit_vk, wizard.preview_total_vk
+        self.assertEqual((line.unit_total_minutes, line.unit_recommended_net_price), (18.5, before))
+        self.assertEqual(wizard.action_apply()['res_id'], review.id)
+        self.assertEqual(source.sab_purchase_ntg_calculation_ids, line)
+        self.assertEqual((line.parent_cabinet_id.sab_purchase_ntg_origin_line_id, line.quantity),
+                         (cabinet.cabinet_line_id, 2))
+        self.assertEqual((line.unit_total_minutes, line.total_time_minutes), (35, 70))
+        self.assertGreater(line.unit_recommended_net_price, before)
+        currency = review.currency_id
+        self.assertEqual(preview, tuple('%.*f %s' % (currency.decimal_places, currency.round(value), currency.name)
+                                        for value in (line.unit_recommended_net_price, line.recommended_net_price)))
+        self.assertEqual(line.calculation_item_id, item)
+        self.assertEqual((item.additional_time_minutes, item.total_time_minutes), (18.5, 18.5))
+        self.assertEqual(line.component_snapshot_ids, components)
+        self.assertEqual((components.unit_purchase_price, source.unit_purchase_price, line.unit_material_purchase),
+                         (19, 19, 19))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outdated.action_apply()
+        self.assertEqual(line.unit_total_minutes, 35)
+
+        pending = correction()
+        pending.work_minutes = 40
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Freigabe mit korrigierter Zeit'})
+        review.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(review.sab_purchase_ntg_approved_snapshot['lines'][0]['minutes_per_unit'], 35)
+        self.assertEqual(review.sab_purchase_ntg_approved_net, line.recommended_net_price)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            pending.action_apply()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            source.action_sab_correct_ntg_time()
+        self.assertEqual(line.unit_total_minutes, 35)
+        self.assertEqual(order.order_line.read(['product_uom_qty', 'price_unit']), original_prices)
+        self.assertEqual(order.sab_calculation_line_ids.read(['quantity', 'unit_total_minutes', 'recommended_net_price']),
+                         original_calc)
+        self.assertFalse(package.purchase_requirement_ids.odoo_purchase_line_id or order.invoice_ids or review.invoice_ids)
+
+    @patch.dict('os.environ', {'ODOO_STAGE': 'development'})
+    def test_native_purchase_ntg_mail_offer_without_billing(self):
+        from base64 import b64decode
+        from lxml import html
+
+        recipient = 'syn-offer-test@example.invalid'
+        self.env['ir.config_parameter'].sudo().set_param('sab_project.development_order_recipient', recipient)
+        sender = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN Vertrieb NTG', 'login': 'syn-sales-ntg-mail', 'email': 'syn-sales@example.invalid',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sales_team.group_sale_manager').id,
+                                       self.env.ref('project.group_project_manager').id])]})
+        self.partner.email = 'syn-customer@example.invalid'
+        order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        package.action_release_for_purchase()
+        article = self.supplier_product(self.replacement)
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                     'article_id': article.id, 'quantity': 2, 'price_unit': 19,
+                     'reason': 'SYN zusätzliches Material für UV1'})
+        extra.action_add()
+        source = extra.result_requirement_id.bom_line_id
+        review = order.sab_purchase_ntg_open_review_id
+        def existing_material():
+            boms = self.env['sab.project.bom'].with_context(active_test=False).search(
+                [('order_id', 'in', (order | review).ids)], order='id')
+            return (boms.ids, boms.line_ids.sorted('id').read(['bom_id', 'quantity', 'unit_purchase_price']),
+                    boms.purchase_requirement_ids.sorted('id').ids,
+                    self.env['sale.order'].search([('sab_project_id', '=', self.project.id)], order='id').ids)
+
+        baseline = existing_material()
+        self.assertIn(cabinet.id, baseline[0])
+        self.assertIn(package.id, baseline[0])
+        self.assertEqual(review.action_sab_open_updated_offer()['res_id'], review.id)
+        self.assertEqual(review.with_user(sender).action_sab_ntg_commercial()['views'][0][0],
+                         self.env.ref('sab_project.view_sab_ntg_commercial_form').id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_send_ntg_offer()
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN Nachtrag UV1', 'work_minutes': 18.5})
+        manual.action_apply()
+        line = source.sab_purchase_ntg_selected_line_id
+        form = review.get_view(view_id=self.env.ref('sale.view_order_form').id, view_type='form')
+        buttons = etree.fromstring(form['arch'].encode()).xpath("//header/button[@name='action_confirm']")
+        self.assertEqual(len(buttons), 2)
+        for button in buttons:
+            self.assertIn('sab_purchase_ntg_review', button.get('invisible', ''))
+
+        # Render the actual customer-facing table, independent of the fake PDF converter.
+        template = self.env['sab.offer.print.template'].effective_template(review.company_id)
+        report = template._ensure_runtime_report_action()
+        reports = self.env['ir.actions.report'].with_context(sab_offer_print_template_id=template.id)
+        content, kind = reports._render_qweb_html(report.id, review.ids)
+        self.assertEqual(kind, 'html')
+        table, = html.fromstring(content).xpath("//table[@class='sab-offer-items']")
+        original = order.sab_calculation_line_ids.filtered(lambda row: row.line_type == 'item').ensure_one()
+        self.assertTrue(original.description)
+        self.assertEqual(line._sab_ntg_multiplier(), 1.2)
+        self.assertIn(original.description, table.text_content())
+        ntg_row, = table.xpath(".//tr[@class='sab-new-ntg']")
+        self.assertIn(line.lv_position, ntg_row.text_content())
+        self.assertIn('SYN Nachtrag UV1', ntg_row.text_content())
+
+        lines = (order | review).order_line.read(['order_id', 'product_uom_qty', 'price_unit'])
+        token = review.access_token
+        Mail = self.env['mail.mail'].sudo()
+        domain = [('email_to', 'in', [recipient, self.partner.email])]
+        before = Mail.search(domain)
+        pdf = b'%PDF-1.4 SYN'
+        with patch.object(type(reports), '_render_qweb_pdf', return_value=(pdf, 'pdf')):
+            action = review.with_user(sender).action_sab_send_ntg_offer()
+            self.assertEqual(action['res_model'], 'sab.purchase.ntg.offer.mail')
+            wizard = self.env[action['res_model']].with_user(sender).browse(action['res_id'])
+            self.assertEqual((wizard.review_id, wizard.recipient), (review, recipient))
+            self.assertTrue(wizard.subject and wizard.body)
+            self.assertEqual(b64decode(wizard.pdf_file), pdf)
+            self.assertEqual(wizard.ntg_net, line.recommended_net_price)
+            self.assertEqual(wizard.offer_net, review.sab_offer_net_total)
+            self.assertGreater(wizard.offer_net, wizard.ntg_net)
+            self.assertFalse(wizard.queued_mail_id or Mail.search(domain) - before)
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                wizard.write({'recipient': self.partner.email})
+            wizard.action_send()
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_send()
+
+        mail = (Mail.search(domain) - before).ensure_one()
+        self.assertEqual(wizard.queued_mail_id, mail)
+        self.assertEqual(mail.sab_ntg_author_id, sender)
+        self.assertEqual(review.sab_ntg_offer_mail_status, 'outgoing')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.env['ir.config_parameter'].sudo().set_param('sab_project.development_order_recipient', 'syn-new@example.invalid')
+            mail._prepare_outgoing_list()
+        self.assertEqual((mail.state, mail.email_to), ('outgoing', recipient))
+        self.assertFalse(mail.email_cc or mail.recipient_ids)
+        self.assertEqual((mail.attachment_ids.mimetype, mail.attachment_ids.raw), ('application/pdf', pdf))
+        self.assertEqual(self.partner.email, 'syn-customer@example.invalid')
+        self.assertEqual(review.access_token, token)
+        self.assertEqual(existing_material(), baseline)
+        self.assertFalse(review.sab_bom_ids)
+        self.assertEqual(len(mail.attachment_ids), 1)
+        self.assertEqual((order.state, review.state, review.sab_offer_release_state), ('sale', 'draft', 'draft'))
+        self.assertEqual((order | review).order_line.read(['order_id', 'product_uom_qty', 'price_unit']), lines)
+        self.assertTrue(order.sab_purchase_ntg_pending_billing)
+        self.assertFalse(review.sab_purchase_ntg_approved_at or review.sab_purchase_ntg_no_bill_at)
+        self.assertFalse(order.invoice_ids or review.invoice_ids or package.purchase_requirement_ids.odoo_purchase_line_id)
+
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinets = self.cabinets(order)

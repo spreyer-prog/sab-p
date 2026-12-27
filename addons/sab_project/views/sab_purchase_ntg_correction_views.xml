@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_purchase_ntg_time_correction_form" model="ir.ui.view">
+        <field name="name">sab.purchase.ntg.time.correction.form</field>
+        <field name="model">sab.purchase.ntg.time.correction</field>
+        <field name="arch" type="xml">
+            <form string="Arbeitszeit korrigieren">
+                <field name="source_id" invisible="1"/>
+                <field name="line_id" invisible="1"/>
+                <field name="preview_ready" invisible="1"/>
+                <group>
+                    <field name="cabinet_id" string="Verteiler" options="{'no_open': True}"/>
+                    <field name="position" string="Nachtrag"/>
+                    <field name="description" string="Angebotstext"/>
+                    <field name="quantity" string="Kalkulationsmenge"/>
+                </group>
+                <div class="alert alert-info" role="alert">
+                    Die neue Gesamtzeit je Einheit ersetzt die bisherigen Einzelzeiten in diesem Entwurf.
+                    Material, Einkaufspreis und Stammdaten bleiben erhalten.
+                    Die Position erhält eine neue NTG-Nummer. Einen vorhandenen Nachweis bitte erneut prüfen und speichern.
+                </div>
+                <group>
+                    <group string="Bisher">
+                        <field name="old_minutes" string="Minuten je Einheit"/>
+                        <field name="old_unit_vk" string="Netto je Einheit"/>
+                        <field name="old_total_vk" string="Netto gesamt"/>
+                    </group>
+                    <group string="Nach Korrektur">
+                        <field name="work_minutes" string="Minuten je Einheit"/>
+                        <field name="confirm_time" invisible="work_minutes != 0"/>
+                        <field name="preview_unit_vk" string="Netto je Einheit" invisible="not preview_ready"/>
+                        <field name="preview_total_vk" string="Netto gesamt" invisible="not preview_ready"/>
+                        <field name="preview_minutes" string="Minuten gesamt" invisible="not preview_ready"/>
+                    </group>
+                </group>
+                <div class="alert alert-warning" role="alert" invisible="work_minutes &lt;= 480">
+                    Mehr als acht Stunden je Einheit. Bitte die Minuten und das Dezimalkomma prüfen.
+                </div>
+                <div class="text-muted" invisible="preview_ready">
+                    <field name="preview_status" class="text-wrap"/>
+                </div>
+                <footer>
+                    <button name="action_apply" type="object" string="Korrektur übernehmen" class="btn-primary"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

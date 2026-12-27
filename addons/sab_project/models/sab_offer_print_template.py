@@ -187,7 +187,7 @@ class SaleOrderSabOfferPrinting(models.Model):
         base_date = fields.Date.to_date(self.date_order) or fields.Date.context_today(self)
         return fields.Date.add(base_date, days=template.binding_days or 0)
 
-    def action_print_sab_offer(self):
+    def _sab_offer_print_report(self):
         self.ensure_one()
         template = self.env["sab.offer.print.template"].effective_template(
             self.company_id
@@ -205,4 +205,9 @@ class SaleOrderSabOfferPrinting(models.Model):
             "sab_offer_print_template_id": template.id,
             "sab_printer_name": template.resolved_printer_name(),
         }
-        return report.with_context(context).report_action(self)
+        return report.with_context(context)
+
+    def action_print_sab_offer(self):
+        if self.sab_purchase_ntg_review:
+            self._sab_ntg_offer_data()
+        return self._sab_offer_print_report().report_action(self)

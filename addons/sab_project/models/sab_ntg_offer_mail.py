@@ -1,0 +1,326 @@
+"""Send a complete revised quotation without accepting or invoicing its NTG."""
+import base64
+import hashlib
+import json
+import os
+
+from odoo import api, fields, models, tools, _
+from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Command
+
+from .sab_native_stock_extra import _check_purchase_ntg_review
+from .sab_purchase_ntg_approval import _customer_approval_snapshot
+from .sab_purchase_ntg_billing import _lock_ntg_source_rows
+from .sab_purchase_ntg_manual import _check_manual_user
+from .sab_purchase_ntg_overview import _documented_approval_matches
+from .sab_vendor_contact import DEV_KEY, _email
+
+
+def _digest(*parts):
+    return hashlib.sha256(json.dumps(parts, default=str, sort_keys=True).encode()).hexdigest()
+
+
+def _routing(review):
+    # Unknown, local and staging instances must never fall back to a real contact.
+    test = os.environ.get('ODOO_STAGE', '').lower() != 'production'
+    address = (_email(review.env['ir.config_parameter'].sudo().get_param(DEV_KEY)) if test
+               else _email(review.partner_id.email))
+    if not address:
+        raise ValidationError(_('Bitte in den Einstellungen die Testadresse für Bestellungen hinterlegen.')
+                              if test else _('Bitte am Angebotskontakt eine gültige E-Mail-Adresse hinterlegen.'))
+    return test, address
+
+
+def _offer_line_data(line):
+    return (line.line_type, line.description, line.lv_position, line.schematic_reference,
+            line.quantity, line.unit_recommended_net_price, line.recommended_net_price)
+
+
+class NtgOfferSource(models.Model):
+    _inherit = 'sab.project.bom.line'
+
+    sab_ntg_offer_position = fields.Char(compute='_compute_ntg_offer_line')
+    sab_ntg_offer_minutes = fields.Float(compute='_compute_ntg_offer_line')
+
+    @api.depends('sab_purchase_ntg_calculation_ids.lv_position', 'sab_purchase_ntg_calculation_ids.unit_total_minutes')
+    def _compute_ntg_offer_line(self):
+        for row in self:
+            line = row.sab_purchase_ntg_calculation_ids[:1]
+            row.sab_ntg_offer_position = line.lv_position
+            row.sab_ntg_offer_minutes = line.unit_total_minutes
+
+
+class NtgOfferOrder(models.Model):
+    _inherit = 'sale.order'
+
+    sab_ntg_offer_mail_status = fields.Selection([
+        ('draft', 'Angebotsentwurf'), ('outgoing', 'Im Postausgang'), ('sent', 'Angebot versendet'),
+        ('exception', 'Versand fehlgeschlagen'), ('cancel', 'Versand abgebrochen'),
+        ('changed', 'Angebot geändert'), ('closed', 'Storniert')],
+        compute='_compute_ntg_offer_mail_status', string='Angebotsversand')
+
+    @api.depends('state', 'sab_purchase_ntg_review', 'sab_calculation_line_ids.write_date',
+                 'sab_purchase_ntg_source_ids.write_date', 'sab_offer_net_total')
+    def _compute_ntg_offer_mail_status(self):
+        for review in self:
+            review.sab_ntg_offer_mail_status = False
+            if not review.sab_purchase_ntg_review:
+                continue
+            if review.state == 'cancel':
+                review.sab_ntg_offer_mail_status = 'closed'
+                continue
+            last = self.env['mail.mail'].sudo().search(
+                [('sab_ntg_offer_id', '=', review.id)], order='id desc', limit=1)
+            status = last.state if last else 'draft'
+            if status == 'sent' and last.sab_ntg_scope != review._sab_ntg_offer_fingerprint():
+                status = 'changed'
+            review.sab_ntg_offer_mail_status = status
+
+    def _sab_ntg_offer_data(self):
+        """One checked customer document for print, preview and outgoing mail."""
+        self.ensure_one()
+        self.check_access('read')
+        _check_manual_user(self.env)
+        origin = self.sab_revision_of_id
+        origin.check_access('read')
+        if (not self.sab_purchase_ntg_review or not origin or self.company_id != self.env.company
+                or self.sab_purchase_ntg_no_bill_at or origin.state not in ('sale', 'done')
+                or origin.sab_offer_release_state != 'released'):
+            raise ValidationError(_('Kein aktives Nachtragsangebot zu einem bestätigten Auftrag.'))
+        if self.sab_purchase_ntg_approved_at:
+            if not _documented_approval_matches(self.sudo(), origin.sudo()):
+                raise ValidationError(_('Die Positionen weichen vom dokumentierten Nachtrag ab.'))
+        else:
+            _check_purchase_ntg_review(origin, self)
+            if origin.sab_purchase_ntg_open_review_id != self:
+                raise ValidationError(_('Bitte die aktuelle Angebotsrevision öffnen.'))
+        pending = self.sab_purchase_ntg_source_ids.filtered(
+            lambda row: not row.sab_material_removed and not row.sab_purchase_ntg_calculation_ids)
+        if pending:
+            raise ValidationError(_('Im Reiter „Technische Nachträge“ fehlen noch Kalkulationen für %s.') %
+                                  ', '.join(dict.fromkeys(row.sab_cabinet_label or row.display_name for row in pending)))
+        snapshot = _customer_approval_snapshot(self.sudo(), origin.sudo())
+        # Only the extra lines are new. No hidden or altered contract lines.
+        copied = self.sab_calculation_line_ids.filtered('sab_purchase_ntg_origin_line_id')
+        if (set(copied.sab_purchase_ntg_origin_line_id.ids) != set(origin.sab_calculation_line_ids.ids)
+                or any(_offer_line_data(row) != _offer_line_data(row.sab_purchase_ntg_origin_line_id)
+                       for row in copied)):
+            raise ValidationError(_('Die kopierten Positionen stimmen nicht mit dem Hauptauftrag überein.'))
+        rows = snapshot['lines']
+        units = {'pcs': 'St.', 'm': 'm', 'kg': 'kg'}
+        return {'origin': origin.sab_offer_reference or origin.name,
+                'line_ids': [r['calculation_line_id'] for r in rows],
+                'units': {r['calculation_line_id']: units.get(r['material_unit'], 'Einh.')
+                          if r['quantity'] == r['material_quantity'] else 'Einh.' for r in rows},
+                'net': self.currency_id.round(sum(r['net'] for r in rows)),
+                'time_warning': ' · '.join(_('%(pos)s mit %(minutes)s Minuten je Einheit') % {
+                    'pos': r['lv_position'], 'minutes': '%g' % r['minutes_per_unit']}
+                    for r in rows if r['minutes_per_unit'] > 480)}
+
+    def _sab_ntg_offer_fingerprint(self):
+        self.ensure_one()
+        template = self.env['sab.offer.print.template'].effective_template(self.company_id)
+        return _digest(self.id, self.sab_offer_reference, self.name, self.date_order, self.company_id.id,
+            self.currency_id.id, self.partner_id.id, self.partner_id.write_date,
+            self.partner_id.commercial_partner_id.write_date, self.user_id.id,
+            self.sab_revision_of_id.id, self.client_order_ref, self.sab_project_id.name,
+            template.id, template.write_date, self.sab_object_discount_percent, self.sab_transport_cost,
+            self.sab_vat_rate, self.sab_offer_net_total, self.sab_offer_gross_total, self.sab_service_description,
+            self.sab_delivery_time_text, self.sab_payment_text, self.sab_reservations_text, self.sab_additional_terms_text,
+            [(line.id, line.sequence, line.unit_total_minutes, line.sab_purchase_ntg_material_line_id.id,
+              _offer_line_data(line)) for line in self.sab_calculation_line_ids.sorted('id')],
+            [(row.id, row.sab_material_removed, row.quantity, row.unit_purchase_price)
+             for row in self.sab_purchase_ntg_source_ids.sorted('id')])
+
+    def _sab_ntg_locked_offer(self):
+        self.ensure_one()
+        self.check_access('write')
+        _check_manual_user(self.env)
+        self.env.flush_all()
+        (self.sab_revision_of_id | self)._sab_lock_bom_order()
+        self.env.cr.execute('SELECT id FROM sab_offer_calculation_line WHERE order_id = %s ORDER BY id FOR UPDATE',
+                            [self.id])
+        rows = self.sab_purchase_ntg_source_ids
+        _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
+        self.env.invalidate_all(flush=False)
+        return self._sab_ntg_offer_data()
+
+    def action_sab_open_updated_offer(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.sab_purchase_ntg_review:
+            raise ValidationError(_('Bitte eine vorhandene Angebotsrevision auswählen.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Aktualisiertes Angebot'),
+                'res_model': self._name, 'res_id': self.id, 'target': 'current',
+                'view_mode': 'form', 'views': [(self.env.ref('sale.view_order_form').id, 'form')],
+                'context': {'create': False}}
+
+    def action_sab_ntg_commercial(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not (self.env.is_superuser() or self.env.user.has_group('sales_team.group_sale_manager')
+                or self.env.user.has_group('account.group_account_invoice')
+                or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Für diese Prüfung sind Vertriebsleitungs- oder Rechnungsrechte erforderlich.'))
+        if not self.sab_purchase_ntg_review or self.company_id != self.env.company:
+            raise ValidationError(_('Bitte die passende Angebotsrevision am Hauptauftrag auswählen.'))
+        self.sab_revision_of_id.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Kaufmännische Prüfung'),
+                'res_model': self._name, 'res_id': self.id, 'target': 'new',
+                'view_mode': 'form', 'views': [(self.env.ref('sab_project.view_sab_ntg_commercial_form').id, 'form')],
+                'context': {'create': False}}
+
+    def action_sab_send_ntg_offer(self):
+        self.ensure_one()
+        wizard = self.env['sab.purchase.ntg.offer.mail'].with_context(
+            {'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang}).create({'review_id': self.id})
+        return {'type': 'ir.actions.act_window', 'name': _('Angebot versenden'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'target': 'new',
+                'view_mode': 'form', 'views': [(False, 'form')]}
+
+
+class NtgOfferMail(models.TransientModel):
+    _name = 'sab.purchase.ntg.offer.mail'
+    _description = 'Aktualisiertes Angebot mit Nachträgen versenden'
+
+    review_id = fields.Many2one('sale.order', string='Angebot', required=True, readonly=True, ondelete='cascade')
+    recipient = fields.Char(string='An', readonly=True)
+    test_mode = fields.Boolean(readonly=True)
+    subject = fields.Char(string='Betreff', required=True)
+    body = fields.Text(string='Nachricht', required=True)
+    currency_id = fields.Many2one(related='review_id.currency_id')
+    ntg_net = fields.Monetary(string='Davon neue NTG vor Nachlass', readonly=True)
+    offer_net = fields.Monetary(string='Angebot netto', readonly=True)
+    time_warning = fields.Char(readonly=True)
+    filename = fields.Char(readonly=True)
+    pdf_file = fields.Binary(string='Angebots-PDF', attachment=False, readonly=True)
+    scope = fields.Char(readonly=True)
+    queued_mail_id = fields.Many2one('mail.mail', readonly=True, copy=False, ondelete='cascade')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        prepared = []
+        clean = self.with_context({'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang})
+        for vals in vals_list:
+            if set(vals) != {'review_id'} or type(vals['review_id']) is not int:
+                raise AccessError(_('Angebot, Empfänger und PDF werden durch die Suite festgelegt.'))
+            order = clean.env['sale.order'].browse(vals['review_id']).exists()
+            if not order:
+                raise ValidationError(_('Das Angebot wurde nicht gefunden.'))
+            details = order._sab_ntg_locked_offer()
+            test, address = _routing(order)
+            report = order._sab_offer_print_report()
+            reports = clean.env['ir.actions.report'].with_context(
+                sab_offer_print_template_id=report.env.context['sab_offer_print_template_id'],
+                force_report_rendering=True)
+            pdf, kind = reports._render_qweb_pdf(report.id, res_ids=order.ids)
+            if kind != 'pdf' or not pdf.startswith(b'%PDF-'):
+                raise ValidationError(_('Das aktualisierte Angebot konnte nicht als PDF erstellt werden.'))
+            ref = order.sab_offer_reference or order.name
+            prepared.append(dict(review_id=order.id, test_mode=test, recipient=address,
+                subject=_('Aktualisiertes Angebot %s') % ref,
+                body=_('Guten Tag,\n\nanbei erhalten Sie unser aktualisiertes Angebot %s. '
+                       'Die neuen Nachtragspositionen sind im Angebot gekennzeichnet.\n\n'
+                       'Mit freundlichen Grüßen\n%s') % (ref, self.env.user.name),
+                filename='Angebot-%s.pdf' % ref.replace('/', '-'),
+                pdf_file=base64.b64encode(pdf), ntg_net=details['net'], offer_net=order.sab_offer_net_total,
+                time_warning=details['time_warning'], scope=order._sab_ntg_offer_fingerprint()))
+        return super(NtgOfferMail, clean).create(prepared)
+
+    def write(self, vals):
+        if set(vals) - {'subject', 'body'} or self.filtered('queued_mail_id'):
+            raise AccessError(_('Nur Betreff und Nachricht können vor dem Versand geändert werden.'))
+        return super().write(vals)
+
+    def action_send(self):
+        self.ensure_one()
+        self.check_access('write')
+        self = self.with_context({'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang})
+        with self.env.cr.savepoint():
+            self.env.cr.execute('SELECT id FROM sab_purchase_ntg_offer_mail WHERE id = %s FOR UPDATE', [self.id])
+            self.invalidate_recordset()
+            review = self.review_id
+            review._sab_ntg_locked_offer()
+            Mail = self.env['mail.mail'].sudo()
+            if self.queued_mail_id or Mail.search_count([
+                    ('sab_ntg_offer_id', '=', review.id), ('state', '=', 'outgoing')]):
+                raise ValidationError(_('Dieses Angebot wurde bereits in den Postausgang gelegt.'))
+            if (_routing(review) != (self.test_mode, self.recipient)
+                    or self.scope != review._sab_ntg_offer_fingerprint()):
+                raise ValidationError(_('Angebot oder Empfänger geändert. Bitte „Angebot versenden“ erneut öffnen.'))
+            sender = _email(self.env.user.email) or _email(self.env.company.email)
+            if not sender or not self.subject.strip() or not self.body.strip() or '\n' in self.subject or '\r' in self.subject:
+                raise ValidationError(_('Bitte Absenderadresse, Betreff und Nachricht prüfen.'))
+            attachment = self.env['ir.attachment'].create({
+                'name': self.filename, 'datas': self.pdf_file, 'mimetype': 'application/pdf',
+                'res_model': 'sale.order', 'res_id': review.id})
+            mail = Mail.create({
+                'model': 'sale.order', 'res_id': review.id, 'subject': self.subject,
+                'body_html': tools.plaintext2html(self.body), 'email_to': self.recipient, 'email_from': sender,
+                'attachment_ids': [Command.set(attachment.ids)], 'auto_delete': False})
+            mail._sab_bind_ntg_offer(review.id, self.env.uid, self.scope, self.test_mode)
+            mail._prepare_outgoing_list()
+            super(NtgOfferMail, self).write({'queued_mail_id': mail.id})
+        return {'type': 'ir.actions.act_window_close'}
+
+
+_MAIL_KEYS = {'sab_ntg_offer_id', 'sab_ntg_author_id', 'sab_ntg_scope', 'sab_ntg_envelope', 'sab_ntg_test'}
+
+
+class MailNtgOffer(models.Model):
+    _inherit = 'mail.mail'
+
+    sab_ntg_offer_id = fields.Many2one('sale.order', readonly=True, copy=False, index=True, ondelete='restrict')
+    sab_ntg_author_id = fields.Many2one('res.users', readonly=True, copy=False, ondelete='restrict')
+    sab_ntg_scope = fields.Char(readonly=True, copy=False)
+    sab_ntg_envelope = fields.Char(readonly=True, copy=False)
+    sab_ntg_test = fields.Boolean(readonly=True, copy=False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        return super().create([{**vals, **dict.fromkeys(_MAIL_KEYS, False)} for vals in vals_list])
+
+    def write(self, vals):
+        if _MAIL_KEYS.intersection(vals):
+            raise AccessError(_('Die Zuordnung zum Nachtragsangebot ist geschützt.'))
+        return super().write(vals)
+
+    def _sab_ntg_envelope_digest(self):
+        return _digest(self.id, self.mail_message_id.id, self.email_from, self.email_to, self.reply_to,
+                       self.subject, self.body_html, self.attachment_ids.ids, self.attachment_ids.checksum,
+                       self.attachment_ids.name)
+
+    def _sab_bind_ntg_offer(self, review_id, uid, scope, test):
+        self.ensure_one()
+        super().write({'sab_ntg_offer_id': review_id, 'sab_ntg_author_id': uid, 'sab_ntg_scope': scope,
+                       'sab_ntg_test': test, 'sab_ntg_envelope': self._sab_ntg_envelope_digest()})
+
+    def _prepare_outgoing_list(self, mail_server=False, doc_to_followers=None):
+        self.ensure_one()
+        order = self.sudo().sab_ntg_offer_id
+        if not order:
+            return super()._prepare_outgoing_list(mail_server, doc_to_followers)
+        author = self.sudo().sab_ntg_author_id
+        if not author.active:
+            raise AccessError(_('Der Absender ist nicht mehr aktiv.'))
+        review = order.with_user(author).with_context({'allowed_company_ids': [order.company_id.id]})
+        review._sab_ntg_locked_offer()
+        cr = self.env.cr
+        cr.execute('SELECT id FROM mail_mail WHERE id = %s FOR UPDATE', [self.id])
+        cr.execute('SELECT id FROM mail_message WHERE id = %s FOR UPDATE', [self.mail_message_id.id])
+        cr.execute('SELECT id FROM ir_attachment WHERE id = ANY(%s) ORDER BY id FOR UPDATE',
+                   [self.attachment_ids.ids])
+        if (self.model != 'sale.order' or self.res_id != review.id or self.recipient_ids or self.email_cc
+                or self.headers or self.auto_delete or len(self.attachment_ids) != 1
+                or self.attachment_ids.res_model != 'sale.order' or self.attachment_ids.res_id != review.id
+                or self.sab_ntg_envelope != self._sab_ntg_envelope_digest()
+                or self.sab_ntg_scope != review._sab_ntg_offer_fingerprint()
+                or _routing(review) != (self.sab_ntg_test, self.email_to)):
+            raise ValidationError(_('Angebot oder E-Mail geändert. Bitte Versand erneut vorbereiten.'))
+        variants = super()._prepare_outgoing_list(mail_server, doc_to_followers)
+        if (len(variants) != 1 or variants[0]['email_to_normalized'] != [self.email_to]
+                or variants[0]['email_cc'] or len(variants[0]['attachments']) != 1
+                or variants[0]['attachments'][0][2] != 'application/pdf'
+                or variants[0]['attachments'][0][1] != self.attachment_ids.raw):
+            raise ValidationError(_('Bitte Empfänger und PDF-Anhang des Angebots prüfen.'))
+        return variants

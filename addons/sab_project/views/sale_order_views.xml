@@ -7,6 +7,40 @@
         <field name="arch" type="xml">
             <xpath expr="//button[@name='action_confirm']" position="attributes">
                 <attribute name="string">Auftrag erhalten</attribute>
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@name='action_confirm' and not(@id)]" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@name='sale.action_report_saleorder']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@name='action_preview_sale_order']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@id='create_invoice']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@id='create_invoice_percentage']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@id='send_proforma_primary']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@id='send_proforma']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@id='quotation_send']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/field[@name='state']" position="attributes">
+                <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
+            </xpath>
+            <xpath expr="//header/button[@id='action_confirm']" position="before">
+                <button name="action_sab_send_ntg_offer" type="object" string="Angebot versenden"
+                        class="btn-primary" groups="sales_team.group_sale_salesman,base.group_system"
+                        invisible="not sab_purchase_ntg_review or state != 'draft' or sab_purchase_ntg_no_bill_at or sab_ntg_empty_draft"/>
+                <field name="sab_ntg_offer_mail_status" widget="badge" readonly="1" invisible="not sab_purchase_ntg_review"/>
             </xpath>
             <xpath expr="//button[@name='action_quotation_send']" position="attributes">
                 <attribute name="invisible">state not in ('draft', 'sent') or sab_offer_release_state != 'released'</attribute>
@@ -34,14 +68,14 @@
                        required="state in ('draft', 'sent')"
                        readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
                 <field name="sab_offer_reference" readonly="1" invisible="not sab_offer_reference"/>
-                <field name="sab_offer_release_state" readonly="1" widget="badge" invisible="not sab_project_id"/>
+                <field name="sab_offer_release_state" readonly="1" widget="badge" invisible="not sab_project_id or sab_purchase_ntg_review"/>
                 <field name="sab_offer_released_at" readonly="1" invisible="not sab_offer_released_at"/>
                 <field name="sab_offer_released_by_id" readonly="1" invisible="not sab_offer_released_by_id"/>
-                <field name="sab_purchase_ntg_review" readonly="1" invisible="not sab_purchase_ntg_review"/>
+                <field name="sab_purchase_ntg_review" invisible="1"/>
                 <field name="sab_purchase_ntg_open_review_id" readonly="1" invisible="not sab_purchase_ntg_open_review_id"/>
-                <field name="sab_revision_of_id" readonly="1" invisible="not sab_revision_of_id"/>
+                <field name="sab_revision_of_id" readonly="1" invisible="not sab_revision_of_id or sab_purchase_ntg_review"/>
                 <field name="sab_revision_reason"
-                       invisible="not sab_revision_of_id"
+                       invisible="not sab_revision_of_id or sab_purchase_ntg_review"
                        readonly="sab_offer_release_state == 'released'"/>
                 <field name="sab_calculation_source"
                        string="Kalkulationsgrundlage"
@@ -54,8 +88,8 @@
             </xpath>
             <xpath expr="//notebook[page[@name='order_lines']]" position="before">
                 <field name="sab_purchase_ntg_pending_billing" invisible="1"/>
-                <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_pending_billing">
-                    Technische Nachträge sind noch nicht abschließend zur Abrechnung freigegeben. Eine mengenmäßig abschließende Kundenrechnung auf der bisherigen Vertragsgrundlage ist gesperrt. Bitte Nachtragsabrechnung prüfen.
+                <div class="alert alert-warning" role="alert" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_pending_billing">
+                    Zum Auftrag gehören Nachträge. Bitte die Schlussrechnung im Reiter „Beauftragung und Abrechnung“ prüfen.
                 </div>
             </xpath>
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
@@ -113,13 +147,42 @@
                     </group>
                 </page>
                 <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
-                    <field name="sab_purchase_ntg_no_bill_current" invisible="1"/>
                     <field name="sab_purchase_ntg_no_bill_at" invisible="1"/>
                     <field name="sab_purchase_ntg_approved_at" invisible="1"/>
-                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_no_bill_current or sab_purchase_ntg_approved_at">Interner Nachtragsentwurf: kopierte Altpositionen sind keine zusätzliche Abrechnung. Eindeutige Kalkulationsartikel können in den zugeordneten Verteiler übernommen werden. Kaufmännische Prüfung und verbindliche Abrechnungsgrundlage sind noch offen. Kein Versand, Auftrag oder Rechnungsentwurf zulässig.</div>
-                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_no_bill_current">Kaufmännisch entschieden: Dieser konkrete Materialstand wird nicht zusätzlich abgerechnet. Der ursprüngliche Auftrag bleibt die Vertragsgrundlage. Material- und Einkaufsdaten bleiben unverändert.</div>
-                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current">Der entschiedene Materialstand stimmt nicht mehr überein. Eine neue dokumentierte Klärung ist erforderlich; die Entscheidung hebt die Abrechnungssperre nicht auf.</div>
-                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_approved_at">Kundenbeauftragung dokumentiert: Der zusätzliche Netto-Umfang ist festgeschrieben. Genehmigte Zusatzpositionen können über die gemeinsame Schlussrechnung des Ursprungsauftrags abgerechnet werden. Der ursprüngliche Vertrag bleibt unverändert.</div>
+                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_review or state != 'draft'">
+                        Alle zusätzlichen Positionen kalkulieren und oben „Angebot versenden“ wählen. Das PDF enthält den Hauptauftrag und die markierten Nachträge.
+                    </div>
+                    <field name="sab_ntg_empty_draft" invisible="1"/>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_ntg_empty_draft">
+                        Alle zusätzlichen Positionen sind entfallen. Bitte den leeren Entwurf prüfen und stornieren.
+                    </div>
+                    <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
+                        <list create="0" edit="0" delete="0" decoration-muted="sab_material_removed">
+                            <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
+                            <field name="sab_purchase_ntg_selected_line_id" column_invisible="1"/>
+                            <field name="sab_ntg_offer_position" string="NTG"/>
+                            <field name="sab_ntg_offer_minutes" string="Min./Einheit" invisible="not sab_purchase_ntg_selected_line_id" decoration-danger="sab_ntg_offer_minutes &gt; 480"/>
+                            <button name="action_sab_correct_ntg_time" type="object" string="Arbeitszeit korrigieren"
+                                    groups="sales_team.group_sale_salesman,base.group_system"
+                                    invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or not sab_purchase_ntg_selected_line_id or sab_material_removed"/>
+                            <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
+                            <button name="action_sab_open_ntg_catalogue" type="object" string="Kalkulationsartikel suchen" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
+                            <field name="sab_material_removed" column_invisible="1"/>
+                            <field name="optional" column_invisible="1"/>
+                            <field name="sab_extra_material_usage" column_invisible="1"/>
+                            <button name="action_sab_manual_purchase_ntg" type="object" string="Manuell nachkalkulieren" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
+                        </list>
+                    </field>
+                    <field name="sab_purchase_ntg_review_ids" readonly="1" nolabel="1" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_review_ids">
+                        <list create="0" edit="0" delete="0">
+                            <field name="name" string="Aktualisiertes Angebot"/>
+                            <field name="create_date"/>
+                            <field name="sab_ntg_offer_mail_status" widget="badge"/>
+                            <button name="action_sab_open_updated_offer" type="object" string="Angebot öffnen"/>
+                        </list>
+                    </field>
+                </page>
+                <page string="Beauftragung und Abrechnung" name="sab_ntg_billing" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_review_ids">
                     <group string="Verknüpfte Schlussrechnung" groups="account.group_account_invoice,base.group_system">
                         <field name="sab_purchase_ntg_final_document_state" readonly="1"/>
                         <field name="sab_purchase_ntg_final_document_id" readonly="1" invisible="not sab_purchase_ntg_final_document_id"/>
@@ -130,41 +193,6 @@
                                 invisible="not sab_purchase_ntg_correction_document_id"/>
                         <div class="text-muted" colspan="2">Der Belegstatus zeigt die tatsächliche native Rechnung, nicht die Kundenbeauftragung oder den Zahlungseingang. Separat gebuchte Mengen werden nicht erneut berechnet; eindeutig offene NTG-Restmengen können vor der ersten Schlussrechnung übernommen werden. Sonstige nicht enthaltene Nachträge müssen gesondert geklärt werden.</div>
                     </group>
-                    <group string="Separate Nachtragsrechnung" invisible="not sab_purchase_ntg_review" groups="account.group_account_invoice,base.group_system">
-                        <field name="sab_purchase_ntg_separate_document_state" readonly="1"/>
-                        <field name="sab_purchase_ntg_separate_document_id" readonly="1" invisible="not sab_purchase_ntg_separate_document_id"/>
-                        <button name="action_sab_open_ntg_separate_document" type="object" string="Separate Nachtragsrechnung öffnen" class="btn-secondary"
-                                invisible="not sab_purchase_ntg_separate_document_id"/>
-                        <field name="sab_purchase_ntg_separate_correction_document_id" readonly="1" invisible="not sab_purchase_ntg_separate_correction_document_id"/>
-                        <button name="action_sab_open_ntg_separate_correction_document" type="object" string="Nachtragsberichtigung öffnen" class="btn-secondary"
-                                invisible="not sab_purchase_ntg_separate_correction_document_id"/>
-                        <div class="text-warning" colspan="2" invisible="sab_purchase_ntg_separate_document_state != 'correction_draft'">Die separate Berichtigung muss zuerst vollständig gebucht werden. Keine automatische neue Abrechnung.</div>
-                        <div class="text-warning" colspan="2" invisible="sab_purchase_ntg_separate_document_state != 'corrected'">Separate Rechnung vollständig berichtigt. Die genehmigte Restmenge kann erneut geprüft werden. Ein nach der Schlussrechnung eigenständig genehmigter Nachtrag wird ausschließlich separat weiter abgerechnet.</div>
-                        <field name="sab_purchase_ntg_residual_note" readonly="1" invisible="not sab_purchase_ntg_residual_note"/>
-                        <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" class="btn-secondary"
-                                string="Weitere Teilnachtragsrechnung vorbereiten"
-                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted') or sab_purchase_ntg_separate_document_state == 'cancel'"
-                                confirm="Nur die noch offenen genehmigten NTG-Mengen in einen weiteren Rechnungsentwurf übernehmen? Keine Buchung oder Versand."/>
-                        <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" class="btn-secondary"
-                                string="Stornierten Nachtragsentwurf neu vorbereiten"
-                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted') or sab_purchase_ntg_separate_document_state != 'cancel'"
-                                confirm="Nur die noch offenen genehmigten NTG-Mengen in einen neuen Rechnungsentwurf übernehmen? Der stornierte Beleg bleibt erhalten. Keine Buchung oder Versand."/>
-                        <button name="action_sab_open_ntg_invoice_drafts" type="object" string="Alle separaten Nachtragsrechnungen" class="btn-secondary"
-                                invisible="not sab_purchase_ntg_separate_document_id"/>
-                        <button name="action_sab_open_ntg_separate_history" type="object" string="Teilrechnungen und Berichtigungen" class="btn-secondary" groups="account.group_account_invoice,base.group_system" invisible="not sab_purchase_ntg_separate_document_id"/>
-                        <button name="action_sab_prepare_ntg_residual_final" type="object" class="btn-primary"
-                                string="Restschlussrechnung vorbereiten" invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included')"
-                                confirm="Offene NTG-Restmengen zusammen mit dem Ursprungsvertrag prüfen? Es entsteht nur ein Rechnungsentwurf."/>
-                        <button name="action_sab_prepare_ntg_reissued_final" type="object" class="btn-primary"
-                                string="Berichtigten Nachtrag in Schlussrechnung prüfen"
-                                invisible="sab_purchase_ntg_separate_document_state != 'corrected' or sab_purchase_ntg_final_document_state not in ('none', 'draft')"
-                                confirm="Die vollständig gebuchte Gegenrechnung wird geprüft. Der weiterhin genehmigte Nachtrag wird genau einmal in den Schlussrechnungsentwurf übernommen. Keine Buchung oder Versand."/>
-                    </group>
-                    <button name="action_sab_prepare_ntg_invoice_draft" type="object"
-                            string="Separate Nachtragsrechnung vorbereiten" class="btn-primary"
-                            groups="account.group_account_invoice,base.group_system"
-                            invisible="not sab_purchase_ntg_review or not sab_purchase_ntg_approved_at or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted') or sab_purchase_ntg_separate_document_state != 'none'"
-                            confirm="Nur die dokumentierten zusätzlichen NTG-Positionen als nativen Rechnungs-Prüfentwurf übernehmen? Keine Buchung, kein Versand und keine Abrechnung kopierter Altpositionen."/>
                     <button name="action_sab_prepare_ntg_final_draft" type="object"
                             string="Schlussrechnung mit Nachträgen vorbereiten" class="btn-primary"
                             groups="account.group_account_invoice,base.group_system"
@@ -187,30 +215,6 @@
                     <button name="action_sab_open_ntg_billing_history" type="object"
                             string="Abrechnungshistorie öffnen" class="btn-secondary"
                             groups="account.group_account_invoice,base.group_system"/>
-                    <group string="Kaufmännische Entscheidung – Kundenbeauftragung" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_no_bill_at or state == 'cancel'" groups="sales_team.group_sale_manager,base.group_system">
-                        <field name="sab_purchase_ntg_approval_reference" readonly="sab_purchase_ntg_approved_at"/>
-                        <field name="sab_purchase_ntg_approved_at" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
-                        <field name="sab_purchase_ntg_approved_by_id" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
-                        <field name="sab_purchase_ntg_approved_net" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
-                        <button name="action_sab_purchase_ntg_approve_customer" type="object" string="Kundenbeauftragung dokumentieren" class="btn-primary" invisible="sab_purchase_ntg_approved_at or state != 'draft'" confirm="Liegt ein konkreter Nachweis für die angezeigten zusätzlichen NTG-Positionen vor? Nur deren Netto-Umfang wird festgeschrieben, keine Rechnung oder Bestellung ausgelöst."/>
-                    </group>
-                    <group string="Kaufmännische Entscheidung – Nichtabrechnung" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_approved_at" groups="sales_team.group_sale_manager,base.group_system">
-                        <field name="sab_purchase_ntg_no_bill_reason" readonly="sab_purchase_ntg_no_bill_at"/>
-                        <field name="sab_purchase_ntg_no_bill_at" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
-                        <field name="sab_purchase_ntg_no_bill_by_id" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
-                        <button name="action_sab_purchase_ntg_no_bill" type="object" string="Nachtrag nicht abrechnen" class="btn-secondary"
-                                invisible="sab_purchase_ntg_no_bill_at or state not in ('draft', 'cancel')"
-                                confirm="Diesen konkreten Zusatzmaterialstand nicht zusätzlich abrechnen? Der interne Nachtragsentwurf wird storniert. Bestellungen, Material und der bisherige Auftrag bleiben unverändert."/>
-                        <field name="sab_purchase_ntg_no_bill_reassessment_reason"
-                               invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current or state != 'cancel'"/>
-                        <button name="action_sab_purchase_ntg_reassess_no_bill" type="object"
-                                string="Erneut entscheiden: nicht abrechnen" class="btn-secondary"
-                                invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current or state != 'cancel'"
-                                confirm="Den geänderten, geprüften Materialstand ausdrücklich nicht zusätzlich abrechnen? Die vorherigen Entscheidungen bleiben unverändert nachvollziehbar. Kein Versand und keine Rechnung."/>
-                        <field name="sab_purchase_ntg_no_bill_reassessment_log" readonly="1"
-                               invisible="not sab_purchase_ntg_no_bill_at or not sab_purchase_ntg_no_bill_reassessment_log"/>
-                    </group>
-                    <field name="sab_purchase_ntg_overview_status" readonly="1" invisible="not sab_purchase_ntg_review"/>
                     <group string="Nachtrags- und Abrechnungsübersicht" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_review_ids">
                         <group string="Ursprünglicher Auftrag und dokumentierte Zusatzwerte">
                             <field name="amount_untaxed" string="Ursprünglicher Odoo-Auftrag netto" readonly="1"/>
@@ -244,12 +248,14 @@
                         <list create="0" edit="0" delete="0">
                             <field name="name"/><field name="state"/><field name="sab_revision_reason"/><field name="create_date"/><field name="create_uid"/>
                             <field name="sab_purchase_ntg_overview_status" optional="show"/>
+                            <button name="action_sab_ntg_commercial" type="object" string="Kaufmännisch prüfen"
+                                    groups="sales_team.group_sale_manager,account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_final_document_state" optional="show" groups="account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_final_document_id" optional="hide" groups="account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_separate_document_state" optional="show" groups="account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_separate_document_id" optional="hide" groups="account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_residual_note" optional="show" groups="account.group_account_invoice,base.group_system"/>
-                            <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" string="Weitere separate Rechnung" icon="fa-plus" groups="account.group_account_invoice,base.group_system" invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted')" confirm="Nur die noch offenen genehmigten NTG-Mengen in einen weiteren Rechnungsentwurf übernehmen? Keine Buchung oder Versand."/>
+                            <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" string="Weitere separate Rechnung" icon="fa-plus" groups="account.group_account_invoice,base.group_system" invisible="not sab_purchase_ntg_separate_document_id or not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted')" confirm="Nur die noch offenen genehmigten NTG-Mengen in einen weiteren Rechnungsentwurf übernehmen? Keine Buchung oder Versand."/>
                             <field name="sab_purchase_ntg_separate_correction_document_id" optional="hide" groups="account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_correction_document_id" optional="hide" groups="account.group_account_invoice,base.group_system"/>
                             <field name="sab_purchase_ntg_approved_at" optional="show"/>
@@ -259,22 +265,6 @@
                             <field name="sab_purchase_ntg_no_bill_reason" optional="hide"/>
                             <field name="sab_purchase_ntg_no_bill_at" optional="show"/>
                             <field name="sab_purchase_ntg_no_bill_by_id" optional="show"/>
-                        </list>
-                    </field>
-                    <field name="sab_ntg_empty_draft" invisible="1"/>
-                    <div class="alert alert-warning" role="alert" invisible="not sab_ntg_empty_draft">
-                        Alle zusätzlichen Positionen sind entfallen. Bitte den leeren Nachtragsentwurf vor der Abrechnung prüfen und stornieren.
-                    </div>
-                    <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
-                        <list create="0" edit="0" delete="0" decoration-muted="sab_material_removed">
-                            <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
-                            <field name="sab_purchase_ntg_selected_line_id"/>
-                            <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
-                            <button name="action_sab_open_ntg_catalogue" type="object" string="Kalkulationsartikel suchen" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
-                            <field name="sab_material_removed" column_invisible="1"/>
-                            <field name="optional" column_invisible="1"/>
-                            <field name="sab_extra_material_usage" column_invisible="1"/>
-                            <button name="action_sab_manual_purchase_ntg" type="object" string="Manuell nachkalkulieren" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
                         </list>
                     </field>
                 </page>
@@ -421,6 +411,9 @@
                     <field name="description" string="Angebotstext"/>
                     <field name="work_minutes" placeholder="Arbeitszeit in Minuten"/>
                     <field name="confirm_time" invisible="work_minutes != 0"/>
+                    <div class="alert alert-warning" colspan="2" role="alert" invisible="work_minutes &lt;= 480">
+                        Mehr als acht Stunden je Einheit. Bitte die Minuten und das Dezimalkomma prüfen.
+                    </div>
                 </group>
                 <field name="preview_ready" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="preview_ready">
@@ -567,6 +560,94 @@
                     Separate Nachtragsrechnung gebucht. Bereits gebuchte Mengen werden nicht erneut berechnet. Offene Restmengen können über den Nachtrag weiter abgerechnet werden; eine vorhandene Schlussrechnung bleibt unverändert. Eine Berichtigung erfolgt über die native Aktion Gutschrift erstellen.
                 </div>
             </xpath>
+        </field>
+    </record>
+    <record id="view_sab_ntg_commercial_form" model="ir.ui.view">
+        <field name="name">sale.order.sab.ntg.commercial</field>
+        <field name="model">sale.order</field>
+        <field name="priority">999</field>
+        <field name="arch" type="xml">
+            <form string="Kaufmännische Prüfung zum Hauptauftrag" create="0" delete="0" duplicate="0">
+                <sheet>
+                    <field name="state" invisible="1"/>
+                    <field name="sab_purchase_ntg_review" invisible="1"/>
+                    <field name="sab_purchase_ntg_no_bill_current" invisible="1"/>
+                    <field name="sab_purchase_ntg_no_bill_at" invisible="1"/>
+                    <field name="sab_purchase_ntg_approved_at" invisible="1"/>
+                    <field name="sab_purchase_ntg_final_document_state" invisible="1" groups="account.group_account_invoice,base.group_system"/>
+                    <group>
+                        <field name="sab_revision_of_id" string="Hauptauftrag" readonly="1" options="{'no_open': True}"/>
+                        <field name="name" string="Aktualisiertes Angebot" readonly="1"/>
+                    </group>
+                    <field name="sab_purchase_ntg_source_ids" nolabel="1" readonly="1">
+                        <list create="0" edit="0" delete="0" decoration-muted="sab_material_removed">
+                            <field name="sab_material_removed" column_invisible="1"/>
+                            <field name="sab_cabinet_label"/>
+                            <field name="sab_ntg_offer_position" string="NTG"/>
+                            <field name="odoo_product_id"/>
+                            <field name="quantity"/>
+                            <field name="sab_purchase_ntg_selected_total"/>
+                        </list>
+                    </field>
+                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_no_bill_current">Kaufmännisch entschieden: Dieser konkrete Materialstand wird nicht zusätzlich abgerechnet. Der ursprüngliche Auftrag bleibt die Vertragsgrundlage. Material- und Einkaufsdaten bleiben unverändert.</div>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current">Der entschiedene Materialstand stimmt nicht mehr überein. Eine neue dokumentierte Klärung ist erforderlich; die Entscheidung hebt die Abrechnungssperre nicht auf.</div>
+                    <div class="alert alert-info" role="alert" invisible="not sab_purchase_ntg_approved_at">Kundenbeauftragung dokumentiert: Der zusätzliche Netto-Umfang ist festgeschrieben. Genehmigte Zusatzpositionen können über die gemeinsame Schlussrechnung des Ursprungsauftrags abgerechnet werden. Der ursprüngliche Vertrag bleibt unverändert.</div>
+                    <group string="Kaufmännische Entscheidung – Kundenbeauftragung" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_no_bill_at or state == 'cancel'" groups="sales_team.group_sale_manager,base.group_system">
+                        <field name="sab_purchase_ntg_approval_reference" readonly="sab_purchase_ntg_approved_at"/>
+                        <field name="sab_purchase_ntg_approved_at" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
+                        <field name="sab_purchase_ntg_approved_by_id" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
+                        <field name="sab_purchase_ntg_approved_net" readonly="1" invisible="not sab_purchase_ntg_approved_at"/>
+                        <button name="action_sab_purchase_ntg_approve_customer" type="object" string="Kundenbeauftragung dokumentieren" class="btn-primary" invisible="sab_purchase_ntg_approved_at or state != 'draft'" confirm="Liegt ein konkreter Nachweis für die angezeigten zusätzlichen NTG-Positionen vor? Nur deren Netto-Umfang wird festgeschrieben, keine Rechnung oder Bestellung ausgelöst."/>
+                    </group>
+                    <group string="Kaufmännische Entscheidung – Nichtabrechnung" invisible="not sab_purchase_ntg_review or sab_purchase_ntg_approved_at" groups="sales_team.group_sale_manager,base.group_system">
+                        <field name="sab_purchase_ntg_no_bill_reason" readonly="sab_purchase_ntg_no_bill_at"/>
+                        <field name="sab_purchase_ntg_no_bill_at" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
+                        <field name="sab_purchase_ntg_no_bill_by_id" readonly="1" invisible="not sab_purchase_ntg_no_bill_at"/>
+                        <button name="action_sab_purchase_ntg_no_bill" type="object" string="Nachtrag nicht abrechnen" class="btn-secondary"
+                                invisible="sab_purchase_ntg_no_bill_at or state not in ('draft', 'cancel')"
+                                confirm="Diesen konkreten Zusatzmaterialstand nicht zusätzlich abrechnen? Der interne Nachtragsentwurf wird storniert. Bestellungen, Material und der bisherige Auftrag bleiben unverändert."/>
+                        <field name="sab_purchase_ntg_no_bill_reassessment_reason"
+                               invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current or state != 'cancel'"/>
+                        <button name="action_sab_purchase_ntg_reassess_no_bill" type="object"
+                                string="Erneut entscheiden: nicht abrechnen" class="btn-secondary"
+                                invisible="not sab_purchase_ntg_no_bill_at or sab_purchase_ntg_no_bill_current or state != 'cancel'"
+                                confirm="Den geänderten, geprüften Materialstand ausdrücklich nicht zusätzlich abrechnen? Die vorherigen Entscheidungen bleiben unverändert nachvollziehbar. Kein Versand und keine Rechnung."/>
+                        <field name="sab_purchase_ntg_no_bill_reassessment_log" readonly="1"
+                               invisible="not sab_purchase_ntg_no_bill_at or not sab_purchase_ntg_no_bill_reassessment_log"/>
+                    </group>
+                    <field name="sab_purchase_ntg_overview_status" readonly="1" invisible="not sab_purchase_ntg_review"/>
+                    <group string="Bestehende Belege" invisible="not sab_purchase_ntg_separate_document_id" groups="account.group_account_invoice,base.group_system">
+                        <field name="sab_purchase_ntg_separate_document_state" readonly="1"/>
+                        <field name="sab_purchase_ntg_separate_document_id" readonly="1" invisible="not sab_purchase_ntg_separate_document_id"/>
+                        <button name="action_sab_open_ntg_separate_document" type="object" string="Separate Nachtragsrechnung öffnen" class="btn-secondary"
+                                invisible="not sab_purchase_ntg_separate_document_id"/>
+                        <field name="sab_purchase_ntg_separate_correction_document_id" readonly="1" invisible="not sab_purchase_ntg_separate_correction_document_id"/>
+                        <button name="action_sab_open_ntg_separate_correction_document" type="object" string="Nachtragsberichtigung öffnen" class="btn-secondary"
+                                invisible="not sab_purchase_ntg_separate_correction_document_id"/>
+                        <div class="text-warning" colspan="2" invisible="sab_purchase_ntg_separate_document_state != 'correction_draft'">Die separate Berichtigung muss zuerst vollständig gebucht werden. Keine automatische neue Abrechnung.</div>
+                        <div class="text-warning" colspan="2" invisible="sab_purchase_ntg_separate_document_state != 'corrected'">Separate Rechnung vollständig berichtigt. Die genehmigte Restmenge kann erneut geprüft werden. Ein nach der Schlussrechnung eigenständig genehmigter Nachtrag wird ausschließlich separat weiter abgerechnet.</div>
+                        <field name="sab_purchase_ntg_residual_note" readonly="1" invisible="not sab_purchase_ntg_residual_note"/>
+                        <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" class="btn-secondary"
+                                string="Weitere Teilnachtragsrechnung vorbereiten"
+                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted') or sab_purchase_ntg_separate_document_state == 'cancel'"
+                                confirm="Nur die noch offenen genehmigten NTG-Mengen in einen weiteren Rechnungsentwurf übernehmen? Keine Buchung oder Versand."/>
+                        <button name="action_sab_prepare_ntg_next_invoice_draft" type="object" class="btn-secondary"
+                                string="Stornierten Nachtragsentwurf neu vorbereiten"
+                                invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included_posted') or sab_purchase_ntg_separate_document_state != 'cancel'"
+                                confirm="Nur die noch offenen genehmigten NTG-Mengen in einen neuen Rechnungsentwurf übernehmen? Der stornierte Beleg bleibt erhalten. Keine Buchung oder Versand."/>
+                        <button name="action_sab_open_ntg_invoice_drafts" type="object" string="Alle separaten Nachtragsrechnungen" class="btn-secondary"
+                                invisible="not sab_purchase_ntg_separate_document_id"/>
+                        <button name="action_sab_open_ntg_separate_history" type="object" string="Teilrechnungen und Berichtigungen" class="btn-secondary" groups="account.group_account_invoice,base.group_system" invisible="not sab_purchase_ntg_separate_document_id"/>
+                        <button name="action_sab_prepare_ntg_residual_final" type="object" class="btn-primary"
+                                string="Restschlussrechnung vorbereiten" invisible="not sab_purchase_ntg_residual_note or sab_purchase_ntg_final_document_state not in ('none', 'not_included')"
+                                confirm="Offene NTG-Restmengen zusammen mit dem Ursprungsvertrag prüfen? Es entsteht nur ein Rechnungsentwurf."/>
+                        <button name="action_sab_prepare_ntg_reissued_final" type="object" class="btn-primary"
+                                string="Berichtigten Nachtrag in Schlussrechnung prüfen"
+                                invisible="sab_purchase_ntg_separate_document_state != 'corrected' or sab_purchase_ntg_final_document_state not in ('none', 'draft')"
+                                confirm="Die vollständig gebuchte Gegenrechnung wird geprüft. Der weiterhin genehmigte Nachtrag wird genau einmal in den Schlussrechnungsentwurf übernommen. Keine Buchung oder Versand."/>
+                    </group>
+                </sheet>
+            </form>
         </field>
     </record>
 </odoo>

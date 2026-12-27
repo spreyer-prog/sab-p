@@ -226,6 +226,13 @@ class TestSabOfferCalculationWorkspaces(TransactionCase):
         self.assertEqual(ntg.get("invisible"), "not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids")
         self.assertTrue(ntg.xpath(".//field[@name='sab_purchase_ntg_review_ids']"))
         self.assertTrue(ntg.xpath(".//field[@name='sab_purchase_ntg_source_ids']"))
+        self.assertFalse(ntg.xpath(".//button[contains(@name,'invoice') or contains(@name,'bill')]"))
+        self.assertFalse(arch.xpath("//button[@name='action_sab_prepare_ntg_invoice_draft']"))
+        billing, = arch.xpath("//page[@name='sab_ntg_billing']")
+        self.assertEqual(billing.get('invisible'), 'sab_purchase_ntg_review or not sab_purchase_ntg_review_ids')
+        self.assertTrue(arch.xpath("//header/button[@name='action_sab_send_ntg_offer']"))
+        for button in arch.xpath("//header/button[@name='action_confirm' or @name='action_quotation_send' or starts-with(@id,'create_invoice')]"):
+            self.assertIn('sab_purchase_ntg_review', button.get('invisible', ''))
         self.assertTrue(arch.xpath("//header/button[@name='action_sab_open_purchase_ntg_reviews']"))
         calc = arch.xpath("//page[@name='sab_calculation']")[0]
         schematic = calc.xpath(".//field[@name='schematic_reference']")[0]
