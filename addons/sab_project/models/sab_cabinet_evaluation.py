@@ -6,7 +6,9 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_bom_material_comparison import _table, _money
-from .sab_odoo_purchase_project_status import _verified_native_requirement_quantities
+from .sab_odoo_purchase_project_status import (
+    _verified_native_requirement_quantities, _reconciled_native_requirement_quantities,
+)
 from .sab_receipt_cost import check_receipt_company_currency, project_purchase_net_cost
 from .sab_project_controlling import _contract_basis
 from .sab_finished_output import _read_reviewed_output_costs
@@ -86,6 +88,28 @@ def _cost_status(known, uncertain, incomplete, currency):
     return _money(known, currency)
 
 
+def _open_purchase_balance(ordered, received, unit_net):
+    """Remaining commercial quantity/value, never inventory valuation."""
+    if any(not isfinite(value) or value < 0 for value in (ordered, received, unit_net)):
+        raise ValueError('Ungültige Bestell-/Empfangsmenge oder Netto-EK')
+    remaining = max(ordered - received, 0.0)
+    amount = remaining * unit_net
+    if not isfinite(amount):
+        raise ValueError('Ungültiger offener Bestellwert')
+    return remaining, amount
+
+
+def _open_purchase_value_text(details, currency, uncertain=False):
+    """Expose a known subtotal without inventing missing receipt amounts."""
+    if not details:
+        return _('Nicht erfasst / Zuordnung prüfen') if uncertain else _('Keine bestätigte Bestellposition nachgewiesen')
+    amount, missing = _known_subtotal(row['open_value'] for row in details)
+    value = _money(amount, currency)
+    if missing or uncertain:
+        return _('%s (nur nachgewiesene Werte; Zuordnung prüfen)') % value
+    return value
+
+
 class SaleOrderCabinetEvaluation(models.Model):
     _inherit = 'sale.order'
 
@@ -126,7 +150,7 @@ class SaleOrderCabinetEvaluation(models.Model):
         notice = _('Beauftragte Originalaufträge des Projekts. Dokumentierte zusätzliche NTG-Planzeiten sind separat ausgewiesen; offene und abweichende Nachträge sind nicht eingerechnet.')
         return orders, notice
 
-    def _sab_cabinet_ordered_ek(self, bom):
+    def _sab_cabinet_ordered_ek(self, bom, receipt_rows=None):
         """Confirmed net purchase amounts only. Never count an entire grouped PO line per UV."""
         if not bom:
             return 0.0, False, True
@@ -163,6 +187,12 @@ class SaleOrderCabinetEvaluation(models.Model):
             if line.order_id.state not in ('purchase', 'done'):
                 incomplete = True
                 continue
+            detail = {'purchase': line.order_id.name, 'article': line.product_id.display_name,
+                      'requirement': requirement.name, 'unit': '', 'ordered': None,
+                      'received': None, 'open': None, 'open_value': None,
+                      'status': _('Zuordnung oder Wareneingang prüfen')}
+            if receipt_rows is not None:
+                receipt_rows.append(detail)
             try:
                 requirement._sab_check_bom_source()
                 line._sab_check_persisted_material_allocations()
@@ -183,6 +213,25 @@ class SaleOrderCabinetEvaluation(models.Model):
                     incomplete = True
             except (ValidationError, ValueError):
                 uncertain = True
+                continue
+            if receipt_rows is not None:
+                try:
+                    # Reuse the reconciled native receipt history, including
+                    # returns and exact allocation quantities, not the whole PO line.
+                    checked_ordered, received = _reconciled_native_requirement_quantities(
+                        requirement, line, round_quantity=False)
+                    if abs(checked_ordered - ordered) > max(1e-9, abs(ordered) * 1e-12):
+                        raise ValidationError(_('Bestellmengen stimmen nicht überein.'))
+                    remaining, open_value = _open_purchase_balance(ordered, received, net)
+                    unit = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+                    detail.update(unit=unit.display_name, ordered=ordered, received=received,
+                                  open=remaining, open_value=open_value,
+                                  status=(_('Überlieferung') if received > ordered + 1e-9 else
+                                          _('Offen') if remaining > 1e-9 else _('Vollständig geliefert')))
+                except (AccessError, ValidationError, ValueError, OverflowError):
+                    # The verified order EK is still valid, but no receipt
+                    # quantity or open value may be guessed.
+                    pass
         return total, uncertain, incomplete
 
     def _sab_documented_cabinet_plan(self, order, cabinets):
@@ -262,15 +311,16 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'wiring': _sum_known([v / 60 for v in items.mapped('wiring_time_minutes')]),
                        'testing': _sum_known([v / 60 for v in items.mapped('testing_time_minutes')]),
                        'planned': _sum_known(items.mapped('total_hours')), 'ordered': 0.0,
-                       'uncertain': False, 'incomplete': True, 'actual': None, 'draft': None,
+                       'uncertain': False, 'incomplete': True, 'receipt_rows': [], 'actual': None, 'draft': None,
                        'issued': None, 'labor': None, 'state': _('Nicht begonnen'),
                        'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None}
                 row['planned_with_ntg'] = _sum_known((row['planned'], row['ntg_planned']))
                 if order.state in ('sale', 'done'):
                     try:
-                        row['ordered'], row['uncertain'], row['incomplete'] = self._sab_cabinet_ordered_ek(bom)
+                        row['ordered'], row['uncertain'], row['incomplete'] = self._sab_cabinet_ordered_ek(bom, row['receipt_rows'])
                     except (AccessError, ValidationError, ValueError):
                         row['ordered'], row['uncertain'] = 0.0, True
+                        row['receipt_rows'] = []
                 if production:
                     row['state'] = dict(production._fields['state']._description_selection(env)).get(production.state, production.state)
                     try:
@@ -337,7 +387,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                         label += ' (%+.1f %%)' % (100 * diff / row['planned_with_ntg'])
                     return Markup('<span class="%s">%s</span>') % (
                         'text-danger' if diff > 0 else 'text-success' if diff < 0 else '', label)
-                money_rows, time_rows = [], []
+                money_rows, time_rows, receipt_rows = [], [], []
                 for row in rows:
                     currency = row['currency']
                     cost_currency = row['cost_currency']
@@ -347,7 +397,14 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _money(row['auxiliary'], currency), _money(row['auxiliary_actual'], cost_currency),
                         _money(row['other_actual'], cost_currency),
                         _money(row['issued'], cost_currency), _money(row['labor'], cost_currency),
-                        _money(row['finished_value'], cost_currency)))
+                        _money(row['finished_value'], cost_currency),
+                        _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'])))
+                    for detail in row['receipt_rows']:
+                        def qty(key):
+                            return _('Nicht erfasst') if detail[key] is None else '%.9g' % detail[key]
+                        receipt_rows.append((label, detail['purchase'], detail['article'], detail['requirement'],
+                            detail['unit'], qty('ordered'), qty('received'), qty('open'),
+                            _money(detail['open_value'], cost_currency), detail['status']))
                     time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
                         hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
                         hours(row['draft']), row['ntg_status'], row['ntg_reference']))
@@ -375,7 +432,10 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _currency_total_text(rows, 'cost_currency', ordered_total),
                         money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
                         money_total('other_actual'), money_total('issued'), money_total('labor'),
-                        money_total('finished_value')))
+                        money_total('finished_value'),
+                        _currency_total_text(rows, 'cost_currency', lambda members, currency:
+                            _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
+                                currency, any(member['uncertain'] for member in members)))))
                     time_rows.append((_('Gesamt'), '', hours_total('planned'), hours_total('ntg_planned'),
                         hours_total('planned_with_ntg'), hours_total('actual'), delta(total),
                         pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
@@ -391,17 +451,23 @@ class SaleOrderCabinetEvaluation(models.Model):
                 except AccessError:
                     unassigned = _('Nicht erfasst')
                 order.sab_cabinet_evaluation_html = Markup(
-                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<p>%s</p><p>%s</p>') % (
+                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<p>%s</p><p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
-                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert')], money_rows),
+                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert'),
+                            _('Offener Bestellwert (Netto)')], money_rows),
+                    _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
+                    _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
+                            _('Einheit'), _('Bestellt'), _('Netto erhalten'), _('Offen'), _('Offener Bestellwert (Netto)'),
+                            _('Wareneingang')], receipt_rows) if receipt_rows else
+                        Markup('<p>%s</p>') % _('Keine bestätigten Bestellpositionen nachgewiesen.'),
                     _('Fertigungszeiten Soll / Ist'),
                     _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll Ursprung'), _('NTG genehmigt'),
                             _('Soll inkl. NTG'), _('Ist gebucht'), _('Abweichung inkl. NTG'),
                             _('Mechanik Ursprung / Ist'), _('Verdrahtung Ursprung / Ist'),
                             _('Prüfung Ursprung / Ist'), _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Bestell-EK, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

@@ -4163,6 +4163,41 @@ class TestMaterialControl(TransactionCase):
         original.action_create_standard_purchase_orders()
         return package, cabinets, original, original.odoo_purchase_order_id.ensure_one(), addition
 
+    def test_cabinet_evaluation_open_order_value_tracks_native_partial_receipt(self):
+        from odoo import fields
+        package, cabinets, original, purchase, _article = self._buyer_matrix_extra_fixture()
+        order = package.order_id.sudo()
+        self.assertTrue(all(not row['receipt_rows'] for row in order._sab_cabinet_evaluation_rows(order)))
+        purchase.button_confirm()
+        if purchase.state == 'to approve':
+            purchase.button_approve()
+        self.assertEqual(purchase.state, 'purchase')
+        purchase._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
+
+        def check(received, remaining):
+            rows = order._sab_cabinet_evaluation_rows(order)
+            self.assertEqual(len(rows), 2)
+            details = [detail for row in rows for detail in row['receipt_rows']]
+            self.assertEqual(len(details), 2)
+            self.assertTrue(all(detail['purchase'] == purchase.name for detail in details))
+            self.assertTrue(all(detail['ordered'] == 6 for detail in details))
+            self.assertTrue(all(detail['open'] == detail['ordered'] - detail['received'] for detail in details))
+            self.assertAlmostEqual(sum(detail['received'] for detail in details), received)
+            self.assertAlmostEqual(sum(detail['open'] for detail in details), remaining)
+            self.assertAlmostEqual(sum(detail['open_value'] for detail in details), remaining * 10)
+            self.assertAlmostEqual(sum(row['ordered'] for row in rows), 120)
+
+        check(0, 12)
+        for qty, received, remaining in ((4, 4, 8), (8, 12, 0)):
+            entry = self.env['sab.receipt.entry'].browse(purchase.action_sab_receipt_entry()['res_id'])
+            entry.delivery_note = 'SYN-EVALUATION-%s' % qty
+            self.assertEqual(len(entry.line_ids), 1)
+            entry.line_ids.delivery_qty = qty
+            entry.action_book()
+            self.env.invalidate_all()
+            check(received, remaining)
+        self.assertFalse(purchase.invoice_ids)
+
     def test_buyer_matrix_new_demand_after_issued_order(self):
         package, cabinets, original, purchase, article = self._buyer_matrix_extra_fixture()
         purchase.button_confirm()
