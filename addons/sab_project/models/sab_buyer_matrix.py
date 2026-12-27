@@ -285,10 +285,13 @@ class BuyerMatrix(models.Model):
         return cabinets, rows, version
 
     def _sab_buyer_locked_lines(self, cabinets, *, lock=False):
-        held = cabinets._sab_production_blocked_bom_ids(lock=lock)
+        # A cabinet lock prevents additions. A procurement or offer lock
+        # protects only the existing allocation, even on a one-line cabinet.
+        held = {cid: _("Fertigung bereits in Bearbeitung. Bitte die Änderung mit der Technik abstimmen.")
+                for cid in cabinets._sab_production_blocked_bom_ids(lock=lock)}
         if self.sab_prepick_state in ("open", "review"):
-            held.update(cabinets.ids)
-        blocked = set()
+            held.update(dict.fromkeys(cabinets.ids, _("Bitte zuerst die Vorkommissionierung abschließen.")))
+        blocked = {}
         lines = self.line_ids.filtered(lambda line: not line.sab_material_removed)
         reqs = self.env["sab.purchase.requirement"].sudo().search([("bom_line_id", "in", lines.ids)])
         moved = self.env["stock.move"].sudo().search([
@@ -296,16 +299,36 @@ class BuyerMatrix(models.Model):
         ]).sab_purchase_requirement_id
         orders = reqs.odoo_purchase_line_id.order_id
         drafts = orders.filtered(lambda order: _draft_open(order, self.env.company))
-        protected = (moved | reqs.filtered(lambda r: r.state not in ("open", "cancel")
-                     or r.purchase_order_line_id or r.stock_movement_id or r.sab_commission_batch_id
-                     or (r.odoo_purchase_line_id and (r.state != "open" or r.odoo_purchase_line_id.order_id not in drafts
-                         or not _draft_editable(r.odoo_purchase_line_id)))
-                     or any(m.movement_type not in ("reserve", "release") for m in r.stock_movement_ids)))
-        locked = set((protected.bom_line_id | lines._sab_approved_quantity_materials()).ids)
+        locked = {}
+        for req in reqs:
+            order_line = req.odoo_purchase_line_id
+            if req.sab_commission_batch_id:
+                reason = _("Bitte die laufende Kommissionierliste abschließen oder verwerfen.")
+            elif (req.stock_movement_id
+                  or any(m.movement_type not in ("reserve", "release") for m in req.stock_movement_ids)):
+                reason = _("Material wurde bereits gebucht oder entnommen.")
+            elif req.purchase_order_line_id or (order_line and order_line.order_id not in drafts):
+                reason = _("Bestellung bereits ausgelöst oder mit Folgebelegen verknüpft.")
+            elif req in moved:
+                reason = _("Für diese Position bestehen bereits Lagerbewegungen.")
+            elif req.state not in ("open", "cancel") or (order_line and req.state != "open"):
+                reason = _("Der Materialbedarf ist nicht mehr offen.")
+            elif order_line and not _draft_editable(order_line):
+                reason = _("Sonderkonditionen oder Lieferbestätigung im Bestellentwurf prüfen.")
+            else:
+                continue
+            locked[req.bom_line_id.id] = reason
+        for line in lines._sab_approved_quantity_materials():
+            locked[line.id] = _("Diese Massenmehrung wurde bereits vom Kunden beauftragt.")
         for line in lines:
-            if (line.id in locked or line.source_cabinet_bom_id.id in held or not line.source_cabinet_line_id
-                    or not _editable_ntg(line)):
-                blocked.add((line.source_cabinet_bom_id.id, material_key(line._sab_material_row())))
+            cid = line.source_cabinet_bom_id.id
+            reason = held.get(cid) or locked.get(line.id)
+            if not reason and not line.source_cabinet_line_id:
+                reason = _("Die Zuordnung zur Einzelstückliste fehlt.")
+            if not reason and not _editable_ntg(line):
+                reason = _("Bitte den bereits bearbeiteten Nachtrag mit dem Vertrieb abstimmen.")
+            if reason:
+                blocked[cid, material_key(line._sab_material_row())] = reason
         return held, blocked
 
     def _sab_buyer_draft_plan(self, lines, lock):
@@ -414,23 +437,17 @@ class BuyerMatrix(models.Model):
         index = {line.id: line for line in self.line_ids}
         cells = defaultdict(lambda: defaultdict(list))
         suppliers = defaultdict(set)
-        editable = set()
         for row in current:
             if row["removed"]:
                 continue
             key, cid = material_key(row), row["cabinet_id"]
-            writable = (cid, key) not in blocked
-            if writable:
-                editable.add(cid)
+            reason = blocked.get((cid, key), "")
             line = index[row["id"]]
             if line.supplier_product_id:
                 suppliers[key].add(line.supplier_product_id.supplier_id.name or "")
             cells[key][str(cid)].append(dict(id=line.id, qty=line.quantity, price=line.unit_purchase_price,
-                editable=writable, label=" · ".join(filter(None, (row.get("lv"), row.get("bmk"))))))
-        # An empty cabinet can receive its first article. An already priced
-        # supplement is still read-only, even if its draft allows additions.
-        present = {row["cabinet_id"] for row in current if not row["removed"]}
-        editable.update(set(cabinets.ids) - present - held)
+                editable=not reason, lockedReason=reason,
+                label=" · ".join(filter(None, (row.get("lv"), row.get("bmk"))))))
         # A product with multiple valid suppliers requires explicit selection.
         candidates = defaultdict(list)
         product_ids = {row["odoo_product_id"] for row in current if not row["removed"] and row["odoo_product_id"]}
@@ -460,8 +477,9 @@ class BuyerMatrix(models.Model):
             and (r.quantity_to_order > 0 if r.quantity_to_order_manual else r.shortage_quantity > 1e-9))
         return dict(version=version, order_name=self.procurement_reference or self.name,
                     currency=order.company_id.currency_id.name, rows=rows,
-                    columns=[dict(id=cid, name=name, editable=False, correctable=cid in editable,
-                                  can_add=cid not in held) for cid, name in labels],
+                    columns=[dict(id=cid, name=name, editable=False, correctable=cid not in held,
+                                  can_add=cid not in held, correctionBlockedReason=held.get(cid, ""))
+                             for cid, name in labels],
                     offer=_total(baseline), current=_total(current),
                     prepick=self.sab_prepick_state, has_orders=self.sab_has_orders, covered=self.sab_buy_done,
                     pending_extras=len(pending_extras))
@@ -538,8 +556,11 @@ class BuyerMatrix(models.Model):
         affected = self.env["sab.project.bom.line"]
         for key in groups:
             lines = self._sab_matrix_group_for_key(key).line_ids.filtered(lambda l: l.source_cabinet_bom_id == cabinet)
-            if (cabinet.id in held or (cabinet.id, key) in blocked or not set(groups[key]).issubset(lines.ids)):
-                raise ValidationError(_("Diese Materialzuordnung ist geschützt. Prüfen Sie Bestellung, Buchungen und Nachtragskalkulation."))
+            reason = held.get(cabinet.id) or blocked.get((cabinet.id, key))
+            if reason:
+                raise ValidationError(reason)
+            if not set(groups[key]).issubset(lines.ids):
+                raise ValidationError(_("Die Materialzuordnung wurde geändert. Bitte die Matrix neu öffnen."))
             affected |= lines
         draft_lines, drafts = self._sab_buyer_draft_plan(affected, lock)
         extra_rows = [row for row, _, _label in additions]
@@ -554,7 +575,8 @@ class BuyerMatrix(models.Model):
                                 numbers, linked_ids=linked_ids, offered=offered)
         # New rows already have their own usage selector. Pending NTG changes
         # update the unpriced supplement directly, never a second offer line.
-        preclassified = {"0"} | {str(line.id) for line in affected if line.sab_extra_material_usage == "ntg"}
+        preclassified = {"0"} | {str(line.id) for line in affected
+                                 if line.sab_extra_material_usage in ("internal", "ntg")}
         for difference in review["changes"]:
             if difference.get("decision_key") in preclassified:
                 for field in ("decision_key", "decision_kind", "extra_qty"):

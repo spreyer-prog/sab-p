@@ -63,6 +63,30 @@ class TechnicalMatrix(models.Model):
 
     sab_overview_children = fields.Json(
         string='Einzelstücklisten', compute='_compute_sab_overview_children', compute_sudo=False)
+    sab_overview_has_total = fields.Boolean(
+        compute='_compute_sab_overview_has_total', search='_search_sab_overview_has_total', compute_sudo=False)
+
+    def _sab_visible_total_orders(self):
+        # A purchase approver can read BOMs without reading sales orders.
+        # Never traverse order_id.sab_bom_ids in a queue search domain.
+        return self.search([('bom_scope', '=', 'total'), ('state', '!=', 'cancel')]).order_id.ids
+
+    @api.depends('order_id', 'order_id.sab_bom_ids.state', 'order_id.sab_bom_ids.bom_scope')
+    def _compute_sab_overview_has_total(self):
+        orders = set(self._sab_visible_total_orders())
+        for bom in self:
+            bom.sab_overview_has_total = bom.order_id.id in orders
+
+    @api.model
+    def _search_sab_overview_has_total(self, operator, value):
+        if operator not in ('in', 'not in', '=', '!='):
+            return NotImplemented
+        allowed = set(value) if operator in ('in', 'not in') else {value}
+        if operator in ('!=', 'not in'):
+            allowed = {False, True} - allowed
+        if not allowed or allowed == {False, True}:
+            return [] if allowed else [('id', 'in', [])]
+        return [('order_id', 'in' if True in allowed else 'not in', self._sab_visible_total_orders())]
 
     @api.depends_context('uid', 'company', 'lang')
     @api.depends('bom_scope', 'order_id', 'project_id', 'source_cabinet_bom_ids',
@@ -186,7 +210,8 @@ class TechnicalMatrix(models.Model):
             raise ValidationError(_('Die Auswahl enthält eine auftragsfremde oder nicht aktive Einzelstückliste.'))
         if lock:
             self._sab_lock_technical_boms()
-            self.invalidate_recordset(['line_ids', 'sab_material_revision', 'sab_material_baseline_known'])
+            self.invalidate_recordset(['line_ids', 'sab_material_revision', 'sab_material_baseline_known',
+                                       'sab_technical_draft_usage'])
             self.line_ids.invalidate_recordset()
         self.line_ids.check_access('read')
         editable = self.filtered(lambda bom: bom.state == 'draft' and not bom.sab_handover_package_id)
@@ -219,6 +244,7 @@ class TechnicalMatrix(models.Model):
             'id': b.id, 'order': order.id, 'company': order.company_id.id,
             'revision': b.sab_material_revision, 'state': b.state, 'name': names[b.id],
             'package': b.sab_handover_package_id.id, 'rows': snapshots[b.id],
+            'usage': b.sab_technical_draft_usage,
             'handover': b.sab_handover_package_id.purchase_release_state,
             'package_revision': b.sab_handover_package_id.sab_material_revision,
         } for b in boms])
@@ -315,10 +341,17 @@ class TechnicalMatrix(models.Model):
                 blocks[cabinet.id] = False
         return blocks
 
+    def _sab_grid_quoted_keys(self):
+        self.ensure_one()
+        return {material_key(r) for r in self.sab_material_baseline or [] if not r.get('removed')}
+
     def action_sab_technical_grid(self):
         company, boms, editable, names, snapshots, version = self._sab_grid_state()
         blocks = boms._sab_grid_correction_blocks()
+        quoted = {b.id: b._sab_grid_quoted_keys() for b in boms}
         columns = [{'id': b.id, 'name': names[b.id], 'editable': b in editable,
+                    'quotedKeys': sorted(quoted[b.id]) if (b.sab_material_baseline_known if b in editable
+                                                          else b.sab_handover_package_id) else None,
                     'correctable': b.id in blocks and not blocks[b.id],
                     'correctionBlockedReason': blocks.get(b.id) or '',
                     'state': b.state,
@@ -342,7 +375,11 @@ class TechnicalMatrix(models.Model):
                     rows[key] = dict(_article(product, line.unit, line.optional, key, company), cells={})
                 supplier = line.supplier_product_id.supplier_id
                 suppliers[key].add(supplier.name if supplier else '')
+                ask = (bom in editable and bom.sab_material_baseline_known and key not in quoted[bom.id]
+                       and bool(entry.get('odoo_product_id')) and not line.optional)
+                usage = (bom.sab_technical_draft_usage or {}).get(f'{line.id}/{key}') if ask else None
                 rows[key]['cells'].setdefault(str(bom.id), []).append({
+                    'needs_usage': ask, 'usage': usage or '',
                     'id': line.id, 'qty': line.quantity, 'label': allocation_label(entry)})
         for key, values in suppliers.items():
             if values - {''}:
@@ -398,6 +435,12 @@ class TechnicalMatrix(models.Model):
 
     def action_sab_technical_save(self, version, changes):
         company, boms, editable, _names, snapshots, _version = self._sab_grid_state(version, lock=True)
+        # A saved choice is only a suggestion for the release dialog. It cannot
+        # create an offer, classify a released line or alter a purchase order.
+        if not isinstance(changes, list) or not all(isinstance(item, dict) for item in changes):
+            raise ValidationError(_('Ungültige Mengenänderung.'))
+        changes = [dict(item) for item in changes]
+        choices = [item.pop('usage', None) for item in changes]
         try:
             validate_edits(changes, set(editable.ids), snapshots)
             available = {material_key(r) for rows in snapshots.values() for r in rows if not r.get('removed')}
@@ -406,16 +449,28 @@ class TechnicalMatrix(models.Model):
 
         lines = {line.id: line for line in editable.line_ids}
         sequences = {b.id: max(b.line_ids.mapped('sequence'), default=0) for b in editable}
+        quoted = {b.id: b._sab_grid_quoted_keys() for b in editable}
+        drafts = {b.id: dict(b.sab_technical_draft_usage or {}) for b in editable}
+        new_usages = []
         creates, updates, removals, additions = [], [], [], {}
-        for change in changes:
+        for change, usage in zip(changes, choices):
             cid, key, line_id, qty = (change[k] for k in ('bom_id', 'key', 'line_id', 'qty'))
+            if usage is not None:
+                if (usage not in ('project_ntg', 'project_internal') or not qty or key in quoted[cid]
+                        or not (key.startswith('odoo:') and key.endswith(':0'))
+                        or not self.browse(cid).sab_material_baseline_known):
+                    raise ValidationError(_('Die Verwendung passt nicht zum neuen Artikel dieses Verteilers.'))
+                if line_id:
+                    drafts[cid][f'{line_id}/{key}'] = usage
             if not line_id:
                 if key not in additions:
                     additions[key] = self._sab_grid_add_values(key, available, company)
                 sequences[cid] += 10
                 creates.append(dict(additions[key], bom_id=cid, quantity=qty, sequence=sequences[cid]))
+                new_usages.append((cid, key, usage))
             elif not qty:
                 removals.append(line_id)
+                drafts[cid].pop(f'{line_id}/{key}', None)
             elif qty != lines[line_id].quantity:
                 updates.append((lines[line_id], qty))
 
@@ -429,7 +484,14 @@ class TechnicalMatrix(models.Model):
             if removals:
                 Line.browse(removals).unlink()
             if creates:
-                Line.create(creates)._sab_validate_material_values()
+                created = Line.create(creates)
+                created._sab_validate_material_values()
+                for line, (cid, key, usage) in zip(created, new_usages):
+                    if usage:
+                        drafts[cid][f'{line.id}/{key}'] = usage
+            for bom in targets:
+                if drafts[bom.id] != (bom.sab_technical_draft_usage or {}):
+                    bom._sab_material_metadata({'sab_technical_draft_usage': drafts[bom.id]})
         notice = cost_notice([r for b in targets for r in snapshots[b.id]],
                              [r for b in targets for r in b._sab_material_rows()], company.currency_id.name)
         return dict(self.action_sab_technical_grid(), cost_notice=notice)
@@ -439,11 +501,18 @@ class TechnicalMatrix(models.Model):
         for line in self.line_ids:
             product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
             numbers[material_key(line._sab_material_row())] = _number(product)
-        return [cabinet_review(b.id, names[b.id],
-                               b.sab_material_baseline if b.sab_material_baseline_known else None,
-                               snapshots[b.id], numbers,
-                               linked_ids=set(b.line_ids.filtered(lambda line: line._sab_quantity_eligible()).ids))
-                for b in self]
+        results = []
+        for b in self:
+            review = cabinet_review(b.id, names[b.id],
+                                    b.sab_material_baseline if b.sab_material_baseline_known else None,
+                                    snapshots[b.id], numbers,
+                                    linked_ids=set(b.line_ids.filtered(lambda line: line._sab_quantity_eligible()).ids))
+            for item in review['changes']:
+                if item.get('decision_kind') == 'new':
+                    identity = f"{item['decision_key']}/{item['material_key']}"
+                    item['usage'] = (b.sab_technical_draft_usage or {}).get(identity, '')
+            results.append(review)
+        return results
 
     def _sab_apply_technical_decisions(self, plan, new_ids=None):
         """Under the order/BOM locks, on the released package and its exact sources."""
@@ -522,6 +591,7 @@ class TechnicalMatrix(models.Model):
                        'require_individual_cabinet_release': True,
                        'cabinet_bom_ids': [Command.set(selected.ids)]})
             package_id = wizard.action_create_procurement_package()['res_id']
+            selected.filtered('sab_technical_draft_usage')._sab_material_metadata({'sab_technical_draft_usage': False})
             if plan:
                 package = self.browse(package_id)
                 notes = package._sab_apply_technical_decisions(plan)

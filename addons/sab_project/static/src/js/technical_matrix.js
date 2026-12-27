@@ -61,8 +61,11 @@ function prepareRow(row, columns, correction = null) {
     const cells = columns.map((column) => {
         const entries = row.cells?.[column.id] || [];
         const editable = column.editable && (entries.length > 0 || row.can_add !== false);
-        const lines = (entries.length ? entries : [{ id: 0, qty: 0 }]).map((line) => ({
+        const needsUsage = !entries.length && !row.optional && row.key.startsWith("odoo:") &&
+            Array.isArray(column.quotedKeys) && !column.quotedKeys.includes(row.key);
+        const lines = (entries.length ? entries : [{ id: 0, qty: 0, needs_usage: needsUsage }]).map((line) => ({
             ...line, value: line.qty, text: line.id ? displayQty.format(line.qty) : "",
+            originalUsage: line.usage || "", usage: line.usage || "",
         }));
         return { column, editable, lines };
     });
@@ -125,6 +128,11 @@ export class TechnicalRow extends Component {
         this.props.row.previous = null;
         line.text = ev.target.value;
         line.value = parseTechnicalQuantity(line.text);
+        this.props.onEdit(this.props.row.key, cell.column.id, line);
+    }
+
+    usageInput(cell, line, ev) {
+        line.usage = ev.target.value;
         this.props.onEdit(this.props.row.key, cell.column.id, line);
     }
 
@@ -225,10 +233,14 @@ export class TechnicalMatrix extends Component {
 
     onEdit(key, bomId, line) {
         const id = JSON.stringify([key, bomId, line.id]);
-        if (line.value === line.qty) {
+        const choose = line.needs_usage && line.value > 0;
+        if (line.value === line.qty && (!choose || line.usage === line.originalUsage)) {
             delete this.state.edits[id];
         } else {
             this.state.edits[id] = { key, bom_id: bomId, line_id: line.id, qty: line.value };
+            if (choose && !this.state.correction) {
+                this.state.edits[id].usage = line.usage;
+            }
         }
     }
 
@@ -354,6 +366,22 @@ export class TechnicalMatrix extends Component {
             this.notification.add(_t("Bitte die markierten Mengen korrigieren. Erlaubt sind positive Zahlen mit bis zu drei Nachkommastellen und 0 zum Entfernen."), { type: "warning" });
             return;
         }
+        for (const row of this.state.rows) {
+            const missing = row.cells.find(cell => cell.editable && cell.lines.some(line =>
+                line.needs_usage && line.value > 0 && !line.usage));
+            if (missing) {
+                this.notification.add(_t("Bitte für %s in %s „Intern“ oder „Nachtrag“ auswählen.",
+                    row.number || row.name, missing.column.name), { type: "warning" });
+                const select = this.grid.el?.querySelector("select.sab_tm_usage[aria-invalid='true']");
+                if (select) {
+                    const details = select.closest("details");
+                    if (details) details.open = true;
+                    select.scrollIntoView({ block: "center", inline: "nearest" });
+                    select.focus();
+                }
+                return;
+            }
+        }
         const removed = changes.filter((change) => change.line_id && change.qty === 0);
         if (removed.length) {
             const keys = new Set(removed.map((item) => item.key));
@@ -372,6 +400,15 @@ export class TechnicalMatrix extends Component {
             if (this.state.correction) {
                 if (changes.length) {
                     const data = await this.rpc("correct", this.version, this.state.correction.id, changes, true);
+                    // New correction rows have temporary negative IDs. Match the
+                    // reviewed product to the exact cabinet rather than row order.
+                    const rows = new Map(this.state.rows.map(row => [row.key, row]));
+                    for (const cab of data.cabinets) {
+                        for (const item of cab.changes.filter(item => item.decision_kind === "new")) {
+                            const cell = rows.get(item.material_key)?.cells.find(c => c.column.id === cab.id);
+                            item.usage = cell?.lines.find(line => !line.id)?.usage || "";
+                        }
+                    }
                     this.currency = new Intl.NumberFormat("de-DE", { style: "currency", currency: data.currency });
                     this.state.acknowledge = false;
                     this.state.selected = [this.state.correction.id];
@@ -447,8 +484,7 @@ export class TechnicalMatrix extends Component {
     }
 
     get decisionRows() {
-        // A decision belongs to this review and allocation only. A new review
-        // replaces all row objects, including their unsaved answers.
+        // Only decisions in the selected cabinets reach the release service.
         return this.state.review.cabinets
             .filter((cab) => this.state.selected.includes(cab.id))
             .flatMap((cab) => (cab.changes || []).filter((item) => item.decision_key)

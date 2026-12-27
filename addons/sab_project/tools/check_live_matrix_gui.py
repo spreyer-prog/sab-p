@@ -12,6 +12,8 @@ APPROVER_LOGIN = 'sab_gui_ci_approver'
 SUPPLIER_NAME = 'SAB GUI synthetic supplier'
 REPLACEMENT_NAME = 'SAB GUI replacement B'
 ADDITION_NAME = 'SAB GUI additional C'
+EXTRA_NAME = 'SAB GUI catalog D'
+EXTRA_CODE = 'SAB-GUI-SUP-D'
 MARKER = 'SAB_GUI_FIXTURE='
 HISTORY_ORDER_NOTE = 'SAB GUI synthetic order history note'
 HISTORY_PROJECT_NOTE = 'SAB GUI synthetic project history note'
@@ -65,10 +67,13 @@ def seed(env):
     assert not approver.has_group('base.group_system')
     assert not approver.has_group('project.group_project_manager')
     assert not approver.has_group('sab_project.group_sab_purchasing')
-    # Deliberately create a supplier but no supplier article for the new material.
-    # This guarantees a real selectable record without any preassigned vendor.
+    # Keep material A unassigned for the supplier picker. Only D has a catalog
+    # entry so purchasing can search for it in the unlocked material matrix.
     vendor_contact = env['res.partner'].create({'name': SUPPLIER_NAME})
-    env['sab.supplier'].create({'name': SUPPLIER_NAME, 'partner_id': vendor_contact.id})
+    supplier = env['sab.supplier'].create({'name': SUPPLIER_NAME, 'partner_id': vendor_contact.id})
+    extra = env['sab.product'].create({'name': EXTRA_NAME, 'price_mode': 'fixed', 'fixed_purchase_price': 17})
+    env['sab.supplier.product'].create({'supplier_id': supplier.id, 'product_id': extra.id,
+                                        'supplier_article_number': EXTRA_CODE, 'purchase_price': 17})
     partner = env['res.partner'].create({'name': 'SAB GUI synthetic customer'})
     project = env['project.project'].create({'name': 'SAB GUI matrix project', 'partner_id': partner.id,
                                              'user_id': engineer.id})
@@ -254,6 +259,37 @@ def exercise_buyer_matrix(page, expect, evidence):
     expect(costs).to_have_text(expected_prices)
     inputs = row.locator('.sab_tm_quantity input, .sab_bm_line input')
     expect(inputs).to_have_count(0)
+
+    def add_catalog_article():
+        matrix.locator('#sab_tm_search').fill(EXTRA_CODE)
+        matrix.locator('.sab_tm_results button').filter(has_text=EXTRA_NAME).click()
+        expect(added).to_have_count(1)
+        expect(added).to_contain_text(EXTRA_CODE)
+        added.locator('.sab_tm_quantity input').fill('2')
+        expect(extra_usage).to_have_value('')
+        expect(added.locator('.sab_bm_money').last).to_contain_text(re.compile(r'^34[.,]00'))
+
+    def discard_edits():
+        page.once('dialog', lambda dialog: dialog.accept() if dialog.type == 'confirm'
+                  and 'verwerfen' in dialog.message.lower() else dialog.dismiss())
+        matrix.get_by_role('button', name='Verwerfen', exact=True).click()
+        expect(added).to_have_count(0)
+        expect(inputs).to_have_count(0)
+        expect(costs).to_have_text(expected_prices)
+        expect(lock).to_be_visible()
+
+    # Adding a supplier article must work without releasing the original lines.
+    added = grid.locator('tbody tr').filter(has_text=EXTRA_NAME)
+    extra_usage = added.locator('select[aria-label="Verwendung des Zusatzmaterials"]')
+    matrix.locator('select[aria-label="Artikel ergänzen"]').select_option(label='UV3')
+    expect(matrix.locator('.sab_tm_toolbar')).to_contain_text(re.compile(r'Artikel ergänzen\s*·\s*UV3'))
+    expect(inputs).to_have_count(0)
+    add_catalog_article()
+    extra_usage.select_option('project_ntg')
+    expect(extra_usage).to_have_value('project_ntg')
+    expect(inputs).to_have_count(0)
+    discard_edits()
+
     # A short tap must leave the cabinet locked. Hold the actual pointer down
     # until the component's 700 ms timer unlocks the selected cabinet.
     lock.click()
@@ -271,9 +307,13 @@ def exercise_buyer_matrix(page, expect, evidence):
     page.screenshot(path=str(evidence / 'matrix-gui-buyer-unlocked.png'), full_page=True)
     price.fill('11')
     expect(costs.last).to_contain_text(re.compile(r'^99[.,]00'))
-    expect(matrix.locator('#sab_tm_search')).to_be_visible()
+    add_catalog_article()
+    extra_usage.select_option('project_internal')
     row.locator('.sab_tm_quantity input').fill('10')
     matrix.get_by_role('button', name='Änderungen und Kosten prüfen', exact=True).click()
+    reviewed = matrix.locator('tbody tr').filter(has_text=EXTRA_NAME)
+    expect(reviewed).to_contain_text('Interne Mehrkosten')
+    expect(reviewed).to_contain_text(re.compile(r'34[.,]00'))
     decision = matrix.locator('.sab_tm_decision')
     expect(decision).to_contain_text('Mehrmenge · 1 Stk.')
     expect(decision).to_contain_text('ohne NTG-Aufschlag')
@@ -290,12 +330,8 @@ def exercise_buyer_matrix(page, expect, evidence):
     expect(approve).to_be_enabled()
     matrix.get_by_role('button', name='Zurück', exact=True).click()
     expect(row.locator('.sab_tm_quantity input')).to_have_value('10')
-    page.once('dialog', lambda dialog: dialog.accept() if dialog.type == 'confirm'
-              and 'verwerfen' in dialog.message.lower() else dialog.dismiss())
-    matrix.get_by_role('button', name='Verwerfen', exact=True).click()
-    expect(inputs).to_have_count(0)
-    expect(costs).to_have_text(expected_prices)
-    expect(lock).to_be_visible()
+    expect(extra_usage).to_have_value('project_internal')
+    discard_edits()
     matrix.get_by_role('button', name='Details', exact=True).click()
     expect(entry).to_be_visible()
     expect(page.locator('.o_field_widget[name="sab_material_summary"]')).to_be_visible()
@@ -586,15 +622,44 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     row = grid.locator('tbody tr').filter(has_text=ADDITION_NAME)
     expect(row.locator('.sab_tm_sum')).to_have_text('4')
     expect(row.locator('.sab_tm_quantity input')).to_have_count(2)
-    row.locator('.sab_tm_quantity input').nth(1).fill('3')
+    # B replaces A in UV1. C was added in both UV1 and UV2. Each allocation
+    # needs its own decision, even when the article is shown on a single row.
+    replacement = grid.locator('tbody tr').filter(has_text=REPLACEMENT_NAME)
+    replacement.locator('select.sab_tm_usage').select_option('project_internal')
+    cells = row.locator('td.sab_tm_quantity')
+    uv1_usage = cells.nth(0).locator('select.sab_tm_usage')
+    uv2_usage = cells.nth(1).locator('select.sab_tm_usage')
+    uv1_usage.select_option('project_internal')
+    uv2_qty = cells.nth(1).locator('input')
+    uv2_qty.fill('0')
+    expect(uv2_usage).to_have_count(0)
+    uv2_qty.fill('3')
+    expect(uv2_usage).to_have_value('')
+    expect(uv2_usage.locator('option[value="project_quantity"]')).to_have_count(0)
+    uv2_usage.select_option('project_internal')
+    uv2_usage.select_option('project_ntg')
+    expect(uv1_usage).to_have_value('project_internal')
+    expect(uv2_usage).to_have_value('project_ntg')
+    expect(cells.nth(2).locator('select.sab_tm_usage')).to_have_count(0)
     expect(row.locator('.sab_tm_sum')).to_have_text('5')
     page.locator('#sab_tm_search').fill(ADDITION_NAME)
     page.locator('.sab_tm_results button').filter(has_text=ADDITION_NAME).click()
     expect(row).to_have_count(1)
+    # Exercise a genuinely empty cell as well as additions from prior steps.
+    page.locator('#sab_tm_search').fill(EXTRA_NAME)
+    page.locator('.sab_tm_results button').filter(has_text=EXTRA_NAME).click()
+    extra = grid.locator('tbody tr').filter(has_text=EXTRA_NAME)
+    extra_usage = extra.locator('select.sab_tm_usage')
+    expect(extra_usage).to_have_count(0)
+    extra.locator('td.sab_tm_quantity').first.locator('input').fill('2')
+    expect(extra_usage).to_have_count(1)
+    extra_usage.select_option('project_ntg')
     page.screenshot(path=str(evidence / 'technical-matrix-draft.png'), full_page=True)
     page.locator('.sab_tm_toolbar .btn-primary').click()
     reviews = page.locator('.sab_tm_review')
     expect(reviews).to_have_count(2)
+    extra_review = reviews.filter(has_text='UV1').locator('tbody tr').filter(has_text=EXTRA_NAME)
+    expect(extra_review.locator('.sab_tm_decision select')).to_have_value('project_ntg')
     uv2 = reviews.filter(has_text='UV2')
     expect(uv2).to_contain_text(ADDITION_NAME)
     expect(uv2).to_contain_text(re.compile(r'39[.,]00'))
@@ -603,12 +668,13 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     uv2.locator('input[type="checkbox"]').check()
     comparison = page.locator('.sab_tm_comparison')
     expect(comparison).to_contain_text(re.compile(r'Minderkosten von 21[.,]00'))
-    expect(release).to_be_disabled()
     usage = uv2.locator('.sab_tm_decision select')
-    expect(usage).to_have_count(1)
-    usage.select_option('project_ntg')
+    expect(usage).to_have_value('project_ntg')
     expect(release).to_be_enabled()
+    usage.select_option('')
+    expect(release).to_be_disabled()
     usage.select_option('project_internal')
+    expect(release).to_be_enabled()
     page.screenshot(path=str(evidence / 'technical-matrix-review.png'), full_page=True)
     release.click()
     expect(row.locator('.sab_tm_quantity input')).to_have_count(1)
@@ -616,13 +682,15 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     expect(grid.locator('thead th')).to_have_count(7)
     expect(row.locator('.sab_tm_sum')).to_have_text('5')
     expect(row.locator('.sab_tm_quantity input')).to_have_count(1)
+    expect(uv1_usage).to_have_value('project_internal')
+    expect(extra_usage).to_have_value('project_ntg')
     ids = [r['bom'] for r in fixture['rows']]
     data = read(context.request, 'sab.project.bom', ids,
                 ['state', 'sab_material_release_ek', 'sab_material_calculated_ek'])
     assert [data[i]['state'] for i in ids] == ['draft', 'released', 'released']
     assert [data[i]['sab_material_release_ek'] for i in ids[1:]] == [39, 90]
     assert all(data[i]['sab_material_calculated_ek'] == 60 for i in ids)
-    print('LIVE_TECHNICAL_MATRIX_PASS: quantity, draft, cost review, explicit UV2 release, UV3 locked')
+    print('LIVE_TECHNICAL_MATRIX_PASS: per-cabinet usage saved, UV2 decision revised before release, UV3 locked')
 
 
 def exercise_wallboard(page, expect, action_id):
@@ -649,7 +717,7 @@ def exercise_wallboard(page, expect, action_id):
 
 def exercise_quote_layout(page, expect, draft_id):
     """Check actual column sizes and editability on the disposable quotation."""
-    for width in (1366, 1024):
+    for width, key in ((1366, 'Enter'), (1024, 'Tab')):
         page.set_viewport_size({'width': width, 'height': 850})
         page.goto(f'/odoo/sale.order/{draft_id}')
         page.locator('a[name="sab_calculation"]').click()
@@ -662,7 +730,8 @@ def exercise_quote_layout(page, expect, draft_id):
         expect(cabinet.locator('td[name="description"] textarea.o_input:visible')).to_be_editable()
         item.locator('td[name="quantity"]').click()
         article = item.locator('td[name="calculation_item_id"]')
-        expect(article.locator('input').first).to_be_editable()
+        article_input = article.locator('input').first
+        expect(article_input).to_be_editable()
         caption = article.locator('.o_sab_article_label')
         expect(caption).to_be_visible()
         expect(caption).to_contain_text('zusätzlicher Befestigung')
@@ -678,9 +747,25 @@ def exercise_quote_layout(page, expect, draft_id):
         print(f'LIVE_QUOTE_LAYOUT {width}px: NTG {ntg_px}px, article {article_px}px', flush=True)
         assert 0 < ntg_px <= 54 and article_px >= 358
         assert caption.evaluate('el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1')
-        article.locator('input').first.focus()
-        expect(caption).to_be_hidden()
-        expect(article.locator('input').first).to_be_focused()
+        quantity = item.locator('td[name="quantity"] input.o_input:visible')
+        # Also exercise Odoo's open autocomplete once. Re-select the fixture
+        # article so this check leaves the quotation unchanged for the next one.
+        for reselect in ((False, True) if width == 1366 else (False,)):
+            article_input.focus()
+            expect(caption).to_be_hidden()
+            expect(article_input).to_be_focused()
+            if reselect:
+                article_input.fill('Synthetischer Kalkulationsartikel mit besonders langer')
+                option = page.locator('.o-autocomplete--dropdown-menu:visible [role="option"][aria-selected="true"]')
+                expect(option).to_contain_text('zusätzlicher Befestigung')
+            article_input.press(key)
+            expect(quantity).to_be_focused()
+            value = quantity.input_value()
+            assert value, 'Expected a non-empty quantity to overwrite'
+            expect(quantity).to_have_js_property('selectionStart', 0)
+            expect(quantity).to_have_js_property('selectionEnd', len(value))
+            expect(caption).to_be_visible()
+            print(f'LIVE_QUOTE_KEYBOARD_PASS {width}px: {key}, reselect={reselect}, quantity selected')
 
     # Exercise the actual OWL bindings and re-open the row before saving the quotation.
     table.get_by_role('button', name='Freie Position', exact=True).click()
@@ -885,7 +970,8 @@ def run_browser(base, fixture_path, evidence):
                 demand = requirements[package['purchase_requirement_ids'][0]]
                 assert demand['quantity'] == 9 and demand['unit_purchase_price'] == 10
                 assert not demand['odoo_purchase_line_id']
-                print('LIVE_BUYER_MATRIX_PASS: UV3 locked, hold to edit, discard price, unit EK=10, total=90')
+                print('LIVE_BUYER_MATRIX_PASS: UV3 unlocked by hold, supplier article added and reviewed, '
+                      'discard restored unit EK=10, total=90')
                 # The actual filter must hide/show rows without dirtying the
                 # form or changing any durable material identity.
                 filters = buyer_page.locator('.sab_matrix_filters:visible')

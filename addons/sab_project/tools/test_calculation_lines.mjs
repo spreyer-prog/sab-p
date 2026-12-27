@@ -74,6 +74,24 @@ test("headings reuse article space with native text field, focus and totals", ()
     }
 });
 
+test("quantity focus skips the product column and respects row changes and locks", () => {
+    for (const showProduct of [false, true]) {
+        const renderer = quote(false, showProduct);
+        const record = renderer.editedRecord = row("item", { id: "virtual_1" });
+        const calls = [];
+        renderer.focusCell = column => calls.push(column.name);
+        renderer.focusQuantity(record);
+        renderer.focusQuantity(row("item", { id: "virtual_2" }));
+        const quantity = renderer.columns.find(c => c.name === "quantity");
+        quantity.invisible = true;
+        renderer.focusQuantity(record);
+        quantity.invisible = false;
+        quantity.readonly = true;
+        renderer.focusQuantity(record);
+        assert.deepEqual(calls, ["quantity"]);
+    }
+});
+
 test("direct product remains visible when the product selector is hidden in LV", () => {
     const renderer = quote(false, false);
     const product = row("item");

@@ -75,7 +75,7 @@
                                             <t t-else=""> · Übergabe an Einkauf offen</t>
                                         </t>
                                     </small>
-                                    <small t-if="!purchasing &amp;&amp; !state.correction &amp;&amp; !col.correctable &amp;&amp; col.correctionBlockedReason"
+                                    <small t-if="!state.correction &amp;&amp; !col.correctable &amp;&amp; col.correctionBlockedReason"
                                            class="text-warning" t-esc="col.correctionBlockedReason"/>
                                 </th>
                             </tr>
@@ -90,7 +90,10 @@
                 <footer t-if="editable" class="sab_tm_add">
                     <div class="sab_tm_results" t-if="state.query.trim()">
                         <div t-if="state.searching" class="p-2 text-muted">Artikelsuche …</div>
-                        <div t-elif="!state.matches.length" class="p-2 text-muted">Kein passender Artikel gefunden.</div>
+                        <div t-elif="!state.matches.length" class="p-2 text-muted">
+                            Kein passender Artikel gefunden.
+                            <small t-if="purchasing" class="d-block">Im Einkauf erscheinen lagerfähige Produkte mit gültigem Lieferantenartikel. Bitte Lieferant und Artikelzuordnung prüfen.</small>
+                        </div>
                         <button t-foreach="state.matches" t-as="match" t-key="match.article_id || match.key"
                                 t-on-click="() => this.add(match)" t-att-disabled="state.busy">
                             <strong t-esc="match.number || '–'"/>
@@ -249,7 +252,7 @@
                 <td class="text-end sab_bm_money" t-esc="props.money(currentCost)"/>
             </t>
             <td t-foreach="props.row.cells" t-as="cell" t-key="cell.column.id" class="sab_tm_quantity">
-                <span t-if="!cell.editable" class="sab_tm_locked">
+                <span t-if="!cell.editable" class="sab_tm_locked" t-att-title="cell.lines[0].lockedReason || ''">
                     <t t-esc="purchasing &amp;&amp; !cell.lines[0].id ? '–' : sum([cell])"/>
                     <small t-if="purchasing &amp;&amp; rates.length > 1" class="d-block" t-esc="cellPrice(cell)"/>
                 </span>
@@ -277,5 +280,14 @@
                t-att-title="line.value === null ? 'Bitte eine Menge mit maximal drei Nachkommastellen eingeben.' : (line.label || cell.column.name)"
                t-att-disabled="props.busy" t-att-value="line.text" t-on-focus="(ev) => ev.target.select()"
                t-on-input="(ev) => this.input(cell, line, ev)" t-on-keydown="nextRow"/>
+        <select t-if="!purchasing &amp;&amp; line.needs_usage &amp;&amp; line.value > 0"
+                class="form-select form-select-sm sab_tm_usage" t-att-disabled="props.busy"
+                t-att-aria-label="'Verwendung · ' + props.row.name + ' · ' + cell.column.name"
+                t-att-aria-invalid="line.usage ? 'false' : 'true'"
+                t-on-change="(ev) => this.usageInput(cell, line, ev)">
+            <option value="" t-att-selected="!line.usage">Verwendung …</option>
+            <option value="project_internal" t-att-selected="line.usage === 'project_internal'">Intern</option>
+            <option value="project_ntg" t-att-selected="line.usage === 'project_ntg'">Nachtrag</option>
+        </select>
     </t>
 </templates>

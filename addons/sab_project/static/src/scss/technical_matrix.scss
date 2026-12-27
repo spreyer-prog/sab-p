@@ -120,6 +120,11 @@
         .sab_tm_quantity {
             padding: 0;
             text-align: right;
+            .sab_tm_usage {
+                min-width: 133px;
+                min-height: 34px;
+                &[aria-invalid="true"] { border-color: var(--warning, #ce8700); }
+            }
             input, summary, .sab_tm_locked {
                 padding: 4px 8px;
                 line-height: 20px;

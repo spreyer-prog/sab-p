@@ -577,3 +577,11 @@ Projektleitung, Administratoren und Mitglieder von „SAB-P Fertigungsleitung �
 ### Stücklistenübersicht (.404)
 
 „Technik → Stücklistenübersicht“ und „Stücklisten öffnen“ im aktuellen Einzelstücklistenablauf starten mit dem Filter „Kompakt“. Die Zahl neben „Gesamtstückliste“ gibt die Anzahl der enthaltenen Verteiler an. Mit dem Pfeil aufklappen, die gewünschte Einzelstückliste antippen oder mit demselben Pfeil wieder schließen. Über die MA-Nummer die Gesamtstückliste öffnen. Noch nicht zusammengefasste Verteiler bleiben direkt sichtbar. Für die flache Liste den Filter „Kompakt“ entfernen.
+
+### Materialverwendung pro Verteiler und Tastaturbedienung (.405)
+
+In der technischen Matrix bei einem zusätzlichen Artikel zuerst die Menge beim jeweiligen Verteiler eintragen. Im selben Feld „Intern“ oder „Nachtrag“ auswählen. Die Zuordnung wird je Einzelstücklistenposition mit dem Entwurf gespeichert und bei der Kostenprüfung vorgeschlagen. Die endgültige Entscheidung fällt mit der Freigabe. Bereits kalkulierte Mehrmengen werden weiterhin zum bisherigen Preis ohne Nachtragsaufschlag geprüft. Die Verwendung eines Artikels ändert den physischen Materialbedarf nicht.
+
+Im Einkauf muss sich ein Verteiler für zulässige Ergänzungen auch dann öffnen lassen, wenn bestehende Positionen gesperrt sind. Ausgelöste Bestellungen und gebuchte Bewegungen bleiben geschützt.
+
+In der Angebotskalkulation den gefundenen Kalkulationsartikel mit Enter oder Tab übernehmen und die markierte Menge direkt überschreiben.

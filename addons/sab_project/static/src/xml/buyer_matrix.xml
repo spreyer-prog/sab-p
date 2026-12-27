@@ -4,11 +4,22 @@
         <header class="sab_tm_toolbar">
             <h4 class="mb-0 me-auto">Einzelstücklisten – Einkauf <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
             <t t-if="state.correction">
-                <strong><i class="fa fa-unlock me-2"/><t t-esc="state.correction.name"/></strong>
+                <strong>
+                    <t t-if="state.correction.additionsOnly">Artikel ergänzen · </t>
+                    <i t-else="" class="fa fa-unlock me-2"/>
+                    <t t-esc="state.correction.name"/>
+                </strong>
                 <button class="btn btn-secondary" t-on-click="cancelCorrection" t-att-disabled="state.busy">Verwerfen</button>
                 <button class="btn btn-primary" t-on-click="review" t-att-disabled="state.busy || !dirty">Änderungen und Kosten prüfen</button>
             </t>
             <t t-else="">
+                <select t-if="state.columns.some(c => c.correctable &amp;&amp; c.can_add)"
+                        class="form-select sab_bm_addition" aria-label="Artikel ergänzen"
+                        t-att-disabled="state.busy" t-on-change="selectAddition">
+                    <option value="">Artikel ergänzen …</option>
+                    <option t-foreach="state.columns.filter(c => c.correctable &amp;&amp; c.can_add)" t-as="col"
+                            t-key="col.id" t-att-value="col.id" t-esc="col.name"/>
+                </select>
                 <button class="btn btn-secondary" t-on-click="() => this.open('action_open_procurement_workspace')" t-att-disabled="state.busy">Details</button>
                 <button t-if="state.scope.has_orders" class="btn btn-secondary" t-on-click="() => this.open('action_sab_open_linked_orders')" t-att-disabled="state.busy">Bestellungen</button>
                 <button t-if="state.scope.prepick === 'none' &amp;&amp; !state.scope.has_orders" class="btn btn-secondary" t-on-click="() => this.open('action_sab_start_prepick')" t-att-disabled="state.busy">Vorkommissionieren</button>
@@ -97,7 +108,7 @@
     </t>
     <t t-name="sab_project.BuyerUsage">
         <small t-esc="line.supplier"/>
-        <select class="form-select form-select-sm" aria-label="Verwendung des Zusatzmaterials"
+        <select class="form-select form-select-sm sab_bm_usage" aria-label="Verwendung des Zusatzmaterials"
                 t-att-disabled="props.busy" t-on-change="(ev) => this.usageInput(cell, line, ev)">
             <option value="">Verwendung …</option>
             <option value="project_internal" t-att-selected="line.usage === 'project_internal'">Interne Mehrkosten</option>

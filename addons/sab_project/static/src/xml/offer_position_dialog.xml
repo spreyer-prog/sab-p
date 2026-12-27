@@ -5,7 +5,7 @@
              in the same space when a different cell in this row is active. -->
         <div t-if="props.name === 'calculation_item_id' and !props.readonly" t-att-class="{'o_sab_article_value': articleLabel}">
             <span t-if="articleLabel" class="o_sab_article_label" aria-hidden="true" t-esc="articleLabel"/>
-            <Many2One t-props="m2oProps"/>
+            <SabArticleMany2One t-props="m2oProps"/>
         </div>
         <Many2One t-else="" t-props="m2oProps"/>
     </t>

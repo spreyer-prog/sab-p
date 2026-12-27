@@ -330,6 +330,36 @@ class TestCabinetFirstBom(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             boms.action_sab_technical_correct(locked['version'], first.id, [dict(changes[0], qty=9)], True)
 
+    def test_technical_usage_per_cabinet_survives_reload(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        first, second = cabinets
+        grid = cabinets.action_sab_technical_grid()
+        key = 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id
+        changes = [dict(bom_id=c.id, key=key, line_id=0, qty=2, usage='project_internal') for c in cabinets]
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            cabinets.action_sab_technical_save(grid['version'], [dict(changes[0], usage='project_quantity')])
+        cabinets.action_sab_technical_save(grid['version'], changes)
+        grid = cabinets.action_sab_technical_grid()
+        row, = [r for r in grid['rows'] if r['key'] == key]
+        self.assertTrue(all(row['cells'][str(c.id)][0]['needs_usage'] for c in cabinets))
+        update = dict(changes[1], line_id=row['cells'][str(second.id)][0]['id'], usage='project_ntg')
+        saved = cabinets.action_sab_technical_save(grid['version'], [update])
+        self.assertNotEqual(saved['version'], grid['version'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            cabinets.action_sab_technical_review(grid['version'])
+        review = cabinets.action_sab_technical_review(saved['version'])
+        choices = [dict(bom_id=c['id'], key=item['decision_key'], usage=item['usage'])
+                   for c in review['cabinets'] for item in c['changes']]
+        self.assertEqual({d['bom_id']: d['usage'] for d in choices},
+                         {first.id: 'project_internal', second.id: 'project_ntg'})
+        self.assertFalse(order.sab_purchase_ntg_open_review_id)
+        cabinets.action_sab_technical_release(saved['version'], cabinets.ids, False, review['review_ids'], choices)
+        self.assertFalse(any(cabinets.mapped('sab_technical_draft_usage')))
+        self.assertEqual(first.line_ids.filtered('sab_extra_material_usage').sab_extra_material_usage, 'internal')
+        extra, = order.sab_purchase_ntg_open_review_id.sab_purchase_ntg_source_ids
+        self.assertEqual((extra.source_cabinet_bom_id, extra.quantity), (second, 2))
+
     def test_technical_grid_quantity_and_new_article_share_one_offer_draft(self):
         order = self.order(names=('UV1',))
         cabinet = self.cabinets(order)
@@ -623,6 +653,14 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual([c['id'] for c in first.sab_overview_children], cabinets[:2].ids)
         self.assertEqual([c['id'] for c in second.sab_overview_children], cabinets[2:3].ids)
         self.assertFalse(cabinets[3].sab_overview_children)
+        approver = self.env['res.users'].create({
+            'name': 'SYN Übergabe', 'login': 'syn_technical_bom_queue',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('sab_project.group_sab_purchase_approver').id])]})
+        queue_boms = self.env['sab.project.bom'].with_user(approver)
+        rows = queue_boms.search_read([('order_id', '=', order.id), *domain],
+                                      ['procurement_reference', 'sab_overview_children'])
+        self.assertIn(first.id, {r['id'] for r in rows})
 
     def test_technical_views_show_only_live_quantities_and_keep_purchase_costs(self):
         order = self.order()

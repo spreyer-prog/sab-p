@@ -18,7 +18,7 @@ from .sab_material_logic import aggregate, comparison, fingerprint, totals, vali
 
 _SERVICE = ContextVar('sab_material_control_service', default=False)
 _REVIEWED_NTG = ContextVar('sab_material_reviewed_ntg', default=None)
-_PROTECTED = {'sab_material_baseline', 'sab_material_baseline_known',
+_PROTECTED = {'sab_material_baseline', 'sab_material_baseline_known', 'sab_technical_draft_usage',
               'sab_material_recheck', 'sab_material_release_ek', 'sab_material_release_known',
               'sab_material_release_rows', 'sab_material_release_rows_known',
               'sab_material_revision', 'sab_technical_package_revision',
@@ -81,6 +81,7 @@ class MaterialBom(models.Model):
 
     sab_material_baseline = fields.Json(string='Ursprüngliche Materialkalkulation', readonly=True, copy=False)
     sab_material_baseline_known = fields.Boolean(readonly=True, copy=False)
+    sab_technical_draft_usage = fields.Json(string='Materialverwendung im Technikentwurf', readonly=True, copy=False)
     sab_material_currency_id = fields.Many2one(related='order_id.company_id.currency_id', readonly=True)
     sab_material_calculated_ek = fields.Monetary(string='Kalkulierter Material-EK',
         currency_field='sab_material_currency_id', compute='_compute_material_ek')
@@ -205,11 +206,12 @@ class MaterialBom(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not _SERVICE.get() and any(_PROTECTED.intersection(v) for v in vals_list):
+        if not _SERVICE.get() and ('default_sab_technical_draft_usage' in self.env.context
+                                   or any(_PROTECTED.intersection(v) for v in vals_list)):
             raise ValidationError(_('Die Materialbasis und Prüfdaten werden ausschließlich vom Ablauf gespeichert.'))
         records = super().create(vals_list)
         for bom, vals in zip(records, vals_list):
-            if bom.bom_scope == 'cabinet' and vals.get('sab_cabinet_first') and vals.get('line_ids'):
+            if bom.bom_scope == 'cabinet' and vals.get('sab_cabinet_first') and 'line_ids' in vals:
                 # Capture after all generation hooks, once only, before engineering edits.
                 bom._sab_material_metadata({'sab_material_baseline': bom._sab_material_rows(),
                                             'sab_material_baseline_known': True})

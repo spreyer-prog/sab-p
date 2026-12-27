@@ -106,7 +106,7 @@
                         domain="['|', ('bom_scope','!=','cabinet'),
                             '&amp;', ('sab_handover_package_id','not any',[('state','!=','cancel')]),
                             '|', ('sab_cabinet_first','=',True),
-                            ('order_id.sab_bom_ids','not any',[('bom_scope','=','total'),('state','!=','cancel')])]"/>
+                            ('sab_overview_has_total','=',False)]"/>
                 <separator/>
                 <filter name="waiting" string="Übergabe offen" domain="[('sab_handed_over','=',False)]"/>
                 <filter name="released" string="An Einkauf übergeben" domain="[('sab_handed_over','=',True)]"/>

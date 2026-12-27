@@ -58,6 +58,23 @@ source = source.replace(/^import .*;\n/gm, '');
 const stubs = `
 import { relationId, orderRecord, canChoose, articleKey, choiceValues } from ${JSON.stringify(utilsUrl)};
 class Component {}
+class AutoComplete extends Component {
+    open() { this.isOpened = true; }
+    close() { this.isOpened = false; }
+    selectOption(option) { this.inEdition = false; option.onSelect(); this.close(); }
+    onInputKeydown() { this.native = true; }
+}
+class Many2One {}
+class Many2XAutocomplete {}
+class Deferred {
+    constructor() {
+        const promise = new Promise(resolve => { this.resolve = resolve; });
+        promise.resolve = this.resolve;
+        return promise;
+    }
+}
+const status = c => c.destroyed ? 'destroyed' : 'mounted';
+const getActiveHotkey = ev => ev.key;
 class Many2OneField extends Component { get m2oProps() { return { update: (value) => this.props.record.update({ [this.props.name]: value }) }; } }
 const Dialog = class {};
 const registry = { category: () => ({ add() {} }) };
@@ -77,7 +94,7 @@ function component(r, payload) {
             assert.equal(args[0].calculation_item_id, 7);
             return payload;
         } },
-        dialog: { add(type, props) { this.opened = { type, props }; } },
+        dialog: { add(type, props, { onClose }) { this.opened = { type, props, onClose }; } },
     };
 }
 const payload = { positions: [{ code: '1.1.1', is_ntg: false }, { code: '1.1.4', is_ntg: false }], can_new_lv: true, can_new_ntg: true };
@@ -202,5 +219,87 @@ await test(async () => {
     r.data.sab_purchase_ntg_material_line_id = { id: 123 };
     await assert.rejects(() => c.dialog.opened.props.select(choiceValues('new_ntg')));
     assert.equal(r.data.lv_position, false);
+});
+const Article = ui.SabPositionArticleField.components.SabArticleMany2One.components.Many2XAutocomplete.components.AutoComplete;
+function article(r, value = '') {
+    const input = { value, ownerDocument: {} };
+    input.ownerDocument.activeElement = input;
+    const focused = [];
+    const ac = Object.assign(new Article(), {
+        env: { sabArticleRow: () => r, sabFocusQuantity: row => focused.push(row) },
+        state: { navigationRev: 0 }, props: { value }, inputRef: { el: input },
+    });
+    const key = name => ac.onInputKeydown({
+        key: name, preventDefault() { ac.prevented = true; }, stopPropagation() { ac.stopped = true; },
+    });
+    return { ac, key, input, focused };
+}
+for (const hotkey of ['enter', 'tab']) {
+    await test(async () => {
+        const r = row();
+        const { ac, key, focused } = article(r, 'Existing');
+        ac.activeOption = { data: { record: { id: 8 } }, onSelect: () => assert.fail('Changed original article') };
+        await key(hotkey);
+        ac.state.navigationRev = 2;
+        ac.open();
+        await key(hotkey);
+        assert.deepEqual(focused, [r, r]);
+        assert.ok(!ac.isOpened && !ac.native && ac.stopped && ac.prevented);
+    });
+    await test(async () => {
+        const r = row({ calculation_item_id: false });
+        const { ac, key, input, focused } = article(r);
+        input.value = 'art';
+        let loaded, updated;
+        ac.loadingPromise = new Promise(resolve => { loaded = resolve; });
+        const search = key(hotkey);
+        assert.ok(ac.stopped && ac.prevented);
+        ac.open();
+        const item = { id: 7 };
+        ac.activeOption = { data: { record: item }, onSelect: () => new Promise(resolve => { updated = resolve; }) };
+        ac.loadingPromise = null;
+        loaded();
+        await Promise.resolve();
+        assert.equal(focused.length, 0);
+        r.data.calculation_item_id = item;
+        updated();
+        await search;
+        assert.deepEqual(focused, [r]);
+    });
+}
+for (const accepted of [true, false]) {
+    await test(async () => {
+        const r = row({ calculation_item_id: false });
+        const c = Object.assign(new ui.SabPositionArticleField(), component(r, payload));
+        c.props.name = 'calculation_item_id';
+        const { ac, input, key, focused } = article(r);
+        ac.open(); input.value = 'test';
+        const item = { id: 7 };
+        ac.activeOption = { data: { record: item }, onSelect: () => c.m2oProps.update(item) };
+        const selection = key('enter');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(c.dialog.opened);
+        assert.equal(focused.length, 0);
+        input.ownerDocument.activeElement = null;
+        const { props, onClose } = c.dialog.opened;
+        if (accepted) await props.select(choiceValues('existing', '1.1.4'));
+        onClose({ accepted });
+        await selection;
+        assert.deepEqual(focused, accepted ? [r] : []);
+    });
+}
+await test(async () => {
+    const r = row();
+    const { ac, key, input, focused } = article(r, 'Existing');
+    ac.open();
+    await key('shift+tab');
+    assert.ok(ac.native && !ac.prevented);
+    ac.state.navigationRev++;
+    ac.activeOption = { data: { record: { id: 8 } }, onSelect: () => r.update({ calculation_item_id: { id: 8 } }) };
+    const selection = key('enter');
+    input.ownerDocument.activeElement = null;
+    await selection;
+    assert.equal(r.data.calculation_item_id.id, 8);
+    assert.equal(focused.length, 0);
 });
 console.log(`${count} isolated frontend checks passed (framework/services mocked; no live Odoo browser).`);

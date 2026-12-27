@@ -90,6 +90,21 @@ registry.category("fields").add("sab_free_editor", {
 });
 
 export class SabCalculationListRenderer extends ListRenderer {
+    setup() {
+        super.setup();
+        useChildSubEnv({ sabFocusQuantity: row => this.focusQuantity(row) });
+    }
+
+    focusQuantity(row) {
+        const record = this.editedRecord;
+        if (!record || record.id !== row.id || record.data.line_type !== "item"
+            || record.data.sab_free_position || this.props.readonly || this.isRecordReadonly(record)) return;
+        const column = this.getColumns(record).find(col => col.name === "quantity");
+        if (column && !this.evalInvisible(column.invisible, record) && !this.isCellReadonly(column, record)) {
+            this.focusCell(column);
+        }
+    }
+
     getActiveColumns() {
         // The three amounts are mutually exclusive. Keep their original monetary
         // fields, but use one slot so the article can take all spare width.

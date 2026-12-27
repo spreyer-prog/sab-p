@@ -1,10 +1,15 @@
 /** @odoo-module **/
-import { Component, onWillUnmount, useState } from "@odoo/owl";
+import { Component, onWillUnmount, status, useChildSubEnv, useState } from "@odoo/owl";
+import { AutoComplete } from "@web/core/autocomplete/autocomplete";
 import { Dialog } from "@web/core/dialog/dialog";
+import { getActiveHotkey } from "@web/core/hotkeys/hotkey_service";
 import { registry } from "@web/core/registry";
+import { Deferred } from "@web/core/utils/concurrency";
 import { useService } from "@web/core/utils/hooks";
 import { standardFieldProps } from "@web/views/fields/standard_field_props";
+import { Many2One } from "@web/views/fields/many2one/many2one";
 import { Many2OneField, buildM2OFieldDescription } from "@web/views/fields/many2one/many2one_field";
+import { Many2XAutocomplete } from "@web/views/fields/relational_utils";
 import { relationId, orderRecord, canChoose, articleKey, choiceValues } from "@sab_project/js/position_dialog_utils";
 
 export class SabPositionDialog extends Component {
@@ -25,7 +30,7 @@ export class SabPositionDialog extends Component {
         this.state.error = "";
         try {
             await this.props.select(choiceValues(mode, code, isNtg));
-            this.props.close();
+            this.props.close({ accepted: true });
         } catch (error) {
             this.state.error = error.message || "Die Auswahl konnte nicht übernommen werden.";
         } finally {
@@ -67,6 +72,7 @@ export async function openPositionDialog(component, automatic = false) {
         await row.update({ sab_position_choice: "auto" });
         return;
     }
+    const closed = new Deferred();
     component.dialog.add(SabPositionDialog, {
         payload,
         select: async (values) => {
@@ -79,11 +85,71 @@ export async function openPositionDialog(component, automatic = false) {
             // or second quotation line is triggered by this selection.
             await row.update(values);
         },
-    });
+    }, { onClose: result => closed.resolve(result?.accepted === true) });
+    return { closed };
+}
+
+class SabArticleAutocomplete extends AutoComplete {
+    open(useInput) {
+        // Distinguish an explicit arrow-key choice from a click opening the first suggestion.
+        this.state.navigationRev = 0;
+        return super.open(useInput);
+    }
+
+    async onInputKeydown(ev) {
+        const row = this.env.sabArticleRow?.();
+        const key = getActiveHotkey(ev);
+        const input = this.inputRef.el;
+        if (!row || ev.isComposing || !["enter", "tab"].includes(key)
+            || (!input.value && !this.state.navigationRev && !this.sabSelecting)) {
+            return super.onInputKeydown(ev);
+        }
+        // In Odoo, Tab otherwise advances the list before the search has completed.
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.repeat || this.sabSelecting) return;
+        const query = input.value;
+        const active = () => status(this) === "mounted" && input === input.ownerDocument.activeElement;
+        if (this.loadingPromise) {
+            await this.loadingPromise;
+            if (!active() || this.loadingPromise || input.value !== query || !this.isOpened) return;
+        }
+        if (query === this.props.value && row.data.calculation_item_id
+                && (!this.isOpened || !this.state.navigationRev)) {
+            this.close();
+            this.env.sabFocusQuantity(row);
+            return;
+        }
+        const option = this.isOpened && this.activeOption;
+        if (!option?.data?.record) return super.onInputKeydown(ev);
+        this.sabSelecting = true;
+        try {
+            // Native selectOption closes the dropdown, but discards the update promise.
+            let update;
+            this.selectOption({ ...option, onSelect: () => { update = option.onSelect(); } });
+            const result = await update;
+            const accepted = result?.closed ? await result.closed : active() && !this.inEdition;
+            if (accepted && status(this) === "mounted" && row.data.sab_position_choice !== "pending"
+                && relationId(row.data.calculation_item_id) === option.data.record.id) {
+                this.env.sabFocusQuantity(row);
+            }
+        } finally {
+            this.sabSelecting = false;
+        }
+    }
+}
+
+class SabArticleSuggestions extends Many2XAutocomplete {
+    static components = { ...Many2XAutocomplete.components, AutoComplete: SabArticleAutocomplete };
+}
+
+class SabArticleMany2One extends Many2One {
+    static components = { ...Many2One.components, Many2XAutocomplete: SabArticleSuggestions };
 }
 
 export class SabPositionArticleField extends Many2OneField {
     static template = "sab_project.PositionArticle";
+    static components = { ...Many2OneField.components, SabArticleMany2One };
 
     get articleLabel() {
         if (this.props.readonly || this.props.name !== "calculation_item_id") return "";
@@ -93,6 +159,9 @@ export class SabPositionArticleField extends Many2OneField {
 
     setup() {
         setupPicker(this);
+        if (this.env.sabFocusQuantity && this.props.name === "calculation_item_id") {
+            useChildSubEnv({ sabArticleRow: () => this.props.record });
+        }
     }
     get m2oProps() {
         const props = super.m2oProps;
@@ -108,7 +177,7 @@ export class SabPositionArticleField extends Many2OneField {
             await row.update({ [this.props.name]: value, sab_position_choice: "pending",
                                lv_position: false, is_ntg: false }, options);
             try {
-                await openPositionDialog(this, true);
+                return await openPositionDialog(this, true);
             } catch (error) {
                 this.notification.add("LV-Auswahl konnte nicht geladen werden. Bitte in „LV / NTG“ auf „Wählen“ tippen.",
                                       { type: "danger" });

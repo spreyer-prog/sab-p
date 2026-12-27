@@ -4163,6 +4163,100 @@ class TestMaterialControl(TransactionCase):
         original.action_create_standard_purchase_orders()
         return package, cabinets, original, original.odoo_purchase_order_id.ensure_one(), addition
 
+    def test_buyer_matrix_new_demand_after_issued_order(self):
+        package, cabinets, original, purchase, article = self._buyer_matrix_extra_fixture()
+        purchase.button_confirm()
+        if purchase.state == 'to approve':
+            purchase.button_approve()
+        self.assertEqual(purchase.state, 'purchase')
+        issued = purchase.order_line.ensure_one()
+        matrix = package.with_user(self._matrix_buyer())
+        grid = matrix.action_sab_buyer_grid()
+        row, = grid['rows']
+        self.assertTrue(all(c['correctable'] and c['can_add'] for c in grid['columns']))
+        # All existing cells stay read-only, including against a forged edit.
+        cabinet = cabinets[0]
+        cell, = row['cells'][str(cabinet.id)]
+        self.assertFalse(cell['editable'])
+        self.assertTrue(cell['lockedReason'])
+        with self.assertRaises(ValidationError):
+            matrix.action_sab_buyer_review(grid['version'], cabinet.id, [
+                dict(bom_id=cabinet.id, key=row['key'], line_id=cell['id'], qty=9, price=10)])
+        hit, = matrix.action_sab_buyer_search(article.supplier_article_number)
+        addition = [dict(bom_id=cabinet.id, key=hit['key'], line_id=0, article_id=article.id,
+                         qty=2, price=17, usage='project_internal')]
+        review = matrix.action_sab_buyer_review(grid['version'], cabinet.id, addition)
+        self.assertFalse(review['draft_orders'])
+        grid = matrix.action_sab_buyer_apply(grid['version'], cabinet.id, addition, review['token'],
+                                            'SYN Bedarf nach Bestellung', True)
+        self.assertEqual(grid['pending_extras'], 1)
+        extra = (package.purchase_requirement_ids - original).ensure_one()
+        self.assertEqual((extra.quantity_to_order, extra.source_cabinet_bom_id), (2, cabinet))
+        self.assertFalse(extra.odoo_purchase_order_id)
+        action = package.action_sab_review_order_costs()
+        self.env[action['res_model']].browse(action['res_id']).action_order()
+        self.assertNotEqual(extra.odoo_purchase_order_id, purchase)
+        self.assertEqual(extra.odoo_purchase_order_id.state, 'draft')
+        self.assertEqual((purchase.order_line, issued.product_qty), (issued, 12))
+
+    def test_buyer_matrix_revise_grouped_extras(self):
+        package, cabinets, original, purchase, article = self._buyer_matrix_extra_fixture()
+        buyer = self._matrix_buyer()
+        restrict_sales_access(self, buyer, package.order_id)
+        matrix = package.with_user(buyer)
+        hit, = matrix.action_sab_buyer_search(article.supplier_article_number)
+        grid = matrix.action_sab_buyer_grid()
+        for cabinet, usage in zip(cabinets, ('project_internal', 'project_ntg'), strict=True):
+            change = [dict(bom_id=cabinet.id, key=hit['key'], line_id=0, article_id=article.id,
+                           qty=2, price=17, usage=usage)]
+            review = matrix.action_sab_buyer_review(grid['version'], cabinet.id, change)
+            grid = matrix.action_sab_buyer_apply(grid['version'], cabinet.id, change, review['token'],
+                                                'SYN Zusatzmaterial', True)
+        extra = package.purchase_requirement_ids - original
+        revision = package.order_id.sab_purchase_ntg_open_review_id
+        self.assertEqual(extra.odoo_purchase_line_id.ensure_one().product_qty, 4)
+        for cabinet, usage, qty, total in zip(cabinets, ('internal', 'ntg'), (3, 5), (5, 8), strict=True):
+            row, = [r for r in grid['rows'] if r['key'] == hit['key']]
+            cell, = row['cells'][str(cabinet.id)]
+            self.assertTrue(cell['editable'])
+            self.assertFalse(cell['lockedReason'])
+            change = [dict(bom_id=cabinet.id, key=hit['key'], line_id=cell['id'], qty=qty, price=17)]
+            review = matrix.action_sab_buyer_review(grid['version'], cabinet.id, change)
+            self.assertEqual(review['draft_orders'], [purchase.name])
+            self.assertNotIn('decision_key', review['cabinet']['changes'][0])
+            grid = matrix.action_sab_buyer_apply(grid['version'], cabinet.id, change, review['token'],
+                                                'SYN Mehrmenge mit gleicher Verwendung', True)
+            req = extra.filtered(lambda r: r.source_cabinet_bom_id == cabinet)
+            self.assertEqual(req.bom_line_id.sab_extra_material_usage, usage)
+            self.assertEqual((req.quantity, req.bom_line_id.source_cabinet_line_id.quantity), (qty, qty))
+            self.assertEqual(extra.odoo_purchase_line_id.ensure_one().product_qty, total)
+            self.assertEqual(extra.odoo_purchase_order_id, purchase)
+            self.assertEqual(original.odoo_purchase_line_id.product_qty, 12)
+        self.assertEqual(package.order_id.sab_purchase_ntg_open_review_id, revision)
+        self.assertEqual(revision.sab_purchase_ntg_source_ids, extra.bom_line_id.filtered(
+            lambda l: l.sab_extra_material_usage == 'ntg'))
+        self.assertEqual(purchase.state, 'draft')
+        self.assertFalse(purchase.sab_order_sent_at or purchase.picking_ids or purchase.invoice_ids)
+
+    def test_buyer_matrix_cabinet_lock_reasons(self):
+        self.receive(self.product, 12)
+        order = self.order()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        matrix = package.with_user(self._matrix_buyer())
+        self.assertTrue(all(c['correctable'] for c in matrix.action_sab_buyer_grid()['columns']))
+        package.action_sab_start_prepick()
+        grid = matrix.action_sab_buyer_grid()
+        for col in grid['columns']:
+            self.assertFalse(col['correctable'] or col['can_add'])
+            self.assertIn('Vorkommissionierung', col['correctionBlockedReason'])
+            cell, = grid['rows'][0]['cells'][str(col['id'])]
+            self.assertFalse(cell['editable'])
+            self.assertEqual(cell['lockedReason'], col['correctionBlockedReason'])
+        with self.assertRaises(ValidationError):
+            matrix.action_sab_buyer_search('SYN')
+
     def test_buyer_matrix_extra_stock_and_draft_coverage(self):
         from odoo import fields
 

@@ -34,7 +34,17 @@ class BuyerRow extends TechnicalRow {
     }
 
     get removalLabel() {
+        if (this.props.row.locked) {
+            return this.props.row.cells.find(cell => cell.column.editable)?.lines[0].lockedReason
+                || _t("Gesperrte Position");
+        }
         return this.removing ? _t("Entfernen rückgängig machen") : _t("Aus dem geöffneten Verteiler entfernen");
+    }
+
+    input(cell, line, ev) {
+        super.input(cell, line, ev);
+        // An existing article can be assigned here for the first time.
+        if (!line.id && this.props.row.persisted) this.props.row.locked = line.value === 0;
     }
 
     usageInput(cell, line, ev) {
@@ -114,7 +124,9 @@ export class BuyerMatrix extends TechnicalMatrix {
         for (const row of this.state.rows) {
             row.choices = [];
             for (const cell of row.cells) {
-                const allowed = cell.lines.every(l => l.id ? l.editable : row.can_add && cell.column.can_add);
+                const allowed = cell.lines.every(l => l.id
+                    ? !correction?.additionsOnly && l.editable
+                    : row.can_add && cell.column.can_add);
                 cell.editable = Boolean(cell.editable && allowed);
                 if (allowed && cell.column.correctable && cell.lines[0].id) {
                     row.choices.push(cell.column);
@@ -137,6 +149,14 @@ export class BuyerMatrix extends TechnicalMatrix {
             priceText: Number.isFinite(price) ? displayPrice.format(price) : "", usage: "" });
     }
 
+    selectAddition(ev) {
+        const column = this.state.columns.find(c => c.id === Number(ev.target.value));
+        if (!column?.can_add || !column.correctable || this.state.correction || this.state.busy) return;
+        // Short path for adding material even when every existing line is protected.
+        // Editing existing allocations still requires the regular hold-to-unlock.
+        this.setGrid(this.savedGrid, { ...column, additionsOnly: true });
+    }
+
     add(match) {
         const col = this.state.correction;
         if (this.state.busy || !col?.can_add) {
@@ -149,6 +169,11 @@ export class BuyerMatrix extends TechnicalMatrix {
         }
         const cell = row.cells.find(item => item.column.id === col.id);
         const line = cell.lines[0];
+        if (line.id && !cell.editable) {
+            this.notification.add(line.lockedReason || _t("Artikel bereits vorhanden. Für Mengenänderungen den Verteiler über das Schloss öffnen."), { type: "warning" });
+            this.search("");
+            return;
+        }
         if (line.id || line.value) {
             this.notification.add(_t("Artikel bereits vorhanden. Menge in der vorhandenen Zeile bearbeiten."), { type: "info" });
         } else {
@@ -171,6 +196,14 @@ export class BuyerMatrix extends TechnicalMatrix {
         if (!row.persisted) {
             delete this.state.edits[JSON.stringify([row.key, cell.column.id, 0])];
             this.state.rows = this.state.rows.filter(item => item.key !== row.key);
+            return;
+        }
+        if (!cell.lines[0].id) {
+            // Only discard this new assignment. Other cabinets keep their article.
+            const line = cell.lines[0];
+            Object.assign(line, { value: 0, text: "", usage: "" });
+            this.onEdit(row.key, cell.column.id, line);
+            row.locked = true;
             return;
         }
         const previous = row.previous;

@@ -1,3 +1,21 @@
+.sab_buyer_matrix {
+    .sab_bm_addition {
+        width: 15rem;
+        max-width: 100%;
+        min-height: 38px;
+    }
+    .sab_bm_usage {
+        min-width: 13rem;
+        min-height: 38px;
+    }
+    @media (pointer: coarse) {
+        .sab_bm_addition, .sab_bm_usage, .sab_tm_results button {
+            min-height: 44px;
+        }
+        #sab_tm_search, .sab_bm_usage, .sab_bm_addition { font-size: 16px; }
+    }
+}
+
 .sab_buyer_matrix .sab_tm_grid {
     .sab_bm_money {
         min-width: 80px;

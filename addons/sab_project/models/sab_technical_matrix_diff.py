@@ -118,7 +118,7 @@ def cabinet_review(cid, name, baseline, current, numbers, *, linked_ids=None, of
         if before and after and allocation_label(before) != allocation_label(after):
             label = '%s → %s' % (allocation_label(before), label)
         change_row = {
-            'name': row.get('product') or key[1], 'number': numbers.get(key[1], ''),
+            'name': row.get('product') or key[1], 'number': numbers.get(key[1], ''), 'material_key': key[1],
             'label': label, 'optional': optional, 'unit': row['unit'],
             'before': before['quantity'] if before else (0 if baseline is not None else None),
             'after': after['quantity'] if after else 0,
