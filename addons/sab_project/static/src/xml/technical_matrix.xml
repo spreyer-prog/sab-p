@@ -185,13 +185,15 @@
                                                    t-att-class="{'text-warning': !item.usage and state.selected.includes(cab.id)}">
                                                 <t t-if="item.decision_kind === 'new'">Neuer Artikel</t>
                                                 <t t-else="">Mehrmenge</t> · <t t-esc="qty(item.extra_qty)"/> <t t-esc="units[item.unit] || item.unit"/>
-                                                <select class="form-select form-select-sm" t-model="item.usage"
+                                                <select class="form-select form-select-sm" t-on-change="(ev) => this.chooseUsage(item, ev)"
                                                         t-att-aria-label="'Verwendung für ' + item.name + ' · ' + cab.name"
                                                         t-att-disabled="state.busy">
-                                                    <option value="">Verwendung wählen …</option>
-                                                    <option t-if="item.decision_kind === 'new'" value="project_ntg">Als Nachtrag kalkulieren</option>
-                                                    <option t-if="item.decision_kind === 'quantity'" value="project_quantity">Massenmehrung · bisheriger Preis</option>
-                                                    <option value="project_internal">Intern · nicht weiterberechnen</option>
+                                                    <option value="" t-att-selected="!item.usage">Verwendung wählen …</option>
+                                                    <option t-if="item.decision_kind === 'new'" value="project_ntg"
+                                                            t-att-selected="item.usage === 'project_ntg'">Als Nachtrag kalkulieren</option>
+                                                    <option t-if="item.decision_kind === 'quantity'" value="project_quantity"
+                                                            t-att-selected="item.usage === 'project_quantity'">Massenmehrung · bisheriger Preis</option>
+                                                    <option value="project_internal" t-att-selected="item.usage === 'project_internal'">Intern · nicht weiterberechnen</option>
                                                 </select>
                                                 <small t-if="item.decision_kind === 'quantity'" class="d-block text-muted">Massenmehrung zum bisherigen Einzelpreis ohne NTG-Aufschlag</small>
                                                 <small t-if="item.decision_kind === 'internal'" class="d-block text-muted">Kein eindeutiger Einzelpreis für diese Menge. Nur intern zuordenbar.</small>

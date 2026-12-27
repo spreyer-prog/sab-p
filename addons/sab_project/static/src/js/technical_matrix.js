@@ -483,6 +483,10 @@ export class TechnicalMatrix extends Component {
         return this.state.review.cabinets.some((c) => c.unknown && this.state.selected.includes(c.id));
     }
 
+    chooseUsage(item, ev) {
+        item.usage = ev.target.value;
+    }
+
     get decisionRows() {
         // Only decisions in the selected cabinets reach the release service.
         return this.state.review.cabinets
