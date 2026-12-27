@@ -17,6 +17,9 @@
         <field name="arch" type="xml">
             <xpath expr="//header/field[@name='state']" position="before">
                 <field name="sab_ntg_can_invoice" invisible="1" groups="account.group_account_invoice,base.group_system"/>
+                <button name="action_sab_invoice_picking" type="object" string="Rechnung zum Lieferschein"
+                        invisible="state != 'done' or return_id or not sab_dispatch_order_id or sab_ntg_can_invoice"
+                        groups="account.group_account_invoice,base.group_system"/>
                 <button name="action_sab_invoice_delivered_order" type="object" string="Schlussrechnung vorbereiten"
                         class="btn-primary" invisible="not sab_ntg_can_invoice" groups="account.group_account_invoice,base.group_system"/>
             </xpath>

@@ -21,6 +21,28 @@ class CabinetComponent(models.Model):
 class CabinetComponentSaleLine(models.Model):
     _inherit = "sale.order.line"
 
+    def _prepare_invoice_line(self, **optional_values):
+        values = super()._prepare_invoice_line(**optional_values)
+        # A structured invoice has product lines, but no section headings.
+        # Keep the quoted cabinet on its own billable rows, including approved NTGs.
+        if (not self.sab_generated_from_calculation or self.is_downpayment or self.display_type
+                or values.get("display_type") not in (False, "product") or not values.get("name")):
+            return values
+        source = self.sab_calculation_source_line_id
+        cabinet = source.parent_cabinet_id
+        if (cabinet and cabinet.line_type == "cabinet" and source.order_id == self.order_id
+                and cabinet.order_id == self.order_id):
+            label = (cabinet.description or "").strip()
+            # Odoo may have prepended a product title. Its UBL writer strips that
+            # title, so keep the cabinet on the same line as the description.
+            name = values["name"]
+            title = ""
+            if self.name and name.endswith("\n" + self.name):
+                title, name = name[:-len(self.name)], self.name
+            if label and not name.startswith(label + " – "):
+                values["name"] = "%s%s – %s" % (title, label, name)
+        return values
+
     def _action_launch_stock_rule(self, *, previous_product_uom_qty=False):
         # The customer receives the finished cabinet. Only exclude matching,
         # generated component lines. Regular deliveries on the same SO stay native.

@@ -70,3 +70,5 @@ from .models import sab_cabinet_evaluation
 from .models import sab_ntg_delivery
 from .models import sab_release_production
 from .models import sab_offer_quantity_change
+from .models import sab_delivery_invoice
+from .models import sab_xrechnung_customer

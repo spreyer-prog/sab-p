@@ -5918,3 +5918,210 @@ class TestMaterialControl(TransactionCase):
             wizard.action_apply()
         self.assertEqual((ca | cb).mapped('sab_material_current_ek'), [60, 70])
         self.assertFalse(wizard.applied)
+
+
+    def test_quote_to_commissioned_output_xrechnung(self):
+        from .quote_to_xrechnung import run_quote_to_commissioned_output_xrechnung
+        run_quote_to_commissioned_output_xrechnung(self)
+
+    def test_ntg_partial_multi_cabinet_delivery_to_posted_final(self):
+        """Two of three ready cabinets first. Invoice exactly UV1/UV3, then the open UV2 with its NTG."""
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        from .material_xrechnung import assert_xrechnung, prepare_xrechnung
+        prepare_xrechnung(self, self.partner)
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        # The supplement belongs to the one cabinet omitted from the first picking.
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinets[1].id,
+                     'article_id': self.supplier_product(self.replacement).id, 'quantity': 2,
+                     'price_unit': 19, 'reason': 'SYN Restlieferung UV2'})
+        extra.action_add()
+        source = extra.result_requirement_id.bom_line_id
+        review = order.sab_purchase_ntg_open_review_id
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN Zusatzmaterial UV2', 'work_minutes': 15})
+        manual.action_apply()
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Freigabe UV2'})
+        review.action_sab_purchase_ntg_approve_customer()
+        contract = order.order_line.filtered(lambda row: not row.display_type)
+        supplement = review.order_line.filtered(
+            lambda row: row.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id).ensure_one()
+        income = self._ntg_invoice_accounts(order)
+        (contract | supplement).product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        expected_net = order.amount_untaxed + review.sab_purchase_ntg_approved_net
+        warehouse = order.warehouse_id
+        self.assertEqual(warehouse.delivery_steps, 'ship_only')
+        Picking = self.env['stock.picking']
+        Quant = self.env['stock.quant']
+        jobs, products = {}, {}
+        # Isolate dispatch from costing with one separate synthetic stock unit per UV.
+        for cabinet in cabinets:
+            name = cabinet.cabinet_line_id.description
+            job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+            job.step_ids.sorted('sequence')[0].action_done()
+            for step in job.step_ids.filtered(lambda row: row.state != 'done'):
+                step.action_skip()
+            job.action_mark_done()
+            jobs[name] = job
+            products[name] = self.env['product.product'].create({
+                'name': 'SYN Fertigprodukt %s' % name, 'type': 'consu', 'is_storable': True,
+                'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
+                'sab_is_finished_switchboard': True})
+            Quant._update_available_quantity(products[name], warehouse.lot_stock_id, 1)
+
+        def selection(selected, available):
+            action = review.action_sab_create_order_cabinet_delivery()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            self.assertEqual(wizard.order_id, order)
+            wizard.picking_type_id = warehouse.out_type_id
+            rows = {line.cabinet_name: line for line in wizard.line_ids}
+            self.assertEqual({name: row.available_quantity for name, row in rows.items()}, available)
+            self.assertFalse(any(wizard.line_ids.mapped('quantity')))
+            for name in selected:
+                rows[name].write({'quantity': 1, 'product_id': products[name].id})
+            return wizard
+
+        def reserve(wizard, selected):
+            picking = Picking.browse(wizard.action_sab_release_and_prepare_delivery()['res_id'])
+            self.assertEqual(wizard.action_sab_release_and_prepare_delivery()['res_id'], picking.id)
+            self.assertEqual((picking.state, picking.sab_dispatch_order_id), ('draft', order))
+            self.assertEqual(len(picking.move_ids), len(selected))
+            self.assertEqual({m.sab_dispatch_production_id.id: (m.product_id.id, m.product_uom_qty)
+                              for m in picking.move_ids}, {jobs[n].id: (products[n].id, 1) for n in selected})
+            picking.action_sab_reserve_cabinets()
+            self.assertEqual(picking.state, 'assigned')
+            return picking
+
+        def stock():
+            return {name: Quant._get_available_quantity(product, warehouse.lot_stock_id, allow_negative=True)
+                    for name, product in products.items()}
+
+        all_ready = {'UV1': 1, 'UV2': 1, 'UV3': 1}
+        first = ('UV1', 'UV3')
+        stale = selection(first, all_ready)
+        partial = reserve(selection(first, all_ready), first)
+        self.assertEqual(jobs['UV2'].sab_dispatch_state, 'ready')
+        self.assertFalse(jobs['UV2'].sab_dispatch_approved_at)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_sab_release_and_prepare_delivery()
+        self.assertFalse(stale.picking_id)
+        partial.action_sab_book_cabinets()
+        self.assertEqual(partial.state, 'done')
+        self.assertEqual(stock(), {'UV1': 0, 'UV2': 1, 'UV3': 0})
+        self.assertFalse(partial.sab_ntg_can_invoice)
+        self.assertTrue(partial.sab_ntg_delivery_notice)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            partial.action_sab_invoice_delivered_order()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.action_sab_prepare_ntg_final_draft()
+        self.assertFalse((order | review).invoice_ids)
+        # UV2 and its supplement must not appear on the UV1/UV3 invoice.
+        first_bill = self.env['account.move'].browse(partial.action_sab_invoice_picking()['res_id'])
+        selected = contract.filtered(lambda row: row.sab_calculation_source_line_id.parent_cabinet_id.description in first)
+        self.assertEqual(first_bill.invoice_line_ids.sale_line_ids, selected)
+        self.assertEqual(len(selected), 2)
+        self.assertEqual(partial.action_sab_invoice_picking()['res_id'], first_bill.id)
+        self.assertEqual(first_bill.sab_invoice_cabinet_picking_id, partial)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first_bill.invoice_line_ids[0].quantity += 1
+            first_bill.action_post()
+        self.assertEqual(first_bill.state, 'draft')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first_bill.sab_invoice_cabinet_picking_id = False
+        # A pending return after draft creation must block posting, even for an administrator.
+        with self.assertRaisesRegex(ValidationError, 'Rücknahmen'), self.env.cr.savepoint():
+            partial.action_sab_prepare_cabinet_return()
+            first_bill.action_post()
+        self.assertEqual(first_bill.state, 'draft')
+        first_bill.action_post()
+        self.assertEqual(first_bill.state, 'posted')
+        self.assertEqual(partial.action_sab_invoice_picking()['res_id'], first_bill.id)
+        assert_xrechnung(self, first_bill)
+        last = reserve(selection(('UV2',), {'UV1': 0, 'UV2': 1, 'UV3': 0}), ('UV2',))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            partial.action_sab_invoice_delivered_order()
+        last.action_sab_book_cabinets()
+        last.action_sab_book_cabinets()
+        self.assertEqual(last.state, 'done')
+        self.assertEqual(Picking.search([('sab_dispatch_order_id', '=', order.id)]), partial | last)
+        self.assertEqual(stock(), {'UV1': 0, 'UV2': 0, 'UV3': 0})
+        self.assertEqual((order | review).invoice_ids, first_bill)
+        self.assertTrue(last.sab_ntg_can_invoice)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            last.action_sab_invoice_picking()
+        final = self.env['account.move'].browse(last.action_sab_invoice_delivered_order()['res_id'])
+        self.assertEqual((final.state, final.sab_purchase_ntg_final_origin_id), ('draft', order))
+        self.assertEqual(final.invoice_line_ids.sale_line_ids, (contract - selected) | supplement)
+        self.assertAlmostEqual(first_bill.amount_untaxed + final.amount_untaxed, expected_net, places=2)
+        self.assertEqual(partial.action_sab_invoice_delivered_order()['res_id'], final.id)
+        self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
+        self.assertEqual(final.state, 'posted')
+        self.assertAlmostEqual(first_bill.amount_untaxed + final.amount_untaxed, expected_net, places=2)
+        self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
+        self.assertEqual((order | review).invoice_ids, first_bill | final)
+        assert_xrechnung(self, final)
+
+    def test_sab_cabinet_delivery_without_ntg_to_standard_xrechnung(self):
+        """A job with no technical supplement uses the normal Odoo sales invoice wizard."""
+        from .material_xrechnung import assert_xrechnung, prepare_xrechnung
+
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        prepare_xrechnung(self, self.partner)
+        self.partner.vat = 'DE100007911'
+        order = self.env['sale.order'].create({
+            'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_calculation_source': 'schematic', 'client_order_ref': 'SYN-REGULAER-UV1'})
+        self.env['sab.offer.calculation.line'].create([
+            {'order_id': order.id, 'line_type': 'cabinet', 'description': 'UV1', 'sequence': 10},
+            {'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': 20},
+            {'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': 30}])
+        order.action_sab_release_offer()
+        order.action_confirm()
+        self.assertEqual(order.state, 'sale')
+        contract = order.order_line.filtered(lambda row: not row.display_type)
+        income = self._ntg_invoice_accounts(order)
+        contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id})
+        cabinet = self.cabinets(order).ensure_one()
+        cabinet.action_release()
+        job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+        for step in job.step_ids.sorted('sequence'):
+            step.action_done()
+        job.action_mark_done()
+        # Separate synthetic stock fixture, independent of production costing.
+        product = self.env['product.product'].create({
+            'name': 'SYN Fertigprodukt ohne Nachtrag', 'type': 'consu', 'is_storable': True,
+            'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
+            'sab_is_finished_switchboard': True})
+        self.env['stock.quant']._update_available_quantity(product, order.warehouse_id.lot_stock_id, 1)
+        action = order.action_sab_create_order_cabinet_delivery()
+        delivery = self.env[action['res_model']].browse(action['res_id'])
+        delivery.picking_type_id = order.warehouse_id.out_type_id
+        delivery.line_ids.write({'quantity': 1, 'product_id': product.id})
+        picking = self.env['stock.picking'].browse(delivery.action_sab_release_and_prepare_delivery()['res_id'])
+        picking.action_sab_reserve_cabinets()
+        picking.action_sab_book_cabinets()
+        self.assertEqual(picking.state, 'done')
+        self.assertFalse(order.sab_purchase_ntg_review_ids or picking.sab_ntg_can_invoice or order.invoice_ids)
+        wizard = self.env['sale.advance.payment.inv'].with_context(
+            active_model='sale.order', active_ids=order.ids).create({'advance_payment_method': 'delivered'})
+        result = wizard.create_invoices()
+        invoice = order.invoice_ids.ensure_one()
+        self.assertEqual((result['res_id'], invoice.state, invoice.move_type), (invoice.id, 'draft', 'out_invoice'))
+        self.assertFalse(invoice.sab_purchase_ntg_final_origin_id)
+        self.assertEqual(invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product').sale_line_ids,
+                         contract)
+        self.assertAlmostEqual(invoice.amount_untaxed, order.amount_untaxed, places=2)
+        invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertEqual(order.invoice_status, 'invoiced')
+        assert_xrechnung(self, invoice)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.action_sab_invoice_picking()
+        self.assertEqual(order.invoice_ids, invoice)

@@ -117,6 +117,22 @@ class SaleOrderNtgDelivery(models.Model):
             return self._sab_checked_delivery_origin().action_sab_view_order_cabinet_documents()
         return super().action_sab_view_order_cabinet_documents()
 
+    def _prepare_invoice(self):
+        values = super()._prepare_invoice()
+        if (self.sab_project_id and not self.sab_purchase_ntg_review and not values.get('delivery_date')
+                and self.state in ('sale', 'done') and self.company_id == self.env.company):
+            # Native sale_stock cannot see SAB-P output moves. Only use a single,
+            # unambiguous actual delivery day, never a promised date or a return.
+            docs = self.env['stock.picking'].sudo().search([
+                ('sab_dispatch_order_id', '=', self.id), ('state', '!=', 'cancel')])
+            if (docs and not docs.filtered('return_id') and not _order_delivery_problem(self)
+                    and all(doc.date_done and doc.sab_dispatch_booked_at == doc.date_done for doc in docs)):
+                dates = {fields.Datetime.context_timestamp(self, doc.date_done).date()
+                         for doc in docs}
+                if len(dates) == 1:
+                    values['delivery_date'] = dates.pop()
+        return values
+
     def _sab_check_started_delivery_for_final(self):
         """Recheck at preparation AND posting. Preserve existing non-dispatch orders."""
         self.ensure_one()

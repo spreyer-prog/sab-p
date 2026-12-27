@@ -597,3 +597,11 @@ Der Fertigungsmonitor und die Fertigungsschritte folgen dem jeweils wirksamen Da
 ### Platzhalter innerhalb eines Kalkulationsartikels (.407)
 
 Unter „Produktpositionen“ ein Produkt wählen oder „Platzhalter hinzufügen“ verwenden. Das Häkchen „Platzhalter“ wechselt die Quelle einer Zeile. Freitext, Menge, Netto-EK je Einheit und genau einen Handelsfaktor H1 bis H6 angeben. Die H-Stufe verwendet den im Angebot hinterlegten Faktor. Reale Produkte und Platzhalter können in einem Artikel kombiniert werden. Für Platzhalter entsteht kein Lager- oder Bestellbedarf. Wenn später Material bestellt werden muss, vor der Übernahme in die Kalkulation das konkrete Produkt einsetzen. Bereits gespeicherte Angebotspositionen behalten den übernommenen Kostenstand.
+
+### 27.12.2026 – Fertige Verteiler auswählen und Kundenrechnung prüfen (.411)
+
+Unter **Technik → Fertigungsaufträge** den Filter **Fertig** wählen. Fertigprodukte aus demselben Kundenauftrag markieren und **Lieferschein für Auswahl** anklicken. Die Suite setzt die offene Menge der ausgewählten, eingelagerten Verteiler ein. Die übrigen Mengen bleiben null. Auswahl und Lagerort prüfen, Lieferschein vorbereiten, reservieren und erst bei tatsächlicher Übergabe ausbuchen.
+
+Auf dem gebuchten Lieferschein öffnet **Rechnung zum Lieferschein** den Entwurf für vollständig mit diesem Beleg ausgelieferte Verteiler. Erneutes Öffnen führt zur vorhandenen Rechnung. Teilmengen desselben Verteilers, Retouren, Abschläge, unklare Zuordnungen und Nachträge auf den ausgewählten Verteilern erfordern die Prüfung über den Auftrag. Bei vollständiger Auslieferung mit beauftragtem Nachtrag die **Schlussrechnung vorbereiten**. Bereits gebuchte Vertragspositionen bleiben abgezogen. Auftrag, Rechnung und Versand bleiben getrennte Schritte.
+
+Für eine XRechnung das Kundenformat und die Daten von Aussteller und Empfänger prüfen. Die Verteilerbezeichnung steht bei eindeutig zugeordneten Positionen im Rechnungstext. Die Suite übernimmt ein eindeutiges tatsächliches Lieferdatum. Mehrere verschiedene Liefertage vor der Abrechnung gesondert klären. Die [Prüfroutine für Angebot bis XRechnung](PRUEFUNG_ANGEBOT_XRECHNUNG_19.0.5.178.411.md) enthält die Testfälle und Grenzen.
