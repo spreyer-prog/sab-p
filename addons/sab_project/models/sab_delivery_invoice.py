@@ -1,5 +1,6 @@
 """Invoice the cabinets on one posted outbound document. Never infer delivery from an order."""
 from contextvars import ContextVar
+from fractions import Fraction
 
 from psycopg2.errors import LockNotAvailable
 
@@ -15,6 +16,21 @@ from .sab_purchase_ntg_overview import _review_overview_status
 _SOURCE = 'sab_invoice_cabinet_picking_id'
 _CREATING = ContextVar('sab_create_cabinet_invoice', default=None)
 _POSTING = ContextVar('sab_post_cabinet_invoice', default=None)
+
+
+def _exact_delivery_share(quantity, net, approved, shipped, quantity_rounding, currency_rounding):
+    """Split frozen contract quantities, never round away an unpaid remainder."""
+    try:
+        q, n, qr, cr = (Fraction(str(v)) for v in (quantity, net, quantity_rounding, currency_rounding))
+        if (type(approved) is not int or type(shipped) is not int or not 0 < shipped <= approved
+                or q <= 0 or n < 0 or qr <= 0 or cr <= 0):
+            raise ValueError
+        per_q, per_n = q / approved, n / approved
+        if (per_q / qr).denominator != 1 or (per_n / cr).denominator != 1:
+            raise ValueError
+        return float(per_q * shipped), float(per_n * shipped)
+    except (ValueError, ZeroDivisionError, OverflowError) as exc:
+        raise ValidationError(_('Teilrechnung: Vertragsmenge oder Nettobetrag nicht exakt je Verteilerstück teilbar.')) from exc
 
 
 class ProductionSelection(models.Model):
@@ -45,8 +61,39 @@ class ProductionSelection(models.Model):
 class DeliveryInvoice(models.Model):
     _inherit = 'stock.picking'
 
+    def _sab_split_delivery_line(self, line, existing, approved, shipped, done_by_picking):
+        expected = _exact_delivery_share(line.product_uom_qty, line.price_subtotal, approved, shipped,
+                                         line.product_uom_id.rounding, line.currency_id.rounding)
+        seen, previous_units = set(), 0
+        for entry in line.invoice_lines.filtered(lambda r: r.move_id.state != 'cancel' and r.move_id != existing):
+            previous = entry.move_id
+            source = previous.sab_invoice_cabinet_picking_id
+            units = done_by_picking.get(source.id)
+            if (previous.state != 'posted' or previous.move_type != 'out_invoice' or source == self
+                    or not units or source.id in seen or entry.sale_line_ids != line
+                    or previous.company_id != line.order_id.company_id or previous.currency_id != line.currency_id
+                    or previous.reversal_move_ids.filtered(lambda m: m.state != 'cancel')
+                    or entry.product_id != line.product_id or entry.product_uom_id != line.product_uom_id
+                    or entry.tax_ids != line.tax_ids or entry.price_unit != line.price_unit
+                    or entry.discount != line.discount or entry.is_downpayment):
+                raise ValidationError(_('Teilrechnung: Frühere Rechnungsposition nicht eindeutig einem gebuchten Lieferschein zugeordnet.'))
+            prior_qty, prior_net = _exact_delivery_share(
+                line.product_uom_qty, line.price_subtotal, approved, units,
+                line.product_uom_id.rounding, line.currency_id.rounding)
+            if entry.quantity != prior_qty or line.currency_id.compare_amounts(entry.price_subtotal, prior_net):
+                raise ValidationError(_('Teilrechnung: Frühere Rechnung weicht von der zugehörigen Liefermenge ab.'))
+            seen.add(source.id)
+            previous_units += units
+        remaining_qty, remaining_net = _remaining_contract_line(line, self.env['account.move'], existing)
+        if (previous_units + shipped > approved or expected[0] > remaining_qty
+                or line.currency_id.compare_amounts(expected[1], remaining_net) > 0
+                or (previous_units + shipped == approved and (expected[0] != remaining_qty
+                    or line.currency_id.compare_amounts(expected[1], remaining_net)))):
+            raise ValidationError(_('Teilrechnung: Offene Vertragsmenge oder Restbetrag stimmt nicht.'))
+        return expected
+
     def _sab_delivered_contract_lines(self, order, existing):
-        """Exact whole cabinets only. Split quantities and mixed prior billing need review."""
+        """Invoice exact delivered shares; returns and ambiguous prior bills still require review."""
         self.ensure_one()
         order.ensure_one()
         if (self.state != 'done' or self.return_id or self.sab_dispatch_order_id != order
@@ -63,6 +110,7 @@ class DeliveryInvoice(models.Model):
             lock_dispatch_rows(self.env.cr, 'sab_production_order', jobs.ids)
         except (LockNotAvailable, ValueError) as exc:
             raise ValidationError(_('Die Lieferung wird gerade bearbeitet. Bitte erneut öffnen.')) from exc
+        split_by_header = {}
         for job in jobs:
             header = job.bom_id.cabinet_line_id
             qty = dispatch_quantity(header.quantity)
@@ -73,10 +121,23 @@ class DeliveryInvoice(models.Model):
             if (job.order_id != order or job.project_id != order.sab_project_id
                     or job.bom_id.bom_scope != 'cabinet' or header.order_id != order
                     or header.line_type != 'cabinet' or dispatch_state(job) != 'released'
-                    or job.sab_dispatch_approved_quantity != qty
-                    or reserved or remaining or unclear or delivered != qty
-                    or history.filtered(lambda m: m.state != 'cancel').picking_id != self):
+                    or job.sab_dispatch_approved_quantity != qty or unclear):
                 raise ValidationError(_('Geteilte Stückzahlen, Rücknahmen oder unklare Lieferungen bitte am Auftrag prüfen.'))
+            active = history.filtered(lambda m: m.state != 'cancel')
+            current = self.move_ids.filtered(lambda m: m.sab_dispatch_production_id == job).ensure_one()
+            shipped = dispatch_quantity(current.quantity)
+            if not shipped or shipped > delivered or shipped > qty:
+                raise ValidationError(_('Keine eindeutige gebuchte Liefermenge.'))
+            if shipped == qty:
+                if reserved or remaining or delivered != qty or active.picking_id != self:
+                    raise ValidationError(_('Geteilte Stückzahlen, Rücknahmen oder unklare Lieferungen bitte am Auftrag prüfen.'))
+            else:
+                if (self.sab_direct_dispatch or active.origin_returned_move_id
+                        or active.picking_id.return_id or len(active.picking_id) != len(active)):
+                    raise ValidationError(_('Geteilte Stückzahlen, Rücknahmen oder unklare Lieferungen bitte am Auftrag prüfen.'))
+                done = {m.picking_id.id: dispatch_quantity(m.quantity)
+                        for m in active if m.state == 'done'}
+                split_by_header[header.id] = (qty, shipped, done)
         headers = jobs.bom_id.cabinet_line_id
         for review in order.sab_purchase_ntg_review_ids:
             status = _review_overview_status(review, order)
@@ -97,12 +158,17 @@ class DeliveryInvoice(models.Model):
                 raise ValidationError(_('Auftragsposition ohne eindeutigen Verteiler. Bitte am Auftrag abrechnen.'))
             if source.parent_cabinet_id not in headers:
                 continue
-            if (not line.product_id or not line.product_uom_id or line.product_id.type == 'combo'
-                    or line.invoice_lines.filtered(lambda r: r.move_id.state != 'cancel' and r.move_id != existing)):
+            if not line.product_id or not line.product_uom_id or line.product_id.type == 'combo':
                 raise ValidationError(_('Eine Position hat bereits einen Rechnungsbezug oder ist nicht eindeutig fakturierbar.'))
-            qty, net = _remaining_contract_line(line, self.env['account.move'], existing)
-            if qty <= 0 or qty != line.product_uom_qty:
-                raise ValidationError(_('Keine eindeutige offene Vertragsmenge für diesen Verteiler.'))
+            split = split_by_header.get(source.parent_cabinet_id.id)
+            if split:
+                qty, net = self._sab_split_delivery_line(line, existing, *split)
+            else:
+                if line.invoice_lines.filtered(lambda r: r.move_id.state != 'cancel' and r.move_id != existing):
+                    raise ValidationError(_('Eine Position hat bereits einen Rechnungsbezug oder ist nicht eindeutig fakturierbar.'))
+                qty, net = _remaining_contract_line(line, self.env['account.move'], existing)
+                if qty <= 0 or qty != line.product_uom_qty:
+                    raise ValidationError(_('Keine eindeutige offene Vertragsmenge für diesen Verteiler.'))
             expected[line.id] = (line, qty, net)
             selected |= line
         if selected.sab_calculation_source_line_id.parent_cabinet_id != headers:
@@ -124,7 +190,7 @@ class DeliveryInvoice(models.Model):
         linked = Move.sudo().search([(_SOURCE, '=', self.id), ('state', '!=', 'cancel')])
         if len(linked) > 1 or (posting is not None and posting != linked):
             raise ValidationError(_('Rechnungszuordnung geändert. Bitte den Lieferschein neu öffnen.'))
-        _lock_final_history_rows(self.env, linked)
+        _lock_final_history_rows(self.env, linked | order.sudo().order_line.invoice_lines.move_id)
         if linked:
             Move.browse(linked.id).check_access('read')
             if linked.state == 'posted' and posting is None:

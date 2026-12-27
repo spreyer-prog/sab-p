@@ -6349,8 +6349,12 @@ class TestMaterialControl(TransactionCase):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=5,
                                                  from_picking=True, direct=True)
 
+    def test_sab_cabinet_split_stock_delivery_to_two_invoices(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, from_picking=True, split=True)
+
     def _check_cabinet_without_billable_ntg(self, *, no_bill, object_discount=0,
-                                          freight=0, from_picking=False, expect_block=False, direct=False):
+                                          freight=0, from_picking=False, expect_block=False, direct=False,
+                                          split=False):
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
@@ -6361,8 +6365,10 @@ class TestMaterialControl(TransactionCase):
             'partner_id': self.partner.id, 'sab_project_id': self.project.id,
             'sab_calculation_source': 'schematic', 'client_order_ref': 'SYN-REGULAER-UV1'})
         self.env['sab.offer.calculation.line'].create([
-            {'order_id': order.id, 'line_type': 'cabinet', 'description': 'UV1', 'sequence': 10},
-            {'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': 20},
+            {'order_id': order.id, 'line_type': 'cabinet', 'description': 'UV1', 'sequence': 10,
+             'quantity': 2 if split else 1},
+            {'order_id': order.id, 'calculation_item_id': self.item.id,
+             'quantity': 4 if split else 3, 'sequence': 20},
             {'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': 30}])
         if object_discount or freight:
             order.write({'sab_object_discount_percent': object_discount, 'sab_transport_cost': freight})
@@ -6379,6 +6385,10 @@ class TestMaterialControl(TransactionCase):
         income = self._ntg_invoice_accounts(order)
         contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
             'property_account_income_id': income.id})
+        if split:
+            contract.ensure_one()
+            self.assertEqual(contract.product_uom_qty, 4)
+            contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).invoice_policy = 'order'
         cabinet = self.cabinets(order).ensure_one()
         if no_bill:
             package = self.package(order, cabinet)
@@ -6412,7 +6422,7 @@ class TestMaterialControl(TransactionCase):
                 'name': 'SYN Fertigprodukt ohne Nachtrag', 'type': 'consu', 'is_storable': True,
                 'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
                 'sab_is_finished_switchboard': True})
-            self.env['stock.quant']._update_available_quantity(product, order.warehouse_id.lot_stock_id, 1)
+            self.env['stock.quant']._update_available_quantity(product, order.warehouse_id.lot_stock_id, 2 if split else 1)
             action = order.action_sab_create_order_cabinet_delivery()
             delivery = self.env[action['res_model']].browse(action['res_id'])
             delivery.picking_type_id = order.warehouse_id.out_type_id
@@ -6422,6 +6432,36 @@ class TestMaterialControl(TransactionCase):
             picking.action_sab_book_cabinets()
         self.assertEqual(picking.state, 'done')
         self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
+        if split:
+            first = self.env['account.move'].browse(picking.action_sab_invoice_picking()['res_id'])
+            self.assertEqual(first.invoice_line_ids.sale_line_ids, contract)
+            self.assertEqual(first.invoice_line_ids.quantity, 2)
+            self.assertAlmostEqual(first.amount_untaxed * 2, order.amount_untaxed, places=2)
+            self.assertEqual(picking.action_sab_invoice_picking()['res_id'], first.id)
+            action = order.action_sab_create_order_cabinet_delivery()
+            delivery = self.env[action['res_model']].browse(action['res_id'])
+            delivery.picking_type_id = order.warehouse_id.out_type_id
+            self.assertEqual(delivery.line_ids.available_quantity, 1)
+            delivery.line_ids.write({'quantity': 1, 'product_id': product.id})
+            second_picking = self.env['stock.picking'].browse(delivery.action_sab_release_and_prepare_delivery()['res_id'])
+            second_picking.action_sab_reserve_cabinets()
+            second_picking.action_sab_book_cabinets()
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                second_picking.action_sab_invoice_picking()
+            first.action_post()
+            second = self.env['account.move'].browse(second_picking.action_sab_invoice_picking()['res_id'])
+            self.assertNotEqual(first, second)
+            self.assertEqual(second.invoice_line_ids.sale_line_ids, contract)
+            self.assertEqual(second.invoice_line_ids.quantity, 2)
+            self.assertAlmostEqual(first.amount_untaxed + second.amount_untaxed, order.amount_untaxed, places=2)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                second.invoice_line_ids.quantity += 1
+                second.action_post()
+            second.action_post()
+            self.assertEqual((first.state, second.state, order.invoice_status), ('posted', 'posted', 'invoiced'))
+            self.assertEqual(second_picking.action_sab_invoice_picking()['res_id'], second.id)
+            self.assertEqual(order.invoice_ids, first | second)
+            return
         if expect_block:
             with self.assertRaisesRegex(ValidationError, 'Fracht'), self.env.cr.savepoint():
                 picking.action_sab_invoice_picking()

@@ -919,3 +919,7 @@ Bestell-EK ohne bestätigten Nachweis nicht als 0 ausweisen; Projektsumme zeigt 
 
 ### 27.12.2026 – .423: Direktlieferschein mit unbeeinflusstem Teilumfang (Kandidat)
 Punkt 5/13: Rechnungsvorschlag erlaubt eine Einzelrechnung für vollständig übergebene Verteiler ohne zugeordneten genehmigten NTG, während andere Verteiler noch offen sind. Bestehende Einzelrechnungsentwürfe bleiben bei späterer Restlieferung ihrem Lieferschein zugeordnet. Schlussrechnung weiterhin für den vollständigen Auftrag und offene genehmigte NTG; alle bestehenden Buchungsprüfungen bleiben. 9 isolierte lokale Auswahlprüfungen bestanden; native Regression ergänzt, Kandidaten-CI und Enterprise-GUI offen. [Nachweis](DIRECT_DELIVERY_PARTIAL_NTG_19.0.5.178.423.md).
+
+
+### 27.12.2026 – .424: Geteilte Verteilerstücke (Kandidat)
+Punkt 5/13: Bei zwei verifizierten Lagerauslieferungen desselben Verteilers exakt teilbare Vertragsmengen und Nettowerte je Lieferschein fakturieren; frühere Rechnungen und Liefernachweise strikt abgleichen, kein Öffnen für Rücknahmen, Fracht, zugeordnete NTG oder unteilbare Beträge. .423 nativ 614 Tests und alle drei Aggregationsproben erfolgreich. Lokale Anteilsprüfung 12/12, native Kandidatenabnahme/Enterprise-GUI offen. [Nachweis](CABINET_SPLIT_DELIVERY_INVOICE_19.0.5.178.424.md).
