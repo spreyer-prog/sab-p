@@ -642,3 +642,11 @@ Freigegebene Verteiler bleiben unter „Projekte → Projekt öffnen → Auslief
 Die Projektleitung kann direkt in der Verteilerzeile „Protokolle vorbereiten“ oder bei vorhandenen Dokumenten „Protokolle öffnen“ wählen. Im Fertigungsauftrag sind dieselben Funktionen verfügbar. Die Vorbereitung erzeugt Vorlagen. Prüfergebnisse müssen tatsächlich erfasst und geprüft werden.
 
 Unter „Technik → Protokolle“ erscheinen zunächst die Verteiler mit der Zahl ihrer Dokumente. Der Pfeil öffnet die Blätter eines Verteilers. Die Gruppierung verwendet die konkrete Verteilerstückliste, sodass gleichnamige Verteiler getrennt bleiben. In der Spalte „Verteiler / Schrank“ ist bei mehreren Schränken die laufende Nummer sichtbar. Die gewünschten Zeilen markieren und „Ausgewählte Blätter einzeln drucken / speichern“ wählen. Vorlagen, Blattformat, Drucker und Kopien folgen den vorhandenen Druckprofilen.
+
+### 27.12.2026 – Vom technischen Nachtrag zur Kundenentscheidung (.418)
+
+In der offenen Revision unter „Technische Nachträge“ Material und Angebotstext vergleichen. „Text und Zeit korrigieren“ ändert den Entwurf. Die kaufmännische Gesamtübersicht enthält auch Mengenänderungen bestehender Auftragspositionen. Die freigegebenen Originalpositionen und Stammdaten bleiben unverändert.
+
+Der Versandstatus und die Kundenentscheidung sind getrennt. „Im Postausgang“ bedeutet, dass Odoo den Versand eingeplant hat. „Status aktualisieren“ prüft den Stand. Der Testversand führt ausschließlich zur Testadresse. Bei Versand außerhalb von Odoo lässt sich der tatsächliche Versand mit Datum und Nachweis zum geprüften Angebotsstand erfassen. Das versendet keine E-Mail. Ein laufender Versand kann nicht manuell als erledigt markiert werden.
+
+„Kaufmännisch prüfen“ öffnet die aktuelle Revision direkt aus der Kopfzeile, dem technischen Reiter oder aus der Angebotszeile am Hauptauftrag. Prüfen ist auch vor dem Versand möglich. Die Vertriebsleitung dokumentiert erst nach tatsächlicher Zustimmung den Nachweis der Kundenbeauftragung und bestätigt den geprüften Mehrpreis. Die Rechnungsrolle darf prüfen. Der Hauptauftrag bleibt der einzige Verkaufsauftrag.

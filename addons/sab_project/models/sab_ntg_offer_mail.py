@@ -10,7 +10,7 @@ from odoo.fields import Command
 
 from .sab_native_stock_extra import _check_purchase_ntg_review
 from .sab_purchase_ntg_approval import _customer_approval_snapshot
-from .sab_purchase_ntg_billing import _lock_ntg_source_rows
+from .sab_purchase_ntg_billing import _acquire_billing_gates, _lock_ntg_source_rows
 from .sab_purchase_ntg_manual import _check_manual_user
 from .sab_purchase_ntg_overview import _documented_approval_matches
 from .sab_vendor_contact import DEV_KEY, _email
@@ -40,13 +40,15 @@ class NtgOfferSource(models.Model):
     _inherit = 'sab.project.bom.line'
 
     sab_ntg_offer_position = fields.Char(compute='_compute_ntg_offer_line')
+    sab_ntg_customer_text = fields.Text(compute='_compute_ntg_offer_line')
     sab_ntg_offer_minutes = fields.Float(compute='_compute_ntg_offer_line')
 
-    @api.depends('sab_purchase_ntg_calculation_ids.lv_position', 'sab_purchase_ntg_calculation_ids.unit_total_minutes')
+    @api.depends('sab_purchase_ntg_calculation_ids.lv_position', 'sab_purchase_ntg_calculation_ids.description', 'sab_purchase_ntg_calculation_ids.unit_total_minutes')
     def _compute_ntg_offer_line(self):
         for row in self:
             line = row.sab_purchase_ntg_calculation_ids[:1]
             row.sab_ntg_offer_position = line.lv_position
+            row.sab_ntg_customer_text = line.description
             row.sab_ntg_offer_minutes = line.unit_total_minutes
 
 
@@ -56,25 +58,115 @@ class NtgOfferOrder(models.Model):
     sab_ntg_offer_mail_status = fields.Selection([
         ('draft', 'Angebotsentwurf'), ('outgoing', 'Im Postausgang'), ('sent', 'Angebot versendet'),
         ('exception', 'Versand fehlgeschlagen'), ('cancel', 'Versand abgebrochen'),
-        ('changed', 'Angebot geändert'), ('closed', 'Storniert')],
+        ('external', 'Extern versendet'), ('changed', 'Angebot geändert'), ('closed', 'Storniert')],
         compute='_compute_ntg_offer_mail_status', string='Angebotsversand')
 
+    sab_ntg_offer_test = fields.Boolean(compute='_compute_ntg_offer_mail_status')
+    sab_ntg_queued_changed = fields.Boolean(compute='_compute_ntg_offer_mail_status')
+    sab_ntg_external_log = fields.Json(copy=False, readonly=True, groups='base.group_system')
+    sab_ntg_external_summary = fields.Text(compute='_compute_ntg_offer_mail_status',
+        groups='sales_team.group_sale_salesman,account.group_account_invoice,base.group_system')
+    sab_ntg_dispatch_mail_ids = fields.One2many('mail.mail', 'sab_ntg_offer_id', readonly=True,
+        copy=False, groups='base.group_system')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for key in ('sab_ntg_external_log', 'sab_ntg_dispatch_mail_ids'):
+            if any(key in vals for vals in vals_list) or 'default_' + key in self.env.context:
+                raise AccessError(_('Versandnachweise werden über die Versandprüfung angelegt.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if {'sab_ntg_external_log', 'sab_ntg_dispatch_mail_ids'}.intersection(vals):
+            raise AccessError(_('Versandnachweise können nicht überschrieben werden.'))
+        return super().write(vals)
+
     @api.depends('state', 'sab_purchase_ntg_review', 'sab_calculation_line_ids.write_date',
-                 'sab_purchase_ntg_source_ids.write_date', 'sab_offer_net_total')
+                 'sab_purchase_ntg_source_ids.write_date', 'sab_offer_net_total', 'sab_ntg_external_log',
+                 'sab_ntg_dispatch_mail_ids.state', 'sab_ntg_dispatch_mail_ids.sab_ntg_scope',
+                 'sab_ntg_dispatch_mail_ids.sab_ntg_test', 'sab_calculation_line_ids.description')
+    @api.depends_context('uid', 'company', 'lang')
     def _compute_ntg_offer_mail_status(self):
         for review in self:
             review.sab_ntg_offer_mail_status = False
+            review.sab_ntg_offer_test = False
+            review.sab_ntg_queued_changed = False
+            review.sab_ntg_external_summary = False
             if not review.sab_purchase_ntg_review:
                 continue
             if review.state == 'cancel':
                 review.sab_ntg_offer_mail_status = 'closed'
                 continue
-            last = self.env['mail.mail'].sudo().search(
-                [('sab_ntg_offer_id', '=', review.id)], order='id desc', limit=1)
-            status = last.state if last else 'draft'
-            if status == 'sent' and last.sab_ntg_scope != review._sab_ntg_offer_fingerprint():
-                status = 'changed'
+            if not review._origin or not review._origin.has_access('read'):
+                review.sab_ntg_offer_mail_status = 'draft'
+                continue
+            stored = review._origin.sudo()
+            history = stored.sab_ntg_external_log or []
+            mails = stored.sab_ntg_dispatch_mail_ids.sorted('id', reverse=True)
+            scope = stored._sab_ntg_offer_fingerprint() if history or mails else False
+            external = next((e for e in reversed(history) if e['scope'] == scope), None)
+            queued = mails.filtered(lambda m: m.state == 'outgoing')[:1]
+            sent = mails.filtered(lambda m: m.state == 'sent' and m.sab_ntg_scope == scope)[:1]
+            last = queued or sent or mails[:1]
+            if external:
+                review.sab_ntg_external_summary = _('Extern versendet am %(day)s · %(ref)s · erfasst von %(author)s',
+                    day=external['date'], ref=external['reference'], author=external['author'])
+            if queued:
+                status = 'outgoing'
+                review.sab_ntg_queued_changed = queued.sab_ntg_scope != scope
+            elif external:
+                status = 'external'
+            elif sent:
+                status = 'sent'
+            elif last and last.sab_ntg_scope == scope and last.state in ('cancel', 'exception'):
+                status = last.state
+            else:
+                status = 'changed' if history or mails else 'draft'
             review.sab_ntg_offer_mail_status = status
+            review.sab_ntg_offer_test = bool(status in ('sent', 'outgoing', 'exception', 'cancel')
+                                             and last.sab_ntg_test)
+
+    def action_sab_ntg_refresh(self):
+        self.ensure_one()
+        self.check_access('read')
+        return {'type': 'ir.actions.client', 'tag': 'soft_reload'}
+
+    def _sab_ntg_check_dispatch(self, scope, *, current_mail=None, preview=False):
+        """Check evidence under the same versioned guard for external and queued dispatch."""
+        self.ensure_one()
+        if not preview:
+            _acquire_billing_gates(self.env.cr, self.ids)
+        if any(e['scope'] == scope for e in self.sudo().sab_ntg_external_log or []):
+            raise ValidationError(_('Für diesen Angebotsstand ist bereits ein externer Versand dokumentiert.'))
+        domain = [('sab_ntg_offer_id', '=', self.id)]
+        if current_mail:
+            domain.append(('id', '!=', current_mail.id))
+        Mail = self.env['mail.mail'].sudo()
+        if Mail.search_count(domain + [('state', '=', 'outgoing')], limit=1):
+            raise ValidationError(_('Das Angebot ist bereits im Postausgang. Bitte den Status aktualisieren.'))
+        if Mail.search_count(domain + [('state', '=', 'sent'), ('sab_ntg_scope', '=', scope)], limit=1):
+            raise ValidationError(_('Diesen Angebotsstand hat Odoo bereits versendet.'))
+
+    def action_sab_ntg_external(self):
+        self.ensure_one()
+        wizard = self.env['sab.ntg.offer.external'].create({'review_id': self.id})
+        return {'type': 'ir.actions.act_window', 'name': _('Externen Versand dokumentieren'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'target': 'new',
+                'view_mode': 'form', 'views': [(False, 'form')]}
+
+    def _sab_record_ntg_external(self, scope, sent_date, reference):
+        self.ensure_one()
+        details = self._sab_ntg_locked_offer()
+        if self.sab_purchase_ntg_approved_at or self._sab_ntg_offer_fingerprint() != scope:
+            raise ValidationError(_('Das Angebot wurde geändert oder bereits beauftragt. Bitte erneut prüfen.'))
+        self._sab_ntg_check_dispatch(scope)
+        entry = dict(scope=scope, date=fields.Date.to_string(sent_date), reference=reference,
+                     uid=self.env.uid, author=self.env.user.name, net=details['net'],
+                     recorded=fields.Datetime.to_string(fields.Datetime.now()))
+        # The public writer rejects this field. Append only server-checked evidence
+        # on the very revision for which the caller passed the original write ACL.
+        history = self.sudo().sab_ntg_external_log or []
+        super(NtgOfferOrder, self.sudo()).write({'sab_ntg_external_log': [*history, entry]})
 
     def _sab_ntg_offer_data(self):
         """One checked customer document for print, preview and outgoing mail."""
@@ -182,6 +274,52 @@ class NtgOfferOrder(models.Model):
                 'view_mode': 'form', 'views': [(False, 'form')]}
 
 
+class NtgOfferExternal(models.TransientModel):
+    _name = 'sab.ntg.offer.external'
+    _description = 'Nachweis für extern versendetes Nachtragsangebot'
+
+    review_id = fields.Many2one('sale.order', string='Angebot', required=True, readonly=True, ondelete='cascade')
+    scope = fields.Char(readonly=True)
+    currency_id = fields.Many2one(related='review_id.currency_id')
+    ntg_net = fields.Monetary(string='Zusätzlich netto vor Nachlass', readonly=True)
+    sent_date = fields.Date(string='Versanddatum', default=fields.Date.context_today)
+    reference = fields.Char(string='Versandnachweis')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        prepared = []
+        clean = self.with_context({'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang})
+        for vals in vals_list:
+            if set(vals) != {'review_id'} or type(vals['review_id']) is not int:
+                raise AccessError(_('Die Suite legt den Angebotsstand fest.'))
+            order = clean.env['sale.order'].browse(vals['review_id']).exists()
+            if not order or order.sab_purchase_ntg_approved_at:
+                raise ValidationError(_('Bitte einen offenen Nachtragsentwurf auswählen.'))
+            details = order._sab_ntg_locked_offer()
+            scope = order._sab_ntg_offer_fingerprint()
+            order._sab_ntg_check_dispatch(scope, preview=True)
+            prepared.append(dict(review_id=order.id, scope=scope, ntg_net=details['net']))
+        return super(NtgOfferExternal, clean).create(prepared)
+
+    def write(self, vals):
+        if set(vals) - {'sent_date', 'reference'}:
+            raise AccessError(_('Nur Versanddatum und Nachweis sind bearbeitbar.'))
+        return super().write(vals)
+
+    def action_record(self):
+        self.ensure_one()
+        self.check_access('write')
+        self = self.with_context({'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang})
+        with self.env.cr.savepoint():
+            self.env.cr.execute('SELECT id FROM sab_ntg_offer_external WHERE id = %s FOR UPDATE', [self.id])
+            self.invalidate_recordset()
+            reference = (self.reference or '').strip()
+            if not self.sent_date or self.sent_date > fields.Date.context_today(self) or not reference:
+                raise ValidationError(_('Bitte den erfolgten Versand mit Datum und Nachweis angeben.'))
+            self.review_id._sab_record_ntg_external(self.scope, self.sent_date, reference)
+        return {'type': 'ir.actions.act_window_close'}
+
+
 class NtgOfferMail(models.TransientModel):
     _name = 'sab.purchase.ntg.offer.mail'
     _description = 'Aktualisiertes Angebot mit Nachträgen versenden'
@@ -211,6 +349,7 @@ class NtgOfferMail(models.TransientModel):
             if not order:
                 raise ValidationError(_('Das Angebot wurde nicht gefunden.'))
             details = order._sab_ntg_locked_offer()
+            order._sab_ntg_check_dispatch(order._sab_ntg_offer_fingerprint(), preview=True)
             test, address = _routing(order)
             report = order._sab_offer_print_report()
             reports = clean.env['ir.actions.report'].with_context(
@@ -248,6 +387,7 @@ class NtgOfferMail(models.TransientModel):
             if self.queued_mail_id or Mail.search_count([
                     ('sab_ntg_offer_id', '=', review.id), ('state', '=', 'outgoing')]):
                 raise ValidationError(_('Dieses Angebot wurde bereits in den Postausgang gelegt.'))
+            review._sab_ntg_check_dispatch(self.scope)
             if (_routing(review) != (self.test_mode, self.recipient)
                     or self.scope != review._sab_ntg_offer_fingerprint()):
                 raise ValidationError(_('Angebot oder Empfänger geändert. Bitte „Angebot versenden“ erneut öffnen.'))
@@ -308,6 +448,7 @@ class MailNtgOffer(models.Model):
             raise AccessError(_('Der Absender ist nicht mehr aktiv.'))
         review = order.with_user(author).with_context({'allowed_company_ids': [order.company_id.id]})
         review._sab_ntg_locked_offer()
+        review._sab_ntg_check_dispatch(self.sab_ntg_scope, current_mail=self)
         cr = self.env.cr
         cr.execute('SELECT id FROM mail_mail WHERE id = %s FOR UPDATE', [self.id])
         cr.execute('SELECT id FROM mail_message WHERE id = %s FOR UPDATE', [self.mail_message_id.id])

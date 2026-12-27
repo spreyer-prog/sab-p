@@ -1496,6 +1496,105 @@ class TestMaterialControl(TransactionCase):
             final.action_sab_book_ntg_final()
         self.assertEqual(final.state, 'draft')
 
+    def test_native_purchase_ntg_correct_offer_text_without_repricing(self):
+        from ..models import sab_purchase_ntg_correction as correction
+
+        order = self.order(names=('SYN UV',), sab_additional_order_factor=1.2)
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        package.action_release_for_purchase()
+        article = self.supplier_product(self.replacement)
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                     'article_id': article.id, 'quantity': 2, 'price_unit': 19,
+                     'reason': 'SYN Angebotstext prüfen'})
+        extra.action_add()
+        source = extra.result_requirement_id.bom_line_id
+        review = order.sab_purchase_ntg_open_review_id
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        previous = 'SYN alter Text'
+        manual.write({'description': previous, 'work_minutes': 0, 'confirm_time': True})
+        manual.action_apply()
+        line = source.sab_purchase_ntg_selected_line_id
+        native = review.order_line.filtered(lambda row: row.sab_calculation_source_line_id == line).ensure_one()
+
+        def editor():
+            action = source.action_sab_correct_ntg_time()
+            return self.env[action['res_model']].browse(action['res_id'])
+
+        def protected_values():
+            return (
+                (order | review).read(['state', 'amount_untaxed', 'amount_total']),
+                (order | review).order_line.read(['product_id', 'product_uom_qty', 'price_unit', 'price_subtotal']),
+                ((order | review).order_line - native).read(['name']),
+                line.read(['lv_position', 'quantity', 'calculation_item_id', 'unit_material_purchase',
+                           'unit_total_minutes', 'unit_mechanical_minutes', 'unit_wiring_minutes',
+                           'unit_testing_minutes', 'unit_recommended_net_price', 'recommended_net_price',
+                           *sorted(correction.BINDING_FIELDS)]),
+                line.component_snapshot_ids.read(['quantity_per_unit', 'unit_purchase_price']),
+                line.calculation_item_id.read(['name', 'quotation_text', 'additional_time_minutes']),
+                (source | source.source_cabinet_line_id).read(
+                    ['odoo_product_id', 'supplier_product_id', 'quantity', 'unit_purchase_price']),
+            )
+
+        reference = 'SYN Nachweis vor Änderung'
+        review.sab_purchase_ntg_approval_reference = reference
+        self.assertTrue(review.sab_purchase_ntg_approval_proposal)
+        original = protected_values()
+        fingerprint = review._sab_ntg_offer_fingerprint()
+        wizard, outdated = editor(), editor()
+        self.assertEqual((wizard.description, wizard.old_description), (previous, previous))
+        self.assertEqual(wizard.technical_product_id, source.odoo_product_id or source.product_id.odoo_product_id)
+        self.assertFalse(wizard.preview_ready or wizard.confirm_time)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            wizard.write({'old_description': 'SYN manipuliert'})
+        wizard.description = '  '
+        self.assertFalse(wizard.preview_ready)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wizard.action_apply()
+        corrected = 'SYN neuer Kundentext\ninklusive Zubehör'
+        outdated.description = 'SYN anderer Stand'
+        with patch.object(correction, '_price_for_time', side_effect=AssertionError('unexpected repricing')):
+            wizard.description = corrected
+            self.assertTrue(wizard.preview_ready)
+            self.assertEqual((wizard.preview_unit_vk, wizard.preview_total_vk),
+                             (wizard.old_unit_vk, wizard.old_total_vk))
+            self.assertEqual(wizard.action_apply()['res_id'], review.id)
+        self.assertEqual((line.description, native.name), (corrected, corrected))
+        self.assertEqual(protected_values(), original)
+        self.assertNotEqual(review._sab_ntg_offer_fingerprint(), fingerprint)
+        self.assertEqual(review.sab_purchase_ntg_approval_reference, reference)
+        self.assertFalse(review.sab_purchase_ntg_approval_proposal)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            outdated.action_apply()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_purchase_ntg_approve_customer()
+        # Even going back to identical wording cannot revive the old evidence.
+        revert = editor()
+        revert.description = previous
+        revert.action_apply()
+        self.assertEqual(protected_values(), original)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_purchase_ntg_approve_customer()
+
+        position = line.lv_position
+        combined = editor()
+        combined.write({'description': corrected, 'work_minutes': 15})
+        combined.action_apply()
+        self.assertNotEqual(line.lv_position, position)
+        self.assertEqual((line.description, native.name, line.unit_total_minutes), (corrected, corrected, 15))
+        self.assertAlmostEqual(native.price_unit, line.unit_recommended_net_price)
+        pending = editor()
+        pending.description = 'SYN verspätete Änderung'
+        review.sab_purchase_ntg_approval_reference = 'SYN erneuter Nachweis'
+        review.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(review.sab_purchase_ntg_approved_snapshot['lines'][0]['description'], corrected)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            pending.action_apply()
+        self.assertEqual((line.description, native.name), (corrected, corrected))
+        self.assertFalse(order.invoice_ids or review.invoice_ids or package.purchase_requirement_ids.odoo_purchase_line_id)
+        self.assertFalse(self.env['mail.mail'].sudo().search_count([('sab_ntg_offer_id', '=', review.id)]))
+
     def test_native_purchase_ntg_correct_manual_time_before_customer_approval(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
         cabinet = self.cabinets(order)
@@ -1665,6 +1764,19 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(wizard.queued_mail_id, mail)
         self.assertEqual(mail.sab_ntg_author_id, sender)
         self.assertEqual(review.sab_ntg_offer_mail_status, 'outgoing')
+        self.assertTrue(review.sab_ntg_offer_test)
+        self.assertEqual(review.with_user(sender).action_sab_ntg_commercial()['res_id'], review.id)
+        self.assertEqual(review.with_user(sender).action_sab_ntg_refresh()['tag'], 'soft_reload')
+        self.assertEqual(source.sab_ntg_customer_text, line.description)
+        for action in ('action_sab_send_ntg_offer', 'action_sab_ntg_external'):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                getattr(review.with_user(sender), action)()
+        # Simulate the outgoing queue, never call a transport.
+        mail.state = 'sent'
+        self.assertEqual(review.sab_ntg_offer_mail_status, 'sent')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.with_user(sender).action_sab_send_ntg_offer()
+        mail.state = 'outgoing'
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.env['ir.config_parameter'].sudo().set_param('sab_project.development_order_recipient', 'syn-new@example.invalid')
             mail._prepare_outgoing_list()

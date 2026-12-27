@@ -1,11 +1,11 @@
-"""Recalculate the labor of one pending purchasing NTG, keeping all material snapshots."""
+"""Correct the text or labor of a pending purchasing NTG without replacing material."""
 from math import isfinite
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_offer_project_price_binding import BINDING_FIELDS
-from .sab_purchase_ntg_approval import _approved_delta_row
+from .sab_purchase_ntg_approval import _APPROVAL_WRITE, _PROPOSAL, _approved_delta_row
 from .sab_purchase_ntg_billing import _acquire_billing_gates, _lock_ntg_source_rows
 from .sab_purchase_ntg_calculation import _assert_ntg_transferred_price
 from .sab_purchase_ntg_manual import (
@@ -26,7 +26,7 @@ def _correction_scope(source):
     sale = review.order_line.filtered(lambda item: item.sab_calculation_source_line_id == line)
     if (len(sale) != 1 or not sale.sab_generated_from_calculation or sale.display_type
             or sale.is_downpayment or sale.discount or sale.invoice_lines or not sale.product_id
-            or sale.product_uom_qty != line.quantity
+            or sale.product_uom_qty != line.quantity or sale.name != line.description
             or review.currency_id.compare_amounts(sale.price_unit, line.unit_recommended_net_price)):
         raise ValidationError(_('Die Verkaufsposition stimmt nicht mit der Nachtragskalkulation überein.'))
     sale.check_access('write')
@@ -61,21 +61,23 @@ class PurchaseNtgTimeSource(models.Model):
     def action_sab_correct_ntg_time(self):
         self.ensure_one()
         wizard = self.env['sab.purchase.ntg.time.correction'].create({'source_id': self.id})
-        return {'type': 'ir.actions.act_window', 'name': _('Arbeitszeit korrigieren'),
+        return {'type': 'ir.actions.act_window', 'name': _('Text und Zeit korrigieren'),
                 'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
                 'views': [(False, 'form')], 'target': 'new'}
 
 
 class PurchaseNtgTimeCorrection(models.TransientModel):
     _name = 'sab.purchase.ntg.time.correction'
-    _description = 'Arbeitszeit im technischen Nachtragsentwurf korrigieren'
+    _description = 'Angebotstext und Arbeitszeit im technischen Nachtragsentwurf korrigieren'
 
     source_id = fields.Many2one('sab.project.bom.line', required=True, readonly=True, ondelete='cascade')
     line_id = fields.Many2one('sab.offer.calculation.line', required=True, readonly=True, ondelete='cascade')
     snapshot = fields.Json(readonly=True, copy=False)
     cabinet_id = fields.Many2one(related='source_id.source_cabinet_bom_id', readonly=True)
     position = fields.Char(related='line_id.lv_position', readonly=True)
-    description = fields.Text(related='line_id.description', readonly=True)
+    technical_product_id = fields.Many2one('product.product', readonly=True)
+    old_description = fields.Text(readonly=True)
+    description = fields.Text(string='Angebotstext')
     quantity = fields.Float(related='line_id.quantity', readonly=True)
     old_minutes = fields.Float(readonly=True)
     old_unit_vk = fields.Char(readonly=True)
@@ -101,6 +103,8 @@ class PurchaseNtgTimeCorrection(models.TransientModel):
             _origin, review, line, _sale, snapshot = _correction_scope(source)
             prepared.append({
                 'source_id': source.id, 'line_id': line.id, 'snapshot': snapshot,
+                'technical_product_id': (source.odoo_product_id or source.product_id.odoo_product_id).id,
+                'old_description': line.description, 'description': line.description,
                 'work_minutes': line.unit_total_minutes, 'confirm_time': False,
                 'old_minutes': line.unit_total_minutes,
                 'old_unit_vk': _money(review.currency_id, line.unit_recommended_net_price),
@@ -109,8 +113,8 @@ class PurchaseNtgTimeCorrection(models.TransientModel):
         return super().create(prepared)
 
     def write(self, vals):
-        if set(vals) - {'work_minutes', 'confirm_time'}:
-            raise AccessError(_('Bei der Zeitkorrektur kann nur die Arbeitszeit geändert werden.'))
+        if set(vals) - {'description', 'work_minutes', 'confirm_time'}:
+            raise AccessError(_('Nur Angebotstext und Arbeitszeit können geändert werden.'))
         if 'work_minutes' in vals and (vals['work_minutes'] or 'confirm_time' not in vals):
             vals = dict(vals, confirm_time=False)
         return super().write(vals)
@@ -124,12 +128,22 @@ class PurchaseNtgTimeCorrection(models.TransientModel):
         _origin, review, line, sale, snapshot = _correction_scope(self.source_id)
         if self.line_id != line or snapshot != self.snapshot:
             raise ValidationError(_('Die Nachtragsposition hat sich geändert. Bitte die Korrektur erneut öffnen.'))
-        _text, minutes = _manual_values(line.description, self.work_minutes, self.confirm_time)
-        if minutes == line.unit_total_minutes:
-            raise ValidationError(_('Bitte die neue Arbeitszeit je Kalkulationseinheit eintragen.'))
-        return review, line, sale, _price_for_time(line, minutes)
+        if not (self.description or '').strip():
+            raise ValidationError(_('Bitte einen Angebotstext eingeben.'))
+        text = self.description.strip() if self.description != line.description else line.description
+        if self.work_minutes == line.unit_total_minutes:
+            if text == line.description:
+                raise ValidationError(_('Bitte den Angebotstext oder die Arbeitszeit ändern.'))
+            # A previously confirmed zero duration is valid. Do not recalculate
+            # the price or require a second time decision for a wording change.
+            preview = (line.unit_material_purchase, line.quantity,
+                       line.unit_recommended_net_price, line.recommended_net_price)
+        else:
+            _text, minutes = _manual_values(text, self.work_minutes, self.confirm_time)
+            preview = _price_for_time(line, minutes)
+        return review, line, sale, text, preview
 
-    @api.depends('work_minutes', 'confirm_time', 'line_id', 'source_id', 'snapshot')
+    @api.depends('description', 'work_minutes', 'confirm_time', 'line_id', 'source_id', 'snapshot')
     @api.depends_context('uid', 'company')
     def _compute_preview(self):
         for wizard in self:
@@ -139,7 +153,7 @@ class PurchaseNtgTimeCorrection(models.TransientModel):
             wizard.preview_total_vk = False
             wizard.preview_minutes = 0.0
             try:
-                review, _line, _sale, preview = wizard._validated_preview()
+                review, _line, _sale, _text, preview = wizard._validated_preview()
                 wizard.preview_unit_vk = _money(review.currency_id, preview[2])
                 wizard.preview_total_vk = _money(review.currency_id, preview[3])
                 wizard.preview_minutes = preview[1] * wizard.work_minutes
@@ -164,21 +178,35 @@ class PurchaseNtgTimeCorrection(models.TransientModel):
             _lock_ntg_source_rows(self.source_id | self.source_id.source_cabinet_line_id)
             cr.execute('SELECT id FROM sale_order_line WHERE id = %s FOR UPDATE', [sale.id])
             self.env.invalidate_all(flush=False)
-            review, line, sale, preview = self._validated_preview()
-            # Registered project prices are immutable. Allocate a fresh draft NTG
-            # code under the project lock. The old code and price stay registered.
-            # The approval proposal includes both code and minutes, so even a
-            # later reversal of this correction cannot revalidate stale evidence.
-            number = self.env['sab.project.lv.mapping'].next_ntg_number(review.sab_project_id)
-            values = dict.fromkeys(BINDING_FIELDS, False)
-            values.update(lv_position='NTG %s' % number, unit_total_minutes=self.work_minutes,
-                          unit_mechanical_minutes=0.0, unit_wiring_minutes=0.0, unit_testing_minutes=0.0)
+            review, line, sale, text, preview = self._validated_preview()
+            time_changed = self.work_minutes != line.unit_total_minutes
+            values, sale_values = {}, {}
+            if text != line.description:
+                values['description'] = text
+                sale_values['name'] = text
+            if time_changed:
+                # Only a new labor calculation needs a new registered project price.
+                number = self.env['sab.project.lv.mapping'].next_ntg_number(review.sab_project_id)
+                values.update(dict.fromkeys(BINDING_FIELDS, False))
+                values.update(lv_position='NTG %s' % number, unit_total_minutes=self.work_minutes,
+                              unit_mechanical_minutes=0.0, unit_wiring_minutes=0.0, unit_testing_minutes=0.0)
             # Strictly server-built fields on one locked, checked draft row. Use
             # the base ORM writer as in _sab_bind_project_prices to avoid a new
             # catalogue snapshot or rebuilding unrelated native sale lines.
             models.Model.write(line, values)
-            line._sab_bind_project_prices()
+            if time_changed:
+                line._sab_bind_project_prices()
+                sale_values['price_unit'] = line.unit_recommended_net_price
             _assert_ntg_transferred_price(line, preview)
-            sale.write({'price_unit': line.unit_recommended_net_price})
+            sale.write(sale_values)
             _correction_scope(self.source_id)
+            # A salesperson may invalidate, never read or create, the manager's
+            # checked scope. Reverting the wording must not restore old evidence.
+            if review.sudo()[_PROPOSAL]:
+                token = _APPROVAL_WRITE.set(True)
+                try:
+                    review.sudo().write({_PROPOSAL: False})
+                finally:
+                    _APPROVAL_WRITE.reset(token)
+            review.invalidate_recordset(['sab_purchase_ntg_commercial_html'])
             return self.env['sab.calculation.item.line']._sab_ntg_open_review(review)

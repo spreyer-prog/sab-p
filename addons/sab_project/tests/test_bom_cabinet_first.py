@@ -416,12 +416,126 @@ class TestCabinetFirstBom(TransactionCase):
                          _money(data['net'], revision.currency_id), _money(unit_price, revision.currency_id)):
             self.assertIn(expected, preview)
         self.assertNotIn('doppelt übernommen', preview)
+        from ..models.sab_purchase_ntg_approval import _commercial_rows, _customer_approval_snapshot
+        entries = _customer_approval_snapshot(revision, order)['lines']
+        repeated = next(entry['description'] for entry in entries if entry.get('kind') == 'quantity')
+        repeated_entries = [dict(entry, description=repeated) for entry in entries]
+        self.assertIn('Gleicher Angebotstext', _commercial_rows(repeated_entries, order, revision.currency_id))
+        self.assertNotIn('Gleicher Angebotstext', preview)
         self.assertAlmostEqual(revision.amount_untaxed, order.amount_untaxed + data['net'], places=2)
         package.action_release_for_purchase()
         revision.sab_purchase_ntg_approval_reference = 'SYN zusätzliche Position und Mehrmenge'
         revision.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(revision.sab_purchase_ntg_approved_net, data['net'])
         self.assertEqual(revision.sab_purchase_ntg_commercial_html, preview)
+
+    def test_technical_ntg_commercial_review_without_sending(self):
+        from odoo.exceptions import AccessError
+
+        def user(login, *groups):
+            return self.env['res.users'].with_context(no_reset_password=True).create({
+                'name': 'SYN ' + login, 'login': login + '@example.invalid',
+                'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+                'group_ids': [Command.set([self.env.ref(group).id for group in
+                                           ('base.group_user', 'sales_team.group_sale_salesman_all_leads', *groups)])],
+            })
+
+        def form(record, view_id):
+            return etree.fromstring(record.get_view(view_id=view_id, view_type='form')['arch'].encode())
+
+        # A quantity-only revision has no new-material rows. The direct button
+        # must still target the revision, never its parent or an individual row.
+        order = self.order(names=('SYN UV',))
+        cabinet = self.cabinets(order)
+        source = cabinet.line_ids
+        quoted = source.sab_source_calculation_line_id
+        grid = cabinet.action_sab_technical_grid()
+        saved = cabinet.action_sab_technical_save(grid['version'], [
+            dict(bom_id=cabinet.id, key=grid['rows'][0]['key'], line_id=source.id, qty=8)])
+        check = cabinet.action_sab_technical_review(saved['version'])
+        choice = dict(bom_id=cabinet.id, key=str(source.id), usage='project_quantity')
+        cabinet.action_sab_technical_release(saved['version'], cabinet.ids, False, check['review_ids'], [choice])
+        revision = order.sab_purchase_ntg_open_review_id.ensure_one()
+        self.assertFalse(revision.sab_purchase_ntg_source_ids)
+        before = order.order_line.read(['product_uom_qty', 'price_unit', 'price_subtotal'])
+        manager = user('syn-ntg-lead', 'sales_team.group_sale_manager')
+        accounts = user('syn-ntg-accounts', 'account.group_account_invoice')
+        sales = user('syn-ntg-sales')
+        commercial_id = self.env.ref('sab_project.view_sab_ntg_commercial_form').id
+        offer_id = self.env.ref('sale.view_order_form').id
+        button = "button[@name='action_sab_ntg_commercial'][@type='object']"
+        for actor in (manager, accounts, sales):
+            with self.subTest(role=actor.login):
+                record = revision.with_user(actor)
+                record.check_access('read')
+                arch = form(record, offer_id)
+                technical, = arch.xpath("//page[@name='sab_purchase_ntg_reviews']")
+                self.assertTrue(arch.xpath("//header/button[@name='action_sab_send_ntg_offer']"))
+                if actor == sales:
+                    self.assertFalse(technical.xpath('.//' + button))
+                    with self.assertRaises(AccessError):
+                        record.action_sab_ntg_commercial()
+                    continue
+                direct, = technical.xpath('.//' + button + '[not(ancestor::list)]')
+                self.assertEqual(direct.get('invisible'), 'not sab_purchase_ntg_review')
+                self.assertEqual(len(technical.xpath(
+                    ".//field[@name='sab_purchase_ntg_review_ids']/list/" + button)), 1)
+                action = record.action_sab_ntg_commercial()
+                self.assertEqual((action['res_model'], action['res_id'], action['target']),
+                                 ('sale.order', revision.id, 'new'))
+                self.assertEqual(action['views'], [(commercial_id, 'form')])
+                modal = form(record, commercial_id)
+                self.assertTrue(modal.xpath("//field[@name='sab_purchase_ntg_commercial_html']"))
+                self.assertIn('SYN UV', record.sab_purchase_ntg_commercial_html)
+                for name in ('action_sab_purchase_ntg_approve_customer', 'action_sab_purchase_ntg_no_bill'):
+                    self.assertEqual(bool(modal.xpath("//button[@name=$name][@confirm]", name=name)),
+                                     actor == manager)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            revision.with_user(accounts).action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.with_user(manager).action_sab_ntg_commercial()
+        self.assertFalse(revision.sab_purchase_ntg_approved_at or revision.sab_purchase_ntg_no_bill_at)
+        decision = revision.with_user(manager)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            decision.action_sab_purchase_ntg_approve_customer()
+        from odoo import fields as odoo_fields
+        from datetime import timedelta
+        self.assertEqual(decision.sab_ntg_offer_mail_status, 'draft')
+        def external():
+            action = decision.action_sab_ntg_external()
+            self.assertEqual(action['res_model'], 'sab.ntg.offer.external')
+            return decision.env[action['res_model']].browse(action['res_id'])
+        external_form = external()
+        self.assertFalse(decision.sudo().sab_ntg_external_log)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            external_form.action_record()
+        today = odoo_fields.Date.context_today(external_form)
+        external_form.write({'reference': 'SYN Brief 001', 'sent_date': today + timedelta(days=1)})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            external_form.action_record()
+        external_form.sent_date = today
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            external_form.write({'scope': 'manual'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            decision.write({'sab_ntg_external_log': [{'scope': 'manual'}]})
+        external_form.action_record()
+        self.assertEqual(decision.sab_ntg_offer_mail_status, 'external')
+        self.assertIn('SYN Brief 001', decision.sab_ntg_external_summary)
+        self.assertEqual(decision.sudo().sab_ntg_external_log[0]['uid'], manager.id)
+        self.assertFalse(decision.sab_purchase_ntg_approved_at)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            external_form.action_record()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            decision.action_sab_send_ntg_offer()
+        decision.sab_purchase_ntg_approval_reference = 'SYN dokumentierte Mehrmenge'
+        decision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_approved_by_id, manager)
+        self.assertEqual(revision.sab_purchase_ntg_approved_net, quoted.unit_recommended_net_price)
+        self.assertEqual(decision.action_sab_ntg_commercial()['res_id'], revision.id)
+        self.assertEqual(order.order_line.read(['product_uom_qty', 'price_unit', 'price_subtotal']), before)
+        self.assertEqual((order.state, revision.state), ('sale', 'draft'))
+        self.assertFalse(self.env['mail.mail'].sudo().search_count([('sab_ntg_offer_id', '=', revision.id)]))
+        self.assertFalse(order.invoice_ids or revision.invoice_ids)
 
     def test_quantity_revision_offers_contract_price_and_checks_only_excess(self):
         from ..models.sab_purchase_ntg_invoice_draft import _approved_sale_rows

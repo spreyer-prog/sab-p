@@ -137,6 +137,8 @@ def _commercial_rows(entries, origin, currency):
     """Render only contractual quantities and prices, with no links to the procurement data."""
     cabinets = {line.id: line.description for line in origin.sab_calculation_line_ids
                 if line.line_type == 'cabinet'}
+    changes = {(entry['cabinet_origin_id'], (entry['description'] or '').strip().casefold())
+               for entry in entries if entry.get('kind') == 'quantity'}
 
     def quantity(value):
         return format(value, ',.3f').rstrip('0').rstrip('.').replace(',', '_').replace('.', ',').replace('_', '.')
@@ -147,6 +149,9 @@ def _commercial_rows(entries, origin, currency):
         before = entry['base_quantity'] if increase else 0
         added = entry['quantity']
         label = Markup('<strong>%s</strong><br/>%s') % (entry['lv_position'], entry['description'] or '')
+        if not increase and (entry['cabinet_origin_id'], (entry['description'] or '').strip().casefold()) in changes:
+            label += Markup('<br/><strong class="text-warning">%s</strong>') % origin.env._(
+                'Gleicher Angebotstext wie bei einer Mehrmenge in diesem Verteiler. Material und Text prüfen.')
         minutes = entry.get('minutes_per_unit')
         if minutes is not None and minutes > 480:
             label += Markup('<br/><strong class="text-danger">%s</strong>') % origin.env._(

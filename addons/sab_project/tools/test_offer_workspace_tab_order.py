@@ -10,6 +10,22 @@ VIEWS = Path(__file__).resolve().parents[1] / "views"
 
 
 class TestOfferWorkspaceTabOrder(unittest.TestCase):
+    def test_technical_ntg_reuses_commercial_action_for_revision_and_list(self):
+        view = etree.parse(str(VIEWS / 'sale_order_views.xml'))
+        technical, = view.xpath("//page[@name='sab_purchase_ntg_reviews']")
+        button = "button[@name='action_sab_ntg_commercial']"
+        original, = view.xpath("//page[@name='sab_ntg_billing']//" + button)
+        direct, = technical.xpath('.//' + button + '[not(ancestor::list)]')
+        row, = technical.xpath(".//field[@name='sab_purchase_ntg_review_ids']/list/" + button)
+        self.assertEqual(direct.get('invisible'), 'not sab_purchase_ntg_review')
+        self.assertTrue(row.getparent().xpath("./button[@name='action_sab_open_updated_offer']"))
+        for entry in (direct, row, original):
+            self.assertEqual((entry.get('type'), entry.get('string')), ('object', 'Kaufmännisch prüfen'))
+            self.assertEqual(set(entry.get('groups').split(',')), {
+                'sales_team.group_sale_manager', 'account.group_account_invoice', 'base.group_system'})
+        self.assertFalse(technical.xpath(".//button[@name='action_sab_purchase_ntg_approve_customer' "
+                                         "or @name='action_sab_purchase_ntg_no_bill']"))
+
     def test_base_and_switchboard_insertions_keep_calculation_first(self):
         base = etree.parse(str(VIEWS / "sale_order_views.xml"))
         switchboard = etree.parse(str(VIEWS / "sab_offer_switchboard_views.xml"))

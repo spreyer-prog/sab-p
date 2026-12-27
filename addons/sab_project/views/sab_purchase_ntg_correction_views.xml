@@ -4,20 +4,29 @@
         <field name="name">sab.purchase.ntg.time.correction.form</field>
         <field name="model">sab.purchase.ntg.time.correction</field>
         <field name="arch" type="xml">
-            <form string="Arbeitszeit korrigieren">
+            <form string="Text und Zeit korrigieren">
                 <field name="source_id" invisible="1"/>
                 <field name="line_id" invisible="1"/>
                 <field name="preview_ready" invisible="1"/>
-                <group>
+                <group col="6">
                     <field name="cabinet_id" string="Verteiler" options="{'no_open': True}"/>
                     <field name="position" string="Nachtrag"/>
-                    <field name="description" string="Angebotstext"/>
                     <field name="quantity" string="Kalkulationsmenge"/>
                 </group>
+                <group>
+                    <group string="Bisheriger Angebotstext">
+                        <field name="old_description" nolabel="1" colspan="2"/>
+                    </group>
+                    <group string="Technisches Produkt">
+                        <field name="technical_product_id" nolabel="1" colspan="2" options="{'no_open': True}"/>
+                    </group>
+                </group>
+                <label for="description" string="Angebotstext für den Kunden"/>
+                <field name="description" required="1" placeholder="Leistung oder Material für den Kunden beschreiben …"/>
                 <div class="alert alert-info" role="alert">
-                    Die neue Gesamtzeit je Einheit ersetzt die bisherigen Einzelzeiten in diesem Entwurf.
-                    Material, Einkaufspreis und Stammdaten bleiben erhalten.
-                    Die Position erhält eine neue NTG-Nummer. Einen vorhandenen Nachweis bitte erneut prüfen und speichern.
+                    Wenn du nur den Text änderst, bleiben NTG-Nummer und Verkaufspreis erhalten.
+                    Material, Einkaufspreis und Stammdaten bleiben unverändert.
+                    Einen vorhandenen Nachweis der Kundenbeauftragung bitte erneut prüfen und speichern.
                 </div>
                 <group>
                     <group string="Bisher">
@@ -27,12 +36,16 @@
                     </group>
                     <group string="Nach Korrektur">
                         <field name="work_minutes" string="Minuten je Einheit"/>
-                        <field name="confirm_time" invisible="work_minutes != 0"/>
+                        <field name="confirm_time" invisible="work_minutes != 0 or old_minutes == 0"/>
                         <field name="preview_unit_vk" string="Netto je Einheit" invisible="not preview_ready"/>
                         <field name="preview_total_vk" string="Netto gesamt" invisible="not preview_ready"/>
                         <field name="preview_minutes" string="Minuten gesamt" invisible="not preview_ready"/>
                     </group>
                 </group>
+                <div class="alert alert-warning" role="alert" invisible="work_minutes == old_minutes">
+                    Die neue Gesamtzeit je Einheit ersetzt die bisherigen Einzelzeiten.
+                    Der Verkaufspreis wird neu berechnet und die Position erhält eine neue NTG-Nummer.
+                </div>
                 <div class="alert alert-warning" role="alert" invisible="work_minutes &lt;= 480">
                     Mehr als acht Stunden je Einheit. Bitte die Minuten und das Dezimalkomma prüfen.
                 </div>
