@@ -1576,6 +1576,11 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         """Explicitly approve selected finished cabinets and prepare one unreserved draft."""
         return self._sab_create_delivery_draft(release_ready=True)
 
+    def action_sab_create_direct_delivery_draft(self):
+        """Confirm quantities, not the physical delivery; use the existing locked path."""
+        return self.with_context({}, allowed_company_ids=[self.env.company.id])._sab_create_delivery_draft(
+            release_ready=False, direct=True)
+
     def _sab_create_delivery_draft(self, *, release_ready, direct=False):
         self.ensure_one()
         self.check_access('write')
@@ -1597,8 +1602,14 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 selected = self.line_ids.filtered(lambda line: line.quantity != 0)
                 if any(not line.production_id for line in selected):
                     raise ValidationError(_('Nur Verteiler mit zugehörigem Fertigungsauftrag sind auswählbar.'))
-                if not selected or any(not dispatch_quantity(line.quantity) or not line.product_id for line in selected):
-                    raise ValidationError(_('Wählen Sie positive ganze Liefermengen und Fertigprodukte.'))
+                if not selected or any(not dispatch_quantity(line.quantity) or (not direct and not line.product_id)
+                                       for line in selected):
+                    raise ValidationError(_('Wählen Sie positive ganze Liefermengen und bei Lagerlieferung Fertigprodukte.'))
+                if direct:
+                    self.picking_type_id = self.order_id.warehouse_id.out_type_id
+                    if not _cabinet_delivery_type_eligible(self.picking_type_id, self.order_id.company_id):
+                        raise ValidationError(_('Das Auftragslager benötigt eine direkte einstufige Kundenauslieferung.'))
+                    selected.write({'product_id': self.order_id.company_id._sab_direct_dispatch_product().id})
                 productions, products = selected.production_id, selected.product_id
                 if len(productions) != len(selected):
                     raise ValidationError(_('Jeder Verteiler darf nur einmal gewählt werden.'))
@@ -1951,6 +1962,28 @@ class ProductionOrderCabinetDelivery(models.Model):
             record.check_access('read')
         return order
 
+    def action_sab_prepare_direct_delivery_quantities(self):
+        """Show editable quantities before creating a direct delivery draft."""
+        if not self or len(self.ids) != len(set(self.ids)):
+            raise ValidationError(_('Bitte jeden freigegebenen Verteiler genau einmal auswählen.'))
+        jobs = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        order = jobs[0]._sab_check_dispatch_navigation()
+        for job in jobs:
+            if job._sab_check_dispatch_navigation() != order or dispatch_state(job) != 'released':
+                raise ValidationError(_('Nur zur Auslieferung freigegebene Verteiler desselben Auftrags auswählen.'))
+        action = order.action_sab_create_order_cabinet_delivery()
+        wizard = jobs.env['sab.cabinet.delivery.wizard'].browse(action['res_id'])
+        selected = wizard.line_ids.filtered(lambda line: line.production_id in jobs)
+        if len(selected) != len(jobs) or selected.production_id != jobs:
+            raise ValidationError(_('Die Auswahl stimmt nicht mehr mit den Fertigungsaufträgen überein.'))
+        for line in selected:
+            if line.review or not line.available_quantity or not line.approved_quantity:
+                raise ValidationError(_('Die gewünschte Liefermenge ist für %s nicht mehr offen.') % line.cabinet_name)
+            line.quantity = line.available_quantity
+        (wizard.line_ids - selected).unlink()
+        return dict(action, name=_('Direktlieferschein – Liefermengen wählen'),
+                    views=[(jobs.env.ref('sab_project.view_sab_direct_delivery_quantities_form').id, 'form')])
+
     def action_sab_direct_delivery(self, quantities=None):
         """One printable document per selection. Default to the full open quantity of each job."""
         if not self or len(self.ids) != len(set(self.ids)):
@@ -1975,16 +2008,12 @@ class ProductionOrderCabinetDelivery(models.Model):
                 if (len(selected) != len(jobs) or selected.production_id != jobs
                         or any((wizard.line_ids - selected).mapped('quantity'))):
                     raise ValidationError(_('Die Auswahl stimmt nicht mehr mit den Fertigungsaufträgen überein.'))
-                wizard.picking_type_id = order.warehouse_id.out_type_id
-                if not _cabinet_delivery_type_eligible(wizard.picking_type_id, order.company_id):
-                    raise ValidationError(_('Das Auftragslager benötigt eine direkte einstufige Kundenauslieferung.'))
                 for line in selected:
                     quantity = quantities[line.production_id.id] if quantities else line.available_quantity
                     if line.review or not quantity or quantity > line.available_quantity:
                         raise ValidationError(_('Die gewünschte Liefermenge ist für %s nicht mehr offen.') % line.cabinet_name)
                     line.quantity = quantity
-                selected.write({'product_id': order.company_id._sab_direct_dispatch_product().id})
-                return wizard._sab_create_delivery_draft(release_ready=False, direct=True)
+                return wizard.action_sab_create_direct_delivery_draft()
         except LockNotAvailable as exc:
             raise ValidationError(_('Der interne Lieferartikel wird gerade vorbereitet. Bitte erneut öffnen.')) from exc
 

@@ -192,6 +192,8 @@ class DispatchBooking(models.Model):
         if stocked:
             return (self.action_sab_prepare_cabinet_delivery() if len(self) == 1
                     else self.action_sab_prepare_selected_cabinets())
+        if len(self) > 1 or any(job.sab_dispatch_approved_quantity > 1 for job in self):
+            return self.action_sab_prepare_direct_delivery_quantities()
         return self.action_sab_direct_delivery()
 
 

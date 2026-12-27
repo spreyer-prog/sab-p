@@ -6413,8 +6413,24 @@ class TestMaterialControl(TransactionCase):
         job.action_mark_done()
         if direct:
             job.action_sab_release_for_dispatch()
-            action = (job.action_sab_direct_delivery({job.id: 1}) if split
-                      else job.action_sab_dispatch_document())
+            action = job.action_sab_dispatch_document()
+            if split:
+                self.assertEqual(action['res_model'], 'sab.cabinet.delivery.wizard')
+                self.assertEqual(action['views'][0][0],
+                                 self.env.ref('sab_project.view_sab_direct_delivery_quantities_form').id)
+                direct_wizard = self.env[action['res_model']].browse(action['res_id'])
+                selected = direct_wizard.line_ids.ensure_one()
+                self.assertEqual((selected.production_id, selected.quantity, selected.available_quantity), (job, 2, 2))
+                self.assertFalse(direct_wizard.picking_id)
+                self.assertFalse(self.env['stock.move'].search([('sab_dispatch_production_id', '=', job.id)]))
+                selected.quantity = 3
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    direct_wizard.action_sab_create_direct_delivery_draft()
+                self.assertFalse(direct_wizard.picking_id)
+                selected.quantity = 1
+                action = direct_wizard.action_sab_create_direct_delivery_draft()
+                self.assertEqual(action['res_model'], 'stock.picking')
+                self.assertEqual(direct_wizard.action_sab_create_direct_delivery_draft()['res_id'], action['res_id'])
             picking = self.env['stock.picking'].browse(action['res_id'])
             with self.assertRaisesRegex(ValidationError, 'Rechnungsvorschlag'), self.env.cr.savepoint():
                 unlinked = order._create_invoices()
@@ -6455,8 +6471,15 @@ class TestMaterialControl(TransactionCase):
             self.assertAlmostEqual(first.amount_untaxed * 2, order.amount_untaxed, places=2)
             self.assertEqual(prepare_split_invoice(picking)['res_id'], first.id)
             if direct:
+                second_action = job.action_sab_dispatch_document()
+                self.assertEqual(second_action['res_model'], 'sab.cabinet.delivery.wizard')
+                second_wizard = self.env[second_action['res_model']].browse(second_action['res_id'])
+                second_line = second_wizard.line_ids.ensure_one()
+                self.assertEqual((second_line.delivered_quantity, second_line.available_quantity, second_line.quantity),
+                                 (1, 1, 1))
                 second_picking = self.env['stock.picking'].browse(
-                    job.action_sab_direct_delivery({job.id: 1})['res_id'])
+                    second_wizard.action_sab_create_direct_delivery_draft()['res_id'])
+                self.assertNotEqual(second_picking, picking)
                 second_picking.action_sab_confirm_direct_delivery()
             else:
                 action = order.action_sab_create_order_cabinet_delivery()
