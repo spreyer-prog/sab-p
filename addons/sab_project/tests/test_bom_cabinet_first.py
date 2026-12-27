@@ -2765,7 +2765,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIn('UV2', order.sab_cabinet_evaluation_html)
         self.assertIn('2.50 h', order.sab_cabinet_evaluation_html)
         root = etree.HTML(str(order.sab_cabinet_evaluation_html))
-        time_total = root.xpath('//table[2]/tbody/tr[last()]')[0]
+        # Both tables have their own responsive wrapper. Locate time by its heading.
+        time_total, = root.xpath('//table[thead/tr/th[6][normalize-space(.)="Ist gebucht"]]/tbody/tr[last()]')
         self.assertEqual(time_total.xpath('string(td[1])'), 'Gesamt')
         self.assertIn('2.50 h', time_total.xpath('string(td[6])'))
         self.assertIn('1/2 Verteiler ohne Nachweis', time_total.xpath('string(td[6])'))
