@@ -20,6 +20,42 @@ def _sum_known(values):
     return result if isfinite(result) else None
 
 
+def _known_subtotal(values):
+    values = list(values)
+    known = [value for value in values if value is not None and isfinite(value)]
+    total = sum(known) if known else None
+    if total is not None and not isfinite(total):
+        return None, len(values)
+    return total, len(values) - len(known)
+
+
+def _subtotal_text(values, formatter):
+    values = list(values)
+    total, missing = _known_subtotal(values)
+    label = formatter(total)
+    if missing:
+        return _('%(value)s (%(missing)s/%(count)s Verteiler ohne Nachweis; nur bekannte Werte)') % {
+            'value': label, 'missing': missing, 'count': len(values)}
+    return label
+
+
+def _currency_groups(rows, currency_key):
+    groups = {}
+    for row in rows:
+        currency = row[currency_key]
+        groups.setdefault(currency.id, (currency, []))[1].append(row)
+    return list(groups.values())
+
+
+def _currency_total_text(rows, currency_key, formatter):
+    groups = _currency_groups(rows, currency_key)
+    if len(groups) == 1:
+        currency, members = groups[0]
+        return formatter(members, currency)
+    return '; '.join('%s: %s' % (currency.name, formatter(members, currency))
+                     for currency, members in groups)
+
+
 def _documented_cabinet_hours(entries, cabinet_ids):
     """Only additive approved snapshot rows, never copied offer lines."""
     result = dict.fromkeys(cabinet_ids, 0.0)
@@ -315,29 +351,43 @@ class SaleOrderCabinetEvaluation(models.Model):
                     time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
                         hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
                         hours(row['draft']), row['ntg_status'], row['ntg_reference']))
-                if rows and len({row['currency'].id for row in rows}) == 1:
-                    currency = rows[0]['currency']
-                    cost_currency = rows[0]['cost_currency']
-                    total = {key: _sum_known(row[key] for row in rows) for key in
-                             ('material', 'ordered', 'auxiliary', 'auxiliary_actual', 'other_actual', 'issued', 'labor', 'finished_value', 'planned', 'ntg_planned', 'planned_with_ntg', 'actual',
-                              'mechanical', 'wiring', 'testing', 'actual_mechanical', 'actual_wiring',
-                              'actual_testing', 'draft')}
-                    money_rows.append((_('Gesamt'), '', _money(total['material'], currency),
-                        _cost_status(total['ordered'], any(r['uncertain'] for r in rows),
-                                     any(r['incomplete'] for r in rows), cost_currency),
-                        _money(total['auxiliary'], currency), _money(total['auxiliary_actual'], cost_currency),
-                        _money(total['other_actual'], cost_currency),
-                        _money(total['issued'], cost_currency), _money(total['labor'], cost_currency),
-                        _money(total['finished_value'], cost_currency)))
-                    time_rows.append((_('Gesamt'), '', hours(total['planned']), hours(total['ntg_planned']),
-                        hours(total['planned_with_ntg']), hours(total['actual']), delta(total), pair(total, 'mechanical'), pair(total, 'wiring'), pair(total, 'testing'),
-                        hours(total['draft']), '', ''))
+                if rows:
+                    def money_total(key, currency_key='cost_currency'):
+                        return _currency_total_text(rows, currency_key, lambda members, currency:
+                            _subtotal_text((row[key] for row in members), lambda value: _money(value, currency)))
+
+                    def ordered_total(members, currency):
+                        return _cost_status(_sum_known(row['ordered'] for row in members),
+                                            any(row['uncertain'] for row in members),
+                                            any(row['incomplete'] for row in members), currency)
+
+                    def hours_total(key):
+                        return _subtotal_text((row[key] for row in rows), hours)
+
+                    def pair_total(key):
+                        return '%s / %s' % (hours_total(key), hours_total('actual_' + key))
+
+                    # The complete comparison remains unknown if either side is incomplete.
+                    total = {key: _sum_known(row[key] for row in rows)
+                             for key in ('actual', 'planned_with_ntg')}
+                    money_rows.append((_('Gesamt'), '%g' % sum(row['qty'] for row in rows),
+                        money_total('material', 'currency'),
+                        _currency_total_text(rows, 'cost_currency', ordered_total),
+                        money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
+                        money_total('other_actual'), money_total('issued'), money_total('labor'),
+                        money_total('finished_value')))
+                    time_rows.append((_('Gesamt'), '', hours_total('planned'), hours_total('ntg_planned'),
+                        hours_total('planned_with_ntg'), hours_total('actual'), delta(total),
+                        pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
+                        hours_total('draft'), '', ''))
                 project_entries = order.env['sab.time.entry'].sudo().search([
-                    ('project_id', '=', order.sab_project_id.id), ('production_order_id', '=', False),
-                    ('state', '=', 'confirmed')]).with_env(order.env)
+                    ('project_id', '=', order.sab_project_id.id), ('production_order_id', '=', False)]).with_env(order.env)
                 try:
                     project_entries.check_access('read')
-                    unassigned = hours(_sum_known(project_entries.mapped('hours')))
+                    booked = project_entries.filtered(lambda entry: entry.state == 'confirmed')
+                    unassigned = _('%(booked)s gebucht / %(open)s offen') % {
+                        'booked': hours(_sum_known(booked.mapped('hours'))),
+                        'open': hours(_sum_known((project_entries - booked).mapped('hours')))}
                 except AccessError:
                     unassigned = _('Nicht erfasst')
                 order.sab_cabinet_evaluation_html = Markup(

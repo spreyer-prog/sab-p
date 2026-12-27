@@ -2682,3 +2682,24 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIn('UV1', order.sab_cabinet_evaluation_html)
         self.assertIn('UV2', order.sab_cabinet_evaluation_html)
         self.assertIn('2.50 h', order.sab_cabinet_evaluation_html)
+        root = etree.HTML(str(order.sab_cabinet_evaluation_html))
+        time_total = root.xpath('//table[2]/tbody/tr[last()]')[0]
+        self.assertEqual(time_total.xpath('string(td[1])'), 'Gesamt')
+        self.assertIn('2.50 h', time_total.xpath('string(td[6])'))
+        self.assertIn('1/2 Verteiler ohne Nachweis', time_total.xpath('string(td[6])'))
+        self.assertEqual(time_total.xpath('string(td[7])'), 'Nicht erfasst')
+
+    def test_sab_cabinet_evaluation_subtotals_preserve_unknowns_and_currencies(self):
+        from types import SimpleNamespace
+        from ..models.sab_cabinet_evaluation import _known_subtotal, _currency_total_text
+        self.assertEqual(_known_subtotal([2.5, None]), (2.5, 1))
+        self.assertEqual(_known_subtotal([None, None]), (None, 2))
+        self.assertEqual(_known_subtotal([0.0, None]), (0.0, 1))
+        self.assertEqual(_known_subtotal([2.5, 1.0]), (3.5, 0))
+        eur = SimpleNamespace(id=1, name='EUR')
+        usd = SimpleNamespace(id=2, name='USD')
+        rows = [dict(currency=eur, amount=10), dict(currency=usd, amount=20),
+                dict(currency=eur, amount=5)]
+        result = _currency_total_text(rows, 'currency', lambda members, currency:
+            str(sum(row['amount'] for row in members)))
+        self.assertEqual(result, 'EUR: 15; USD: 20')
