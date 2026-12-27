@@ -1231,6 +1231,22 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
 
         check_untouched()
         company_item_before = self.env.company.sab_direct_dispatch_product_id
+        overview = self.sale_order.action_sab_create_order_cabinet_delivery()
+        overview_wizard = self.env[overview["res_model"]].browse(overview["res_id"])
+        overview_ids = overview_wizard.line_ids.ids
+        direct_selection = overview_wizard.action_sab_open_direct_quantities()
+        self.assertEqual(direct_selection["views"][0][0],
+                         self.env.ref("sab_project.view_sab_direct_delivery_quantities_form").id)
+        direct_wizard = self.env[direct_selection["res_model"]].browse(direct_selection["res_id"])
+        self.assertNotEqual(direct_wizard, overview_wizard)
+        self.assertTrue(direct_wizard.order_fixed)
+        self.assertEqual(direct_wizard.line_ids.production_id, jobs)
+        self.assertEqual(direct_wizard.line_ids.mapped("quantity"), [0, 0])
+        self.assertEqual(overview_wizard.line_ids.ids, overview_ids)
+        self.assertFalse(direct_wizard.picking_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            direct_wizard.action_sab_create_direct_delivery_draft()
+        check_untouched()
         selection = jobs.action_sab_dispatch_document()
         self.assertEqual(selection["res_model"], "sab.cabinet.delivery.wizard")
         self.assertEqual(selection["views"][0][0],
@@ -1243,7 +1259,8 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         self.assertFalse(self.env["stock.move"].search([
             ("sab_dispatch_production_id", "in", jobs.ids)]))
         check_untouched()
-        action = wizard.action_sab_create_direct_delivery_draft()
+        direct_wizard.line_ids.write({"quantity": 1})
+        action = direct_wizard.action_sab_create_direct_delivery_draft()
         self.assertEqual((action["res_model"], action["view_mode"]), ("stock.picking", "form"))
         self.env.invalidate_all()
         self.assertTrue(self.env.company.sab_direct_dispatch_product_id)

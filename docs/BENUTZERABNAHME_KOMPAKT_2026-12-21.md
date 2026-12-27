@@ -934,3 +934,6 @@ Punkt 5/13: Bei Mehrstück- und Sammelauswahl im vorhandenen Auslieferungsbereic
 
 ### 27.12.2026 – .427: Direktlieferung Cache-Korrektur (Kandidat)
 Punkt 5/13: .426 Community-Integration rot (616 Tests, 5 Errors bei Direktlieferartikelprüfung), Schnelltests grün. Neue operative Flush-Sicherung nach Firmenartikel-/Wizard-Zuweisung vor Cacheinvalidierung; bestehende Sperren unverändert. Vier isolierte Fragmentprüfungen erfolgreich, native Mehrverteilerregression über tatsächlichen Mengenassistenten erweitert. Native Kandidaten-CI, Odoo.sh/GUI-Abnahme offen. [Nachweis](DIRECT_DELIVERY_PRODUCT_FLUSH_19.0.5.178.427.md).
+
+### 28.12.2026 – .428: Direktlieferung aus Projekt-/Auftragsübersicht (Kandidat)
+Punkt 5: .427 Community 616 Tests ohne Fehler, alle Aggregationsproben/Matrix-GUI erfolgreich. Allgemeine Lieferscheinmaske bietet den Direkt-Mengenassistenten ohne Fertigproduktwahl direkt an. Frischer auftragsgebundener Dialog mit Nullvorbelegung, nur freigegebene offene Verteiler ohne Lagerweg; bestehende Entwurfserstellung und separate Übergabebuchung. 7 isolierte Prüfungen einschließlich XML bestanden, native Sammellieferungsregression erweitert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](PROJECT_DIRECT_DELIVERY_ENTRY_19.0.5.178.428.md).

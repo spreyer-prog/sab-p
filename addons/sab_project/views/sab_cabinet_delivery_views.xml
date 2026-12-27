@@ -61,6 +61,7 @@
                     <field name="selected_stock_overview" nolabel="1" colspan="2" readonly="1"/>
                 </group>
                 <footer>
+                    <button name="action_sab_open_direct_quantities" type="object" string="Direktlieferschein ohne Schranklager" class="btn-primary" invisible="not order_id or picking_id" confirm="Die bisherige Lagerauswahl wird nicht übernommen. Liefermengen für den Direktlieferschein neu auswählen?"/>
                     <button name="action_sab_release_and_prepare_delivery" type="object" string="Freigeben und Lieferschein erstellen" class="btn-primary"
                             invisible="not order_id or not eligible_picking_type_ids or not has_ready_selection"
                             confirm="Sind alle beauftragten Schränke der ausgewählten Verteiler fertig? Sie geben den gesamten Umfang dieser Verteiler zur Auslieferung frei. Der Lieferschein enthält nur die gewählten Mengen und bleibt ein Entwurf ohne Reservierung oder Buchung."/>

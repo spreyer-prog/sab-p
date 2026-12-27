@@ -1454,6 +1454,38 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                               if discarded else False)
         return self._open()
 
+    def action_sab_open_direct_quantities(self):
+        """Switch from the project/order overview to an explicit direct-delivery selection."""
+        self.ensure_one()
+        self.check_access('write')
+        self._check_scope()
+        if self.picking_id:
+            return self._open_picking()
+        order = self.order_id
+        if not _cabinet_delivery_type_eligible(order.warehouse_id.out_type_id, order.company_id):
+            raise ValidationError(_('Das Auftragslager benötigt eine direkte einstufige Kundenauslieferung.'))
+        # A fresh, order-bound wizard leaves the previous warehouse selection untouched.
+        action = self.project_id._sab_open_cabinet_delivery_wizard(
+            order=order, production=self.production_fixed_id or None)
+        wizard = self.env[self._name].browse(action['res_id'])
+        candidates = wizard.line_ids.filtered(lambda line: line.production_id and
+            line.approved_quantity > 0 and line.available_quantity > 0 and not line.review)
+        jobs = candidates.production_id
+        if jobs:
+            stocked = jobs.filtered(lambda job: job._sab_finished_output_move())
+            legacy = self.env['stock.move'].sudo().search([
+                ('sab_dispatch_production_id', 'in', jobs.ids), ('state', '!=', 'cancel'),
+                ('picking_id.sab_direct_dispatch', '=', False),
+            ]).sab_dispatch_production_id.with_env(self.env)
+            candidates = candidates.filtered(lambda line: line.production_id not in (stocked | legacy))
+        if not candidates:
+            raise ValidationError(_('Keine freigegebenen offenen Verteiler für einen Direktlieferschein vorhanden. Lager- und bestehende Lieferbelege bitte separat öffnen.'))
+        (wizard.line_ids - candidates).unlink()
+        # Opening the dialog neither selects quantities nor creates a delivery.
+        candidates.write({'quantity': 0})
+        return dict(action, name=_('Direktlieferschein – Liefermengen wählen'),
+                    views=[(self.env.ref('sab_project.view_sab_direct_delivery_quantities_form').id, 'form')])
+
     def action_sab_open_full_order(self):
         self.ensure_one()
         self.check_access('read')
