@@ -62,3 +62,6 @@ from .models import sab_warehouse_recovery
 from .models import sab_vendor_contact
 from .models import sab_purchase_vendor_choice
 from .models import sab_commission_batch
+
+# Load evaluation after material group, comparison and purchase allocation models.
+from .models import sab_cabinet_evaluation
