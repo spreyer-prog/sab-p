@@ -18,14 +18,21 @@
                     <field name="production_id" readonly="1" force_save="1"/>
                     <field name="quantity" readonly="1"/>
                     <field name="currency_id" invisible="1"/>
-                    <field name="category_id" options="{'no_create': True}"/>
-                    <field name="value"/>
-                    <field name="reason"/>
+                    <field name="category_id" options="{'no_create': True}" required="confirmed and costs_confirmed"/>
+                    <field name="direct_known" invisible="1" force_save="1"/>
+                    <field name="cost_status" readonly="1" force_save="1"/>
+                    <button name="action_refresh_costs" type="object" string="Gebuchte Kosten aktualisieren" class="btn-secondary"/>
+                    <field name="direct_value" invisible="not direct_known" force_save="1"/>
+                    <field name="auxiliary_value"/>
+                    <field name="other_value"/>
+                    <field name="value" readonly="1" invisible="not direct_known"/>
+                    <field name="reason" required="confirmed and costs_confirmed"/>
+                    <field name="costs_confirmed"/>
                     <field name="confirmed"/>
                 </group>
-                <div class="alert alert-info" role="status">Die Fertigproduktmenge wird aus dem Fertigungsauftrag übernommen. Bereits kommissioniertes Material wird nicht erneut entnommen. Bis zur integrierten Herstellkostenfreigabe muss der Wert nachvollziehbar bestätigt werden.</div>
+                <div class="alert alert-info" role="status">Die Fertigproduktmenge wird aus dem Fertigungsauftrag übernommen. Bereits kommissioniertes Material wird nicht erneut entnommen. Gebuchte native Materialentnahmen und bestätigte Lohnkosten werden automatisch übernommen. Zusätzlich belegtes, darin nicht enthaltenes Hilfsmaterial und weitere zulässige Herstellkosten separat erfassen. Auch keine Zusatzkosten müssen ausdrücklich begründet bestätigt werden. Keine geschätzten oder doppelt erfassten Kosten.</div>
                 <footer>
-                    <button name="action_book" type="object" string="Fertigprodukt jetzt einlagern" class="btn-primary" invisible="not confirmed"/>
+                    <button name="action_book" type="object" string="Fertigprodukt jetzt einlagern" class="btn-primary" invisible="not confirmed or not costs_confirmed or not direct_known or value &lt;= 0"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>
@@ -47,6 +54,7 @@
                 <field name="company_currency_id" column_invisible="True"/>
                 <field name="sab_finished_value"/>
                 <field name="sab_finished_value_note"/>
+                <field name="sab_finished_cost_breakdown" optional="hide"/>
                 <field name="sab_finished_booked_by_id"/>
             </list>
         </field>

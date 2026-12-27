@@ -9,6 +9,7 @@ from .sab_bom_material_comparison import _table, _money
 from .sab_odoo_purchase_project_status import _verified_native_requirement_quantities
 from .sab_receipt_cost import check_receipt_company_currency, project_purchase_net_cost
 from .sab_project_controlling import _contract_basis
+from .sab_finished_output import _read_reviewed_output_costs
 
 
 def _sum_known(values):
@@ -218,7 +219,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'qty': cabinet.quantity, 'currency': order.currency_id,
                        'cost_currency': order.company_id.currency_id,
                        'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
-                       'ntg_status': ntg_status, 'finished_value': None,
+                       'ntg_status': ntg_status, 'finished_value': None, 'auxiliary_actual': None, 'other_actual': None,
                        'material': _sum_known(items.mapped('material_purchase_total')),
                        'auxiliary': _sum_known(items.mapped('auxiliary_purchase_total')),
                        'mechanical': _sum_known([v / 60 for v in items.mapped('mechanical_time_minutes')]),
@@ -267,6 +268,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                                 and not order.company_id.currency_id.compare_amounts(
                                     output.value, output.sab_finished_value)):
                             row['finished_value'] = output.sab_finished_value
+                            breakdown = _read_reviewed_output_costs(output.sab_finished_cost_breakdown,
+                                output.sab_finished_value, order.company_id.currency_id)
+                            if breakdown:
+                                row['auxiliary_actual'] = breakdown['auxiliary']
+                                row['other_actual'] = breakdown['other']
                     except (AccessError, ValidationError, ValueError):
                         pass
                 rows.append(row)
@@ -302,7 +308,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                     label = '%s / %s' % (row['order'], row['name'])
                     money_rows.append((label, '%g' % row['qty'], _money(row['material'], currency),
                         _cost_status(row['ordered'], row['uncertain'], row['incomplete'], cost_currency),
-                        _money(row['auxiliary'], currency), _('Nicht separat erfasst'),
+                        _money(row['auxiliary'], currency), _money(row['auxiliary_actual'], cost_currency),
+                        _money(row['other_actual'], cost_currency),
                         _money(row['issued'], cost_currency), _money(row['labor'], cost_currency),
                         _money(row['finished_value'], cost_currency)))
                     time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
@@ -312,13 +319,14 @@ class SaleOrderCabinetEvaluation(models.Model):
                     currency = rows[0]['currency']
                     cost_currency = rows[0]['cost_currency']
                     total = {key: _sum_known(row[key] for row in rows) for key in
-                             ('material', 'ordered', 'auxiliary', 'issued', 'labor', 'finished_value', 'planned', 'ntg_planned', 'planned_with_ntg', 'actual',
+                             ('material', 'ordered', 'auxiliary', 'auxiliary_actual', 'other_actual', 'issued', 'labor', 'finished_value', 'planned', 'ntg_planned', 'planned_with_ntg', 'actual',
                               'mechanical', 'wiring', 'testing', 'actual_mechanical', 'actual_wiring',
                               'actual_testing', 'draft')}
                     money_rows.append((_('Gesamt'), '', _money(total['material'], currency),
                         _cost_status(total['ordered'], any(r['uncertain'] for r in rows),
                                      any(r['incomplete'] for r in rows), cost_currency),
-                        _money(total['auxiliary'], currency), _('Nicht separat erfasst'),
+                        _money(total['auxiliary'], currency), _money(total['auxiliary_actual'], cost_currency),
+                        _money(total['other_actual'], cost_currency),
                         _money(total['issued'], cost_currency), _money(total['labor'], cost_currency),
                         _money(total['finished_value'], cost_currency)))
                     time_rows.append((_('Gesamt'), '', hours(total['planned']), hours(total['ntg_planned']),
@@ -336,7 +344,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<p>%s</p><p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
-                            _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist'),
+                            _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
                             _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert')], money_rows),
                     _('Fertigungszeiten Soll / Ist'),
                     _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll Ursprung'), _('NTG genehmigt'),
@@ -344,6 +352,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Mechanik Ursprung / Ist'), _('Verdrahtung Ursprung / Ist'),
                             _('Prüfung Ursprung / Ist'), _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial ist bisher Kalkulationsbestandteil, keine eigene physische Stücklistenposition. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Bestell-EK, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Bestell-EK, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

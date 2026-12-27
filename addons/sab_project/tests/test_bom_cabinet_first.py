@@ -2327,8 +2327,30 @@ class TestCabinetFirstBom(TransactionCase):
                           return_value=(source, 200.0)):
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 production._sab_book_finished_output(category, 100.0, 'SYN zu niedriger Wert')
-            move = production._sab_book_finished_output(category, 300.0, 'SYN geprüfter Herstellwert')
-            self.assertEqual(production._sab_book_finished_output(category, 300.0, 'SYN Wiederholung'), move)
+            Wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
+            defaults = Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
+            self.assertEqual(defaults['direct_value'], 200.0)
+            self.assertTrue(defaults['direct_known'])
+            wizard = Wizard.create(dict(defaults, category_id=category.id, auxiliary_value=30.0,
+                                        other_value=70.0, reason='SYN belegte Zusatzkosten', confirmed=True))
+            self.assertEqual(wizard.value, 300.0)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_book()
+            wizard.costs_confirmed = True
+            with self.assertRaisesRegex(ValidationError, 'Kosten neu prüfen'), self.env.cr.savepoint():
+                wizard.direct_value = 199.0
+                wizard.action_book()
+            wizard.action_refresh_costs()
+            self.assertEqual(wizard.direct_value, 200.0)
+            self.assertFalse(wizard.costs_confirmed)
+            self.assertFalse(wizard.confirmed)
+            wizard.write({'costs_confirmed': True, 'confirmed': True})
+            wizard.action_book()
+            move = production._sab_finished_output_move()
+            self.assertEqual(move.sab_finished_cost_breakdown, {'version': 1, 'direct': 200.0,
+                'auxiliary': 30.0, 'other': 70.0, 'total': 300.0})
+            wizard.action_book()
+            self.assertEqual(production._sab_finished_output_move(), move)
         self.assertEqual(Move.search_count([]), before + 1)
         self.assertEqual(move.state, 'done')
         self.assertEqual(move.quantity, 3)
@@ -2352,7 +2374,12 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(wizard.line_ids.eligible_product_ids, move.product_id)
         rows = {r['name']: r for r in order._sab_cabinet_evaluation_rows(order)}
         self.assertEqual(rows['UV1']['finished_value'], 300.0)
+        self.assertEqual(rows['UV1']['auxiliary_actual'], 30.0)
+        self.assertEqual(rows['UV1']['other_actual'], 70.0)
+        self.assertIsNone(rows['UV2']['auxiliary_actual'])
         self.assertIsNone(rows['UV2']['finished_value'])
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move.write({'sab_finished_cost_breakdown': {}})
 
     def test_sab_cabinet_evaluation_includes_unstarted_and_booked_hours(self):
         self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})

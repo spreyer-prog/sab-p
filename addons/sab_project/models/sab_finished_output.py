@@ -11,7 +11,7 @@ from .sab_cabinet_delivery import _cabinet_delivery_type_eligible
 
 _OUTPUT = ContextVar('sab_finished_output_scope', default=None)
 _EVIDENCE = frozenset({'sab_finished_production_id', 'sab_finished_value',
-                       'sab_finished_value_note', 'sab_finished_booked_by_id'})
+                       'sab_finished_value_note', 'sab_finished_booked_by_id', 'sab_finished_cost_breakdown'})
 _STRUCTURE = frozenset({'product_id', 'product_uom', 'product_uom_qty', 'quantity', 'picked',
                        'location_id', 'location_dest_id', 'location_final_id', 'company_id',
                        'picking_id', 'picking_type_id', 'move_line_ids', 'state', 'is_inventory',
@@ -31,6 +31,37 @@ def _validated_value(value, reason, currency, known_direct):
     return currency.round(value)
 
 
+def _reviewed_output_costs(direct, reviewed, auxiliary, other, currency):
+    """Only add explicitly reviewed costs not already in native issues or time."""
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+           for value in (direct, reviewed, auxiliary, other)):
+        raise ValidationError(_('Herstellkosten müssen endlich und nicht negativ sein.'))
+    if currency.compare_amounts(direct, reviewed):
+        raise ValidationError(_('Material- oder Lohnkosten wurden geändert. Kosten neu prüfen.'))
+    amounts = [currency.round(value) for value in (direct, auxiliary, other)]
+    total = sum(amounts)
+    if not isfinite(total) or total <= 0:
+        raise ValidationError(_('Ein positiver nachgewiesener Herstellwert ist erforderlich.'))
+    return {'version': 1, 'direct': amounts[0], 'auxiliary': amounts[1],
+            'other': amounts[2], 'total': currency.round(total)}
+
+
+def _read_reviewed_output_costs(snapshot, value, currency):
+    """Old or inconsistent postings have no separate confirmed cost evidence."""
+    if not isinstance(snapshot, dict) or snapshot.get('version') != 1:
+        return None
+    keys = ('direct', 'auxiliary', 'other', 'total')
+    if any(type(snapshot.get(key)) not in (int, float)
+           or not isfinite(snapshot[key]) or snapshot[key] < 0 for key in keys):
+        return None
+    summed = sum(snapshot[key] for key in keys[:3])
+    if (not isfinite(summed) or not isfinite(value) or value <= 0
+            or currency.compare_amounts(summed, snapshot['total'])
+            or currency.compare_amounts(value, snapshot['total'])):
+        return None
+    return snapshot
+
+
 class NativeFinishedOutput(models.Model):
     _inherit = 'stock.move'
 
@@ -39,6 +70,7 @@ class NativeFinishedOutput(models.Model):
     sab_finished_value = fields.Monetary(string='Bestätigter Herstellwert', currency_field='company_currency_id',
         readonly=True, copy=False)
     sab_finished_value_note = fields.Text(string='Herstellwertnachweis', readonly=True, copy=False)
+    sab_finished_cost_breakdown = fields.Json(string='Bestätigte Herstellkostenaufteilung', readonly=True, copy=False)
     sab_finished_booked_by_id = fields.Many2one('res.users', readonly=True, copy=False, ondelete='restrict')
 
     _sab_unique_finished_output = models.Constraint('UNIQUE(sab_finished_production_id)',
@@ -217,7 +249,7 @@ class ProductionFinishedOutput(models.Model):
             raise ValidationError(_('Eindeutiger Produktionslagerort der gebuchten Materialentnahmen fehlt.'))
         return source, data['native'] + data['labor']
 
-    def _sab_book_finished_output(self, category, value, reason):
+    def _sab_book_finished_output(self, category, value, reason, *, reviewed_costs=None):
         self.ensure_one()
         order = self._sab_check_finished_output_role()
         env = self.env
@@ -249,6 +281,10 @@ class ProductionFinishedOutput(models.Model):
                 source, known_direct = self._sab_finished_output_material_source()
                 company = order.company_id
                 currency = company.currency_id
+                breakdown = None
+                if reviewed_costs is not None:
+                    breakdown = _reviewed_output_costs(known_direct, *reviewed_costs, currency)
+                    value = breakdown['total']
                 value = _validated_value(value, reason, currency, known_direct)
                 warehouse = order.warehouse_id
                 if not _cabinet_delivery_type_eligible(warehouse.out_type_id, company):
@@ -280,6 +316,7 @@ class ProductionFinishedOutput(models.Model):
                         'sab_finished_production_id': self.id,
                         'sab_finished_value': value, 'sab_finished_value_note': reason.strip(),
                         'sab_finished_booked_by_id': env.uid,
+                        **({'sab_finished_cost_breakdown': breakdown} if breakdown else {}),
                     })
                     move._action_confirm(merge=False, create_proc=False)
                     move.quantity = qty
@@ -307,18 +344,71 @@ class FinishedOutputWizard(models.TransientModel):
     production_id = fields.Many2one('sab.production.order', required=True, readonly=True, ondelete='cascade')
     quantity = fields.Float(related='production_id.sab_dispatch_ordered_quantity', readonly=True)
     currency_id = fields.Many2one(related='production_id.order_id.company_id.currency_id', readonly=True)
-    category_id = fields.Many2one('product.category', string='Fertigproduktkategorie', required=True)
-    value = fields.Monetary(string='Bestätigter Herstellwert gesamt', required=True, currency_field='currency_id')
-    reason = fields.Text(string='Nachweis / Begründung des Herstellwerts', required=True)
+    category_id = fields.Many2one('product.category', string='Fertigproduktkategorie')
+    direct_value = fields.Monetary(string='Gebuchtes Material und Lohn', readonly=True, currency_field='currency_id')
+    direct_known = fields.Boolean(readonly=True)
+    cost_status = fields.Char(string='Kostenprüfung', readonly=True)
+    auxiliary_value = fields.Monetary(string='Zusätzlicher belegter Hilfsmaterial-EK', currency_field='currency_id')
+    other_value = fields.Monetary(string='Weitere zurechenbare Herstellkosten', currency_field='currency_id')
+    value = fields.Monetary(string='Herstellwert gesamt', compute='_compute_value', currency_field='currency_id')
+    reason = fields.Text(string='Nachweis / Begründung der zusätzlichen Kosten (auch bei null)')
+    costs_confirmed = fields.Boolean(string='Zusatzkosten vollständig geprüft; keine bereits enthaltenen Kosten erneut angesetzt')
     confirmed = fields.Boolean(string='Fertigprodukte physisch fertig und noch nicht eingelagert')
+
+    @api.model
+    def _sab_cost_preview(self, production):
+        production._sab_check_finished_output_role()
+        try:
+            if dispatch_state(production) not in ('ready', 'released'):
+                raise ValidationError(_('Fertigungsumfang noch nicht freigegeben.'))
+            _source, direct = production._sab_finished_output_material_source()
+            if not isfinite(direct) or direct < 0:
+                raise ValidationError(_('Ungültige gebuchte Direktkosten.'))
+            return {'direct_value': production.order_id.company_id.currency_id.round(direct),
+                    'direct_known': True, 'cost_status': _('Gebuchte Material- und Lohnkosten vollständig geprüft. Zusatzkosten separat bestätigen.')}
+        except ValidationError as exc:
+            return {'direct_value': 0.0, 'direct_known': False, 'cost_status': str(exc)}
+        except (AccessError, ValueError, TypeError, OverflowError):
+            return {'direct_value': 0.0, 'direct_known': False, 'cost_status': _('Kostenquellen nicht eindeutig oder nicht lesbar.')}
+
+    @api.model
+    def default_get(self, fields_list):
+        values = super().default_get(fields_list)
+        production = self.env['sab.production.order'].browse(values.get('production_id') or self.env.context.get('default_production_id') or []).exists()
+        if production:
+            preview = self._sab_cost_preview(production)
+            values.update({key: value for key, value in preview.items() if key in fields_list})
+        return values
+
+    @api.depends('direct_value', 'direct_known', 'auxiliary_value', 'other_value', 'currency_id')
+    def _compute_value(self):
+        for wizard in self:
+            wizard.value = 0.0
+            if wizard.direct_known and wizard.currency_id:
+                try:
+                    wizard.value = _reviewed_output_costs(wizard.direct_value, wizard.direct_value,
+                        wizard.auxiliary_value, wizard.other_value, wizard.currency_id)['total']
+                except (ValidationError, ValueError, TypeError, OverflowError):
+                    pass
+
+    def action_refresh_costs(self):
+        self.ensure_one()
+        self.check_access('write')
+        self.write(dict(self._sab_cost_preview(self.production_id), costs_confirmed=False, confirmed=False))
+        return {'type': 'ir.actions.act_window', 'name': _('Fertigprodukt einlagern'),
+                'res_model': self._name, 'res_id': self.id, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.view_sab_finished_output_wizard_form').id, 'form')], 'target': 'new'}
 
     def action_book(self):
         self.ensure_one()
         self.check_access('write')
         if not self.confirmed:
             raise ValidationError(_('Physische Fertigstellung und noch fehlende Einlagerung ausdrücklich bestätigen.'))
+        if not self.direct_known or not self.costs_confirmed:
+            raise ValidationError(_('Gebuchte Kosten aktualisieren und zusätzliche Kosten ausdrücklich prüfen.'))
         production = self.production_id
-        production._sab_book_finished_output(self.category_id, self.value, self.reason)
+        production._sab_book_finished_output(self.category_id, self.value, self.reason,
+            reviewed_costs=(self.direct_value, self.auxiliary_value, self.other_value))
         return production.action_sab_view_finished_output()
 
 
