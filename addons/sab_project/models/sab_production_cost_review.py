@@ -16,6 +16,31 @@ def _sum_nonnegative(values):
     return result
 
 
+def _material_coverage_differences(expected, disposed):
+    """Compare mandatory cabinet material with the actual purchasing demand.
+
+    Keys contain the material identity and ledger unit. Missing demand is not
+    the same thing as material that has already been fully commissioned.
+    """
+    from collections import defaultdict
+    from math import isfinite
+
+    def totals(rows):
+        result = defaultdict(float)
+        for key, quantity in rows:
+            if not key[1] or not key[2] or not isfinite(quantity) or quantity <= 0:
+                raise ValueError('Invalid cabinet material evidence')
+            result[key] += quantity
+            if not isfinite(result[key]):
+                raise ValueError('Invalid cabinet material total')
+        return result
+
+    source, demand = totals(expected), totals(disposed)
+    return [(key, source.get(key, 0.0), demand.get(key, 0.0))
+            for key in sorted(set(source) | set(demand))
+            if abs(source.get(key, 0.0) - demand.get(key, 0.0)) > 0.000500001]
+
+
 class ProductionCostReview(models.Model):
     _inherit = 'sab.production.order'
 
@@ -55,6 +80,26 @@ class ProductionCostReview(models.Model):
             raise ValidationError(_('Zeitbuchungsherkunft ist nicht eindeutig.'))
 
         required = requirements.filtered(lambda row: row.state != 'cancel' and not row.optional)
+        source = self.bom_id.sudo().line_ids.with_env(env)
+        source.check_access('read')
+        source = source.filtered(lambda row: not row.optional and not row.sab_material_removed)
+        required.mapped('bom_line_id').check_access('read')
+        labels = {}
+
+        def key_for(line):
+            native = line.odoo_product_id or line.product_id.odoo_product_id
+            product = native or line.product_id
+            product.check_access('read')
+            key = ('native' if native else 'legacy', product.id, line.unit)
+            labels[key] = product.display_name
+            return key
+
+        coverage = _material_coverage_differences(
+            [(key_for(line), line.quantity) for line in source],
+            [(key_for(row.bom_line_id), row.quantity) for row in required])
+        coverage_rows = [{'product': labels[key], 'unit': key[2],
+                          'source': expected, 'demand': actual}
+                         for key, expected, actual in coverage]
         done = moves.filtered(lambda move: move.state == 'done')
         native_supported = 'value' in moves._fields and 'is_out' in moves._fields
         native_valued = native_supported and bool(done)
@@ -99,7 +144,8 @@ class ProductionCostReview(models.Model):
         native = _sum_nonnegative(done.mapped('value')) if native_valued and not review else None
         return {'required': len(required), 'open': open_count, 'moves': len(done),
                 'confirmed': len(confirmed), 'draft': len(entries - confirmed), 'hours': hours,
-                'labor': labor, 'ledger': ledger, 'native': native, 'review': review}
+                'labor': labor, 'ledger': ledger, 'native': native, 'review': review,
+                'coverage': coverage_rows}
 
     @api.depends_context('uid', 'company')
     @api.depends('bom_id', 'state', 'step_ids')
@@ -117,7 +163,7 @@ class ProductionCostReview(models.Model):
                 status = _('Gebuchte Teilwerte; keine vollständige Herstellkostenfreigabe.')
                 if data['review']:
                     status = _('Prüfung erforderlich: Materialmengen oder Bewegungszuordnungen sind nicht eindeutig.')
-                elif not data['required'] or data['open'] or not data['confirmed'] or data['draft'] or data['native'] is None:
+                elif data['coverage'] or not data['required'] or data['open'] or not data['confirmed'] or data['draft'] or data['native'] is None:
                     status = _('Noch nicht vollständig: Materialbereitstellung, native Bewertung oder Zeitbuchungen prüfen.')
                 rows = [status,
                         _('Materialbedarf: %(total)s Positionen, davon %(open)s noch nicht vollständig kommissioniert; %(moves)s gebuchte native Bewegungen.') % dict(total=data['required'], open=data['open'], moves=data['moves']),
@@ -125,6 +171,14 @@ class ProductionCostReview(models.Model):
                         _('Materialwert laut SAB-P-Lagerjournal (Vergleich, nicht zusätzlich): %s') % amount(data['ledger']),
                         _('Gebuchte Fertigungszeit: %(hours).2f h / %(count)s Buchungen; %(draft)s offene Zeitbuchungen.') % dict(hours=data['hours'], count=data['confirmed'], draft=data['draft']),
                         _('Lohnkosten laut gebuchten Zeiten: %s') % (amount(data['labor']) if data['confirmed'] else unknown)]
+                if data['coverage']:
+                    rows.append(_('Stückliste / Einkaufsbedarf: %s Artikel-/Einheitengruppen weichen ab. Keine vollständige Materialdeckung nachgewiesen.') % len(data['coverage']))
+                    for item in data['coverage'][:10]:
+                        rows.append(_('%(product)s: Stückliste %(source)g %(unit)s / Einkaufsbedarf %(demand)g %(unit)s') % item)
+                    if len(data['coverage']) > 10:
+                        rows.append(_('Weitere Abweichungen: %s. Aktuelle Stückliste und Materialbereitstellung prüfen.') % (len(data['coverage']) - 10))
+                if data['native'] is not None and data['ledger'] is not None:
+                    rows.append(_('Bewertungsdifferenz nativ minus SAB-P (nur Vergleich): %s') % amount(data['native'] - data['ledger']))
                 if data['native'] is not None and data['confirmed']:
                     rows.append(_('Gebuchte direkte Teilkosten (nativer Materialwert + Lohn): %s') % amount(data['native'] + data['labor']))
                 rows.append(_('Nicht enthalten: nicht zugeordnete Projektzeiten, weitere Herstellkosten und Gemeinkosten. Keine Einlagerung oder Finanzbuchung.'))

@@ -1,0 +1,44 @@
+"""Synthetic tests of actual cost-review source comparison, no database."""
+import ast
+import unittest
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parents[1] / 'models/sab_production_cost_review.py'
+tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
+method = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+              and node.name == '_material_coverage_differences')
+ns = {}
+exec(compile(ast.Module(body=[method], type_ignores=[]), str(SOURCE), 'exec'), ns)
+compare = ns['_material_coverage_differences']
+A = ('native', 1, 'pcs')
+B = ('native', 2, 'pcs')
+C = ('native', 1, 'm')
+
+
+class Coverage(unittest.TestCase):
+    def test_exact(self):
+        self.assertEqual(compare([(A, 2), (A, 4)], [(A, 6)]), [])
+
+    def test_missing(self):
+        self.assertEqual(compare([(A, 6), (B, 2)], [(A, 6)]), [(B, 2, 0)])
+
+    def test_partial(self):
+        self.assertEqual(compare([(A, 6)], [(A, 4)]), [(A, 6, 4)])
+
+    def test_surplus(self):
+        self.assertEqual(compare([(A, 6)], [(A, 7)]), [(A, 6, 7)])
+
+    def test_unit(self):
+        self.assertEqual(compare([(A, 6)], [(C, 6)]), [(C, 0, 6), (A, 6, 0)])
+
+    def test_invalid(self):
+        for bad in (float('nan'), float('inf'), 0, -1):
+            with self.assertRaises(ValueError):
+                compare([(A, bad)], [])
+
+    def test_empty(self):
+        self.assertEqual(compare([], []), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

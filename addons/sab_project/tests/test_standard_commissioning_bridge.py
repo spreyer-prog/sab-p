@@ -226,6 +226,7 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         before = production._sab_production_cost_review()
         self.assertFalse(before['review'])
         self.assertEqual((before['required'], before['open'], before['moves']), (1, 0, 1))
+        self.assertEqual(before['coverage'], [])
         self.assertAlmostEqual(before['ledger'], sum(bridge_events.filtered(
             lambda row: row.odoo_bridge_event == 'commission_issue').mapped('total_value')))
         self.assertEqual(before['confirmed'], 0)

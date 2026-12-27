@@ -846,6 +846,15 @@ class TestCabinetFirstBom(TransactionCase):
         first = Production.browse(boms[0].action_create_production_order()['res_id'])
         second = Production.browse(boms[1].action_create_production_order()['res_id'])
         self.assertEqual(first.sab_dispatch_state, 'blocked')
+        # No purchasing package exists yet: mandatory material must not vanish
+        # from the manufacturing cost review merely because there are no demands.
+        self.env.ref('stock.group_stock_user').write({'user_ids': [Command.link(self.env.user.id)]})
+        first_cost = first._sab_production_cost_review()
+        self.assertEqual(first_cost['required'], 0)
+        self.assertEqual(len(first_cost['coverage']), 1)
+        self.assertEqual(first_cost['coverage'][0]['source'], boms[0].line_ids.quantity)
+        self.assertEqual(first_cost['coverage'][0]['demand'], 0)
+        self.assertIn('Keine vollständige Materialdeckung', first.sab_production_cost_overview)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first.action_sab_release_for_dispatch()
         # A mistaken all-skipped cabinet used to be permanently closed while
