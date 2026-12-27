@@ -1,5 +1,10 @@
 /** @odoo-module **/
+import { Component, useChildSubEnv, useState } from "@odoo/owl";
+import { makeContext } from "@web/core/context";
+import { Dialog } from "@web/core/dialog/dialog";
 import { registry } from "@web/core/registry";
+import { useOwnedDialogs } from "@web/core/utils/hooks";
+import { standardFieldProps } from "@web/views/fields/standard_field_props";
 import { ListRenderer } from "@web/views/list/list_renderer";
 import { X2ManyField, x2ManyField } from "@web/views/fields/x2many/x2many_field";
 
@@ -7,6 +12,82 @@ const CABINET_INPUTS = new Set(["lv_position", "description"]);
 const HEADING_LABELS = new Map([
     ["cabinet", "Schaltschrankname"], ["section", "Bauteil"], ["info", "Infotext"],
 ]);
+
+const FREE_INPUTS = [
+    ["quantity", "Menge", 3],
+    ["sab_free_ek", "Netto-EK je Einheit", 4],
+    ["sab_free_minutes", "Minuten je Einheit", 2],
+    ["sab_free_space", "Platzeinheiten je Einheit", 2],
+];
+
+export function freePositionValues(state, factors) {
+    const description = state.description.trim();
+    if (!description) throw new Error("Bitte einen Angebotstext eingeben.");
+    const mode = state.sab_free_mode;
+    if (mode !== "standard" && !(factors[mode] > 0)) {
+        throw new Error("Bitte einen gültigen Handelsfaktor auswählen.");
+    }
+    const values = { description, sab_free_mode: mode };
+    for (const [field, label, decimals] of FREE_INPUTS) {
+        const raw = state[field].trim().replace(",", ".");
+        if (!/^\d+(?:\.\d+)?$/.test(raw) || (raw.split(".")[1] || "").length > decimals
+                || !Number.isFinite(Number(raw))) {
+            throw new Error(`${label} bitte als positive Zahl oder 0 mit maximal ${decimals} Nachkommastellen eingeben.`);
+        }
+        values[field] = Number(raw);
+    }
+    if (!values.quantity) throw new Error("Die Menge muss größer als 0 sein.");
+    return values;
+}
+
+export class SabFreePositionDialog extends Component {
+    static template = "sab_project.FreePositionDialog";
+    static components = { Dialog };
+    static props = { close: Function, initial: Object, factors: Object, apply: Function };
+
+    setup() {
+        const data = this.props.initial;
+        this.inputs = FREE_INPUTS;
+        const numbers = {};
+        for (const [field] of FREE_INPUTS) {
+            const fallback = field === "quantity" ? 1 : field === "sab_free_ek" ? "" : 0;
+            numbers[field] = String(data[field] ?? fallback).replace(".", ",");
+        }
+        this.state = useState({
+            ...numbers, description: data.description || "", sab_free_mode: data.sab_free_mode || "standard",
+            busy: false, error: "",
+        });
+        const percent = new Intl.NumberFormat("de-DE", {
+            style: "percent", maximumFractionDigits: 4, signDisplay: "exceptZero",
+        });
+        this.modes = [{ id: "standard", label: "Normale Kalkulation" }];
+        for (const [id, factor] of Object.entries(this.props.factors)) {
+            this.modes.push({ id, label: factor > 0 ? percent.format(factor - 1) : "nicht hinterlegt", disabled: !(factor > 0) });
+        }
+    }
+
+    async confirm() {
+        if (this.state.busy) return;
+        this.state.busy = true;
+        this.state.error = "";
+        try {
+            await this.props.apply(freePositionValues(this.state, this.props.factors));
+            this.props.close();
+        } catch (error) {
+            this.state.error = error.data?.message || error.message || "Die Position konnte nicht übernommen werden.";
+        } finally {
+            this.state.busy = false;
+        }
+    }
+}
+
+class SabFreeEditor extends Component {
+    static template = "sab_project.FreeEditor";
+    static props = { ...standardFieldProps };
+}
+registry.category("fields").add("sab_free_editor", {
+    component: SabFreeEditor, supportedTypes: ["boolean"],
+});
 
 export class SabCalculationListRenderer extends ListRenderer {
     getActiveColumns() {
@@ -28,6 +109,15 @@ export class SabCalculationListRenderer extends ListRenderer {
         const description = this.lineFields.get("description");
         const article = columns.find(col => col.name === "calculation_item_id");
         if (!description || !article) return columns;
+
+        if (kind === "item" && record.data.sab_free_position) {
+            const editor = this.lineFields.get("sab_free_position");
+            return columns.map(col => {
+                if (col === article) return editor;
+                if (col === description) return { ...col, invisible: "True" };
+                return col;
+            });
+        }
 
         // When the product column is hidden (e.g. LV), keep direct products
         // identifiable even if they have no linked calculation item.
@@ -79,6 +169,7 @@ export class SabCalculationListRenderer extends ListRenderer {
 
     isCellReadonly(column, record) {
         const kind = record.data.line_type;
+        if (record.data.sab_free_position && !this.env.canEditSabFree(record)) return true;
         if (kind === "cabinet_end" || (kind === "cabinet" && !CABINET_INPUTS.has(column.name))) {
             return true;
         }
@@ -103,6 +194,67 @@ export class SabCalculationLinesField extends X2ManyField {
         ...X2ManyField.components,
         ListRenderer: SabCalculationListRenderer,
     };
+
+    setup() {
+        super.setup();
+        this.addDialog = useOwnedDialogs();
+        // A non-selected row is read-only to the standard field widget even
+        // when the quotation is editable. Check the owning list's rights.
+        useChildSubEnv({
+            canEditSabFree: row => this.canEditFree(row),
+            editSabFree: row => this.openFree(row),
+        });
+    }
+
+    canEditFree(row) {
+        const order = this.props.record.data;
+        if (this.props.readonly || !this.props.record.isInEdition || !["draft", "sent"].includes(order.state)
+                || order.sab_offer_release_state === "released" || order.sab_purchase_ntg_approved_at
+                || order.sab_purchase_ntg_review) return false;
+        return row ? this.activeActions.write && this.activeActions.edit !== false
+            && row.data.sab_free_position && !row.data.sab_project_price_bound
+            && !row.data.sab_purchase_ntg_material_line_id : this.canCreate;
+    }
+
+    onAdd(params = {}) {
+        const context = makeContext([this.props.context, params.context]);
+        if (!context.default_sab_free_position) return super.onAdd(params);
+        return this.openFree(null, context);
+    }
+
+    async openFree(row, context) {
+        if (this.freeOpen || !this.canEditFree(row)) return;
+        this.freeOpen = true;
+        try {
+            if (!await this.list.leaveEditMode({ canAbandon: false })) {
+                this.freeOpen = false;
+                return;
+            }
+            const factors = {};
+            for (let i = 1; i <= 6; i++) factors["H" + i] = this.props.record.data["sab_trade_factor_" + i];
+            this.addDialog(SabFreePositionDialog, {
+                initial: row?.data || {}, factors,
+                apply: async values => {
+                    if (!this.canEditFree(row) || (row && !this.list.records.includes(row))) {
+                        throw new Error("Die Position ist nicht mehr bearbeitbar.");
+                    }
+                    if (row) return row.update(values);
+                    // Keep the new row in the form cache. An explicit update
+                    // also prevents Odoo discarding a defaults-only line.
+                    const created = await this.list.addNewRecord({ context, mode: "edit", position: "bottom" });
+                    try {
+                        await created.update(values);
+                    } catch (error) {
+                        await this.list.delete(created);
+                        throw error;
+                    }
+                },
+            }, { onClose: () => { this.freeOpen = false; } });
+        } catch (error) {
+            this.freeOpen = false;
+            throw error;
+        }
+    }
 }
 
 registry.category("fields").add("sab_calculation_lines", {

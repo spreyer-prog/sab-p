@@ -559,3 +559,17 @@ Fertigung → Fertigungsauftrag → Originalmappen aller Schränke (ZIP). Zuerst
 „Schaltschrank erstellen“ öffnet eine Kopfzeile mit LV-Position und Schaltschrankname. Die Spalte „Kalkulationsartikel“ enthält in den Positionen darunter die Artikelbezeichnung. Lange Namen brechen um. Zum Suchen auf den Artikel tippen. Mit dem Haken unter „NTG“ eine zulässige Position als Nachtrag markieren. „Wählen“ unter „LV / NTG“ öffnet die Positionsauswahl.
 
 Die Spalte „VK gesamt“ zeigt in jeder Zeile den zugehörigen Positions-, Bauteil- oder Schaltschrankwert. Der individuelle Kundentext bleibt gespeichert und im Angebotsdruck erhalten. Bei Bedarf rechts über die Spaltenauswahl „Angebotstext“ und „Bemerkung“ einblenden.
+
+### Freie Positionen und Materialänderungen (.403)
+
+Unter „SAB-P Kalkulation“ mit „Freie Position“ Text, Menge, Netto-EK, Minuten und Platzeinheiten erfassen. Standard nutzt die Angebotskalkulation. Bei H1 bis H6 genau einen Faktor wählen. Dann gilt EK mal Faktor, ohne weitere Zuschläge oder Arbeitskosten. Zeit und Platz bleiben für die Auswertung erhalten. Die freie Position erzeugt keinen Artikelstamm und keinen automatischen Materialbedarf.
+
+Technik und Einkauf prüfen vor der Freigabe den geänderten Materialwert. Neue Artikel je Verteiler intern übernehmen oder als NTG weiterkalkulieren. Bei Mehrmengen mit eindeutiger Zuordnung kann der Benutzer die Menge im Angebotsentwurf zum bisherigen Einheitspreis erhöhen. Nur die zusätzliche Menge geht ein, ohne neuen NTG-Aufschlag. Bei unklarer Zuordnung die Kalkulationsposition prüfen. Die Freigabe löst keinen Versand aus.
+
+Ergänztes Projektmaterial auch bei interner Kostenübernahme beschaffen. Verfügbares Material reservieren, beim Kommissionieren entnehmen und nur den ungedeckten Rest in den Bestellentwurf übernehmen. Bei älteren Vorgängen über Bestelldashboard → Bearbeiten → Bestellung vorbereiten den Restbedarf erneut prüfen. Bereits ausgelöste Bestellungen bleiben erhalten. Bei Plan 0 ist die Ist-Menge bis zur offenen Menge eintragbar. Bei der Buchung werden Bestand und fremde Reservierungen geprüft.
+
+### Fertigungsmonitor (.403)
+
+Projektleitung, Administratoren und Mitglieder von „SAB-P Fertigungsleitung – Monitor verwalten“ können Projekt oder Verteiler markieren und nach Rückfrage „Ausblenden“ wählen. Die Projektauswahl umfasst auch die übrigen Seiten der aktuellen Ansicht. Die Auswahl gilt für die aktive Firma. Zurückholen über „Ausgeblendet“ → Auswahl → „Einblenden“. Projekt, Stückliste, Bestand und Fertigungsstatus bleiben dabei erhalten.
+
+„Fertig melden“ erscheint einzeln an eindeutig zugeordneten, bearbeitbaren Fertigungsaufträgen. Dafür zuerst die Mehrfachauswahl aufheben. Die regulären Prüfungen des Fertigungsauftrags gelten weiter. Bis zur Auslieferung bleibt der Verteiler im Monitor sichtbar, sofern ihn die Leitung nicht ausblendet. Die reine Monitorrolle hat nur Leserechte.

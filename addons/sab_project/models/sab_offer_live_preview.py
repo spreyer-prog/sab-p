@@ -35,6 +35,9 @@ class SabOfferLineLivePreview(models.Model):
             self.source_write_date = False
             return
 
+        if self.sab_free_position:
+            self.update(self._sab_free_snapshot({}))
+            return
         origin = self._origin
         if not (self.calculation_item_id or self.odoo_product_id):
             values = dict.fromkeys(SNAPSHOT_NUMERIC_FIELDS, 0.0)

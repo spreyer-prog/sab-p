@@ -69,3 +69,4 @@ from .models import sab_commission_batch
 from .models import sab_cabinet_evaluation
 from .models import sab_ntg_delivery
 from .models import sab_release_production
+from .models import sab_offer_quantity_change

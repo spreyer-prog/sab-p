@@ -41,6 +41,16 @@ class SabWarehouseRequirement(models.Model):
         unit = self.odoo_product_id.uom_id
         return self._sab_check_stock_uoms(unit)._compute_quantity(quantity, unit, rounding_method="HALF-UP")
 
+    def _sab_commission_extra_reservations(self, actual):
+        """Only cover what is missing now, even when the printed plan was zero."""
+        extra = {}
+        if actual is not None:
+            for req in self:
+                delta = actual.get(req.id, 0) - req.sab_commission_ready_qty
+                if delta > 1e-9:
+                    extra[req] = delta
+        return extra
+
     def _sab_commission_availability(self, actual):
         """Return one warning and the contributing requirements per source and variant.
 
@@ -59,6 +69,36 @@ class SabWarehouseRequirement(models.Model):
 
         warnings = []
         affected = []
+
+        def amount(value):
+            return formatLang(self.env, value, digits=0 if float(value).is_integer() else 3)
+
+        # SAB-P project reservations do not reserve Odoo quants. All cabinets
+        # share the same pool of unallocated journal stock for a given product.
+        extra = self._sab_commission_extra_reservations(actual)
+        by_product = defaultdict(list)
+        for req in extra:
+            by_product[req.odoo_product_id].append(req)
+        balances = defaultdict(float)
+        if by_product:
+            for product, unit, kind, qty in self.env["sab.stock.movement"]._read_group(
+                    [("odoo_product_id", "in", [p.id for p in by_product])],
+                    ["odoo_product_id", "unit", "movement_type"], ["quantity:sum"]):
+                balances[product, unit] += qty if kind in ("receipt", "release") else -qty
+        for product, rows in by_product.items():
+            if not product or len({req.unit for req in rows}) != 1:
+                raise ValidationError(_("Bitte Artikel und Einheit für %s prüfen.") % rows[0].name)
+            needed = sum(extra[req] for req in rows)
+            # Match the unit-specific stock plan as well as the journal's
+            # product-wide limit. Never reinterpret e.g. metres as pieces.
+            available = max(0, min(rows[0].warehouse_available, balances[product, rows[0].unit]))
+            if needed > available + 1e-9:
+                affected.extend(req.id for req in rows)
+                warnings.append(_("%(article)s · SAB-P-Lager · zusätzlich benötigt %(need)s · "
+                                  "frei %(free)s · fehlt %(missing)s %(unit)s") % dict(
+                    article=product.display_name, need=amount(needed), free=amount(available),
+                    missing=amount(needed - available), unit=rows[0]._sab_expected_odoo_uom().display_name))
+
         Quant = self.env["stock.quant"]
         for location, totals in by_location.items():
             # Batch Odoo's untracked quantity minus reservations. Tracked products
@@ -86,9 +126,6 @@ class SabWarehouseRequirement(models.Model):
                 if row.picking_id.has_access("read"):
                     references[row.product_id.id].add(row.picking_id.name)
 
-            def amount(value):
-                return formatLang(self.env, value, digits=0 if float(value).is_integer() else 3)
-
             for product, available in insufficient.items():
                 affected.extend(contributors[location, product])
                 demand = totals[product]
@@ -105,7 +142,7 @@ class SabWarehouseRequirement(models.Model):
         warning = "\n".join([_("Freier Lagerbestand reicht nicht für die gemeinsame Entnahme."), *warnings,
                           _("Bitte Lagerbestand und Reservierungen prüfen. Nur die tatsächlich entnommenen "
                             "Mengen je Verteiler eintragen. Bei keiner Entnahme 0 eingeben. Restmengen bleiben offen.")])
-        return warning, affected
+        return warning, list(dict.fromkeys(affected))
 
     def action_sab_take_commissioning(self):
         self.ensure_one()
@@ -193,6 +230,19 @@ class SabProjectBomOdoo19ProductionLocation(models.Model):
         warning, _affected = ready._sab_commission_availability(quantities)
         if warning:
             raise ValidationError(warning)
+        if batch:
+            # The normal commission bridge releases the exact reservation before
+            # issuing the goods. Reserve only the shortfall under the same locks
+            # and savepoint, never create a receipt or change the printed plan.
+            extra = ready._sab_commission_extra_reservations(quantities)
+            if extra:
+                self.env["sab.stock.movement"].with_context({}).create([{
+                    **req._movement_product_values(), "movement_type": "reserve",
+                    "quantity": qty, "unit": req.unit, "project_id": req.project_id.id,
+                    "source_cabinet_bom_id": req.source_cabinet_bom_id.id,
+                    "purchase_requirement_id": req.id,
+                    "note": _("Zusätzliche Reservierung für Kommissionierliste %s") % batch.name,
+                } for req, qty in extra.items()])
         created_pickings = self.env["stock.picking"]
         before = {r.id: r.commissioned_quantity for r in ready}
         by_package = requirements.grouped("bom_id")

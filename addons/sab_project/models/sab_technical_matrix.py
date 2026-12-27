@@ -13,7 +13,9 @@ from .sab_material_logic import fingerprint, material_key, totals
 from .sab_material_matrix import matrix_data
 from .sab_material_matrix_add import _matrix_add_unit, _matrix_add_suggested_price
 from .sab_sale_order_bom_navigation import _order_matrix_cabinets
-from .sab_technical_matrix_diff import allocation_label, cabinet_review, valid_ids, validate_edits
+from .sab_technical_matrix_diff import (
+    allocation_label, cabinet_review, cost_notice, technical_decisions, valid_ids, validate_edits,
+)
 
 
 def _number(product):
@@ -397,7 +399,9 @@ class TechnicalMatrix(models.Model):
                 Line.browse(removals).unlink()
             if creates:
                 Line.create(creates)._sab_validate_material_values()
-        return self.action_sab_technical_grid()
+        notice = cost_notice([r for b in targets for r in snapshots[b.id]],
+                             [r for b in targets for r in b._sab_material_rows()], company.currency_id.name)
+        return dict(self.action_sab_technical_grid(), cost_notice=notice)
 
     def _sab_grid_review_values(self, names, snapshots):
         numbers = {}
@@ -406,7 +410,39 @@ class TechnicalMatrix(models.Model):
             numbers[material_key(line._sab_material_row())] = _number(product)
         return [cabinet_review(b.id, names[b.id],
                                b.sab_material_baseline if b.sab_material_baseline_known else None,
-                               snapshots[b.id], numbers) for b in self]
+                               snapshots[b.id], numbers,
+                               linked_ids=set(b.line_ids.filtered(lambda line: line._sab_quantity_eligible()).ids))
+                for b in self]
+
+    def _sab_apply_technical_decisions(self, plan, new_ids=None):
+        """Under the order/BOM locks, on the released package and its exact sources."""
+        if not plan:
+            return ''
+        self.ensure_one()
+        self.check_access('write')
+        lines = {(row.source_cabinet_bom_id.id, row.source_cabinet_line_id.id): row
+                 for row in self.line_ids if not row.sab_material_removed}
+        labels = {'project_internal': _('Intern · nicht weiterberechnen'),
+                  'project_quantity': _('Massenmehrung zum bisherigen Preis ohne NTG-Aufschlag'),
+                  'project_ntg': _('Neuer Artikel zur Nachtragskalkulation')}
+        notes = []
+        extra = self.env['sab.native.stock.extra']
+        with _service():
+            for (cid, lid), (usage, qty, kind) in plan.items():
+                line = lines.get((cid, (new_ids or {}).get(lid, lid)))
+                if not line or line.quantity < qty or line.optional:
+                    raise ValidationError(_('Die geprüfte Materialzuordnung hat sich geändert.'))
+                if usage == 'project_quantity':
+                    self._sab_add_offer_quantity(line, qty)
+                elif kind == 'new':
+                    if qty != line.quantity:
+                        raise ValidationError(_('Nur vollständig neue Artikel dürfen als Nachtrag erfasst werden.'))
+                    revision = extra._sab_purchase_ntg_review_for_extra(
+                        self, line.source_cabinet_bom_id, self.order_id) if usage == 'project_ntg' else False
+                    line._sab_mark_technical_extra('ntg' if usage == 'project_ntg' else 'internal', revision)
+                notes.append(_('Verteiler %(cab)s · Position %(line)s · +%(qty)s · %(label)s',
+                               cab=line.sab_cabinet_label, line=line.id, qty=qty, label=labels[usage]))
+        return '\n'.join(notes)
 
     def action_sab_technical_review(self, version):
         company, boms, editable, names, snapshots, _version = self._sab_grid_state(version, lock=True)
@@ -421,7 +457,7 @@ class TechnicalMatrix(models.Model):
             {'bom_id': bom.id, 'release_kind': 'technical'} for bom in drafts])
         return {'currency': company.currency_id.name, 'cabinets': values, 'review_ids': reviews.ids}
 
-    def action_sab_technical_release(self, version, selected_bom_ids, acknowledge_unknown, review_ids):
+    def action_sab_technical_release(self, version, selected_bom_ids, acknowledge_unknown, review_ids, decisions=None):
         _company, _boms, editable, names, snapshots, _version = self._sab_grid_state(version, lock=True)
         if (not valid_ids(selected_bom_ids) or not valid_ids(review_ids)
                 or type(acknowledge_unknown) is not bool or not set(selected_bom_ids) <= set(editable.ids)
@@ -435,8 +471,12 @@ class TechnicalMatrix(models.Model):
             raise ValidationError(_('Die Kostenprüfung ist abgelaufen. Bitte erneut prüfen.'))
         selected = self.browse(selected_bom_ids)
         selected._sab_check_technical_content()
-        if not acknowledge_unknown and any(
-                item['unknown'] for item in selected._sab_grid_review_values(names, snapshots)):
+        try:
+            values = selected._sab_grid_review_values(names, snapshots)
+            plan = technical_decisions(values, decisions)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        if not acknowledge_unknown and any(item['unknown'] for item in values):
             raise ValidationError(_('Bitte die unvollständige Preisbasis ausdrücklich bestätigen.'))
         with self.env.cr.savepoint():
             chosen = reviews.filtered(lambda r: r.bom_id in selected)
@@ -451,6 +491,16 @@ class TechnicalMatrix(models.Model):
                        'require_individual_cabinet_release': True,
                        'cabinet_bom_ids': [Command.set(selected.ids)]})
             package_id = wizard.action_create_procurement_package()['res_id']
+            if plan:
+                package = self.browse(package_id)
+                notes = package._sab_apply_technical_decisions(plan)
+                with _service():
+                    self.env['sab.bom.material.change'].sudo().create({
+                        'bom_id': package.id, 'reason': notes, 'changed_by_id': self.env.uid,
+                        'cabinet_ids': [Command.set(selected.ids)],
+                        'before_values': package._sab_material_baseline_rows()[1],
+                        'after_values': package._sab_material_rows(),
+                        'before_ek': package.sab_material_calculated_ek, 'after_ek': package.sab_material_current_ek})
         return dict(self.action_sab_technical_grid(), released_package_id=package_id)
 
     def _sab_correction_sources(self):
@@ -502,7 +552,8 @@ class TechnicalMatrix(models.Model):
             raise ValidationError(_('Einzelstückliste und Gesamtstückliste stimmen nicht überein. Bitte die Zuordnung prüfen.'))
         return package, copies
 
-    def action_sab_technical_correct(self, version, cabinet_id, changes, confirmed, token=None, acknowledge_unknown=False):
+    def action_sab_technical_correct(self, version, cabinet_id, changes, confirmed, token=None,
+                                     acknowledge_unknown=False, decisions=None):
         """Preview, then atomically reapprove a single cabinet. Never temporarily unlock persisted lines."""
         company, boms, _editable, names, snapshots, current = self._sab_grid_state(version, lock=True)
         if (type(cabinet_id) is not int or cabinet_id not in boms.ids or confirmed is not True
@@ -537,13 +588,18 @@ class TechnicalMatrix(models.Model):
         after = list(proposed.values())
         if not updates and not additions:
             raise ValidationError(_('Es gibt keine geänderte Position.'))
+        if package and any(copies[lid].sab_extra_material_usage == 'ntg' for lid in updates):
+            raise ValidationError(_('Nachtragsmaterial bitte über die Einkaufsmatrix mit dem Nachtragsentwurf abstimmen.'))
         if not any(not row.get('removed') for row in after):
             raise ValidationError(_('Der Verteiler muss mindestens einen Artikel enthalten.'))
         prior = package._sab_material_rows() if package else []
         check = fingerprint([{'user': self.env.uid, 'version': current, 'cabinet': cabinet_id,
                               'proposal': after, 'package': prior}])
         try:
-            review = cabinet_review(cabinet_id, names[cabinet_id], before, after, numbers)
+            review = cabinet_review(cabinet_id, names[cabinet_id], before, after, numbers,
+                                    linked_ids=(set(cabinet.line_ids.filtered(lambda line: line._sab_quantity_eligible()).ids)
+                                                if package else None),
+                                    offered=cabinet.sab_material_baseline if cabinet.sab_material_baseline_known else None)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         for item in review['changes']:
@@ -555,6 +611,10 @@ class TechnicalMatrix(models.Model):
             raise ValidationError(_('Die Korrektur oder die Preise haben sich geändert. Bitte nochmals prüfen.'))
         if review['unknown'] and not acknowledge_unknown:
             raise ValidationError(_('Bitte fehlende Preise ausdrücklich bestätigen.'))
+        try:
+            plan = technical_decisions([review], decisions)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
 
         # The public CRUD guards stay in force. Only quantity/removal and validated
         # catalogue additions reach the allocation service. Original EK snapshots stay frozen.
@@ -563,6 +623,7 @@ class TechnicalMatrix(models.Model):
             k: v for k, v in self.env.context.items() if not k.startswith('default_')})
         handed_over = bool(package and package.purchase_release_state == 'released')
         changed = Line.browse([copies[lid].id for lid in updates] if package else [])
+        new_ids = {}
         with self.env.cr.savepoint(), _service():
             if handed_over:
                 # Only reconcile the selected lines of the locked package. Engineers
@@ -571,6 +632,10 @@ class TechnicalMatrix(models.Model):
                 affected = sync.env[Line._name].browse(changed.ids)
                 sync._sab_check_changeable_material(affected)._release_project_reservation()
             for lid, values in updates.items():
+                previous = lines[lid].quantity
+                updated = values.get('quantity', 0)
+                if package and updated < previous and lines[lid].sab_source_calculation_line_id:
+                    package._sab_add_offer_quantity(copies[lid], round(updated - previous, 3))
                 lines[lid]._sab_apply_controlled_values(values)
                 if package:
                     copies[lid]._sab_apply_controlled_values(values)
@@ -578,10 +643,12 @@ class TechnicalMatrix(models.Model):
             pseq = max(package.line_ids.mapped('sequence'), default=0)
             for i, values in enumerate(additions, 1):
                 source = Line._sab_create_controlled_values(dict(values, bom_id=cabinet.id, sequence=seq + 10*i))
+                new_ids[-i] = source.id
                 source._sab_validate_material_values()
                 if package:
                     changed |= Line._sab_create_controlled_values(dict(values, bom_id=package.id, sequence=pseq + 10*i,
                         source_cabinet_bom_id=cabinet.id, source_cabinet_line_id=source.id))
+            notes = package._sab_apply_technical_decisions(plan, new_ids) if package else ''
             (cabinet | package)._sab_check_technical_content()
             for bom in cabinet | package:
                 old = before if bom == cabinet else prior
@@ -591,9 +658,10 @@ class TechnicalMatrix(models.Model):
                 if bom == package:
                     metadata['sab_technical_package_revision'] = metadata['sab_material_revision']
                 bom._sab_material_metadata(metadata)
+                reason = (_('Technische Korrektur vor Einkaufsbearbeitung freigegeben') if handed_over
+                          else _('Technische Korrektur vor Einkaufsübergabe freigegeben'))
                 self.env['sab.bom.material.change'].sudo().create({
-                    'bom_id': bom.id, 'reason': (_('Technische Korrektur vor Einkaufsbearbeitung freigegeben')
-                                                if handed_over else _('Technische Korrektur vor Einkaufsübergabe freigegeben')),
+                    'bom_id': bom.id, 'reason': reason + ('\n' + notes if notes else ''),
                     'changed_by_id': self.env.uid, 'cabinet_ids': [Command.set(cabinet.ids)],
                     'before_values': old, 'after_values': new,
                     'before_ek': totals(old)['normal'], 'after_ek': totals(new)['normal']})

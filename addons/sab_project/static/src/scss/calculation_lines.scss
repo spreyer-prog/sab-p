@@ -100,11 +100,25 @@ $sab-edit-accent: #005a68;
         }
     }
 
-    td[name="calculation_item_id"] {
+    td[name="calculation_item_id"], td[name="sab_free_position"] {
         font-weight: 500;
         .o_field_widget {
             display: block;
             width: 100%;
+        }
+    }
+
+    .o_sab_free_editor_button {
+        width: 100%;
+        padding: 0;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        text-align: start;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        &:enabled .fa-pencil {
+            color: $sab-edit-accent;
         }
     }
 
@@ -142,5 +156,17 @@ $sab-edit-accent: #005a68;
     // Distinguish the non-editable cabinet boundary from input cells.
     .o_sab_cabinet_end > td {
         background-color: #c1cbd4 !important;
+    }
+}
+
+.o_sab_free_position {
+    .form-control {
+        @include sab-edit-surface;
+    }
+    input[type="radio"] {
+        flex-shrink: 0;
+    }
+    label:has(input[type="radio"]:enabled) {
+        cursor: pointer;
     }
 }

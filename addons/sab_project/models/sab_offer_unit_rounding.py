@@ -6,6 +6,9 @@ This changes neither customer factors nor the stored hourly cost rate.
 """
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
+from math import isfinite
+
+from .sab_offer_free_position import TRADE_FIELDS
 
 
 class SaleOrderUnitRounding(models.Model):
@@ -87,6 +90,10 @@ class SaleOrderUnitRounding(models.Model):
                     raise ValidationError(
                         "Die Preisrundung bestehender Angebote darf nicht nachträglich geändert werden."
                     )
+        changed_trade = set(TRADE_FIELDS).intersection(vals)
+        if changed_trade and any(order.state not in ("draft", "sent")
+                                 or order.sab_purchase_ntg_approved_at for order in self):
+            raise ValidationError("Die Handelsfaktoren eines festgeschriebenen Angebots sind gesperrt.")
         result = super().write(vals)
         # Normal Odoo order lines must show the same unit prices as the SAB-P lines.
         price_fields = {
@@ -95,15 +102,23 @@ class SaleOrderUnitRounding(models.Model):
             "sab_skonto_factor", "sab_margin_factor", "sab_rebate_factor",
             "sab_additional_order_factor",
         }
-        if price_fields.intersection(vals):
+        if price_fields.intersection(vals) or changed_trade:
             orders = self.filtered(lambda order: (order.sab_price_rounding_version == "unit_v1"
-                                    or "sab_additional_order_factor" in vals)
+                                    or "sab_additional_order_factor" in vals
+                                    or any(order.sab_calculation_line_ids.mapped("sab_free_position")))
                                    and order.state in ("draft", "sent")
                                    and order.sab_offer_release_state != "released")
+            if not price_fields.intersection(vals):
+                orders = orders.filtered(lambda order: any(order.sab_calculation_line_ids.mapped("sab_free_position")))
             orders.mapped("sab_calculation_line_ids")._sync_customer_order_lines()
         return result
 
+    @api.model
+    def _sab_released_offer_protected_fields(self):
+        return super()._sab_released_offer_protected_fields().union(TRADE_FIELDS)
+
     @api.depends("sab_price_rounding_version",
+                 "sab_calculation_line_ids.sab_free_position",
                  "sab_calculation_line_ids.recommended_net_price",
                  "sab_calculation_line_ids.line_type",
                  "sab_calculation_line_ids.is_ntg",
@@ -113,6 +128,7 @@ class SaleOrderUnitRounding(models.Model):
         super()._compute_sab_calculation_totals()
         for order in self:
             if (order.sab_price_rounding_version == "unit_v1"
+                    or any(order.sab_calculation_line_ids.mapped("sab_free_position"))
                     or order.sab_calculation_line_ids.filtered(
                         lambda line: line.line_type == "item" and line.is_ntg
                         and line._sab_ntg_factor_enabled())):
@@ -131,13 +147,28 @@ class SabOfferLineUnitRounding(models.Model):
     @api.depends("order_id.sab_price_rounding_version", "unit_material_purchase",
                  "unit_auxiliary_purchase", "unit_total_minutes", "currency_id",
                  "currency_id.rounding", "is_ntg", "sab_ntg_factor_v1", "sab_position_choice",
-                 "order_id.sab_additional_order_factor")
+                 "order_id.sab_additional_order_factor", "sab_free_position", "sab_free_ek",
+                 "sab_free_mode", *("order_id." + name for name in TRADE_FIELDS))
     def _compute_price(self):
-        legacy = self.filtered(lambda line: line.order_id.sab_price_rounding_version != "unit_v1")
+        # Like Excel H1–H6, trade pricing replaces the whole commercial formula.
+        # Minutes and space still count for production planning.
+        trade = self.filtered(lambda line: line.sab_free_position and line.sab_free_mode
+                              and line.sab_free_mode != "standard")
+        for line in trade:
+            order = line.order_id
+            currency = line.currency_id or order.company_id.currency_id or self.env.company.currency_id
+            factor = order["sab_trade_factor_" + line.sab_free_mode[1:]]
+            if not isfinite(factor) or factor <= 0:
+                raise ValidationError("Bitte für %s einen positiven Handelsfaktor hinterlegen." % line.sab_free_mode)
+            unit = currency.round(line.sab_free_ek * factor)
+            line.unit_recommended_net_price = unit
+            line.recommended_net_price = currency.round(unit * line.quantity)
+        standard = self - trade
+        legacy = standard.filtered(lambda line: line.order_id.sab_price_rounding_version != "unit_v1")
         if legacy:
             # Keep historical calculation, including its rounding, unchanged.
             super(SabOfferLineUnitRounding, legacy)._compute_price()
-        for line in self - legacy:
+        for line in standard - legacy:
             if line.line_type != "item":
                 line.unit_recommended_net_price = 0.0
                 line.recommended_net_price = 0.0

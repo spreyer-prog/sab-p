@@ -199,6 +199,20 @@
         background: var(--tm-shade);
         gap: 6px 20px;
     }
+    .sab_tm_comparison {
+        border-inline-start: 4px solid var(--tm-accent);
+    }
+    .sab_tm_decision {
+        display: block;
+        margin: 4px 0;
+        font-weight: 600;
+        select {
+            margin-top: 3px;
+            min-width: 19rem;
+            max-width: 23rem;
+            min-height: 36px;
+        }
+    }
     .sab_tm_review {
         border: 1px solid var(--tm-line);
         margin: 12px 0;

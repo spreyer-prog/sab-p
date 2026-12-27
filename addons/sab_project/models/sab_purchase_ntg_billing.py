@@ -82,17 +82,31 @@ _SOURCE_FIELDS = ('bom_id', 'source_cabinet_bom_id', 'source_cabinet_line_id',
 _SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
                   'sab_extra_material_usage')
 _SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES + PHYSICAL_SCOPE_DEPENDS
-_DECISION_DEPENDS = ('state', 'sab_purchase_ntg_review', 'sab_revision_of_id', _NO_BILL_REASON,
+_QUANTITY_DEPENDS = ('sab_calculation_line_ids.sab_increase_material_id',
+    'sab_calculation_line_ids.sab_increase_material_qty', 'sab_calculation_line_ids.quantity',
+    'sab_calculation_line_ids.unit_recommended_net_price',
+    'sab_calculation_line_ids.sab_increase_material_id.source_cabinet_line_id.sab_source_calculation_line_id',
+    *('sab_calculation_line_ids.sab_increase_material_id.' + key for key in _SOURCE_DEPENDS))
+_DECISION_DEPENDS = (*_QUANTITY_DEPENDS, 'state', 'sab_purchase_ntg_review', 'sab_revision_of_id', _NO_BILL_REASON,
                      'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
                      'sab_purchase_ntg_no_bill_by_id', 'sab_purchase_ntg_no_bill_reassessments')
 
 
 def _purchase_ntg_source_snapshot(review):
     """JSON-compatible, exact active material scope; no current catalogue prices."""
-    return [[row.id, *[getattr(row, key).id or False for key in _SOURCE_FIELDS],
+    entries = [[row.id, *[getattr(row, key).id or False for key in _SOURCE_FIELDS],
              *[getattr(row, key) for key in _SOURCE_VALUES]]
             for row in sorted(review.sab_purchase_ntg_source_ids, key=lambda row: row.id)
             if not row.sab_material_removed]
+    for line in sorted((line for line in getattr(review, 'sab_calculation_line_ids', ())
+                        if getattr(line, 'sab_increase_material_id', False)), key=lambda line: line.id):
+        material = line.sab_increase_material_id
+        entries.append([material.id, 'quantity', line.id, line.sab_increase_material_qty,
+                        line.quantity, line.unit_recommended_net_price, material.quantity, material.unit,
+                        material.odoo_product_id.id, material.source_cabinet_line_id.id,
+                        material.source_cabinet_line_id.quantity, material.sab_material_removed,
+                        material.source_cabinet_line_id.sab_material_removed])
+    return entries
 
 
 def _first_no_bill_proposal(review, reason):
@@ -495,7 +509,7 @@ class SaleOrderPurchaseNtgBilling(models.Model):
                     or self.sab_project_id != origin.sab_project_id or self.partner_id != origin.partner_id
                     or self.currency_id != origin.currency_id or self.sab_bom_ids or self.invoice_ids):
                 raise ValidationError(_('Nur ein eindeutig zugeordneter technischer Nachtragsentwurf kann kaufmännisch entschieden werden.'))
-            rows = self.sudo().sab_purchase_ntg_source_ids
+            rows = self.sudo().sab_purchase_ntg_source_ids | self.sudo().sab_calculation_line_ids.sab_increase_material_id
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             if not nonbilling_scope_aligned(self.sudo()):
                 raise ValidationError(_('Die Entscheidung benötigt eindeutig zugeordnetes, aktives Zusatzmaterial mit übereinstimmender Einzelstückliste.'))
@@ -649,7 +663,7 @@ class AccountMovePurchaseNtgBilling(models.Model):
                     orders._sab_lock_bom_order()
                     _acquire_billing_gates(self.env.cr, orders.ids)
                     self.env.invalidate_all(flush=False)
-                    rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids
+                    rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids | orders.sab_purchase_ntg_review_ids.sab_calculation_line_ids.sab_increase_material_id
                     _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
                     # Check the whole document, including advances which have no
                     # positive contractual sale-line quantity. Valid corrections

@@ -182,9 +182,12 @@ class PurchaseOrderLineSabAllocation(models.Model):
                         cabinet = requirement.source_cabinet_bom_id
                         project.check_access('read')
                         cabinet.check_access('read')
-                        key = (0, project.id or 0, cabinet.id or 0)
+                        usage = requirement.bom_line_id.sab_extra_material_usage or ''
+                        key = (0, project.id or 0, cabinet.id or 0, usage)
                         labels[key] = '%s / %s' % (project.display_name or _('Ohne Projekt'),
                                                     cabinet.name or _('Ohne Verteiler'))
+                        if usage:
+                            labels[key] += ' · ' + (_('NTG') if usage == 'ntg' else _('Intern'))
                     else:
                         key = (1, 0, 0)
                         labels[key] = _('Freier Lagerbedarf')
@@ -386,13 +389,19 @@ def _commercial_key(line):
             or not (article.supplier_article_number or '').strip()
             or line.sab_ordered_supplier_article_number != article.supplier_article_number.strip()):
         return None
-    # Retain separately reviewable NTG and internal-extra links on their own
-    # lines until the revision UI can expose several different extra sources.
-    if any(r.bom_line_id.sab_extra_material_usage for r in line._sab_material_requirements()):
-        return None
+    # Keep supplemental material separate from free stock and ordinary items.
+    # Within one package every cabinet and usage survives on its own allocation.
+    requirements = line._sab_material_requirements()
+    extra_package = False
+    if any(r.bom_line_id.sab_extra_material_usage for r in requirements):
+        if (len(requirements.bom_id) != 1 or line._sab_material_stock_article()
+                or any(r.bom_line_id.sab_extra_material_usage not in ('ntg', 'internal')
+                       or not r.source_cabinet_bom_id for r in requirements)):
+            return None
+        extra_package = requirements.bom_id.id
     return (line.order_id.id, article.id, line.product_id.id, line.product_uom_id.id,
             line.name, line.price_unit, line.discount, line.date_planned,
-            tuple((key, getattr(line, key)) for key in _TERMS if key in line._fields))
+            tuple((key, getattr(line, key)) for key in _TERMS if key in line._fields), extra_package)
 
 
 class _CommercialDifference(Exception):

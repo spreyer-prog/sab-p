@@ -1,6 +1,8 @@
 from odoo import fields, models
 from odoo.exceptions import ValidationError
 
+from .sab_offer_reuse_library import _project_component_items
+
 
 class SabOfferCalculationLineReleaseMapping(models.Model):
     _inherit = "sab.offer.calculation.line"
@@ -161,10 +163,7 @@ class SaleOrderReleaseMapping(models.Model):
     def _sab_offer_reuse_clone_project_component(self, source_section):
         self.ensure_one()
         sequence = self._sab_offer_reuse_prepare_insertion(adding_component=True)
-        children = source_section.child_line_ids.filtered(
-            lambda item: item.line_type == "item"
-            and (item.calculation_item_id or item.odoo_product_id)
-        ).sorted(key=lambda item: (item.sequence, item.id))
+        children = _project_component_items(source_section)
         if not children:
             raise ValidationError(
                 "Das ausgewählte Bauteil enthält keine wiederverwendbaren Positionen."
@@ -234,17 +233,17 @@ class SaleOrderReleaseMapping(models.Model):
 
     @staticmethod
     def _sab_component_payload_signature(section):
-        children = section.child_line_ids.filtered(
-            lambda item: item.line_type == "item"
-            and (item.calculation_item_id or item.odoo_product_id)
-        ).sorted(key=lambda item: (item.sequence, item.id))
         return tuple(
+            (
+                "free", child.description, child.quantity, child.sab_free_mode,
+                child.sab_free_ek, child.sab_free_minutes, child.sab_free_space, child.currency_id.id,
+            ) if child.sab_free_position else
             (
                 "calculation" if child.calculation_item_id else "product",
                 child.calculation_item_id.id or child.odoo_product_id.id,
                 round(child.quantity or 0.0, 6),
             )
-            for child in children
+            for child in _project_component_items(section)
         )
 
     def sab_offer_reuse_payload(self):
@@ -277,7 +276,7 @@ class SaleOrderReleaseMapping(models.Model):
                     signature,
                 )
             elif section.component_origin_id:
-                key = ("origin", section.component_origin_id.id)
+                key = ("origin", section.component_origin_id.id, signature)
             else:
                 key = ("section", section.id)
 

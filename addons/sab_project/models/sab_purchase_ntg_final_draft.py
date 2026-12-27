@@ -776,7 +776,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 return self._sab_ntg_final_draft_action(posted)
             origin._sab_check_started_delivery_for_final()
             self.browse(reviews.ids).check_access('read')
-            rows = reviews.sab_purchase_ntg_source_ids
+            rows = reviews.sab_purchase_ntg_source_ids | reviews.sab_calculation_line_ids.sab_increase_material_id
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             pairs = []
             separate_balances = {}

@@ -126,11 +126,12 @@ class PurchaseNtgEmptyDraft(models.Model):
     sab_ntg_empty_draft = fields.Boolean(compute='_compute_ntg_empty_draft', compute_sudo=False)
 
     @api.depends('state', 'sab_purchase_ntg_review', 'sab_purchase_ntg_source_ids.sab_material_removed',
+                 'sab_calculation_line_ids.sab_increase_material_id',
                  'sab_purchase_ntg_source_ids.source_cabinet_line_id.sab_material_removed')
     def _compute_ntg_empty_draft(self):
         for review in self:
             review.sab_ntg_empty_draft = bool(review.sab_purchase_ntg_review and review.state == 'draft'
-                and review.sab_purchase_ntg_source_ids and not review_has_active_material(review))
+                and not review_has_active_material(review))
 
 
 class PurchaseNtgManualSource(models.Model):

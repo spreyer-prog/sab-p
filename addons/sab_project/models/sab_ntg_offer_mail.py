@@ -100,16 +100,18 @@ class NtgOfferOrder(models.Model):
             raise ValidationError(_('Im Reiter „Technische Nachträge“ fehlen noch Kalkulationen für %s.') %
                                   ', '.join(dict.fromkeys(row.sab_cabinet_label or row.display_name for row in pending)))
         snapshot = _customer_approval_snapshot(self.sudo(), origin.sudo())
-        # Only the extra lines are new. No hidden or altered contract lines.
+        # Only price-checked increases may differ from their contractual quantities.
+        increases = {r['calculation_line_id'] for r in snapshot['lines'] if r.get('kind') == 'quantity'}
         copied = self.sab_calculation_line_ids.filtered('sab_purchase_ntg_origin_line_id')
         if (set(copied.sab_purchase_ntg_origin_line_id.ids) != set(origin.sab_calculation_line_ids.ids)
-                or any(_offer_line_data(row) != _offer_line_data(row.sab_purchase_ntg_origin_line_id)
+                or any(row.id not in increases and _offer_line_data(row) != _offer_line_data(row.sab_purchase_ntg_origin_line_id)
                        for row in copied)):
             raise ValidationError(_('Die kopierten Positionen stimmen nicht mit dem Hauptauftrag überein.'))
         rows = snapshot['lines']
         units = {'pcs': 'St.', 'm': 'm', 'kg': 'kg'}
         return {'origin': origin.sab_offer_reference or origin.name,
-                'line_ids': [r['calculation_line_id'] for r in rows],
+                'line_ids': [r['calculation_line_id'] for r in rows if r.get('kind') != 'quantity'],
+                'increases': {r['calculation_line_id']: r for r in rows if r.get('kind') == 'quantity'},
                 'units': {r['calculation_line_id']: units.get(r['material_unit'], 'Einh.')
                           if r['quantity'] == r['material_quantity'] else 'Einh.' for r in rows},
                 'net': self.currency_id.round(sum(r['net'] for r in rows)),
@@ -140,7 +142,7 @@ class NtgOfferOrder(models.Model):
         (self.sab_revision_of_id | self)._sab_lock_bom_order()
         self.env.cr.execute('SELECT id FROM sab_offer_calculation_line WHERE order_id = %s ORDER BY id FOR UPDATE',
                             [self.id])
-        rows = self.sab_purchase_ntg_source_ids
+        rows = self.sab_purchase_ntg_source_ids | self.sab_calculation_line_ids.sab_increase_material_id
         _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
         self.env.invalidate_all(flush=False)
         return self._sab_ntg_offer_data()
@@ -189,7 +191,7 @@ class NtgOfferMail(models.TransientModel):
     subject = fields.Char(string='Betreff', required=True)
     body = fields.Text(string='Nachricht', required=True)
     currency_id = fields.Many2one(related='review_id.currency_id')
-    ntg_net = fields.Monetary(string='Davon neue NTG vor Nachlass', readonly=True)
+    ntg_net = fields.Monetary(string='Davon Mehrmengen und neue NTG vor Nachlass', readonly=True)
     offer_net = fields.Monetary(string='Angebot netto', readonly=True)
     time_warning = fields.Char(readonly=True)
     filename = fields.Char(readonly=True)
@@ -220,7 +222,7 @@ class NtgOfferMail(models.TransientModel):
             prepared.append(dict(review_id=order.id, test_mode=test, recipient=address,
                 subject=_('Aktualisiertes Angebot %s') % ref,
                 body=_('Guten Tag,\n\nanbei erhalten Sie unser aktualisiertes Angebot %s. '
-                       'Die neuen Nachtragspositionen sind im Angebot gekennzeichnet.\n\n'
+                       'Die Änderungen sind im Angebot gekennzeichnet.\n\n'
                        'Mit freundlichen Grüßen\n%s') % (ref, self.env.user.name),
                 filename='Angebot-%s.pdf' % ref.replace('/', '-'),
                 pdf_file=base64.b64encode(pdf), ntg_net=details['net'], offer_net=order.sab_offer_net_total,

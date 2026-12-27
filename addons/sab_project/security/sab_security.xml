@@ -40,4 +40,8 @@
         <field name="name">SAB-P Fertigungsmonitor (nur Anzeige)</field>
         <field name="comment">Explizit berechtigte interne Anzeige der beauftragten Verteiler, Projekt-Liefertermine, Fertigungsfortschritte und verknüpften Netto-Auslieferungsmengen der aktiven Firma. Keine zusätzlichen Modellrechte, keine Preise oder Personalinformationen. Nur für autorisierte interne Anzeigen vergeben.</field>
     </record>
+    <record id="group_sab_wallboard_manager" model="res.groups">
+        <field name="name">SAB-P Fertigungsleitung – Monitor verwalten</field>
+        <field name="comment">Verteiler auf dem Fertigungsmonitor ein- und ausblenden. Die Fertigmeldung erfordert zusätzlich die bestehenden Schreibrechte auf Fertigungsaufträge.</field>
+    </record>
 </odoo>

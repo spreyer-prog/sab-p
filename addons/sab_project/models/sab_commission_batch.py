@@ -93,7 +93,6 @@ class CommissionBatch(models.Model):
     project_ids = fields.Many2many("project.project", compute="_compute_scope", string="Projekte")
     cabinet_count = fields.Integer(compute="_compute_scope", string="Verteiler")
     line_count = fields.Integer(compute="_compute_scope", string="Positionen")
-    has_plan = fields.Boolean(compute="_compute_scope")
     booked_by_id = fields.Many2one("res.users", string="Gebucht von", readonly=True)
     booked_at = fields.Datetime(string="Gebucht am", readonly=True)
     picking_ids = fields.Many2many("stock.picking", string="Lagerbelege", readonly=True)
@@ -118,13 +117,12 @@ class CommissionBatch(models.Model):
                     # A stale unit or location must not prevent reopening or discarding a list.
                     batch.availability_warning = str(error)
 
-    @api.depends("line_ids.project_id", "line_ids.cabinet_id", "line_ids.planned_qty")
+    @api.depends("line_ids.project_id", "line_ids.cabinet_id")
     def _compute_scope(self):
         for batch in self:
             batch.project_ids = batch.line_ids.project_id
             batch.cabinet_count = len(batch.line_ids.cabinet_id)
             batch.line_count = len(batch.line_ids)
-            batch.has_plan = any(line.planned_qty > 0 for line in batch.line_ids)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -236,9 +234,9 @@ class CommissionBatchLine(models.Model):
 
     def _check_qty(self, qty):
         self.ensure_one()
-        if (type(qty) not in (int, float) or not isfinite(qty) or qty < 0 or qty > self.planned_qty + 1e-9
+        if (type(qty) not in (int, float) or not isfinite(qty) or qty < 0 or qty > self.pending_qty + 1e-9
                 or (self.unit == "pcs" and qty != int(qty)) or abs(round(qty, 3) - qty) > 1e-9):
-            raise ValidationError(_("Die Ist-Menge muss zwischen 0 und der vorgesehenen Entnahme liegen. "
+            raise ValidationError(_("Die Ist-Menge muss zwischen 0 und der offenen Menge liegen. "
                                     "Stück nur ganzzahlig eingeben."))
 
     def write(self, vals):
@@ -259,9 +257,8 @@ class CommissionBatchLine(models.Model):
             line._check_qty(qty)
             if (req.sab_commission_batch_id != batch or req.project_id != line.project_id
                     or req.source_cabinet_bom_id != line.cabinet_id or req.odoo_product_id != line.product_id
-                    or req.unit != line.unit or abs(req.sab_commission_pending_qty - line.pending_qty) > 1e-9
-                    or qty > req.sab_commission_ready_qty + 1e-9):
-                raise ValidationError(_("Die Zuordnung oder Reservierung für %s hat sich geändert. "
+                    or req.unit != line.unit or abs(req.sab_commission_pending_qty - line.pending_qty) > 1e-9):
+                raise ValidationError(_("Die Zuordnung oder offene Menge für %s hat sich geändert. "
                                         "Bitte Mengen prüfen oder die Liste neu erstellen.") % req.name)
             if qty > 0:
                 unit = req._sab_check_stock_uoms(req.odoo_product_id.uom_id)

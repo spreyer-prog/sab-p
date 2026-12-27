@@ -90,7 +90,7 @@ class PurchaseCostReview(models.TransientModel):
         return super().write(vals)
 
     @api.model
-    def _requirements(self, selected):
+    def _requirements(self, selected, *, allow_covered=False):
         _purchaser(self.env)
         if not selected or selected != selected.exists():
             raise ValidationError(_('Bitte eine gültige Einkaufsauswahl markieren.'))
@@ -113,12 +113,29 @@ class PurchaseCostReview(models.TransientModel):
             requirements = requirements.filtered(lambda r: r.bom_line_id in lines)
         elif selected._name == 'sab.purchase.requirement':
             requirements &= selected
+        # A previous matrix revision may have left unbound extras behind an
+        # existing draft or receipt. Reconcile *only* automatic, unassigned
+        # extra demand. Existing orders, picked quantities, manually excluded
+        # rows and the user's explicit minimum-stock choices remain intact.
+        extras = requirements.filtered(
+            lambda r: r.state == 'open' and not r.optional and not r.bom_line_id.sab_material_removed
+            and r.bom_line_id.sab_extra_material_usage in ('internal', 'ntg')
+            and not r.quantity_to_order_manual and not r.odoo_purchase_line_id and not r.purchase_order_line_id)
+        if extras:
+            extras._sab_check_native_purchase_company()
+            extras._sab_prepick_lock_stock()
+            extras.filtered(lambda r: r.sab_prepick_line_state == 'none')._reserve_available_stock()
+            extras.filtered(lambda r: abs(r.quantity_to_order - r._sab_policy_order_quantity()) > 1e-8
+                            )._sab_prepare_order_quantities()
         requirements = requirements.filtered(
             lambda r: r.state == 'open' and not r.optional and not r.bom_line_id.sab_material_removed
             and (r.quantity_to_order > 0 or (
                 not r.quantity_to_order_manual and r.supplier_product_id and r.minimum_stock_below))
             and (not r.odoo_purchase_line_id or r.odoo_purchase_order_id.state == 'cancel')
             and (not r.purchase_order_line_id or r.purchase_order_id.state == 'cancel'))
+        if (allow_covered and not requirements and selected._name == 'sab.project.bom'
+                and extras and all(r.shortage_quantity <= 1e-9 for r in extras)):
+            return requirements
         if not requirements or (selected._name == 'sab.purchase.requirement' and requirements != selected):
             raise ValidationError(_('Keine gültige offene Bestellmenge für die Auswahl. Bitte die Liste aktualisieren.'))
         requirements._sab_check_native_purchase_company()
@@ -148,10 +165,24 @@ class PurchaseCostReview(models.TransientModel):
 
     @api.model
     def _snapshot(self, requirements):
+        from .sab_buyer_matrix import extra_drafts
+
         currency = self.env.company.currency_id
         extras, blocked = self._topup_plan(requirements)
         state, comparisons, details = [], [], []
+        targets = {}
         for package in requirements.bom_id.sorted('id'):
+            pending = requirements.filtered(
+                lambda r: r.bom_id == package and r.bom_line_id.sab_extra_material_usage in ('internal', 'ntg')
+                and not r.quantity_to_order_manual and not r.odoo_purchase_line_id and not r.purchase_order_line_id
+                and not r.minimum_stock_below and not r.include_minimum_stock_replenishment)
+            drafts = extra_drafts(package, pending.supplier_product_id, lock=True)
+            for req in pending:
+                draft = drafts.get(req.supplier_product_id.supplier_id.id)
+                if draft:
+                    targets[req.id] = draft
+                    state.append(dict(demand=req.id, draft=draft.id, revision=draft.sab_purchase_membership_revision,
+                                      modified=draft.write_date))
             rows = package._sab_material_rows()
             known, baseline = package._sab_material_baseline_rows()
             offer = known_amount(baseline if known else None, False)
@@ -180,11 +211,15 @@ class PurchaseCostReview(models.TransientModel):
                               partner=supplier.partner_id.id, article=req.supplier_product_id.supplier_article_number))
         summary = _table([_('Gesamtstückliste'), _('Angebots-EK'), _('Technik-EK'), _('Aktueller EK'),
                           _('Zum Angebot'), _('Zur Technik')], comparisons)
+        if targets:
+            summary += Markup('<p>%s</p>') % (
+                _('Offene Zusatzpositionen ergänzen die Bestellentwürfe %s. Es erfolgt kein Versand.')
+                % ', '.join(sorted({order.name for order in targets.values()})))
         if blocked:
             summary += Markup('<p class="text-warning">%s</p>') % (
                 _('Lagerauffüllung nicht eindeutig prüfbar. Bitte Lager und offene Bestellungen prüfen für %s.')
                 % ', '.join(blocked))
-        return fingerprint(state), details, summary
+        return fingerprint(state), details, summary, targets
 
     @api.depends('review_rows', 'comparison_html', 'topup_ids')
     def _compute_review(self):
@@ -226,7 +261,12 @@ class PurchaseCostReview(models.TransientModel):
 
     @api.model
     def _open(self, selected):
-        requirements = self._requirements(selected)
+        requirements = self._requirements(selected, allow_covered=True)
+        if not requirements:
+            return {'type': 'ir.actions.client', 'tag': 'display_notification',
+                    'params': {'type': 'info', 'message': _(
+                        'Zusatzmaterial ist durch Lagerbestand gedeckt. Keine offene Bestellmenge.'),
+                               'next': {'type': 'ir.actions.client', 'tag': 'reload'}}}
         missing = requirements.filtered(lambda r: not r.supplier_product_id)
         if missing:
             # Assignment may change EK. Require a fresh comparison afterwards.
@@ -234,7 +274,7 @@ class PurchaseCostReview(models.TransientModel):
             wizard = self.env[action['res_model']].browse(action['res_id'])
             wizard._resume_cost_review(requirements.ids)
             return action
-        digest, rows, summary = self._snapshot(requirements)
+        digest, rows, summary, _targets = self._snapshot(requirements)
         if not any(row['base'] or row['extra'] for row in rows):
             raise ValidationError(_('Keine offene Bestellmenge. Bitte vor einer Lagerauffüllung den Bestand prüfen.'))
         review = super().create({'selection': [selected._name, selected.ids],
@@ -249,7 +289,7 @@ class PurchaseCostReview(models.TransientModel):
         model, ids = self.selection
         with self.env.cr.savepoint():
             requirements = self._requirements(self.env[model].browse(ids))
-            digest, rows, _summary = self._snapshot(requirements)
+            digest, rows, _summary, targets = self._snapshot(requirements)
             if digest != self.expected_fingerprint:
                 raise ValidationError(_('Material, Lieferant oder Menge geändert. Bitte den Kostenvergleich neu öffnen.'))
             self._check_topup()
@@ -265,11 +305,17 @@ class PurchaseCostReview(models.TransientModel):
             # No supplier auto-selection, confirmation or dispatch. Native validation,
             # shared planning, supplier grouping and allocation remain authoritative.
             selected = requirements.filtered(lambda r: quantities[r.id] > 0)
-            selected.action_create_standard_purchase_orders()
+            append = selected.filtered(lambda r: r.id in targets)
+            if append:
+                from .sab_buyer_matrix import append_extra_shortages
+                append_extra_shortages(append, targets)
+            fresh = selected - append
+            if fresh:
+                fresh.action_create_standard_purchase_orders()
             orders = selected.odoo_purchase_order_id
             if (not orders or any(o.state != 'draft' or not o.sab_is_suite_order for o in orders)
                     or any(abs(r.quantity_to_order - quantities[r.id]) > 1e-8 for r in requirements)
-                    or orders.order_line._sab_material_requirements() != selected):
+                    or fresh.odoo_purchase_order_id.order_line._sab_material_requirements() != fresh):
                 raise ValidationError(_('Bestellumfang geändert. Bitte den Kostenvergleich neu öffnen.'))
             action = self.env['ir.actions.actions']._for_xml_id('sab_project.action_sab_order_dashboard')
             action['context'] = {'create': False, 'sab_order_dashboard': True}

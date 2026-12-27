@@ -6,6 +6,9 @@ const source = readFileSync(new URL("../static/src/js/calculation_lines.js", imp
     .replace(/^import .*;\n/gm, "");
 const framework = `
 export const registrations = new Map();
+const Component = class {}, Dialog = class {}, standardFieldProps = {};
+const useState = values => values;
+const makeContext = contexts => Object.assign({}, ...contexts);
 const registry = { category(name) {
     if (name !== "fields") throw new Error("Unexpected registry");
     return { add(key, value) { registrations.set(key, value); } };
@@ -21,7 +24,10 @@ export class ListRenderer {
     isRecordReadonly(record) { return !!record.readonly; }
     evalInvisible(value) { return !!value; }
 }
-const X2ManyField = class { static components = { ListRenderer, Other: "preserved" }; };
+const X2ManyField = class {
+    static components = { ListRenderer, Other: "preserved" };
+    onAdd() { return "native"; }
+};
 const x2ManyField = { component: X2ManyField, supportedTypes: ["one2many", "many2many"] };
 `;
 const ui = await import("data:text/javascript;base64," + Buffer.from(framework + source).toString("base64"));
@@ -38,6 +44,7 @@ function quote(showText = false, showProduct = true) {
         field("odoo_product_id", { hidden: !showProduct }), field("quantity"),
         field("description", { hidden: !showText }), field("recommended_net_price"),
         field("section_total"), field("cabinet_total"),
+        field("sab_free_position", { hidden: true, widget: "sab_free_editor" }),
     ];
     renderer.columns = renderer.getActiveColumns();
     return renderer;
@@ -78,6 +85,87 @@ test("direct product remains visible when the product selector is hidden in LV",
     assert.equal(editor.attrs.placeholder, "Testprodukt");
     assert.equal(quote().getColumns(product)[3].name, "odoo_product_id");
 });
+
+test("free positions use one wide cell even with optional quotation text", () => {
+    const free = row("item");
+    free.data.sab_free_position = true;
+    for (const showText of [false, true]) {
+        const renderer = quote(showText);
+        const cells = renderer.getColumns(free);
+        assert.equal(cells.length, renderer.columns.length);
+        assert.equal(cells[2].widget, "sab_free_editor");
+        assert.ok(!cells.some(c => c.name === "description" && !c.invisible));
+        renderer.env = { canEditSabFree: () => false };
+        assert.ok(renderer.isCellReadonly(field("quantity"), free));
+        assert.ok(renderer.isCellReadonly(field("is_ntg"), free));
+    }
+});
+
+const inputs = { description: "  Einbau  ", quantity: "1,5", sab_free_ek: "11,2356",
+    sab_free_minutes: "3.25", sab_free_space: "0", sab_free_mode: "H2" };
+test("honour the chosen single factor, comma decimals and production data", () => {
+    assert.deepEqual(ui.freePositionValues(inputs, { H2: 1.18 }), {
+        description: "Einbau", quantity: 1.5, sab_free_ek: 11.2356,
+        sab_free_minutes: 3.25, sab_free_space: 0, sab_free_mode: "H2",
+    });
+    for (const invalid of [{ description: " " }, { quantity: "0" }, { sab_free_ek: "" },
+        { sab_free_ek: "0.12345" }, { sab_free_mode: "H1" }, { sab_free_minutes: "-4" },
+        { sab_free_space: "NaN" }]) {
+        assert.throws(() => ui.freePositionValues({ ...inputs, ...invalid }, { H2: 1.18 }));
+    }
+    const dialog = new ui.SabFreePositionDialog();
+    dialog.props = { initial: {}, factors: { H1: 1.25, H2: 1.18, H3: 0 } };
+    dialog.setup();
+    assert.equal(dialog.state.sab_free_mode, "standard");
+    assert.ok(dialog.modes[2].label.includes("+18"));
+    assert.ok(dialog.modes[3].disabled);
+});
+
+const freeChecks = async () => {
+    const view = new ui.SabCalculationLinesField();
+    const order = { state: "draft", sab_trade_factor_2: 1.18 };
+    const record = { data: { sab_free_position: true }, update: async v => Object.assign(record.data, v) };
+    const rows = [];
+    let dialog;
+    view.props = { record: { isInEdition: true, data: order } };
+    view.activeActions = { write: true, edit: true };
+    view.canCreate = true;
+    view.list = {
+        records: rows, leaveEditMode: async () => true,
+        addNewRecord: async params => {
+            assert.ok(params.context.default_sab_free_position);
+            rows.push(record);
+            return record;
+        },
+    };
+    view.addDialog = (component, props, { onClose }) => { dialog = { ...props, onClose }; };
+    const add = () => view.onAdd({ context: { default_sab_free_position: true } });
+    assert.equal(view.onAdd({ context: { default_line_type: "item" } }), "native");
+    await add();
+    assert.equal(dialog.factors.H2, 1.18);
+    dialog.onClose();
+    assert.equal(rows.length, 0);
+    await add();
+    await dialog.apply(ui.freePositionValues(inputs, dialog.factors));
+    dialog.onClose();
+    assert.equal(record.data.sab_free_ek, 11.2356);
+    await view.openFree(record);
+    await dialog.apply({ sab_free_mode: "standard" });
+    assert.equal(rows.length, 1);
+    assert.equal(record.data.sab_free_mode, "standard");
+    order.sab_offer_release_state = "released";
+    await assert.rejects(dialog.apply({ quantity: 80 }));
+    assert.equal(record.data.quantity, 1.5);
+    order.sab_offer_release_state = "draft";
+    order.sab_purchase_ntg_review = true;
+    assert.ok(!view.canEditFree(record) && !view.canEditFree());
+    order.sab_purchase_ntg_review = false;
+    view.props.readonly = true;
+    assert.ok(!view.canEditFree(record) && !view.canEditFree());
+};
+await freeChecks();
+count++;
+console.log("OK free dialog cancel, form-cache add, edit and release locks");
 
 test("cabinet exposes exactly its two inputs, including future optional columns", () => {
     const renderer = new Renderer();

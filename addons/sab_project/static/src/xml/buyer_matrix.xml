@@ -12,7 +12,12 @@
                 <button class="btn btn-secondary" t-on-click="() => this.open('action_open_procurement_workspace')" t-att-disabled="state.busy">Details</button>
                 <button t-if="state.scope.has_orders" class="btn btn-secondary" t-on-click="() => this.open('action_sab_open_linked_orders')" t-att-disabled="state.busy">Bestellungen</button>
                 <button t-if="state.scope.prepick === 'none' &amp;&amp; !state.scope.has_orders" class="btn btn-secondary" t-on-click="() => this.open('action_sab_start_prepick')" t-att-disabled="state.busy">Vorkommissionieren</button>
-                <button t-if="['none', 'done'].includes(state.scope.prepick) &amp;&amp; !(state.scope.covered &amp;&amp; state.scope.has_orders)"
+                <strong t-if="state.scope.pending_extras" class="text-warning" role="status">
+                    <t t-esc="state.scope.pending_extras"/>
+                    <t t-if="state.scope.pending_extras === 1"> Zusatzposition ohne Bestellung</t>
+                    <t t-else=""> Zusatzpositionen ohne Bestellung</t>
+                </strong>
+                <button t-if="['none', 'done'].includes(state.scope.prepick) &amp;&amp; (state.scope.pending_extras || !(state.scope.covered &amp;&amp; state.scope.has_orders))"
                         class="btn btn-primary" t-on-click="() => this.open('action_sab_review_order_costs')" t-att-disabled="state.busy">
                     <t t-if="state.scope.prepick === 'done'">Fehlmengen prüfen</t>
                     <t t-else="">Bestellung vorbereiten</t>
@@ -27,12 +32,12 @@
             <h4 class="mb-0 me-auto">Kosten prüfen · <t t-esc="cab.name"/></h4>
             <button class="btn btn-secondary" t-on-click="() => this.state.review = null" t-att-disabled="state.busy">Zurück</button>
             <button class="btn btn-primary" t-on-click="apply"
-                    t-att-disabled="state.busy || !state.reason.trim() || !state.acknowledge">Kosten freigeben</button>
+                    t-att-disabled="state.busy || !state.reason.trim() || !state.acknowledge || missingDecisions > 0">Kosten freigeben</button>
         </header>
         <section class="sab_tm_scroll p-3">
             <div t-if="review.draft_orders &amp;&amp; review.draft_orders.length" class="alert alert-info py-2" role="status">
-                Die Kostenfreigabe aktualisiert die betroffenen Positionen in
-                <strong t-esc="review.draft_orders.join(', ')"/>. Die Bestellung bleibt im Entwurf.
+                Die Kostenfreigabe aktualisiert betroffene Positionen und ergänzt fehlende Mengen in
+                <strong t-esc="review.draft_orders.join(', ')"/>. Verfügbarer Bestand wird zuerst reserviert.
             </div>
             <div t-if="review.empty_ntg_review" class="alert alert-warning py-2" role="alert">
                 Die letzte Nachtragsposition entfällt. Der Vertrieb muss den leeren Nachtragsentwurf vor der Abrechnung prüfen und stornieren.
@@ -50,13 +55,28 @@
                 <tbody>
                     <tr t-foreach="cab.changes" t-as="item" t-key="item_index">
                         <td class="text-start"><t t-esc="item.name"/> <small t-esc="item.label"/>
-                            <small t-if="item.optional"> · optional</small></td>
+                            <small t-if="item.optional"> · optional</small>
+                            <label t-if="item.decision_key" class="sab_tm_decision"
+                                   t-att-class="{'text-warning': !item.usage}">
+                                Mehrmenge · <t t-esc="qty(item.extra_qty)"/> <t t-esc="units[item.unit] || item.unit"/>
+                                <select class="form-select form-select-sm" t-model="item.usage"
+                                        t-att-aria-label="'Verwendung für ' + item.name + ' · ' + cab.name"
+                                        t-att-disabled="state.busy">
+                                    <option value="">Verwendung wählen …</option>
+                                    <option t-if="item.decision_kind === 'quantity'" value="project_quantity">Massenmehrung · bisheriger Preis</option>
+                                    <option value="project_internal">Intern · nicht weiterberechnen</option>
+                                </select>
+                                <small t-if="item.decision_kind === 'quantity'" class="d-block text-muted">Massenmehrung zum bisherigen Einzelpreis ohne NTG-Aufschlag</small>
+                                <small t-else="" class="d-block text-muted">Kein zugeordneter Angebotspreis. Nur intern zuordenbar.</small>
+                            </label>
+                        </td>
                         <td t-esc="qty(item.before)"/><td t-esc="qty(item.after)"/>
                         <td t-esc="money(item.before_cost)"/><td t-esc="money(item.after_cost)"/>
                         <td t-esc="money(item.delta)"/>
                     </tr>
                 </tbody>
             </table>
+            <p t-if="missingDecisions" class="text-warning" role="status">Bitte für jede Mehrmenge die Verwendung auswählen.</p>
             <p t-if="cab.unknown" class="alert alert-warning">Fehlende Preise sind mit einem Strich gekennzeichnet. Die Kosten sind unvollständig.</p>
             <label class="fw-bold" for="sab_bm_reason">Änderungsgrund</label>
             <input id="sab_bm_reason" type="text" class="form-control mt-1 mb-3" maxlength="500" t-model="state.reason" t-att-disabled="state.busy"/>

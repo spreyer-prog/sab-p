@@ -380,8 +380,19 @@ export class TechnicalMatrix extends Component {
                 return;
             }
             if (changes.length) {
-                this.setGrid(await this.rpc("save", this.version, changes));
-                this.notification.add(_t("Einzelstücklisten als Entwurf gespeichert."), { type: "success" });
+                const grid = await this.rpc("save", this.version, changes);
+                this.setGrid(grid);
+                if (grid.cost_notice && (!review || grid.cost_notice.delta !== 0)) {
+                    const { currency, previous, current, delta } = grid.cost_notice;
+                    this.currency = new Intl.NumberFormat("de-DE", { style: "currency", currency });
+                    this.notification.add(_t("Material-EK bisher %s, jetzt %s. %s",
+                        this.money(previous), this.money(current), this.costChange(delta)), {
+                        title: _t("Entwurf gespeichert"),
+                        type: !Number.isFinite(delta) || delta > 0 ? "warning" : "info",
+                    });
+                } else if (!review) {
+                    this.notification.add(_t("Einzelstücklisten als Entwurf gespeichert."), { type: "success" });
+                }
             } else if (this.dirty) {
                 // Empty search additions never had a server-side allocation.
                 this.state.rows = this.state.rows.filter((row) => row.persisted);
@@ -408,8 +419,18 @@ export class TechnicalMatrix extends Component {
         return Number.isFinite(value) ? displayQty.format(value) : "–";
     }
 
+    costChange(delta) {
+        if (!Number.isFinite(delta)) return _t("Preisvergleich unvollständig");
+        if (this.currency.format(Math.abs(delta)) === this.currency.format(0)) {
+            return _t("Gesamtkosten unverändert");
+        }
+        return delta > 0 ? _t("Mehrkosten von %s", this.money(delta))
+            : _t("Minderkosten von %s", this.money(-delta));
+    }
+
     get reviewTotal() {
-        const cabinets = this.state.review.cabinets;
+        const cabinets = this.state.review.cabinets.filter((c) =>
+            !this.state.selected.length || this.state.selected.includes(c.id));
         const sum = (field) => cabinets.every((c) => Number.isFinite(c[field]))
             ? cabinets.reduce((total, c) => total + c[field], 0) : null;
         return { offer: sum("offer"), current: sum("current"), delta: sum("delta") };
@@ -425,18 +446,44 @@ export class TechnicalMatrix extends Component {
         return this.state.review.cabinets.some((c) => c.unknown && this.state.selected.includes(c.id));
     }
 
+    get decisionRows() {
+        // A decision belongs to this review and allocation only. A new review
+        // replaces all row objects, including their unsaved answers.
+        return this.state.review.cabinets
+            .filter((cab) => this.state.selected.includes(cab.id))
+            .flatMap((cab) => (cab.changes || []).filter((item) => item.decision_key)
+                .map((item) => ({ cab, item })));
+    }
+
+    get missingDecisions() {
+        return this.decisionRows.filter(({ item }) => {
+            if (item.usage === "project_internal") return false;
+            if (item.decision_kind === "quantity") return item.usage !== "project_quantity";
+            if (item.decision_kind === "new") return item.usage !== "project_ntg";
+            return true;
+        }).length;
+    }
+
+    get releaseBlocked() {
+        return this.state.busy || !this.state.selected.length || this.missingDecisions > 0 ||
+            (this.needsConfirmation && !this.state.acknowledge);
+    }
+
     async release() {
-        if (this.state.busy || !this.state.selected.length ||
-            (this.needsConfirmation && !this.state.acknowledge)) {
+        if (this.releaseBlocked) {
             return;
         }
         this.state.busy = true;
         try {
+            const decisions = this.decisionRows.map(({ cab, item }) => ({
+                bom_id: cab.id, key: item.decision_key, usage: item.usage,
+            }));
+            const extra = decisions.length ? [decisions] : [];
             const grid = this.state.correction
                 ? await this.rpc("correct", this.version, this.state.correction.id,
-                    Object.values(this.state.edits), true, this.state.review.token, this.state.acknowledge)
+                    Object.values(this.state.edits), true, this.state.review.token, this.state.acknowledge, ...extra)
                 : await this.rpc("release", this.version, this.state.selected,
-                    this.state.acknowledge, this.state.review.review_ids);
+                    this.state.acknowledge, this.state.review.review_ids, ...extra);
             this.setGrid(grid);
             const pending = this.state.pending.find((p) => p.id === grid.released_package_id);
             if (grid.updated_handover) {

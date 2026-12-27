@@ -575,6 +575,31 @@ class MaterialBomLine(models.Model):
             raise ValidationError(_('Der Kalkulationsursprung darf nicht ausgetauscht werden.'))
         return super().write(vals)
 
+    def _sab_mark_technical_extra(self, usage, revision):
+        """Classify a just-approved cabinet addition and its exact package copy once."""
+        self.ensure_one()
+        _engineer(self.env)
+        if not _SERVICE.get():
+            raise AccessError(_('Die Entscheidung gehört zur technischen Freigabe.'))
+        package, cabinet, source = self.bom_id, self.source_cabinet_bom_id, self.source_cabinet_line_id
+        if (usage not in ('ntg', 'internal') or bool(revision) != (usage == 'ntg')
+                or package.bom_scope != 'procurement' or package.state != 'released'
+                or not source or source.bom_id != cabinet or cabinet.state != 'released'
+                or cabinet.sab_handover_package_id != package or cabinet not in package.source_cabinet_bom_ids
+                or cabinet.order_id != package.order_id
+                or any(row.sab_material_removed or row.optional or row.sab_extra_material_usage
+                       or row.sab_purchase_ntg_revision_id for row in source | self)
+                or any(self[field] != source[field] for field in (
+                    'product_id', 'odoo_product_id', 'quantity', 'unit', 'unit_purchase_price'))
+                or (revision and (not revision.sab_purchase_ntg_review or revision.sab_purchase_ntg_no_bill_at
+                                  or revision.sab_revision_of_id != package.order_id))):
+            raise ValidationError(_('Die neue Materialposition passt nicht zur technischen Freigabe.'))
+        # Public CRUD on released rows stays locked. Only the package copy
+        # feeds the revision, so material never appears twice in the offer.
+        super(SabProjectBomLine, source).write({'sab_extra_material_usage': usage})
+        super(SabProjectBomLine, self).write({'sab_extra_material_usage': usage,
+                                             'sab_purchase_ntg_revision_id': revision.id if revision else False})
+
     def _sab_apply_controlled_values(self, values):
         """Only called after role, allocation, history and concurrency validation."""
         if not _SERVICE.get():

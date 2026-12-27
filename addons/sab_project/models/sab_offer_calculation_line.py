@@ -169,7 +169,8 @@ class SabOfferCalculationLine(models.Model):
         "unit_total_minutes",
         "unit_space_units",
         "cabinet_child_line_ids.line_type",
-        "cabinet_child_line_ids.space_units",
+        "cabinet_child_line_ids.quantity",
+        "cabinet_child_line_ids.unit_space_units",
     )
     def _compute_totals(self):
         for r in self:
@@ -179,9 +180,8 @@ class SabOfferCalculationLine(models.Model):
                 r.material_purchase_total=r.auxiliary_purchase_total=r.mechanical_time_minutes=r.wiring_time_minutes=r.testing_time_minutes=r.total_time_minutes=r.total_hours=0.0
                 r.space_units = (
                     sum(
-                        r.cabinet_child_line_ids.filtered(
-                            lambda line: line.line_type == "item"
-                        ).mapped("space_units")
+                        line.quantity * line.unit_space_units
+                        for line in r.cabinet_child_line_ids if line.line_type == "item"
                     )
                     if r.line_type == "cabinet"
                     else 0.0
@@ -193,9 +193,9 @@ class SabOfferCalculationLine(models.Model):
             if r.line_type != "item": r.recommended_net_price=r.unit_recommended_net_price=0.0; continue
             o=r.order_id; material=r.material_purchase_total*(o.sab_material_factor or 0.0)+r.auxiliary_purchase_total*(o.sab_material_factor or 0.0)*(o.sab_aux_material_factor or 0.0); labor=r.total_hours*(o.sab_hourly_rate or 0.0)*(o.sab_time_factor or 0.0)*(o.sab_difficulty_factor or 0.0); factor=(o.sab_packaging_factor or 0.0)*(o.sab_skonto_factor or 0.0)*(o.sab_margin_factor or 0.0)*(o.sab_rebate_factor or 0.0); r.recommended_net_price=(material+labor)*factor*r._sab_ntg_multiplier(); r.unit_recommended_net_price=r.recommended_net_price/r.quantity if r.quantity else 0.0
 
-    @api.constrains("line_type","calculation_item_id","odoo_product_id","description","quantity")
+    @api.constrains("line_type","calculation_item_id","odoo_product_id","description","quantity","sab_free_position")
     def _check_content(self):
         for r in self:
             if r.quantity < 0: raise ValidationError("Die Menge darf nicht negativ sein.")
-            if r.line_type == "item" and not (r.calculation_item_id or r.odoo_product_id): raise ValidationError("Bitte einen Kalkulationsartikel oder ein Produkt auswählen.")
+            if r.line_type == "item" and not (r.calculation_item_id or r.odoo_product_id or r.sab_free_position): raise ValidationError("Bitte einen Kalkulationsartikel, ein Produkt oder eine freie Position auswählen.")
             if r.line_type in ("cabinet","section","info") and not (r.description or "").strip(): raise ValidationError("Schaltschrank, Bauteil bzw. Infofeld benötigt einen Text.")

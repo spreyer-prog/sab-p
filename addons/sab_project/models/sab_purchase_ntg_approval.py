@@ -81,7 +81,8 @@ def _customer_approval_snapshot(review, origin):
     if not nonbilling_scope_aligned(review):
         raise ValidationError(_('Zusatzmaterial und Einzelstückliste stimmen nicht eindeutig überein.'))
     active = review.sab_purchase_ntg_source_ids.filtered(lambda row: not row.sab_material_removed)
-    if not active:
+    quantities = review._sab_quantity_entries() if hasattr(review, '_sab_quantity_entries') else []
+    if not active and not quantities:
         raise ValidationError(_('Kein aktives Zusatzmaterial vorhanden.'))
     entries = []
     selected_ids = set()
@@ -100,6 +101,7 @@ def _customer_approval_snapshot(review, origin):
         selected_ids.add(line.id)
     if set(review.sab_calculation_line_ids.filtered(lambda line: not line.sab_purchase_ntg_origin_line_id).ids) != selected_ids:
         raise ValidationError(_('Nicht zugeordnete oder entfallene Kalkulationspositionen zuerst klären.'))
+    entries.extend(quantities)
     if len({entry['lv_position'] for entry in entries}) != len(entries):
         raise ValidationError(_('Nachtragsnummern müssen eindeutig sein.'))
     return {'origin_id': origin.id, 'currency_id': review.currency_id.id,
@@ -181,7 +183,7 @@ class SaleOrderPurchaseNtgApproval(models.Model):
             if self.sab_purchase_ntg_approved_at:
                 # A repeat is idempotent only while the documented scope remains current.
                 from .sab_purchase_ntg_overview import _documented_approval_matches
-                rows = self.sudo().sab_purchase_ntg_source_ids
+                rows = self.sudo().sab_purchase_ntg_source_ids | self.sudo().sab_calculation_line_ids.sab_increase_material_id
                 _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
                 if not _documented_approval_matches(self.sudo(), origin.sudo()):
                     raise ValidationError(_('Der dokumentierte Nachtragsstand weicht ab. Kaufmännische Klärung erforderlich.'))
@@ -205,7 +207,7 @@ class SaleOrderPurchaseNtgApproval(models.Model):
             if components:
                 self.env.cr.execute('SELECT id FROM sab_offer_calculation_component WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(sorted(components.ids))])
                 components.invalidate_recordset()
-            rows = review.sab_purchase_ntg_source_ids
+            rows = review.sab_purchase_ntg_source_ids | review.sab_calculation_line_ids.sab_increase_material_id
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             snapshot = _customer_approval_snapshot(review, origin)
             _require_customer_approval_proposal(review, reference, snapshot)

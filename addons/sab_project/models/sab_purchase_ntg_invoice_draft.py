@@ -23,7 +23,7 @@ def _same_number(a, b):
 
 
 def _approved_sale_rows(review):
-    """Resolve only the new calculated lines, never copied contractual rows."""
+    """Only documented additions, including explicit increases of original quantities."""
     result = []
     for entry in review.sab_purchase_ntg_approved_snapshot['lines']:
         lines = review.order_line.filtered(lambda row:
@@ -31,12 +31,17 @@ def _approved_sale_rows(review):
         if len(lines) != 1:
             raise ValidationError(_('Die genehmigte NTG-Position benötigt genau eine native Verkaufsposition.'))
         line = lines.ensure_one()
+        increase = entry.get('kind') == 'quantity'
+        qty = entry['quantity'] + (entry['base_quantity'] if increase else 0)
+        expected = review.currency_id.round(qty * entry['unit_vk']) if increase else entry['net']
         if (line.display_type or line.is_downpayment or not line.sab_generated_from_calculation
-                or line.sab_calculation_source_line_id.sab_purchase_ntg_origin_line_id
+                or bool(line.sab_calculation_source_line_id.sab_purchase_ntg_origin_line_id) != increase
+                or (increase and (line.sab_calculation_source_line_id.sab_increase_material_id.id != entry['material_id']
+                                  or entry['quantity'] <= 0 or entry['base_quantity'] <= 0))
                 or not line.product_id or not line.product_uom_id or line.product_id.type == 'combo'
-                or line.discount or not _same_number(line.product_uom_qty, entry['quantity'])
+                or line.discount or not _same_number(line.product_uom_qty, qty)
                 or not _same_number(line.price_unit, entry['unit_vk'])
-                or review.currency_id.compare_amounts(line.price_subtotal, entry['net']) != 0):
+                or review.currency_id.compare_amounts(line.price_subtotal, expected) != 0):
             raise ValidationError(_('Native Verkaufsposition und dokumentierter Nachtragsumfang stimmen nicht überein.'))
         result.append((line, entry))
     if not result or len({line.id for line, entry in result}) != len(result):
@@ -257,7 +262,7 @@ class SaleOrderPurchaseNtgInvoiceDraft(models.Model):
             _acquire_billing_gates(self.env.cr, origin.ids)
             self.env.invalidate_all(flush=False)
             review = self.sudo()
-            rows = review.sab_purchase_ntg_source_ids
+            rows = review.sab_purchase_ntg_source_ids | review.sab_calculation_line_ids.sab_increase_material_id
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             if not _documented_approval_matches(review, origin.sudo()):
                 raise ValidationError(_('Nur ein aktuell übereinstimmender, dokumentierter Nachtrag kann vorbereitet werden.'))
@@ -403,7 +408,7 @@ class AccountMovePurchaseNtgInvoiceDraft(models.Model):
             self.env.cr.execute('SELECT id FROM account_move_line WHERE move_id = %s ORDER BY id FOR UPDATE', [self.id])
             self.env.invalidate_all(flush=False)
             source, original = review.sudo(), origin.sudo()
-            rows = source.sab_purchase_ntg_source_ids
+            rows = source.sab_purchase_ntg_source_ids | source.sab_calculation_line_ids.sab_increase_material_id
             _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
             if (self.state != 'draft' or self.sab_purchase_ntg_draft_review_id != review
                     or source.sab_revision_of_id != original or source.company_id != self.env.company

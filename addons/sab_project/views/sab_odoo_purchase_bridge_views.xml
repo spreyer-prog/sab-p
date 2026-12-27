@@ -223,8 +223,8 @@
                 <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr. (Stamm)" readonly="1" optional="hide"/>
                 <field name="sab_material_allocation_status" readonly="1" optional="hide" widget="badge" decoration-danger="sab_material_allocation_status == 'invalid'" column_invisible="not parent.sab_is_suite_order"/>
                 <field name="sab_material_usage_state" readonly="1" widget="badge" decoration-danger="sab_material_usage_state == 'unclassified'" decoration-success="sab_material_usage_state == 'stock'" optional="show" column_invisible="not parent.sab_is_suite_order"/>
-                <field name="sab_extra_material_usage" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
-                <field name="sab_purchase_ntg_revision_id" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order" options="{'no_create': True}"/>
+                <field name="sab_extra_material_usage" readonly="1" optional="show" invisible="sab_material_allocation_grouped" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_purchase_ntg_revision_id" readonly="1" optional="show" invisible="sab_material_allocation_grouped" column_invisible="not parent.sab_is_suite_order" options="{'no_create': True}"/>
                 <field name="sab_free_stock_article_id" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
             </xpath>
         </field>

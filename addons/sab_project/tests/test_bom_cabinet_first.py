@@ -9,6 +9,12 @@ from io import BytesIO
 from zipfile import ZipFile
 
 
+def _internal_choices(review, cabinet):
+    return [dict(bom_id=cabinet.id, key=change['decision_key'], usage='project_internal')
+            for entry in review['cabinets'] if entry['id'] == cabinet.id
+            for change in entry['changes'] if change.get('decision_key')]
+
+
 def _assert_project_matrix(self, markup, content, currency, labels):
     root = etree.HTML(str(markup))
     tables = root.xpath('//table[not(ancestor::table)]')
@@ -247,6 +253,8 @@ class TestCabinetFirstBom(TransactionCase):
         ]
         saved = boms.action_sab_technical_save(grid['version'], changes)
         self.assertNotEqual(saved['version'], grid['version'])
+        self.assertEqual(saved['cost_notice'], dict(previous=120, current=174, delta=54,
+                                                    currency=order.company_id.currency_id.name))
         self.assertEqual(first.line_ids.quantity, 8)
         self.assertEqual(second.line_ids.filtered(lambda l: l.odoo_product_id == product).quantity, 2)
         cells = {entry['key']: entry['cells'] for entry in saved['rows']}
@@ -260,9 +268,17 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(by_id[first.id]['delta'], 20)
         change, = by_id[first.id]['changes']
         self.assertEqual((change['before'], change['after'], change['delta']), (6, 8, 20))
+        self.assertEqual((change['decision_kind'], change['extra_qty']), ('quantity', 2))
         self.assertEqual(by_id[second.id]['delta'], 34)
+        self.assertEqual(by_id[second.id]['changes'][0]['decision_kind'], 'new')
         self.assertEqual(set(boms.mapped('state')), {'draft'})
-        released = boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'])
+        internal = _internal_choices(review, first)
+        for invalid in ([], _internal_choices(review, second), [dict(internal[0], usage='project_ntg')],
+                        [dict(internal[0], extra_qty=100)]):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'], invalid)
+        self.assertFalse(boms.production_order_ids)
+        released = boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'], internal)
         self.assertEqual((first.state, second.state), ('released', 'draft'))
         planned, = first.production_order_ids
         self.assertTrue(planned.sab_planned_from_release)
@@ -290,7 +306,11 @@ class TestCabinetFirstBom(TransactionCase):
             boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'])
         next_review = boms.action_sab_technical_review(released['version'])
         boms.action_sab_technical_release(released['version'], second.ids, False,
-                                         next_review['review_ids'])
+                                         next_review['review_ids'], _internal_choices(next_review, second))
+        self.assertFalse(order.sab_purchase_ntg_open_review_id)
+        internal_line = second.sab_handover_package_id.line_ids.filtered('sab_extra_material_usage')
+        self.assertEqual(internal_line.sab_extra_material_usage, 'internal')
+        self.assertEqual(internal_line.source_cabinet_line_id.sab_extra_material_usage, 'internal')
         self.assertEqual(first.sab_handover_package_id, package)
         self.assertNotEqual(second.sab_handover_package_id, package)
         self.assertEqual(second.sab_handover_package_id.source_cabinet_bom_ids, second)
@@ -309,6 +329,87 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(any(c['correctable'] for c in locked['columns']))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             boms.action_sab_technical_correct(locked['version'], first.id, [dict(changes[0], qty=9)], True)
+
+    def test_technical_grid_quantity_and_new_article_share_one_offer_draft(self):
+        order = self.order(names=('UV1',))
+        cabinet = self.cabinets(order)
+        source = cabinet.line_ids
+        quoted = source.sab_source_calculation_line_id
+        unit_price = quoted.unit_recommended_net_price
+        grid = cabinet.action_sab_technical_grid()
+        saved = cabinet.action_sab_technical_save(grid['version'], [
+            dict(bom_id=cabinet.id, key=grid['rows'][0]['key'], line_id=source.id, qty=8),
+            dict(bom_id=cabinet.id, key='odoo:%s:pcs:0' % self.replacement.odoo_product_id.id,
+                 line_id=0, qty=3),
+        ])
+        review = cabinet.action_sab_technical_review(saved['version'])
+        self.assertFalse(order.sab_purchase_ntg_open_review_id)
+        choices = [dict(bom_id=cabinet.id, key=change['decision_key'],
+                        usage={'quantity': 'project_quantity', 'new': 'project_ntg'}[change['decision_kind']])
+                   for change in review['cabinets'][0]['changes']]
+        cabinet.action_sab_technical_release(saved['version'], cabinet.ids, False, review['review_ids'], choices)
+        package = cabinet.sab_handover_package_id
+        revision = order.sab_purchase_ntg_open_review_id
+        self.assertEqual(order.sab_purchase_ntg_review_ids, revision)
+        self.assertEqual(revision.state, 'draft')
+        self.assertFalse(revision.invoice_ids or revision.sab_bom_ids)
+        self.assertFalse(package.purchase_requirement_ids)
+        self.assertEqual(sorted(package.line_ids.mapped('quantity')), [3, 8])
+        increased, = revision.sab_calculation_line_ids.filtered('sab_increase_material_id')
+        self.assertEqual(increased.sab_purchase_ntg_origin_line_id, quoted)
+        self.assertEqual((quoted.quantity, increased.quantity), (3, 4))
+        self.assertEqual(increased.unit_recommended_net_price, unit_price)
+        self.assertFalse(increased.is_ntg)
+        self.assertEqual(increased.sab_increase_material_id.source_cabinet_line_id, source)
+        extra, = revision.sab_purchase_ntg_source_ids
+        self.assertEqual(extra.bom_id, package)
+        self.assertEqual(extra.source_cabinet_bom_id, cabinet)
+        self.assertEqual(extra.odoo_product_id, self.replacement.odoo_product_id)
+        self.assertEqual((extra.quantity, extra.sab_extra_material_usage), (3, 'ntg'))
+        self.assertEqual(extra.source_cabinet_line_id.sab_extra_material_usage, 'ntg')
+        self.assertFalse(extra.source_cabinet_line_id.sab_purchase_ntg_revision_id)
+
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            revision._sab_ntg_offer_data()
+        manual = self.env['sab.purchase.ntg.manual'].browse(extra.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN zusätzliches Material', 'work_minutes': 10})
+        manual.action_apply()
+        data = revision._sab_ntg_offer_data()
+        self.assertEqual(len(data['line_ids']), 1)
+        self.assertIn(increased.id, data['increases'])
+        self.assertEqual(data['net'], revision.currency_id.round(unit_price + extra.sab_purchase_ntg_selected_line_id.recommended_net_price))
+
+    def test_quantity_revision_offers_contract_price_and_checks_only_excess(self):
+        from ..models.sab_purchase_ntg_invoice_draft import _approved_sale_rows
+        order = self.order(names=('SYN UV',))
+        cabinet = self.cabinets(order)
+        source = cabinet.line_ids
+        quoted = source.sab_source_calculation_line_id
+        grid = cabinet.action_sab_technical_grid()
+        saved = cabinet.action_sab_technical_save(grid['version'], [
+            dict(bom_id=cabinet.id, key=grid['rows'][0]['key'], line_id=source.id, qty=8)])
+        review = cabinet.action_sab_technical_review(saved['version'])
+        choice = dict(bom_id=cabinet.id, key=str(source.id), usage='project_quantity')
+        cabinet.action_sab_technical_release(saved['version'], cabinet.ids, False, review['review_ids'], [choice])
+        revision = order.sab_purchase_ntg_open_review_id
+        updated, = revision.sab_calculation_line_ids.filtered('sab_increase_material_id')
+        self.assertEqual(revision._sab_ntg_offer_data()['net'], quoted.unit_recommended_net_price)
+        self.assertFalse(revision.sab_ntg_empty_draft)
+        template = self.env['sab.offer.print.template'].effective_template(revision.company_id)
+        report = template._ensure_runtime_report_action()
+        reports = self.env['ir.actions.report'].with_context(sab_offer_print_template_id=template.id)
+        html, _kind = reports._render_qweb_html(report.id, revision.ids)
+        self.assertIn(b'Mehrmenge +', html)
+        self.assertNotIn(b'NTG neu', html)
+        self.assertEqual((updated.quantity, quoted.quantity), (4, 3))
+        self.assertFalse(revision.sab_bom_ids or revision.invoice_ids)
+        revision.sab_purchase_ntg_approval_reference = 'SYN Mengennachweis'
+        revision.action_sab_purchase_ntg_approve_customer()
+        revision.action_sab_purchase_ntg_approve_customer()
+        (native, entry), = _approved_sale_rows(revision)
+        self.assertEqual((native.product_uom_qty, entry['quantity'], entry['material_quantity']), (4, 1, 2))
+        self.assertEqual(revision.sab_purchase_ntg_approved_net, quoted.unit_recommended_net_price)
+        self.assertFalse(revision.invoice_ids or order.invoice_ids)
 
     def test_technical_release_recovers_only_missing_planned_orders(self):
         order = self.order(names=('UV1', 'UV2', 'UV3'))
@@ -413,7 +514,10 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertTrue(preview['token'])
         self.assertEqual(first.line_ids.quantity, 6)
         self.assertEqual(package.line_ids.mapped('quantity'), [6, 6])
-        updated = first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'])
+        updated = first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'],
+                                                   False, _internal_choices(preview, first))
         self.assertNotEqual(updated['version'], grid['version'])
         self.assertEqual(first.line_ids.quantity, 8)
         self.assertEqual(second._sab_material_rows(), other_rows)
@@ -435,7 +539,8 @@ class TestCabinetFirstBom(TransactionCase):
                    {'bom_id': first.id, 'key': 'odoo:%s:pcs:0' % self.replacement.odoo_product_id.id,
                     'line_id': 0, 'qty': 2}]
         preview = first.action_sab_technical_correct(grid['version'], first.id, changes, True)
-        updated = first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'], True)
+        updated = first.action_sab_technical_correct(grid['version'], first.id, changes, True, preview['token'],
+                                                   True, _internal_choices(preview, first))
         self.assertTrue(updated['updated_handover'])
         self.assertTrue(updated['columns'][0]['correctable'])
         self.assertFalse(updated['pending_packages'])
@@ -467,8 +572,9 @@ class TestCabinetFirstBom(TransactionCase):
              'line_id': 0, 'qty': 2},
         ]
         preview = boms.action_sab_technical_correct(released['version'], first.id, changes, True)
+        choice, = _internal_choices(preview, first)
         updated = boms.action_sab_technical_correct(released['version'], first.id, changes, True,
-                                                    preview['token'], True)
+                                                    preview['token'], True, [dict(choice, usage='project_ntg')])
         self.assertEqual(package.sab_material_calculated_ek, baseline)
         self.assertEqual(len(updated['rows']), 2)
         self.assertTrue(first.line_ids.filtered(lambda l: l.id == old_id).sab_material_removed)
@@ -476,6 +582,8 @@ class TestCabinetFirstBom(TransactionCase):
         replacement = first.line_ids.filtered(lambda l: not l.sab_material_removed)
         self.assertEqual(replacement.odoo_product_id, self.replacement.odoo_product_id)
         self.assertEqual(package.line_ids.filtered(lambda l: l.source_cabinet_line_id == replacement).quantity, 2)
+        self.assertEqual(first.order_id.sab_purchase_ntg_open_review_id.sab_purchase_ntg_source_ids.source_cabinet_line_id,
+                         replacement)
         current = boms.action_sab_technical_handover(updated['version'], package.id)
         self.env[current['res_model']].browse(current['res_id']).action_confirm()
         self.assertEqual(sorted(package.purchase_requirement_ids.mapped('quantity')), [2, 6])
@@ -1599,6 +1707,76 @@ class TestCabinetFirstBom(TransactionCase):
         self.project.sab_delivery_date = fields.Date.context_today(self.project) + timedelta(days=31)
         snapshot = Production.with_user(reader).sab_wallboard_snapshot()
         self.assertFalse(any(r['key'] in cabinet_ids for r in snapshot['rows']))
+
+    def test_production_wallboard_selection(self):
+        from odoo.exceptions import AccessError
+
+        def board(login, role):
+            user = self.env['res.users'].with_context(no_reset_password=True).create({
+                'name': 'SYN ' + login, 'login': login + '@example.invalid',
+                'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+                'group_ids': [Command.set([self.env.ref('base.group_user').id, self.env.ref(role).id])],
+            })
+            return self.env['sab.production.order'].with_user(user)
+
+        self.project.sab_delivery_date = fields.Date.context_today(self.project)
+        order = self.order(names=('SYN MON-1', 'SYN MON-2'))
+        boms = self.cabinets(order)
+        boms.action_release()
+        job = self.env['sab.production.order'].browse(boms[0].action_create_production_order()['res_id'])
+        first, second = [b.cabinet_line_id.id for b in boms]
+        display = board('syn-wall-view', 'sab_project.group_sab_production_wallboard')
+        manager = board('syn-wall-manage', 'sab_project.group_sab_wallboard_manager')
+        lead = board('syn-wall-project', 'project.group_project_manager')
+
+        def keys(model, hidden=False):
+            return {r['key'] for r in model.sab_wallboard_snapshot(hidden)['rows']} & {first, second}
+
+        self.assertEqual(keys(display), {first, second})
+        self.assertFalse(display.sab_wallboard_snapshot()['controls'])
+        with self.assertRaises(AccessError):
+            display.sab_wallboard_snapshot(True)
+        with self.assertRaises(AccessError):
+            display.sab_wallboard_set_hidden([first], True, True)
+        with self.assertRaises(AccessError):
+            display.sab_wallboard_finish(first, job.id, True)
+        with self.assertRaises(ValidationError):
+            manager.sab_wallboard_finish(first, job.id, True)
+        with self.assertRaises(ValidationError):
+            manager.sab_wallboard_set_hidden([first], True)
+        for invalid in ([first, first], [first, 2**31], [True], []):
+            with self.assertRaises(ValidationError):
+                manager.sab_wallboard_set_hidden(invalid, True, True)
+        controls = lead.sab_wallboard_snapshot()['controls']
+        self.assertEqual(controls[str(first)]['finish_id'], job.id)
+        self.assertEqual(controls[str(first)]['project_id'], controls[str(second)]['project_id'])
+        manager.sab_wallboard_set_hidden([first, second], True, True)
+        self.assertFalse(keys(display))
+        self.assertEqual(keys(lead, True), {first, second})
+        with self.assertRaises(ValidationError):
+            lead.sab_wallboard_finish(first, job.id, True)
+        lead.sab_wallboard_set_hidden([first], False, True)
+        self.assertEqual(keys(display), {first})
+        self.assertEqual(keys(manager, True), {second})
+        with self.assertRaises(ValidationError):
+            lead.sab_wallboard_set_hidden([first, second], False, True)
+        manager.sab_wallboard_set_hidden([second], False, True)
+        self.assertEqual(keys(display), {first, second})
+        self.assertEqual((job.state, order.state), ('planned', 'sale'))
+        self.assertFalse(boms[1].production_order_ids)
+        with self.assertRaisesRegex(ValidationError, 'Fertigungsschritte'):
+            lead.sab_wallboard_finish(first, job.id, True)
+        job.step_ids.sorted('sequence')[0].action_done()
+        for step in job.step_ids.filtered(lambda row: row.state != 'done'):
+            step.action_skip()
+        with self.assertRaises(ValidationError):
+            lead.sab_wallboard_finish(second, job.id, True)
+        with self.assertRaises(ValidationError):
+            lead.sab_wallboard_finish(first, job.id, False)
+        lead.sab_wallboard_finish(first, job.id, True)
+        self.assertEqual(job.state, 'done')
+        self.assertFalse(job.sab_dispatch_approved_at)
+        self.assertIn(first, keys(display))
 
     def test_native_cabinet_delivery_release_ready_and_full_billing_gate(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):

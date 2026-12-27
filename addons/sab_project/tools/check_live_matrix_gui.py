@@ -217,7 +217,7 @@ def approve_handover(browser, base, fixture, buyer_request, package_id, expect, 
 
 
 def exercise_buyer_matrix(page, expect, evidence):
-    """Unlock just UV3, discard an unsaved price and return via the real details action."""
+    """Review the extra quantity on UV3 without persisting an order or offer change."""
     entry = page.locator('button[name="action_sab_open_buyer_matrix"]:visible')
     entry.click()
     matrix = page.locator('.sab_buyer_matrix')
@@ -253,6 +253,24 @@ def exercise_buyer_matrix(page, expect, evidence):
     price.fill('11')
     expect(costs.last).to_contain_text(re.compile(r'^99[.,]00'))
     expect(matrix.locator('#sab_tm_search')).to_be_visible()
+    row.locator('.sab_tm_quantity input').fill('10')
+    matrix.get_by_role('button', name='Änderungen und Kosten prüfen', exact=True).click()
+    decision = matrix.locator('.sab_tm_decision')
+    expect(decision).to_contain_text('Mehrmenge · 1 Stk.')
+    expect(decision).to_contain_text('ohne NTG-Aufschlag')
+    usage = decision.locator('select')
+    expect(usage.locator('option')).to_have_count(3)
+    expect(usage.locator('option[value="project_ntg"]')).to_have_count(0)
+    matrix.locator('#sab_bm_reason').fill('SYN Lieferantenpreis und Menge prüfen')
+    matrix.locator('input[type="checkbox"]').check()
+    approve = matrix.get_by_role('button', name='Kosten freigeben', exact=True)
+    expect(approve).to_be_disabled()
+    usage.select_option('project_quantity')
+    expect(approve).to_be_enabled()
+    usage.select_option('project_internal')
+    expect(approve).to_be_enabled()
+    matrix.get_by_role('button', name='Zurück', exact=True).click()
+    expect(row.locator('.sab_tm_quantity input')).to_have_value('10')
     page.once('dialog', lambda dialog: dialog.accept() if dialog.type == 'confirm'
               and 'verwerfen' in dialog.message.lower() else dialog.dismiss())
     matrix.get_by_role('button', name='Verwerfen', exact=True).click()
@@ -564,6 +582,14 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     release = page.locator('.sab_tm_toolbar .btn-primary')
     expect(release).to_be_disabled()
     uv2.locator('input[type="checkbox"]').check()
+    comparison = page.locator('.sab_tm_comparison')
+    expect(comparison).to_contain_text(re.compile(r'Minderkosten von 21[.,]00'))
+    expect(release).to_be_disabled()
+    usage = uv2.locator('.sab_tm_decision select')
+    expect(usage).to_have_count(1)
+    usage.select_option('project_ntg')
+    expect(release).to_be_enabled()
+    usage.select_option('project_internal')
     page.screenshot(path=str(evidence / 'technical-matrix-review.png'), full_page=True)
     release.click()
     expect(row.locator('.sab_tm_quantity input')).to_have_count(1)
@@ -614,6 +640,32 @@ def exercise_quote_layout(page, expect, draft_id):
         article.locator('input').first.focus()
         expect(caption).to_be_hidden()
         expect(article.locator('input').first).to_be_focused()
+
+    # Exercise the actual OWL bindings and re-open the row before saving the quotation.
+    table.get_by_role('button', name='Freie Position', exact=True).click()
+    dialog = page.locator('.modal:visible').filter(has=page.locator('.o_sab_free_position'))
+    expect(dialog.locator('input[value="standard"]')).to_be_checked()
+    values = {'description': 'SYN Sonderleistung', 'quantity': '2', 'sab_free_ek': '80',
+              'sab_free_minutes': '5,25', 'sab_free_space': '1,5'}
+    for field, value in values.items():
+        dialog.locator(f'[name="{field}"]').fill(value)
+    trade = dialog.locator('input[name="sab_free_mode"][value="H2"]')
+    trade.check()
+    expect(dialog.locator('input[value="standard"]')).not_to_be_checked()
+    expect(dialog).to_contain_text('Nur Netto-EK × H2')
+    dialog.get_by_role('button', name='Übernehmen', exact=True).click()
+    expect(dialog).to_have_count(0)
+    editor = table.locator('.o_sab_free_editor_button')
+    expect(editor).to_contain_text('SYN Sonderleistung')
+    expect(editor).to_contain_text('Frei · H2')
+    editor.click()
+    expect(trade).to_be_checked()
+    for field, value in values.items():
+        expect(dialog.locator(f'[name="{field}"]')).to_have_value(value)
+    dialog.get_by_role('button', name='Abbrechen', exact=True).click()
+    expect(dialog).to_have_count(0)
+    expect(editor).to_have_count(1)
+    print('LIVE_FREE_POSITION_PASS: H2 selection, description, quantity, EK, minutes and space restored')
 
 
 def run_browser(base, fixture_path, evidence):

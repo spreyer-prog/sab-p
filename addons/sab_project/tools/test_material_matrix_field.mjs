@@ -377,6 +377,66 @@ test("technical lock requests one confirmation for tap, hold and keyboard activa
     assert.equal(requests, 4);
 });
 
+test("technical review requires explicit choices only for selected cabinets and distinguishes quantity from NTG", async () => {
+    const Matrix = technicalComponent();
+    const matrix = new Matrix();
+    const calls = [];
+    const grid = { version: "v", columns: [], rows: [] };
+    const addition = { decision_key: "new", decision_kind: "new" };
+    const quantity = { decision_key: "line", decision_kind: "quantity" };
+    const internal = { decision_key: "extra", decision_kind: "internal" };
+    matrix.state = {};
+    matrix.notification = { add() {} };
+    matrix.rpc = async (...args) => {
+        calls.push(args);
+        if (args[0] === "review") return { currency: "EUR", review_ids: [4, 5], cabinets: [
+            { id: 1, offer: 15, current: 30, delta: 15, changes: [addition] },
+            { id: 2, offer: 40, current: 50, delta: 10, changes: [quantity, internal, {}] },
+        ] };
+        return grid;
+    };
+    matrix.setGrid(grid);
+    await matrix.save(true);
+    assert.equal(matrix.reviewTotal.delta, 25);
+    matrix.toggle(1);
+    matrix.toggle(2);
+    assert.equal(matrix.missingDecisions, 3);
+    addition.usage = "project_quantity";
+    quantity.usage = internal.usage = "project_ntg";
+    await matrix.release();
+    assert.equal(calls.length, 1);
+    assert.equal(matrix.missingDecisions, 3);
+    addition.usage = "project_ntg";
+    assert.equal(matrix.missingDecisions, 2);
+    addition.usage = "";
+    matrix.toggle(1);
+    assert.equal(matrix.reviewTotal.delta, 10);
+    quantity.usage = "project_quantity";
+    internal.usage = "project_internal";
+    await matrix.release();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[1])), ["release", "v", [2], false, [4, 5], [
+        { bom_id: 2, key: "line", usage: "project_quantity" },
+        { bom_id: 2, key: "extra", usage: "project_internal" },
+    ]]);
+});
+
+test("technical draft states the cost change and never treats a missing amount as zero", async () => {
+    const Matrix = technicalComponent({ _t: (label, ...args) => label.replace(/%s/g, () => args.shift()) });
+    const matrix = new Matrix();
+    const grid = { columns: [], rows: [], cost_notice: { previous: 110, current: 130, delta: 20, currency: "EUR" } };
+    const messages = [];
+    matrix.state = {};
+    matrix.notification = { add: text => messages.push(text) };
+    matrix.rpc = async () => grid;
+    matrix.setGrid(grid);
+    matrix.state.edits = { x: { qty: 1 } };
+    await matrix.save();
+    assert.match(messages[0], /110,00.*130,00.*Mehrkosten von 20,00/);
+    assert.match(matrix.costChange(-30), /Minderkosten von 30,00/);
+    assert.match(matrix.costChange(null), /unvollständig/);
+    assert.match(matrix.costChange(0), /unverändert/);
+});
+
 test("handed-over correction affects only the allowed cabinet and never requests a second handover", async () => {
     const Matrix = technicalComponent();
     const matrix = new Matrix();
@@ -393,7 +453,8 @@ test("handed-over correction affects only the allowed cabinet and never requests
     matrix.notification = { add: text => notices.push(text) };
     matrix.rpc = async (...args) => {
         calls.push(args);
-        return calls.length === 1 ? { token: "checked", currency: "EUR", cabinets: [{ id: 2 }] }
+        return calls.length === 1 ? { token: "checked", currency: "EUR", cabinets: [{ id: 2,
+            changes: [{ decision_key: "addition", decision_kind: "new" }], unknown: true }] }
             : { ...grid, version: "v2", updated_handover: true };
     };
     matrix.setGrid(grid);
@@ -415,11 +476,17 @@ test("handed-over correction affects only the allowed cabinet and never requests
     editor.props = { row, onEdit: matrix.onEdit.bind(matrix) };
     editor.input(row.cells[1], row.cells[1].lines[0], { target: { value: "4" } });
     await matrix.save(true);
+    assert.equal(matrix.missingDecisions, 1);
+    matrix.state.review.cabinets[0].changes[0].usage = "project_ntg";
+    await matrix.release();
+    assert.equal(calls.length, 1);
+    matrix.state.acknowledge = true;
     await matrix.release();
     const changes = [{ key: "A", bom_id: 2, line_id: 21, qty: 4 }];
     assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
         ["correct", "v1", 2, changes, true],
-        ["correct", "v1", 2, changes, true, "checked", false],
+        ["correct", "v1", 2, changes, true, "checked", true,
+            [{ bom_id: 2, key: "addition", usage: "project_ntg" }]],
     ]);
     assert.match(notices[0], /im Einkauf wurde aktualisiert/);
     assert.equal(matrix.editable, false);
@@ -472,7 +539,9 @@ test("purchasing reuses the technical grid and submits one reviewed cabinet with
     matrix.notification = { add: () => {} };
     matrix.rpc = async (...args) => {
         calls.push(args);
-        return args[0] === "review" ? { token: "checked" } : grid;
+        return args[0] === "review" ? { token: "checked", cabinet: { id: 1, changes: [
+            { decision_kind: "quantity", decision_key: "8", extra_qty: 1 }, { label: "Interne Mehrkosten" },
+        ] } } : grid;
     };
     matrix.setGrid(grid);
     assert.equal(matrix.editable, false);
@@ -499,15 +568,25 @@ test("purchasing reuses the technical grid and submits one reviewed cabinet with
     assert.equal(calls.length, 0);
     editor.usageInput(extra, extra.lines[0], event("project_internal"));
     await matrix.review();
+    assert.equal(matrix.missingDecisions, 1);
     await matrix.apply();
     assert.equal(calls.length, 1);
     matrix.state.reason = "SYN Prüfung";
     matrix.state.acknowledge = true;
     await matrix.apply();
+    assert.equal(calls.length, 1);
+    const change = matrix.state.review.cabinet.changes[0];
+    change.usage = "project_ntg";
+    await matrix.apply();
+    assert.equal(calls.length, 1);
+    change.usage = "project_internal";
+    assert.equal(matrix.missingDecisions, 0);
+    change.usage = "project_quantity";
+    await matrix.apply();
     assert.deepEqual(JSON.parse(JSON.stringify(calls[1])), ["apply", "v1", 1, [
         { key: "a", bom_id: 1, line_id: 8, qty: 5, price: 12.5 },
         { key: "b", bom_id: 1, line_id: 0, qty: 3, price: 4.1234, article_id: 12, usage: "project_internal" },
-    ], "checked", "SYN Prüfung", true]);
+    ], "checked", "SYN Prüfung", true, [{ bom_id: 1, key: "8", usage: "project_quantity" }]]);
     assert.equal(matrix.editable, false);
     assert.equal(matrix.dirty, false);
 });

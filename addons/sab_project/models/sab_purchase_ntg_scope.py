@@ -18,6 +18,9 @@ PHYSICAL_SCOPE_DEPENDS = (
 def review_has_active_material(review):
     # Removing a procurement row is not evidence that the actual cabinet
     # material was removed. An inconsistent pair must remain unresolved.
+    if any(getattr(row, "sab_increase_material_id", False)
+           for row in getattr(review, "sab_calculation_line_ids", ())):
+        return True
     return any(not row.sab_material_removed or (
         row.source_cabinet_line_id and not row.source_cabinet_line_id.sab_material_removed)
         for row in review.sab_purchase_ntg_source_ids)
@@ -55,7 +58,8 @@ def nonbilling_scope_aligned(review):
                 or physical.unit_purchase_price != row.unit_purchase_price):
             return False
         seen.add(physical.id)
-    return bool(seen)
+    return bool(seen) or any(getattr(row, "sab_increase_material_id", False)
+                             for row in getattr(review, "sab_calculation_line_ids", ()))
 
 
 def invoice_customer_matches(order, move):

@@ -85,6 +85,14 @@ def _assert_ntg_transferred_price(line, preview):
 
 
 def _ntg_requirement_source_matches(requirement, source, product):
+    # Engineering can now record the supplement before procurement handover.
+    # A missing demand is valid only on a released, still unhanded package.
+    if not requirement:
+        package = source.bom_id
+        return bool(getattr(package, 'purchase_release_state', None) == 'not_released'
+                    and package.state == 'released' and package.bom_scope == 'procurement'
+                    and not package.purchase_requirement_ids
+                    and source.source_cabinet_bom_id.sab_handover_package_id == package)
     return bool(len(requirement) == 1 and not requirement.optional
                 and requirement.bom_id == source.bom_id
                 and requirement.quantity == source.quantity

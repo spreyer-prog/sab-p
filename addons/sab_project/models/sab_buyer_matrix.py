@@ -11,10 +11,13 @@ from .sab_material_matrix import matrix_data
 from .sab_material_matrix_costs import _amount
 from .sab_free_stock_aggregation import _SPECIAL, order_has_booking_history
 from .sab_minimum_stock_native_ordering import apply_native_shared_topup
-from .sab_native_stock_extra import _check_extra_article, _check_purchase_ntg_review, _ledger_unit
+from .sab_native_stock_extra import (
+    _check_extra_article, _check_project_extra_target, _check_purchase_ntg_review,
+    _check_stock_source, _extra_delivery_at, _ledger_unit,
+)
 from .sab_purchase_line_assignment_guard import _lock_requirement_identities
 from .sab_technical_matrix import _number
-from .sab_technical_matrix_diff import cabinet_review, validate_edits
+from .sab_technical_matrix_diff import cabinet_review, technical_decisions, validate_edits
 
 
 def _total(rows):
@@ -49,6 +52,91 @@ def _draft_open(order, company):
                          or order.sab_supplier_confirmation_state != "none"
                          or order.sab_supplier_confirmation_number or order.sab_supplier_confirmation_date
                          or order.sab_supplier_confirmation_file or order_has_booking_history(order)))
+
+
+def extra_drafts(package, articles, *, lock=False):
+    """Only reuse an unambiguous draft already sourcing this exact package."""
+    if not articles:
+        return {}
+    package.ensure_one()
+    suppliers = articles.supplier_id
+    orders = package.purchase_requirement_ids.odoo_purchase_order_id.filtered(
+        lambda o: o.state == "draft" and o.sab_supplier_id in suppliers)
+    if orders and lock:
+        orders._sab_lock_membership_heads()
+        orders.invalidate_recordset()
+        orders.order_line._sab_lock_membership_change()
+        orders.order_line.invalidate_recordset()
+    candidates = defaultdict(list)
+    for order in orders:
+        warehouse = order.picking_type_id.warehouse_id
+        if (_draft_open(order.sudo(), package.env.company)
+                and order.sab_supplier_id in suppliers and order.partner_id == order.sab_supplier_id.partner_id
+                and package in order.sab_procurement_bom_ids and package.project_id in order.sab_project_ids
+                and warehouse and order.picking_type_id == warehouse.in_type_id and not order.dest_address_id
+                and order.picking_type_id.default_location_dest_id == warehouse.lot_stock_id
+                and order.currency_id == order.company_id.currency_id):
+            candidates[order.sab_supplier_id.id].append(order)
+    return {supplier: rows[0] for supplier, rows in candidates.items() if len(rows) == 1}
+
+
+def append_extra_shortages(requirements, targets):
+    """Bind the existing demand once. Never duplicate its BOM, NTG or reservation."""
+    if not requirements:
+        return
+    requirements._sab_check_standard_purchase_user()
+    _lock_requirement_identities(requirements)
+    if requirements._sab_standard_purchase_requirements() != requirements:
+        raise ValidationError(_("Zusatzbedarf geändert. Bitte Kosten erneut prüfen."))
+    orders = requirements.env["purchase.order"].browse(sorted({targets[r.id].id for r in requirements}))
+    orders.check_access("write")
+    orders._sab_check_purchase_action_user()
+    orders._sab_check_order_vendor()
+    orders._sab_check_bound_purchase_sources()
+    route = apply_native_shared_topup(requirements)
+    values = []
+    compatible = defaultdict(set)
+    for req in requirements:
+        order, article = targets[req.id], req.supplier_product_id
+        if (not _draft_open(order.sudo(), req.env.company) or req.odoo_purchase_line_id
+                or req.purchase_order_line_id or req.quantity_to_order_manual
+                or req.bom_line_id.sab_extra_material_usage not in ("internal", "ntg")
+                or req.quantity_to_order <= 0 or (route and order.picking_type_id.id != route)
+                or abs(req.quantity_to_order - req.shortage_quantity) > 1e-8):
+            raise ValidationError(_("Zusatzbedarf oder Bestellentwurf geändert. Bitte Kosten erneut prüfen."))
+        _check_project_extra_target(order, req.bom_id, req.source_cabinet_bom_id)
+        _check_stock_source(order, article, req.odoo_product_id)
+        planned = _extra_delivery_at(article, False)
+        # A matrix addition has no user-entered time. Adopt a single existing
+        # delivery slot on that day, without changing any prior requested date.
+        prior = order.order_line.filtered(lambda line: line.date_planned
+            and line.date_planned.date() == planned.date() and line.price_unit == req.unit_purchase_price
+            and not line.discount and line.sab_purchase_requirement_id.supplier_product_id == article
+            and line.sab_purchase_requirement_id.bom_id == req.bom_id
+            and line.sab_extra_material_usage in ("internal", "ntg") and _draft_editable(line))
+        timestamps = set(prior.mapped("date_planned"))
+        if len(timestamps) == 1:
+            planned = timestamps.pop()
+            compatible[order.id].update(prior.ids)
+        values.append(dict(order_id=order.id, product_id=req.odoo_product_id.id,
+                           product_uom_id=req.odoo_product_id.uom_id.id, product_qty=req.quantity_to_order,
+                           price_unit=req.unit_purchase_price, discount=0.0,
+                           name=req._sab_native_supplier_line_description(order.partner_id),
+                           date_planned=planned, sab_purchase_requirement_id=req.id))
+    env = requirements.env
+    lines = env["purchase.order.line"].with_context({}, lang=env.lang,
+        allowed_company_ids=[env.company.id]).create(values)
+    orders.invalidate_recordset(["order_line"])
+    for line in lines:
+        compatible[line.order_id.id].add(line.id)
+    for order in orders:
+        if len(compatible[order.id]) > 1:
+            order._sab_consolidate_material_lines(only_line_ids=sorted(compatible[order.id]))
+    orders._sab_check_bound_purchase_sources()
+    amounts = {part.requirement_id.id: part.quantity for part in requirements.odoo_purchase_line_id._sab_allocation_rows()}
+    if any(r.odoo_purchase_order_id != targets[r.id] or amounts.get(r.id) != r.quantity_to_order
+            or r.odoo_purchase_line_id.price_unit != r.unit_purchase_price for r in requirements):
+        raise ValidationError(_("Die Bestellpositionen stimmen nicht mit dem freigegebenen Zusatzbedarf überein."))
 
 
 def _draft_terms(line):
@@ -90,8 +178,8 @@ def _restore_drafts(drafts, edits, env):
     """Rebuild only affected native lines on the same locked, unsent order.
 
     Work from allocation identities. Untouched project shares and any free-stock
-    share retain their exact quantities, including manual adjustments. Leave new
-    supplier needs to the existing preparation action, never create or send a PO.
+    share retain their exact quantities, including manual adjustments. Additions
+    are handled separately after recalculating the actual stock shortages.
     """
     if not drafts:
         return
@@ -213,7 +301,7 @@ class BuyerMatrix(models.Model):
                      or (r.odoo_purchase_line_id and (r.state != "open" or r.odoo_purchase_line_id.order_id not in drafts
                          or not _draft_editable(r.odoo_purchase_line_id)))
                      or any(m.movement_type not in ("reserve", "release") for m in r.stock_movement_ids)))
-        locked = set(protected.bom_line_id.ids)
+        locked = set((protected.bom_line_id | lines._sab_approved_quantity_materials()).ids)
         for line in lines:
             if (line.id in locked or line.source_cabinet_bom_id.id in held or not line.source_cabinet_line_id
                     or not _editable_ntg(line)):
@@ -365,12 +453,18 @@ class BuyerMatrix(models.Model):
                 supplier=", ".join(sorted(suppliers[key])), cells=dict(cells[key]),
                 offer=float(quote) if quote is not None else None, current=float(cost) if cost is not None else None))
         order = self._sab_purchase_workflow_order()
+        pending_extras = self.purchase_requirement_ids.filtered(
+            lambda r: r.state == "open" and not r.optional and not r.bom_line_id.sab_material_removed
+            and r.bom_line_id.sab_extra_material_usage in ("internal", "ntg")
+            and not r.odoo_purchase_line_id and not r.purchase_order_line_id
+            and (r.quantity_to_order > 0 if r.quantity_to_order_manual else r.shortage_quantity > 1e-9))
         return dict(version=version, order_name=self.procurement_reference or self.name,
                     currency=order.company_id.currency_id.name, rows=rows,
                     columns=[dict(id=cid, name=name, editable=False, correctable=cid in editable,
                                   can_add=cid not in held) for cid, name in labels],
                     offer=_total(baseline), current=_total(current),
-                    prepick=self.sab_prepick_state, has_orders=self.sab_has_orders, covered=self.sab_buy_done)
+                    prepick=self.sab_prepick_state, has_orders=self.sab_has_orders, covered=self.sab_buy_done,
+                    pending_extras=len(pending_extras))
 
     def _sab_buyer_plan(self, version, cabinet_id, changes, lock=False):
         cabinets, rows, current = self._sab_buyer_snapshot(lock)
@@ -450,7 +544,21 @@ class BuyerMatrix(models.Model):
         draft_lines, drafts = self._sab_buyer_draft_plan(affected, lock)
         extra_rows = [row for row, _, _label in additions]
         after = list(proposed.values()) + extra_rows
-        review = cabinet_review(cabinet.id, cabinet.cabinet_line_id.description or cabinet.name, before, after, numbers)
+        # The offer snapshot uses cabinet line IDs, the buyer edits package
+        # lines. Map the exact allocation, never just the article or its name.
+        package_ids = {row["source_id"]: row["id"] for row in before if row["source_id"]}
+        offered = [dict(row, id=package_ids[row["id"]]) for row in cabinet.sab_material_baseline or []
+                   if row["id"] in package_ids] if cabinet.sab_material_baseline_known else []
+        linked_ids = {line.id for line in affected if line.source_cabinet_line_id._sab_quantity_eligible()}
+        review = cabinet_review(cabinet.id, cabinet.cabinet_line_id.description or cabinet.name, before, after,
+                                numbers, linked_ids=linked_ids, offered=offered)
+        # New rows already have their own usage selector. Pending NTG changes
+        # update the unpriced supplement directly, never a second offer line.
+        preclassified = {"0"} | {str(line.id) for line in affected if line.sab_extra_material_usage == "ntg"}
+        for difference in review["changes"]:
+            if difference.get("decision_key") in preclassified:
+                for field in ("decision_key", "decision_kind", "extra_qty"):
+                    difference.pop(field)
         # Each addition occupies a previously empty key, appended in input order.
         for difference, (_row, _usage, label) in zip(reversed(review["changes"]), reversed(additions)):
             difference["label"] = label
@@ -459,7 +567,11 @@ class BuyerMatrix(models.Model):
         technical_known, technical = self._sab_material_technical_rows()
         data = dict(cabinet=review, previous=_total(rows), current=_total(reviewed),
                     offer=_total(baseline) if known else None, technical=_total(technical) if technical_known else None)
-        data["draft_orders"] = draft_lines.order_id.sorted("id").mapped("name")
+        # Include draft changes in the cost confirmation even when this save
+        # only adds new articles and therefore edits no existing order line.
+        targets = extra_drafts(self, self.env["sab.supplier.product"].browse(sorted(article_ids)), lock=lock)
+        orders = draft_lines.order_id | self.env["purchase.order"].browse([o.id for o in targets.values()])
+        data["draft_orders"] = orders.sorted("id").mapped("name")
         # A buyer may retire uncalculated material, but never cancel a sales
         # draft. Warn before the last active source is retired. A replacement
         # added in this save joins the same open review before removals.
@@ -472,27 +584,36 @@ class BuyerMatrix(models.Model):
                        r.include_minimum_stock_replenishment) for r, stock_id, qty, old_qty, old_price in shares])
                     for order, terms, shares in drafts]
         data["token"] = fingerprint([dict(id=cabinet_id, version=current, changes=changes, preview=data,
-                                          drafts=purchase, articles=list(articles.values()))])
-        return data, groups, additions, draft_lines, drafts
+                                          drafts=purchase, articles=list(articles.values()),
+                                          targets=sorted((sid, o.id, o.write_date) for sid, o in targets.items()))])
+        return data, groups, additions, draft_lines, drafts, targets
 
     def action_sab_buyer_review(self, version, cabinet_id, changes):
         return self._sab_buyer_plan(version, cabinet_id, changes)[0]
 
-    def action_sab_buyer_apply(self, version, cabinet_id, changes, token, reason, confirmed):
+    def action_sab_buyer_apply(self, version, cabinet_id, changes, token, reason, confirmed, decisions=None):
         if confirmed is not True or not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
             raise ValidationError(_("Bitte Änderungsgrund eintragen und die Änderungen bestätigen."))
         with self.env.cr.savepoint():
-            review, groups, additions, draft_lines, drafts = self._sab_buyer_plan(version, cabinet_id, changes, lock=True)
+            review, groups, additions, draft_lines, drafts, targets = self._sab_buyer_plan(
+                version, cabinet_id, changes, lock=True)
             if review["token"] != token:
                 raise ValidationError(_("Die Mengen oder Kosten haben sich geändert. Bitte erneut prüfen."))
+            try:
+                choices = technical_decisions([review["cabinet"]], decisions)
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
             # Add first so a replacement may remove the last former material.
             Extra = self.env["sab.native.stock.extra"].with_context({}, lang=self.env.lang,
                 allowed_company_ids=[self.env.company.id])
+            added = self.env["sab.purchase.requirement"]
             for row, usage, _label in sorted(additions, key=lambda entry: entry[0]["odoo_product_id"]):
-                Extra.create(dict(source_package_id=self.id, package_id=self.id, cabinet_id=cabinet_id,
+                extra = Extra.create(dict(source_package_id=self.id, package_id=self.id, cabinet_id=cabinet_id,
                                   article_id=row["supplier_product_id"], package_usage=usage,
                                   quantity=row["quantity"], price_unit=row["unit_purchase_price"],
-                                  reason=reason.strip())).action_add()
+                                  reason=reason.strip()))
+                extra.action_add()
+                added |= extra.result_requirement_id
             # Normal ORM unlink clears all inverse demand links and invalidates
             # old approval scopes. A failed edit or rebuild rolls back everything.
             if draft_lines:
@@ -502,7 +623,19 @@ class BuyerMatrix(models.Model):
             for key, edits in groups.items():
                 # Resolve each group after the previous editor has rebuilt demand.
                 group = self._sab_matrix_group_for_key(key)
-                wizard = Editor.create(dict(group_id=group.id, scope_cabinet_id=cabinet_id, reason=reason.strip()))
+                notes = [reason.strip()]
+                for line in group.line_ids.filtered(lambda l: l.id in edits):
+                    delta = round(edits[line.id][0] - line.quantity, 3)
+                    if delta < 0 and line.source_cabinet_line_id.sab_source_calculation_line_id:
+                        self._sab_add_offer_quantity(line, delta)
+                    choice = choices.get((cabinet_id, line.id))
+                    if choice:
+                        usage, qty, _kind = choice
+                        label = (_("Massenmehrung zum bisherigen Preis ohne NTG-Aufschlag")
+                                 if usage == "project_quantity" else _("Intern · nicht weiterberechnen"))
+                        notes.append(_("Position %(line)s · +%(qty)s · %(label)s",
+                                       line=line.id, qty=qty, label=label))
+                wizard = Editor.create(dict(group_id=group.id, scope_cabinet_id=cabinet_id, reason="\n".join(notes)))
                 selected = {line.package_line_id.id: line.id for line in wizard.line_ids}
                 commands = [Command.update(selected[lid], dict(quantity=qty, unit_purchase_price=price)
                             if qty else dict(remove=True)) for lid, (qty, price) in edits.items()]
@@ -519,4 +652,13 @@ class BuyerMatrix(models.Model):
                 finally:
                     _REVIEWED_NTG.reset(scope)
             _restore_drafts(drafts, {lid for edits in groups.values() for lid in edits}, self.env)
-            return self.action_sab_buyer_grid()
+            pending = added.filtered(lambda r: r.shortage_quantity > 1e-9 and
+                                     r.supplier_product_id.supplier_id.id in targets)
+            append_extra_shortages(pending, {r.id: targets[r.supplier_product_id.supplier_id.id] for r in pending})
+            for (_cid, lid), (usage, qty, _kind) in choices.items():
+                if usage == "project_quantity":
+                    self._sab_add_offer_quantity(self.env["sab.project.bom.line"].browse(lid), qty)
+            grid = self.action_sab_buyer_grid()
+            grid["applied_drafts"] = sorted({order.name for order, *_ in drafts}
+                                            | set(pending.odoo_purchase_order_id.mapped("name")))
+            return grid

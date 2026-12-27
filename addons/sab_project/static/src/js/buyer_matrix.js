@@ -247,19 +247,32 @@ export class BuyerMatrix extends TechnicalMatrix {
         }
     }
 
+    get decisionRows() {
+        const cab = this.state.review.cabinet;
+        return cab.changes.filter(item => item.decision_key).map(item => ({ cab, item }));
+    }
+
     async apply() {
-        if (this.state.busy || !this.state.acknowledge || !this.state.reason.trim()) {
+        if (this.state.busy || !this.state.acknowledge || !this.state.reason.trim() || this.missingDecisions) {
             return;
         }
         this.state.busy = true;
         try {
-            const drafts = this.state.review.draft_orders || [];
+            const decisions = this.decisionRows.map(({ cab, item }) => ({
+                bom_id: cab.id, key: item.decision_key, usage: item.usage,
+            }));
             this.setGrid(await this.rpc("apply", this.version, this.state.correction.id,
-                Object.values(this.state.edits), this.state.review.token, this.state.reason, true));
+                Object.values(this.state.edits), this.state.review.token, this.state.reason, true, decisions));
+            const drafts = this.state.scope.applied_drafts || [];
             const message = drafts.length
                 ? _t("Kosten freigegeben. Stücklisten und Bestellentwürfe aktualisiert (%s). Kein Versand.", drafts.join(", "))
                 : _t("Kosten freigegeben. Einzelstückliste und Gesamtstückliste sind aktualisiert.");
-            this.notification.add(message, { type: "success" });
+            if (this.state.scope.pending_extras) {
+                this.notification.add(message + " " + _t("Für offenes Zusatzmaterial bitte die Bestellung vorbereiten."),
+                    { type: "warning" });
+            } else {
+                this.notification.add(message, { type: "success" });
+            }
         } finally {
             this.state.busy = false;
         }

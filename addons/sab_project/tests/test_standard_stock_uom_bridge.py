@@ -1282,6 +1282,117 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
             batch.action_book()
         self.assertAlmostEqual(stock.qty_available, 2)
 
+    def test_commission_batch_added_demand_after_full_receipt(self):
+        package, requirements, product, first_order, cabinets = self._two_cabinet_receipt()
+        self.assertEqual(package.sab_material_available_percent, 100)
+        action = package.action_open_extra_line_wizard()
+        wizard = self.env[action["res_model"]].browse(action["res_id"])
+        wizard.write({"package_usage": "project_internal", "cabinet_id": cabinets[0].id,
+                      "article_id": self.supplier_product.id, "quantity": 1,
+                      "price_unit": requirements[0].unit_purchase_price,
+                      "reason": "SYN Zusatzbedarf nach vollständigem Wareneingang"})
+        wizard.action_add()
+        extra = wizard.result_requirement_id
+        self.assertEqual((extra.shortage_quantity, extra.quantity_to_order), (1, 1))
+        self.assertFalse(extra.odoo_purchase_line_id)
+        self.assertEqual(sum(first_order.order_line.mapped("qty_received")), 5)
+        for record in (package, self.project):
+            self.assertAlmostEqual(record.sab_material_available_percent, 500 / 6, places=2)
+        self.assertEqual(package._sab_worklist_uncovered()[1], extra)
+
+        order_action = extra.action_create_standard_purchase_orders()
+        order = self.env["purchase.order"].browse(order_action["domain"][0][2])
+        self.assertNotEqual(first_order, order)
+        order.button_confirm()
+        if order.state == "to approve":
+            order.button_approve()
+        order._sab_dispatch_write({"sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now()})
+        picker = self._warehouse_picker()
+        action = extra.with_user(picker).action_sab_prepare_commission_batch()
+        batch = self.env["sab.commission.batch"].with_user(picker).browse(action["res_id"])
+        batch.action_print()
+        self.assertEqual(batch.line_ids.planned_qty, 0)
+        batch.line_ids.write({"actual_qty": 1})
+        with self.assertRaisesRegex(ValidationError, "SAB-P-Lager"):
+            batch.action_book()
+
+        self._receive(self._incoming(order), 1, product.uom_id)
+        self.assertEqual(extra.project_reserved_quantity, 1)
+        batch.action_book()
+        self.assertEqual((extra.project_reserved_quantity, extra.commissioned_quantity), (0, 1))
+        self.assertEqual(batch.picking_ids.move_ids.sab_source_cabinet_bom_id, cabinets[0])
+        self.assertEqual(sum(requirements.mapped("project_reserved_quantity")), 5)
+        for record in (package, self.project):
+            self.assertEqual(record.sab_material_available_percent, 100)
+
+    def test_commission_batch_zero_plan_uses_free_stock(self):
+        package, requirements, product, order, _cabinets = self._two_cabinet_receipt()
+        first, second = requirements.sorted("quantity")
+        first._release_project_reservation()
+        picker = self._warehouse_picker()
+        action = first.with_user(picker).action_sab_prepare_commission_batch()
+        batch = self.env["sab.commission.batch"].with_user(picker).browse(action["res_id"])
+        line = batch.line_ids
+        self.assertEqual((line.pending_qty, line.planned_qty, line.actual_qty), (2, 0, 0))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            line.write({"actual_qty": 2})
+        batch.action_print()
+        for invalid in (3, 1.5, -1):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                line.write({"actual_qty": invalid})
+        batch.write({"line_ids": [Command.update(line.id, {"actual_qty": 2})]})
+        self.assertEqual((line.planned_qty, line.remaining_qty), (0, 0))
+        self.assertFalse(batch.availability_warning)
+        self.assertEqual(first.project_reserved_quantity, 0)
+        # Another process reserved one unit since printing. Only one more is needed.
+        journal = self.env["sab.stock.movement"]
+        journal.create({
+            **first._movement_product_values(), "unit": first.unit, "movement_type": "reserve",
+            "quantity": 1, "project_id": first.project_id.id, "purchase_requirement_id": first.id,
+            "source_cabinet_bom_id": first.source_cabinet_bom_id.id,
+        })
+        batch.action_book()
+        requirements.invalidate_recordset()
+        self.assertEqual((batch.state, package.picking_state), ("done", "partial"))
+        self.assertEqual((first.commissioned_quantity, first.project_reserved_quantity), (2, 0))
+        self.assertEqual((second.commissioned_quantity, second.project_reserved_quantity), (0, 3))
+        stock = product.with_context(location=order.picking_type_id.warehouse_id.lot_stock_id.id)
+        self.assertEqual(stock.qty_available, 3)
+        self.assertEqual(line.planned_qty, 0)
+        self.assertEqual(batch.picking_ids.move_ids.sab_purchase_requirement_id, first)
+
+    def test_commission_batch_zero_plan_respects_other_reservations(self):
+        _package, requirements, product, _order, _cabinets = self._two_cabinet_receipt()
+        requirements._release_project_reservation()
+        picker = self._warehouse_picker()
+        action = requirements.with_user(picker).action_sab_prepare_commission_batch()
+        batch = self.env["sab.commission.batch"].with_user(picker).browse(action["res_id"])
+        batch.action_print()
+        for line in batch.line_ids:
+            self.assertEqual(line.planned_qty, 0)
+            line.write({"actual_qty": line.pending_qty})
+        self.assertFalse(batch.availability_warning)
+        # Odoo has five units, but another project has claimed one in SAB-P.
+        other = self.env["project.project"].create({"name": "SYN Fremdreservierung"})
+        journal = self.env["sab.stock.movement"]
+        journal.create({
+            "odoo_product_id": product.id, "unit": "pcs", "movement_type": "reserve",
+            "quantity": 1, "project_id": other.id,
+        })
+        domain = [("odoo_product_id", "=", product.id)]
+        before = journal.search(domain)
+        with self.assertRaisesRegex(ValidationError, "SAB-P-Lager.*fehlt 1"):
+            batch.action_book()
+        self.assertEqual(batch.state, "printed")
+        self.assertFalse(batch.picking_ids)
+        self.assertEqual(journal.search(domain), before)
+        self.assertFalse(any(requirements.mapped("commissioned_quantity")))
+        batch.line_ids.filtered(lambda line: line.pending_qty == 3).write({"actual_qty": 2})
+        batch.action_book()
+        requirements.invalidate_recordset()
+        self.assertEqual(requirements.mapped("commissioned_quantity"), [2, 2])
+        self.assertEqual(requirements[0]._product_stock_totals(), (1, 1, 0))
+
     def test_commission_batch_checks_free_stock_across_cabinets(self):
         package, requirements, product, order, _cabinets = self._two_cabinet_receipt()
         picker = self._warehouse_picker()

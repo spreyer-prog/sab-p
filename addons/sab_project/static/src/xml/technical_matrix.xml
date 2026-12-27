@@ -121,11 +121,13 @@
                 <header class="sab_tm_toolbar">
                     <h4 class="mb-0 me-auto">Änderungen und Kosten prüfen <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
                     <button class="btn btn-secondary" t-on-click="() => this.state.review = null" t-att-disabled="state.busy">Zurück zur Bearbeitung</button>
-                    <button class="btn btn-primary" t-on-click="release"
-                            t-att-disabled="state.busy || !state.selected.length || (needsConfirmation &amp;&amp; !state.acknowledge)">
+                    <button class="btn btn-primary" t-on-click="release" t-att-disabled="releaseBlocked">
                         <t t-if="state.correction">Korrektur technisch freigeben</t>
                         <t t-else="">Auswahl technisch freigeben (<t t-esc="state.selected.length"/>)</t>
                     </button>
+                    <strong t-if="missingDecisions" class="text-warning w-100" role="status">
+                        Bitte die markierten Mehrmengen zuordnen (<t t-esc="missingDecisions"/> offen).
+                    </strong>
                     <label t-if="needsConfirmation" class="text-warning w-100">
                         <input type="checkbox" class="form-check-input me-2" t-model="state.acknowledge" t-att-disabled="state.busy"/>
                         Ich habe die fehlenden Preise oder Vergleichswerte der Auswahl geprüft.
@@ -133,11 +135,18 @@
                 </header>
                 <div class="sab_tm_scroll p-3">
                     <t t-set="total" t-value="reviewTotal"/>
-                    <div t-if="!state.correction" class="sab_tm_costs mb-2">
-                        <strong class="me-auto">Alle Entwürfe · Netto-EK ohne optionale Positionen</strong>
-                        <span>Angebot <b t-esc="money(total.offer)"/></span>
-                        <span>Technik <b t-esc="money(total.current)"/></span>
-                        <span>Differenz <b t-esc="money(total.delta)"/></span>
+                    <div class="sab_tm_costs sab_tm_comparison mb-2" role="status">
+                        <div class="me-auto">
+                            <strong class="fs-5" t-att-class="{'text-danger': total.delta > 0, 'text-success': total.delta &lt; 0}"
+                                    t-esc="costChange(total.delta)"/>
+                            <small class="d-block">
+                                <t t-if="state.correction">Korrektur</t>
+                                <t t-elif="state.selected.length">Ausgewählte Verteiler</t>
+                                <t t-else="">Alle Entwürfe</t> · Netto-EK ohne optionale Positionen
+                            </small>
+                        </div>
+                        <span><t t-if="state.correction">Bisher</t><t t-else="">Angebot</t> <b t-esc="money(total.offer)"/></span>
+                        <span>Neu <b t-esc="money(total.current)"/></span>
                     </div>
                     <article t-foreach="state.review.cabinets" t-as="cab" t-key="cab.id" class="sab_tm_review">
                         <div class="sab_tm_costs">
@@ -150,7 +159,8 @@
                             <span t-if="cab.unknown" class="text-warning">Preisbasis unvollständig</span>
                             <span><t t-if="state.correction">Bisher</t><t t-else="">Angebot</t> <b t-esc="money(cab.offer)"/></span>
                             <span>Technik <b t-esc="money(cab.current)"/></span>
-                            <span>Differenz <b t-esc="money(cab.delta)"/></span>
+                            <strong t-att-class="{'text-danger': cab.delta > 0, 'text-success': cab.delta &lt; 0}"
+                                    t-esc="costChange(cab.delta)"/>
                         </div>
                         <div class="overflow-auto" t-if="cab.changes.length">
                             <table class="table table-sm mb-0 text-end">
@@ -168,17 +178,33 @@
                                             <span class="ms-1" t-esc="item.name"/>
                                             <small t-if="item.optional" class="ms-1 text-muted">optional</small>
                                             <small t-if="item.label" class="d-block text-muted" t-esc="item.label"/>
+                                            <label t-if="item.decision_key" class="sab_tm_decision"
+                                                   t-att-class="{'text-warning': !item.usage and state.selected.includes(cab.id)}">
+                                                <t t-if="item.decision_kind === 'new'">Neuer Artikel</t>
+                                                <t t-else="">Mehrmenge</t> · <t t-esc="qty(item.extra_qty)"/> <t t-esc="units[item.unit] || item.unit"/>
+                                                <select class="form-select form-select-sm" t-model="item.usage"
+                                                        t-att-aria-label="'Verwendung für ' + item.name + ' · ' + cab.name"
+                                                        t-att-disabled="state.busy">
+                                                    <option value="">Verwendung wählen …</option>
+                                                    <option t-if="item.decision_kind === 'new'" value="project_ntg">Als Nachtrag kalkulieren</option>
+                                                    <option t-if="item.decision_kind === 'quantity'" value="project_quantity">Massenmehrung · bisheriger Preis</option>
+                                                    <option value="project_internal">Intern · nicht weiterberechnen</option>
+                                                </select>
+                                                <small t-if="item.decision_kind === 'quantity'" class="d-block text-muted">Massenmehrung zum bisherigen Einzelpreis ohne NTG-Aufschlag</small>
+                                                <small t-if="item.decision_kind === 'internal'" class="d-block text-muted">Kein eindeutiger Einzelpreis für diese Menge. Nur intern zuordenbar.</small>
+                                            </label>
                                         </td>
                                         <td><t t-esc="qty(item.before)"/> <t t-esc="units[item.unit] || item.unit"/></td>
                                         <td><t t-esc="qty(item.after)"/> <t t-esc="units[item.unit] || item.unit"/></td>
                                         <td t-esc="money(item.before_cost)"/>
                                         <td t-esc="money(item.after_cost)"/>
-                                        <td class="fw-bold" t-esc="money(item.delta)"/>
+                                        <td class="fw-bold" t-att-class="{'text-danger': item.delta > 0, 'text-success': item.delta &lt; 0}"
+                                            t-esc="money(item.delta)"/>
                                     </tr>
                                 </tbody>
                             </table>
                         </div>
-                        <p t-else="" class="text-muted px-3 mb-2">Keine Änderungen gegenüber dem Angebot.</p>
+                        <p t-else="" class="text-muted px-3 mb-2">Keine Änderungen gegenüber dem Vergleichsstand.</p>
                     </article>
                 </div>
             </t>

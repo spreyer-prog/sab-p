@@ -2,6 +2,14 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 
 
+def _project_component_items(section):
+    """Use the same rows for the list, the comparison and the project copy."""
+    return section.child_line_ids.filtered(
+        lambda item: item.line_type == "item"
+        and (item.sab_free_position or item.calculation_item_id or item.odoo_product_id)
+    ).sorted(key=lambda item: (item.sequence, item.id))
+
+
 class SabCalculationComponentTemplate(models.Model):
     _name = "sab.calculation.component.template"
     _description = "SAB-P Kalkulationsbauteil"
@@ -166,8 +174,7 @@ class SaleOrderOfferReuse(models.Model):
             all_lines._sync_customer_order_lines()
         return created
 
-    @staticmethod
-    def _sab_offer_reuse_item_values(source, sequence, keep_project_positions=True):
+    def _sab_offer_reuse_item_values(self, source, sequence, keep_project_positions=True):
         values = {
             "line_type": "item",
             "sequence": sequence,
@@ -175,7 +182,21 @@ class SaleOrderOfferReuse(models.Model):
             "description": source.description or False,
             "note": source.note or False,
         }
-        if source.calculation_item_id:
+        if source.sab_free_position:
+            if source.currency_id != self.currency_id:
+                raise ValidationError(
+                    "Für eine freie Position muss die Angebotswährung übereinstimmen. "
+                    "Bitte den Einkaufspreis in der Zielwährung neu erfassen."
+                )
+            # Recalculate from the manual inputs and the target offer's factors.
+            values.update(
+                sab_free_position=True,
+                sab_free_mode=source.sab_free_mode,
+                sab_free_ek=source.sab_free_ek,
+                sab_free_minutes=source.sab_free_minutes,
+                sab_free_space=source.sab_free_space,
+            )
+        elif source.calculation_item_id:
             values["calculation_item_id"] = source.calculation_item_id.id
         else:
             values["odoo_product_id"] = source.odoo_product_id.id
@@ -192,9 +213,7 @@ class SaleOrderOfferReuse(models.Model):
     def _sab_offer_reuse_clone_project_component(self, source_section):
         self.ensure_one()
         sequence = self._sab_offer_reuse_prepare_insertion(adding_component=True)
-        children = source_section.child_line_ids.filtered(
-            lambda item: item.line_type == "item" and (item.calculation_item_id or item.odoo_product_id)
-        ).sorted(key=lambda item: (item.sequence, item.id))
+        children = _project_component_items(source_section)
         if not children:
             raise ValidationError("Das ausgewählte Bauteil enthält keine wiederverwendbaren Positionen.")
 
@@ -309,9 +328,7 @@ class SaleOrderOfferReuse(models.Model):
         }
         project_components = []
         for section in sections:
-            children = section.child_line_ids.filtered(
-                lambda item: item.line_type == "item" and (item.calculation_item_id or item.odoo_product_id)
-            ).sorted(key=lambda item: (item.sequence, item.id))
+            children = _project_component_items(section)
             if not children:
                 continue
             positions = []
@@ -426,9 +443,12 @@ class SaleOrderOfferReuse(models.Model):
         ):
             raise ValidationError("Das ausgewählte Projektbauteil ist nicht verfügbar.")
 
-        children = section.child_line_ids.filtered(
-            lambda item: item.line_type == "item" and (item.calculation_item_id or item.odoo_product_id)
-        ).sorted(key=lambda item: (item.sequence, item.id))
+        children = _project_component_items(section)
+        if children.filtered("sab_free_position"):
+            raise ValidationError(
+                "Dieses Bauteil enthält freie Positionen. Sie können es im Projekt vollständig übernehmen. "
+                "Für eine Vorlage in der Kalkulationsdatenbank muss jede Position ein Artikel oder Produkt sein."
+            )
         if not children:
             raise ValidationError("Das Bauteil enthält keine wiederverwendbaren Kalkulationspositionen.")
 

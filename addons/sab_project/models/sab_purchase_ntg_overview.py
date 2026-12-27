@@ -5,7 +5,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_purchase_ntg_approval import _approved_delta_row, _purchase_ntg_requirement_matches
-from .sab_purchase_ntg_billing import _no_bill_current, _purchase_ntg_source_snapshot, _SOURCE_DEPENDS
+from .sab_purchase_ntg_billing import _no_bill_current, _purchase_ntg_source_snapshot, _SOURCE_DEPENDS, _QUANTITY_DEPENDS
 from .sab_purchase_ntg_scope import (review_has_active_material, nonbilling_scope_aligned,
                                      invoice_customer_matches)
 
@@ -42,11 +42,13 @@ def _documented_approval_matches(review, origin):
             if not _purchase_ntg_requirement_matches(source, product):
                 return False
             entries.append(_approved_delta_row(source, line, line.component_snapshot_ids))
+        if hasattr(review, '_sab_quantity_entries'):
+            entries.extend(review._sab_quantity_entries())
     except ValidationError:
         return False
     if not entries or entries != snapshot.get('lines'):
         return False
-    if {entry['calculation_line_id'] for entry in entries} != {
+    if {entry['calculation_line_id'] for entry in entries if entry.get('kind') != 'quantity'} != {
             line.id for line in review.sab_calculation_line_ids if not line.sab_purchase_ntg_origin_line_id}:
         return False
     return (len({entry['material_id'] for entry in entries}) == len(entries)
@@ -113,7 +115,7 @@ _REVIEW_FIELDS = ('state', 'sab_offer_release_state', 'sab_revision_of_id', 'sab
     'sab_purchase_ntg_no_bill_reassessments')
 _SOURCE = 'sab_purchase_ntg_source_ids.'
 _LINE = _SOURCE + 'sab_purchase_ntg_calculation_ids.'
-_REVIEW_DEPENDS = (_REVIEW_FIELDS + ('sab_purchase_ntg_source_ids', 'sab_calculation_line_ids',
+_REVIEW_DEPENDS = (_REVIEW_FIELDS + _QUANTITY_DEPENDS + ('sab_purchase_ntg_source_ids', 'sab_calculation_line_ids',
     'sab_calculation_line_ids.sab_purchase_ntg_origin_line_id',
     'sab_revision_of_id.state', 'sab_revision_of_id.sab_offer_release_state',
     'sab_revision_of_id.sab_project_id', 'sab_revision_of_id.partner_id',

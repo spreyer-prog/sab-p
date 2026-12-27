@@ -165,7 +165,8 @@ class SabOfferPositionDialog(models.Model):
             return super()._sab_apply_project_position(vals, order)
         code = (vals.get('lv_position', existing.lv_position if existing else False) or '').strip()
         has_article = vals.get('calculation_item_id', existing.calculation_item_id.id if existing else False) or vals.get(
-            'odoo_product_id', existing.odoo_product_id.id if existing else False)
+            'odoo_product_id', existing.odoo_product_id.id if existing else False) or vals.get(
+            'sab_free_position', existing.sab_free_position if existing else False)
         if (vals.get('is_ntg') is True and not code.upper().startswith('NTG')
                 and mode != 'new_lv' and has_article
                 and not (existing and existing.sab_project_price_bound)):

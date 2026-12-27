@@ -22,7 +22,7 @@
                     </group>
                     <group>
                         <field name="offer_net"/>
-                        <field name="ntg_net" help="Summe der neuen NTG-Positionen vor einem eventuellen Objektnachlass."/>
+                        <field name="ntg_net" help="Summe der Mehrmengen und neuen NTG-Positionen vor einem eventuellen Objektnachlass."/>
                     </group>
                 </group>
                 <group>
