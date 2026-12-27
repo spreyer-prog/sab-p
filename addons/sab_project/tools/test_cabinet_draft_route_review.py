@@ -105,9 +105,10 @@ class DraftRouteReview(unittest.TestCase):
         env = Env({'stock.move': MoveModel(moves)})
         env.company, env.unit = company, unit
         self.picking = Record(ensure_one=lambda: None, env=env, sab_dispatch_order_id=order,
-                              state='draft', return_id=False, company_id=company, partner_id=partner,
+                              state='draft', return_id=False, sab_direct_dispatch=False, company_id=company, partner_id=partner,
                               move_ids=moves, picking_type_id=ptype, location_id=source, location_dest_id=dest,
                               _sab_cabinet_return_review_reason=lambda: 'return branch')
+        move.picking_id = self.picking
         self.move, self.product, self.material = move, product, material
 
     def test_valid_draft_and_assigned(self):

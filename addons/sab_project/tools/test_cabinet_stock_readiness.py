@@ -78,12 +78,17 @@ class CabinetStockReadiness(unittest.TestCase):
 
         env = Env({'stock.quant': self.quant})
         env.user = N(has_group=lambda group: True)
-        self.draft = N(ensure_one=lambda: None, env=env, company_id=self.company,
+        self.draft = N(ensure_one=lambda: None, env=env, company_id=self.company, sab_direct_dispatch=False,
                        location_id=self.source, picking_type_id=self.ptype,
                        sab_cabinet_draft_review_reason=lambda: False,
                        move_ids=Records([N(product_id=self.a, product_uom_qty=1),
                                          N(product_id=self.a, product_uom_qty=2),
                                          N(product_id=self.b, product_uom_qty=1)]))
+
+    def test_direct_delivery_never_reads_stock(self):
+        self.draft.sab_direct_dispatch = True
+        self.assertEqual(check(self.draft), [])
+        self.assertFalse(self.quant.calls)
 
     def test_aggregate_and_missing(self):
         rows = check(self.draft)

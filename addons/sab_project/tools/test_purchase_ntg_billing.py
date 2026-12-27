@@ -516,8 +516,15 @@ class TestPurchaseNtgBilling(unittest.TestCase):
     def check_review_billing(self, *, state='cancel', review=True, source=None):
         rows = [NS(sab_purchase_ntg_review=review, state=state,
                    sab_purchase_ntg_source_ids=[source] if source else [])] if review is not None else []
-        return context['_check_original_purchase_ntg_billing'](
-            NS(order_line=[self.line], sab_purchase_ntg_review_ids=rows), [self.pending])
+        def no_direct_delivery(domain, limit):
+            self.assertIn(('sab_dispatch_order_id', '=', 15), domain)
+            self.assertIn(('sab_direct_dispatch', '=', True), domain)
+            self.assertIn(('state', '!=', 'cancel'), domain)
+            self.assertEqual(limit, 1)
+            return 0
+        pickings = NS(sudo=lambda: NS(search_count=no_direct_delivery))
+        order = NS(id=15, env={'stock.picking': pickings}, order_line=[self.line], sab_purchase_ntg_review_ids=rows)
+        return context['_check_original_purchase_ntg_billing'](order, [self.pending])
 
     def test_resolved_review_excess_quantity(self):
         self.add(self.posted, 4)

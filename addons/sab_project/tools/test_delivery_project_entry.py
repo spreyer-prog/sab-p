@@ -30,11 +30,25 @@ class DeliveryProjectEntry(unittest.TestCase):
                     records._compute_sab_can_create_cabinet_delivery()
                     self.assertEqual([r.sab_can_create_cabinet_delivery for r in records], [manager and stock] * 2)
 
+    def test_project_selector_limits_delivery_to_released_cabinets(self):
+        source = (ROOT / 'models/sab_dispatch_booking.py').read_text(encoding='utf-8')
+        cls = next(node for node in ast.parse(source).body
+                   if isinstance(node, ast.ClassDef) and node.name == 'ProjectDispatchSelection')
+        action = next(node for node in cls.body if isinstance(node, ast.FunctionDef)
+                      and node.name == 'action_sab_choose_dispatch')
+        ns = {'_': lambda value: value}
+        exec(compile(ast.Module(body=[action], type_ignores=[]), 'selection.py', 'exec'), ns)
+        project = SimpleNamespace(action_view_sab_dispatch_releases=lambda: {'domain': [('project_id', '=', 13)]})
+        domain = ns[action.name](project)['domain']
+        self.assertIn(('project_id', '=', 13), domain)
+        self.assertIn(('state', '=', 'done'), domain)
+        self.assertIn(('sab_dispatch_approved_at', '!=', False), domain)
+
     def test_both_project_views_bind_real_action_and_role_field(self):
         for filename in ('sab_project_overview_views.xml', 'project_project_views.xml'):
             with self.subTest(filename=filename):
                 root = ET.parse(ROOT / 'views' / filename)
-                buttons = root.findall(".//button[@name='action_sab_create_cabinet_delivery_draft']")
+                buttons = root.findall(".//button[@name='action_sab_choose_dispatch']")
                 self.assertEqual(len(buttons), 1)
                 self.assertEqual(buttons[0].get('type'), 'object')
                 self.assertIn('not sab_can_create_cabinet_delivery', buttons[0].get('invisible', ''))
