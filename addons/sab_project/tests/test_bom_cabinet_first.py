@@ -2217,6 +2217,9 @@ class TestCabinetFirstBom(TransactionCase):
             production.action_sab_prepare_cabinet_delivery()['res_id'])
         self.assertEqual(wizard.line_ids.product_id, move.product_id)
         self.assertEqual(wizard.line_ids.eligible_product_ids, move.product_id)
+        rows = {r['name']: r for r in order._sab_cabinet_evaluation_rows(order)}
+        self.assertEqual(rows['UV1']['finished_value'], 300.0)
+        self.assertIsNone(rows['UV2']['finished_value'])
 
     def test_sab_cabinet_evaluation_includes_unstarted_and_booked_hours(self):
         self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
@@ -2242,6 +2245,8 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIsNone(by_name['UV2']['actual'])
         self.assertEqual(by_name['UV1']['material'], 60.0)
         self.assertEqual(by_name['UV2']['material'], 60.0)
+        self.assertEqual(by_name['UV1']['ntg_planned'], 0.0)
+        self.assertEqual(by_name['UV1']['planned_with_ntg'], by_name['UV1']['planned'])
         self.assertIn('UV1', order.sab_cabinet_evaluation_html)
         self.assertIn('UV2', order.sab_cabinet_evaluation_html)
         self.assertIn('2.50 h', order.sab_cabinet_evaluation_html)

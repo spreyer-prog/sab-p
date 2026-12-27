@@ -19,6 +19,28 @@ def _sum_known(values):
     return result if isfinite(result) else None
 
 
+def _documented_cabinet_hours(entries, cabinet_ids):
+    """Only additive approved snapshot rows, never copied offer lines."""
+    result = dict.fromkeys(cabinet_ids, 0.0)
+    sources, lines = set(), set()
+    for entry in entries:
+        cabinet_id = entry.get('cabinet_origin_id')
+        source_id = entry.get('material_id')
+        line_id = entry.get('calculation_line_id')
+        quantity, minutes = entry.get('quantity'), entry.get('minutes_per_unit')
+        if (any(type(key) is not int or key <= 0 for key in (cabinet_id, source_id, line_id))
+                or cabinet_id not in result or source_id in sources or line_id in lines
+                or any(type(value) not in (int, float) or not isfinite(value)
+                       for value in (quantity, minutes)) or quantity <= 0 or minutes < 0):
+            raise ValueError('Unklare NTG-Planzeitzuordnung')
+        sources.add(source_id)
+        lines.add(line_id)
+        result[cabinet_id] += quantity * minutes / 60.0
+        if not isfinite(result[cabinet_id]):
+            raise ValueError('Ungültige NTG-Planzeit')
+    return result
+
+
 def _cost_status(known, uncertain, incomplete, currency):
     if uncertain:
         return _('%s (bekannt; weitere Zuordnung prüfen)') % _money(known, currency)
@@ -64,7 +86,7 @@ class SaleOrderCabinetEvaluation(models.Model):
         orders = orders.filtered(lambda order: order.state in ('sale', 'done')
                                   and not order.sab_purchase_ntg_review)
         # Revisionsabrechnung is separate; never add copied contract positions.
-        notice = _('Beauftragte Originalaufträge des Projekts. Nachträge getrennt; deren zusätzliche Planzeiten sind hier noch nicht zugeordnet.')
+        notice = _('Beauftragte Originalaufträge des Projekts. Dokumentierte zusätzliche NTG-Planzeiten sind separat ausgewiesen; offene und abweichende Nachträge sind nicht eingerechnet.')
         return orders, notice
 
     def _sab_cabinet_ordered_ek(self, bom):
@@ -126,6 +148,50 @@ class SaleOrderCabinetEvaluation(models.Model):
                 uncertain = True
         return total, uncertain, incomplete
 
+    def _sab_documented_cabinet_plan(self, order, cabinets):
+        """Read only matching, customer-approved additive NTG snapshots."""
+        empty = dict.fromkeys(cabinets.ids, None)
+        if order.state not in ('sale', 'done'):
+            return empty, {}, _('Noch kein Auftrag')
+        try:
+            reviews = order.sudo().sab_purchase_ntg_review_ids.with_env(self.env)
+            reviews.check_access('read')
+            entries, references = [], {}
+            pending = 0
+            for review in reviews:
+                if (not review.sab_purchase_ntg_review or review.sab_revision_of_id != order
+                        or review.sab_project_id != order.sab_project_id
+                        or review.company_id != order.company_id or review.currency_id != order.currency_id):
+                    raise ValueError('Nachtragsherkunft nicht eindeutig')
+                status = review.sab_purchase_ntg_overview_status
+                if status == 'stale':
+                    raise ValueError('Dokumentierter Nachtrag weicht ab')
+                if status == 'open':
+                    pending += 1
+                    continue
+                if status in ('no_bill', 'cancelled'):
+                    continue
+                if status != 'documented':
+                    raise ValueError('Nachtragsstand nicht eindeutig')
+                snapshot = review.sab_purchase_ntg_approved_snapshot
+                if (not isinstance(snapshot, dict) or snapshot.get('origin_id') != order.id
+                        or snapshot.get('currency_id') != order.currency_id.id
+                        or not isinstance(snapshot.get('lines'), list) or not snapshot['lines']):
+                    raise ValueError('NTG-Nachweis unvollständig')
+                for entry in snapshot['lines']:
+                    if not isinstance(entry, dict):
+                        raise ValueError('NTG-Zeile ungültig')
+                    cabinet_id = entry.get('cabinet_origin_id')
+                    entries.append(entry)
+                    references.setdefault(cabinet_id, []).append(
+                        '%s / %s' % (review.sab_offer_reference or review.name, entry.get('lv_position') or '–'))
+            hours = _documented_cabinet_hours(entries, cabinets.ids)
+            status = (_('%s offene Nachträge nicht eingerechnet') % pending if pending
+                      else _('Dokumentierter Stand'))
+            return hours, {key: ', '.join(values) for key, values in references.items()}, status
+        except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+            return empty, {}, _('NTG-Planzeit nicht eindeutig / nicht lesbar')
+
     def _sab_cabinet_evaluation_rows(self, orders):
         env = self.env
         rows = []
@@ -133,6 +199,7 @@ class SaleOrderCabinetEvaluation(models.Model):
             calc = order.sudo().sab_calculation_line_ids.with_env(env)
             calc.check_access('read')
             cabinets = calc.filtered(lambda line: line.line_type == 'cabinet').sorted(key=lambda line: (line.sequence, line.id))
+            ntg_hours, ntg_refs, ntg_status = self._sab_documented_cabinet_plan(order, cabinets)
             boms = env['sab.project.bom'].sudo().search([
                 ('order_id', '=', order.id), ('bom_scope', '=', 'cabinet'),
             ]).with_env(env)
@@ -149,6 +216,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                     raise ValidationError(_('Mehrere Fertigungsaufträge je Verteiler.'))
                 row = {'name': cabinet.description, 'order': order.sab_offer_reference or order.name,
                        'qty': cabinet.quantity, 'currency': order.currency_id,
+                       'cost_currency': order.company_id.currency_id,
+                       'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
+                       'ntg_status': ntg_status, 'finished_value': None,
                        'material': _sum_known(items.mapped('material_purchase_total')),
                        'auxiliary': _sum_known(items.mapped('auxiliary_purchase_total')),
                        'mechanical': _sum_known([v / 60 for v in items.mapped('mechanical_time_minutes')]),
@@ -158,6 +228,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'uncertain': False, 'incomplete': True, 'actual': None, 'draft': None,
                        'issued': None, 'labor': None, 'state': _('Nicht begonnen'),
                        'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None}
+                row['planned_with_ntg'] = _sum_known((row['planned'], row['ntg_planned']))
                 if order.state in ('sale', 'done'):
                     try:
                         row['ordered'], row['uncertain'], row['incomplete'] = self._sab_cabinet_ordered_ek(bom)
@@ -188,6 +259,16 @@ class SaleOrderCabinetEvaluation(models.Model):
                             row['issued'] = cost['native']
                     except (AccessError, ValidationError, ValueError):
                         pass
+                    try:
+                        output = production._sab_finished_output_move()
+                        if (output and output.state == 'done' and output.company_id == order.company_id
+                                and output.sab_finished_booked_by_id
+                                and isfinite(output.sab_finished_value) and output.sab_finished_value > 0
+                                and not order.company_id.currency_id.compare_amounts(
+                                    output.value, output.sab_finished_value)):
+                            row['finished_value'] = output.sab_finished_value
+                    except (AccessError, ValidationError, ValueError):
+                        pass
                 rows.append(row)
         return rows
 
@@ -206,39 +287,43 @@ class SaleOrderCabinetEvaluation(models.Model):
                 def pair(row, key):
                     return '%s / %s' % (hours(row[key]), hours(row['actual_' + key]))
                 def delta(row):
-                    if row['actual'] is None or row['planned'] is None:
+                    if row['actual'] is None or row['planned_with_ntg'] is None:
                         return _('Nicht erfasst')
-                    diff = row['actual'] - row['planned']
+                    diff = row['actual'] - row['planned_with_ntg']
                     label = '%+.2f h' % diff
-                    if row['planned']:
-                        label += ' (%+.1f %%)' % (100 * diff / row['planned'])
+                    if row['planned_with_ntg']:
+                        label += ' (%+.1f %%)' % (100 * diff / row['planned_with_ntg'])
                     return Markup('<span class="%s">%s</span>') % (
                         'text-danger' if diff > 0 else 'text-success' if diff < 0 else '', label)
                 money_rows, time_rows = [], []
                 for row in rows:
                     currency = row['currency']
+                    cost_currency = row['cost_currency']
                     label = '%s / %s' % (row['order'], row['name'])
                     money_rows.append((label, '%g' % row['qty'], _money(row['material'], currency),
-                        _cost_status(row['ordered'], row['uncertain'], row['incomplete'], currency),
+                        _cost_status(row['ordered'], row['uncertain'], row['incomplete'], cost_currency),
                         _money(row['auxiliary'], currency), _('Nicht separat erfasst'),
-                        _money(row['issued'], currency), _money(row['labor'], currency)))
-                    time_rows.append((label, row['state'], hours(row['planned']), hours(row['actual']),
-                        delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
-                        hours(row['draft'])))
+                        _money(row['issued'], cost_currency), _money(row['labor'], cost_currency),
+                        _money(row['finished_value'], cost_currency)))
+                    time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
+                        hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
+                        hours(row['draft']), row['ntg_status'], row['ntg_reference']))
                 if rows and len({row['currency'].id for row in rows}) == 1:
                     currency = rows[0]['currency']
+                    cost_currency = rows[0]['cost_currency']
                     total = {key: _sum_known(row[key] for row in rows) for key in
-                             ('material', 'ordered', 'auxiliary', 'issued', 'labor', 'planned', 'actual',
+                             ('material', 'ordered', 'auxiliary', 'issued', 'labor', 'finished_value', 'planned', 'ntg_planned', 'planned_with_ntg', 'actual',
                               'mechanical', 'wiring', 'testing', 'actual_mechanical', 'actual_wiring',
                               'actual_testing', 'draft')}
                     money_rows.append((_('Gesamt'), '', _money(total['material'], currency),
                         _cost_status(total['ordered'], any(r['uncertain'] for r in rows),
-                                     any(r['incomplete'] for r in rows), currency),
+                                     any(r['incomplete'] for r in rows), cost_currency),
                         _money(total['auxiliary'], currency), _('Nicht separat erfasst'),
-                        _money(total['issued'], currency), _money(total['labor'], currency)))
-                    time_rows.append((_('Gesamt'), '', hours(total['planned']), hours(total['actual']),
-                        delta(total), pair(total, 'mechanical'), pair(total, 'wiring'), pair(total, 'testing'),
-                        hours(total['draft'])))
+                        _money(total['issued'], cost_currency), _money(total['labor'], cost_currency),
+                        _money(total['finished_value'], cost_currency)))
+                    time_rows.append((_('Gesamt'), '', hours(total['planned']), hours(total['ntg_planned']),
+                        hours(total['planned_with_ntg']), hours(total['actual']), delta(total), pair(total, 'mechanical'), pair(total, 'wiring'), pair(total, 'testing'),
+                        hours(total['draft']), '', ''))
                 project_entries = order.env['sab.time.entry'].sudo().search([
                     ('project_id', '=', order.sab_project_id.id), ('production_order_id', '=', False),
                     ('state', '=', 'confirmed')]).with_env(order.env)
@@ -252,12 +337,13 @@ class SaleOrderCabinetEvaluation(models.Model):
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist'),
-                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten')], money_rows),
+                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert')], money_rows),
                     _('Fertigungszeiten Soll / Ist'),
-                    _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll gesamt'), _('Ist gebucht'),
-                            _('Abweichung'), _('Mechanik Soll / Ist'), _('Verdrahtung Soll / Ist'),
-                            _('Prüfung Soll / Ist'), _('Offene Zeit')], time_rows),
+                    _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll Ursprung'), _('NTG genehmigt'),
+                            _('Soll inkl. NTG'), _('Ist gebucht'), _('Abweichung inkl. NTG'),
+                            _('Mechanik Ursprung / Ist'), _('Verdrahtung Ursprung / Ist'),
+                            _('Prüfung Ursprung / Ist'), _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial ist bisher Kalkulationsbestandteil, keine eigene physische Stücklistenposition. Bestell-EK ist nicht der gebuchte Entnahmewert; beide nicht addieren. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial ist bisher Kalkulationsbestandteil, keine eigene physische Stücklistenposition. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Bestell-EK, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

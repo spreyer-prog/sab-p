@@ -49,6 +49,7 @@ class TestManualNtg(unittest.TestCase):
         check = context['_manual_values']
         self.assertEqual(check(' SYN ', 0, True), ('SYN', 0))
         self.assertEqual(check('SYN', 18.5, True), ('SYN', 18.5))
+        self.assertEqual(check('SYN', 18.5, False), ('SYN', 18.5))
 
     def test_invalid_manual_input(self):
         check = context['_manual_values']
@@ -199,7 +200,18 @@ class TestManualNtg(unittest.TestCase):
         source.sab_purchase_ntg_calculation_ids = []
         wizard.confirm_time = False
         compute(model)
+        self.assertTrue(wizard.preview_ready)
+        self.assertEqual(wizard.preview_total_minutes, 37)
+        self.assertEqual(wizard.preview_total_vk, '77.00 EUR')
+        wizard.work_minutes = 0
+        compute(model)
         self.assertFalse(wizard.preview_ready)
+        self.assertFalse(wizard.preview_total_vk)
+        wizard.confirm_time = True
+        compute(model)
+        self.assertTrue(wizard.preview_ready)
+        self.assertEqual(wizard.preview_total_minutes, 0)
+        self.assertEqual(wizard.preview_total_vk, '40.00 EUR')
 
     def test_role_gate(self):
         check = context['_check_manual_user']

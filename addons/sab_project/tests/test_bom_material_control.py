@@ -1466,6 +1466,9 @@ class TestMaterialControl(TransactionCase):
                                if not row.display_type and not row.is_downpayment)
         self.assertEqual(controlling.contract_basis_status, 'open')
         self.assertAlmostEqual(controlling.offer_amount, contractual_base, places=2)
+        open_evaluation = order.sudo()._sab_cabinet_evaluation_rows(order.sudo())
+        self.assertEqual(open_evaluation[0]['ntg_planned'], 0.0)
+        self.assertIn('offene Nachträge', open_evaluation[0]['ntg_status'])
         revision.write({'sab_purchase_ntg_approval_reference': 'SYN documented customer order'})
         revision.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
@@ -1478,6 +1481,12 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(entry['component_quantities'], [[c.id, c.quantity_per_unit]
                          for c in line.component_snapshot_ids.sorted('id')])
         self.assertEqual(entry['net'], line.recommended_net_price)
+        evaluation = order.sudo()._sab_cabinet_evaluation_rows(order.sudo())
+        self.assertEqual(len(evaluation), 1)
+        self.assertAlmostEqual(evaluation[0]['ntg_planned'], entry['quantity'] * entry['minutes_per_unit'] / 60.0)
+        self.assertAlmostEqual(evaluation[0]['planned_with_ntg'],
+                               evaluation[0]['planned'] + evaluation[0]['ntg_planned'])
+        self.assertIn(entry['lv_position'], evaluation[0]['ntg_reference'])
         revision.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(purchase.order_line.ids, before_purchase_ids)
         self.assertEqual(package.purchase_requirement_ids.ids, before_requirement_ids)
