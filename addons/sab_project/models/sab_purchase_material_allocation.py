@@ -402,7 +402,7 @@ class _CommercialDifference(Exception):
 class PurchaseOrderSabMaterialGrouping(models.Model):
     _inherit = 'purchase.order'
 
-    def _sab_consolidate_material_lines(self, *, new_draft=False):
+    def _sab_consolidate_material_lines(self, *, new_draft=False, only_line_id=None):
         from .sab_free_stock_aggregation import (
             order_has_booking_history, order_commercial_totals, same_commercial_totals,
         )
@@ -424,6 +424,14 @@ class PurchaseOrderSabMaterialGrouping(models.Model):
         lines.invalidate_recordset()
         if order_has_booking_history(self):
             return False
+        # The add-article action may group only the compatible set containing
+        # its newly created stock row, never unrelated existing draft groups.
+        if only_line_id is not None:
+            added = lines.filtered(lambda row: row.id == only_line_id)
+            if (len(added) != 1 or not added.sab_free_stock_article_id
+                    or added.sab_material_allocation_grouped):
+                return False
+            lines = lines.filtered(lambda row: row.product_id == added.product_id)
         groups = {}
         for line in lines:
             key = _commercial_key(line)
@@ -431,7 +439,7 @@ class PurchaseOrderSabMaterialGrouping(models.Model):
                 groups.setdefault(key, []).append(line.id)
         changed = False
         for key, ids in groups.items():
-            if len(ids) < 2:
+            if len(ids) < 2 or (only_line_id is not None and only_line_id not in ids):
                 continue
             group = self.env['purchase.order.line'].browse(ids)
             project_lines = group.filtered('sab_purchase_requirement_id')

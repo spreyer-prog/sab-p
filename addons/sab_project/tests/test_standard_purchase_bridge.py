@@ -2440,10 +2440,30 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertFalse(independent.sab_project_ids)
 
 
+    def test_free_stock_added_to_project_keeps_different_terms(self):
+        _cabinet, _total, _package, requirement = self._create_released_package(quantity=2.0)
+        action = requirement.action_create_standard_purchase_orders()
+        order = self.env['purchase.order'].browse(action['domain'][0][2])
+        bound = requirement.odoo_purchase_line_id
+        original = (bound.name, bound.price_unit, bound.date_planned, bound.product_qty)
+        for planned, price in ((bound.date_planned + timedelta(days=1), bound.price_unit),
+                               (bound.date_planned, bound.price_unit + 1)):
+            extra = self.env['sab.native.stock.extra'].browse(order.action_sab_add_free_stock()['res_id'])
+            extra.write({'article_id': self.supplier_product.id, 'quantity': 5,
+                         'price_unit': price, 'requested_delivery_at': planned})
+            extra.action_add()
+            self.assertNotEqual(extra.result_line_id, bound)
+            self.assertEqual(extra.result_line_id.product_qty, 5)
+            self.assertEqual(extra.result_line_id.date_planned, planned)
+        self.assertEqual(len(order.order_line), 3)
+        self.assertEqual(requirement.odoo_purchase_line_id, bound)
+        self.assertEqual((bound.name, bound.price_unit, bound.date_planned, bound.product_qty), original)
+        self.assertFalse(order.picking_ids or order.invoice_ids)
+
     def test_receipt_entry_combines_classified_project_and_free_stock(self):
         self._exercise_mixed_project_free_stock_receipt()
 
-    def _exercise_mixed_project_free_stock_receipt(self):
+    def _exercise_mixed_project_free_stock_receipt(self, *, automatic=False):
         from odoo.tests import Form
         from .native_mixed_allocation_assertions import assert_mixed_allocation_snapshot
         _cabinet, _total, _package, requirement = self._create_released_package(quantity=2.0)
@@ -2453,10 +2473,20 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         bound = requirement.odoo_purchase_line_id
         self.assertEqual(bound.product_qty, 2)
         extra = self.env['sab.native.stock.extra'].browse(order.action_sab_add_free_stock()['res_id'])
-        extra.write({'article_id': self.supplier_product.id, 'quantity': 5,
-                     'price_unit': bound.price_unit})
+        values = {'article_id': self.supplier_product.id, 'quantity': 5,
+                  'price_unit': bound.price_unit}
+        if automatic:
+            values['requested_delivery_at'] = bound.date_planned
+        extra.write(values)
         extra.action_add()
         free = extra.result_line_id
+        if automatic:
+            self.assertEqual(free, bound, 'Matching explicit delivery time must group immediately')
+            self.assertEqual(order.order_line, bound)
+            self.assertEqual(bound.product_qty, 7)
+            extra.action_add()
+            self.assertEqual(extra.result_line_id, bound)
+            self.assertEqual(bound.product_qty, 7)
         if free != bound:
             free.write({'date_planned': bound.date_planned})
             self.env.flush_all()
@@ -2465,8 +2495,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             self.assertEqual(free.product_uom_id, bound.product_uom_id)
             self.assertEqual(free.price_unit, bound.price_unit)
             self.assertEqual(free.discount, bound.discount)
-        # Explicit draft merge must also support this compatible mixed pair.
-        order.action_sab_merge_selected_orders()
+        # Preserve a separate regression for the explicit draft merge path.
+        if not automatic:
+            order.action_sab_merge_selected_orders()
         self.env.flush_all()
         order.invalidate_recordset(['order_line'])
         requirement.invalidate_recordset(['odoo_purchase_line_id'])
@@ -3761,7 +3792,7 @@ from odoo.tests import tagged
 class TestSabNativeAggregationPending(TestSabStandardPurchaseBridge):
     def test_pending_native_mixed_project_stock(self):
         import logging
-        native_count = self._exercise_mixed_project_free_stock_receipt()
+        native_count = self._exercise_mixed_project_free_stock_receipt(automatic=True)
         logging.getLogger(__name__).info(
             'SAB_MIXED_AGGREGATION_E2E: project-stock-receipt-return verified')
         self.assertEqual(native_count, 1,

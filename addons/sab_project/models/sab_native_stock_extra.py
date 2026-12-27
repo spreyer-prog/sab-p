@@ -127,6 +127,24 @@ def _check_material_usage(order):
         ) % ', '.join(missing))
 
 
+def _consolidate_added_free_stock_line(line, *, same_timestamp=False):
+    """Use native mixed grouping for an explicitly matching delivery time."""
+    order, env = line.order_id, line.env
+    if same_timestamp and len(order.order_line) > 1:
+        rows = line._sab_allocation_rows()
+        if len(rows) != 1 or not rows.stock_article_id:
+            raise ValidationError(_('Lagerzusatz benötigt genau eine persistierte Lagerzuordnung.'))
+        if order._sab_consolidate_material_lines(only_line_id=line.id):
+            rows.invalidate_recordset(['purchase_line_id'])
+            survivor = rows.purchase_line_id.with_env(env)
+            survivor.check_access('read')
+            if survivor.order_id != order or not survivor.sab_material_allocation_grouped:
+                raise ValidationError(_('Die gemeinsame Bestellposition ist nicht eindeutig nachgewiesen.'))
+            survivor._sab_check_persisted_material_allocations()
+            return survivor
+    return consolidate_new_free_stock_line(line, same_timestamp=same_timestamp)
+
+
 def _check_extra_order_material_identity(order, result=None):
     """Keep every existing source intact, including rows a merge may absorb."""
     order.invalidate_recordset(['order_line'])
@@ -605,7 +623,7 @@ class SabNativeStockExtra(models.TransientModel):
                 "date_planned": _extra_delivery_at(article, self.requested_delivery_at),
                 "sab_free_stock_article_id": article.id,
             })
-            line = consolidate_new_free_stock_line(line, same_timestamp=bool(self.requested_delivery_at))
+            line = _consolidate_added_free_stock_line(line, same_timestamp=bool(self.requested_delivery_at))
             _check_extra_order_material_identity(order, line)
             super(SabNativeStockExtra, self).write({"result_line_id": line.id, "completed": True})
         return {"type": "ir.actions.act_window_close"}
