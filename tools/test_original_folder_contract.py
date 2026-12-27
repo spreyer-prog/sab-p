@@ -42,5 +42,20 @@ class OriginalFolderContract(unittest.TestCase):
         self.assertFalse(check({}, identity, "SN1", "SN1"))
 
 
+    def test_batch_exact_bytes(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        data = module.package_cabinets(2, [(1, b'first'), (2, b'second')])
+        with ZipFile(BytesIO(data)) as archive:
+            self.assertEqual(archive.namelist(), ['Schrank-001.zip', 'Schrank-002.zip'])
+            self.assertEqual(archive.read('Schrank-001.zip'), b'first')
+            self.assertEqual(archive.read('Schrank-002.zip'), b'second')
+
+    def test_batch_invalid_sets(self):
+        for count, entries in [(0, []), (2, [(1, b'a')]), (2, [(1,b'a'),(1,b'b')]), (1, [(2,b'a')]), (1, [(True,b'a')]), (1, [(1,b'')]), (1, [(1,'text')])]:
+            with self.subTest(count=count, entries=entries), self.assertRaises(ValueError):
+                module.package_cabinets(count, entries)
+
+
 if __name__ == "__main__":
     unittest.main()

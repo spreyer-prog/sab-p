@@ -190,3 +190,23 @@ def package(data, values, checks, plate, materials):
             'Arbeitskopie. Freigaben nur im Prüfprozess. Messprotokoll bei Bedarf.\n'
             f'Materialliste: {len(materials)} zugeordnete Bestellpositionen.\n')
     return output.getvalue()
+
+
+
+def package_cabinets(count, entries):
+    """One original folder per physical cabinet; reject incomplete/duplicate sets."""
+    if type(count) is not int or count < 1:
+        raise ValueError('Ungültige Schrankanzahl.')
+    output = BytesIO()
+    seen = set()
+    with ZipFile(output, 'w', ZIP_DEFLATED) as archive:
+        for number, content in entries:
+            if type(number) is not int or not 1 <= number <= count or number in seen:
+                raise ValueError('Schrankzuordnung nicht eindeutig.')
+            if not isinstance(content, bytes) or not content:
+                raise ValueError('Fertigungsmappe fehlt.')
+            seen.add(number)
+            archive.writestr('Schrank-%03d.zip' % number, content)
+        if len(seen) != count:
+            raise ValueError('Nicht alle physischen Schränke sind vorhanden.')
+    return output.getvalue()

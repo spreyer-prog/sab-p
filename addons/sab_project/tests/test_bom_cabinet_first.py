@@ -1118,6 +1118,44 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertFalse(production.sab_dispatch_approved_at)
         self.assertFalse(production.sab_dispatch_approved_by_id)
 
+    def test_original_batch_exports_each_physical_cabinet(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        from unittest.mock import patch
+        from odoo.exceptions import UserError, AccessError
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'), quantities=(2, 1))
+        first, second = self.cabinets(order)
+        (first | second).action_release()
+        production = self.env['sab.production.order'].browse(first.action_create_production_order()['res_id'])
+        other = self.env['sab.production.order'].browse(second.action_create_production_order()['res_id'])
+        with self.assertRaises(UserError):
+            production.action_sab_original_batch()
+        production.action_prepare_production_documents()
+        other.action_prepare_production_documents()
+        docs = production._sab_original_batch_documents()
+        self.assertEqual(docs.mapped('cabinet_instance_no'), [1, 2])
+        self.assertEqual(docs.cabinet_bom_id, first)
+        action = production.action_sab_original_batch()
+        self.assertEqual(action['url'], '/sab/original-folder-batch/%d' % production.id)
+        def synthetic_export(doc):
+            return ('SYN-%d-%d' % (doc.cabinet_bom_id.id, doc.cabinet_instance_no)).encode()
+        with patch.object(type(docs), '_sab_original_export', synthetic_export):
+            data = production._sab_original_batch_export()
+        with ZipFile(BytesIO(data)) as archive:
+            self.assertEqual(archive.namelist(), ['Schrank-001.zip', 'Schrank-002.zip'])
+            self.assertEqual(archive.read('Schrank-001.zip'), synthetic_export(docs[0]))
+            self.assertEqual(archive.read('Schrank-002.zip'), synthetic_export(docs[1]))
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN batch reader', 'login': 'syn.batch.reader@example.invalid',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])],
+        })
+        with self.assertRaises(AccessError):
+            production.with_user(user).action_sab_original_batch()
+        docs[1].unlink()
+        with self.assertRaises(UserError):
+            production._sab_original_batch_export()
+
     def test_production_documents_follow_own_cabinet_and_complete_print_selection(self):
         from ..models.sab_production_document import PRODUCTION_DOCUMENT_TYPES
         from ..models.sab_production_document_printing import EXTRA_PRODUCTION_DOCUMENT_TYPES

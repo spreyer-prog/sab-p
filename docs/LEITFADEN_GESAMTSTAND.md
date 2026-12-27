@@ -548,3 +548,8 @@ Ein automatisch eingeplanter Auftrag ohne begonnene Arbeit oder Folgebelege läs
 ### Herstellkosten bei Einlagerung ab 19.0.5.178.399
 
 Im Dialog „Fertigprodukt einlagern“ werden belegte Materialentnahmen und gebuchte Lohnkosten automatisch zusammengefasst. Nur zusätzlich belegtes, noch nicht enthaltenes Hilfsmaterial und übrige Herstellkosten getrennt eingeben und begründen. Auch null Zusatzkosten ausdrücklich prüfen und bestätigen. Der berechnete Gesamtwert wird vor der Buchung gegen die aktuellen Direktkosten geprüft; bei Änderungen „Gebuchte Kosten aktualisieren“ wählen und erneut bestätigen. Die Einlagerung speichert die Kostenaufteilung unveränderlich. Die Verteilerauswertung zeigt sie separat; historische Einlagerungen ohne Aufteilung bleiben ungeklärt. Keine erneute Entnahme von Bauteilen.
+
+
+### Originalmappen als Sammeldownload (.400)
+
+Fertigung → Fertigungsauftrag → Originalmappen aller Schränke (ZIP). Zuerst vollständige Fertigungsdokumente vorbereiten. Für jede physische Instanz entsteht eine separate ZIP mit den fünf Originaldateien und Druckhinweisen; die Einzelausgabe bleibt verfügbar. Keine automatische Prüfungsfreigabe, kein Druck und keine Makroausführung.

@@ -22,4 +22,16 @@
             </xpath>
         </field>
     </record>
+    <record id="sab_original_production_batch_form" model="ir.ui.view">
+        <field name="name">sab.production.order.original.batch</field>
+        <field name="model">sab.production.order</field>
+        <field name="inherit_id" ref="sab_project.view_sab_production_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form/header" position="inside">
+                <button name="action_sab_original_batch" type="object" string="Originalmappen aller Schränke (ZIP)"
+                        groups="project.group_project_manager" invisible="not sab_dispatch_cabinet_name"
+                        help="Je physischem Schrank eine eigene Originalmappe. Keine Druck- oder Prüfungsfreigabe."/>
+            </xpath>
+        </field>
+    </record>
 </odoo>

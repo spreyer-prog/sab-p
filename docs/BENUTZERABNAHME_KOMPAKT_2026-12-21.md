@@ -897,3 +897,8 @@ GitHub-API verfügbar; direkter Checkout und Odoo.sh-DNS fehlgeschlagen, isolier
 ## 27.12.2026 – .399: automatisch abgeleiteter Direktkostenwert und belegte Zusatzkosten bei Einlagerung
 
 Pos. 1/2: Gebuchte Material-/Lohnkosten direkt im Einlagerungsdialog übernehmen, Hilfsmaterial und übrige zusätzliche Herstellkosten mit Nachweis getrennt bestätigen, Herstellwert automatisch summieren. Vor Buchung tatsächliche Direktkosten erneut prüfen; Abweichung sperrt. Unveränderliche Aufteilung im nativen Beleg, in der Verteilerauswertung separat sichtbar. Unbekannte Altwerte bleiben unbekannt. Keine automatische Gemeinkosten-/Hilfsmaterialverbrauchsbuchung; vollständige reale Materialquellen-/Finanz- und Enterprise-Abnahme offen. [Nachweis](FINISHED_COST_BREAKDOWN_19.0.5.178.399.md).
+
+
+## 27.12.2026 – .400: Originalmappen aller physischen Schränke
+
+Ein Sammeldownload direkt am Fertigungsauftrag für den vollständigen Schrankumfang; separate Originalmappe je physischem Schrank, vorhandener Einzel-Export wiederverwendet. Kein implizites Erzeugen, keine Freigabe, kein Druck. Ausgang .399 native CI erfolgreich (570 Tests). Neue ZIP-Helferprüfungen erfolgreich, native Kandidaten-CI und tatsächliche Originalvorlagen/Excel-Makros/Drucker/Enterprise-Abnahme offen. [Nachweis](ORIGINAL_FOLDER_BATCH_19.0.5.178.400.md).

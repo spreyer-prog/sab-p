@@ -2,10 +2,11 @@ import base64
 from zipfile import BadZipFile
 
 from odoo import api, fields, http, models
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.http import request
 
-from .sab_original_excel import package, templates, protocol_matches_print_identity
+from .sab_original_excel import package, templates, protocol_matches_print_identity, package_cabinets
+from .sab_production_dispatch import dispatch_quantity
 from .sab_production_document import PRODUCTION_TEST_CHECK_CODES, FINAL_INSPECTION_CHECK_CODES
 
 
@@ -150,6 +151,48 @@ class ProductionDocument(models.Model):
         return package(base64.b64decode(data), values, checks, plate, self._sab_original_material())
 
 
+
+class ProductionOrderOriginalFolder(models.Model):
+    _inherit = 'sab.production.order'
+
+    def _sab_original_batch_documents(self):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.env.user.has_group('project.group_project_manager'):
+            raise AccessError('Nur die Projektleitung darf die Originalmappen gesammelt herunterladen.')
+        bom, order = self.bom_id, self.order_id
+        for record in (bom, order, self.project_id):
+            record.check_access('read')
+        if (not bom or bom.bom_scope != 'cabinet' or bom.state != 'released'
+                or not order or order.company_id != self.env.company
+                or order.sab_project_id != self.project_id or bom.order_id != order
+                or bom.project_id != self.project_id
+                or not bom.cabinet_line_id or bom.cabinet_line_id.order_id != order
+                or not dispatch_quantity(bom.cabinet_line_id.quantity)):
+            raise UserError('Bitte einen eindeutigen freigegebenen Verteiler der aktiven Firma öffnen.')
+        count = self._sab_physical_cabinet_count(bom)
+        docs = self.env['sab.production.document'].sudo().search([
+            ('production_order_id', '=', self.id), ('document_type', '=', 'nameplate'),
+        ], order='cabinet_instance_no,id').with_env(self.env)
+        docs.check_access('read')
+        if (len(docs) != count or docs.mapped('cabinet_instance_no') != list(range(1, count + 1))
+                or any(doc.cabinet_bom_id != bom or doc.order_id != order
+                       or doc.project_id != self.project_id or doc.cabinet_instance_count != count
+                       for doc in docs)):
+            raise UserError('Originalmappen: Bitte zuerst die vollständigen Fertigungsdokumente für alle physischen Schränke vorbereiten. Abweichende Zuordnungen prüfen.')
+        return docs
+
+    def action_sab_original_batch(self):
+        self._sab_original_batch_documents()
+        return dict(type='ir.actions.act_url', target='download',
+                    url='/sab/original-folder-batch/%d' % self.id)
+
+    def _sab_original_batch_export(self):
+        docs = self._sab_original_batch_documents()
+        return package_cabinets(len(docs), (
+            (doc.cabinet_instance_no, doc._sab_original_export()) for doc in docs))
+
+
 class OriginalDownload(http.Controller):
     @http.route('/sab/original-folder/<int:doc_id>', type='http', auth='user', methods=['GET'])
     def download(self, doc_id):
@@ -159,3 +202,13 @@ class OriginalDownload(http.Controller):
         return request.make_response(document._sab_original_export(), headers=[
             ('Content-Type', 'application/zip'), ('Cache-Control', 'private, no-store'),
             ('Content-Disposition', 'attachment; filename="Fertigungsmappe-%d.zip"' % doc_id)])
+
+
+    @http.route('/sab/original-folder-batch/<int:production_id>', type='http', auth='user', methods=['GET'])
+    def download_batch(self, production_id):
+        production = request.env['sab.production.order'].browse(production_id).exists()
+        if not production:
+            return request.not_found()
+        return request.make_response(production._sab_original_batch_export(), headers=[
+            ('Content-Type', 'application/zip'), ('Cache-Control', 'private, no-store'),
+            ('Content-Disposition', 'attachment; filename="Fertigungsmappen-%d.zip"' % production_id)])
