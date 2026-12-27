@@ -1,0 +1,293 @@
+"""Reconcile the dispatched quotation with the contract. Never invoice a quotation copy."""
+import os
+from collections import defaultdict
+
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+from .sab_ntg_delivery import _order_delivery_problem
+from .sab_ntg_offer_mail import _digest
+from .sab_purchase_ntg_approval import _customer_approval_snapshot
+from .sab_purchase_ntg_billing import _acquire_billing_gates
+from .sab_purchase_ntg_invoice_draft import _approved_sale_rows
+from .sab_purchase_ntg_overview import _review_overview_status
+
+_PROOF = 'sab_dispatch_proposal_proof'
+
+
+def _sent_revision(review):
+    """Only evidence for this exact PDF scope, never an outgoing or test message."""
+    log = review.sab_ntg_external_log or []
+    mails = review.sab_ntg_dispatch_mail_ids
+    if not log and not mails:
+        return False
+    scope = review._sab_ntg_offer_fingerprint()
+    for entry in reversed(log):
+        if entry['scope'] == scope and entry.get('reference') and entry.get('date'):
+            return entry['date'], 'extern', scope
+    for mail in mails.sorted('id', reverse=True):
+        if (mail.state == 'sent' and mail.date and not mail.sab_ntg_test and mail.sab_ntg_scope == scope
+                and mail.sab_ntg_envelope == mail._sab_ntg_envelope_digest()):
+            return fields.Date.to_string(mail.date), 'Odoo', scope
+    return False
+
+
+def _original_message(order):
+    """Ordinary Odoo quotations have no SAB-P scope hash. Look for actual customer PDF mail."""
+    if os.environ.get('ODOO_STAGE') != 'production' or not order.sab_offer_released_at:
+        return False
+    sent = order.env['mail.notification'].search([
+        ('notification_type', '=', 'email'), ('notification_status', '=', 'sent'),
+        ('res_partner_id', '=', order.partner_id.id), ('mail_message_id.model', '=', 'sale.order'),
+        ('mail_message_id.res_id', '=', order.id), ('mail_message_id.date', '>=', order.sab_offer_released_at)])
+    for message in sent.mail_message_id.sorted('date', reverse=True):
+        if any(a.mimetype == 'application/pdf' and order.name in (a.name or '')
+               for a in message.attachment_ids):
+            return fields.Date.to_string(message.date), message.id
+    return False
+
+
+class DispatchProposalPicking(models.Model):
+    _inherit = 'stock.picking'
+
+    def action_sab_dispatch_proposal(self):
+        self.ensure_one()
+        return self.env['sab.dispatch.proposal']._open(self)
+
+    def _sab_dispatch_proposal_values(self, *, lock=False):
+        self.ensure_one()
+        self.check_access('read')
+        order = self.sab_dispatch_order_id
+        order._sab_check_ntg_invoice_draft_user()
+        if (not self.sab_direct_dispatch or self.state != 'done' or self.return_id
+                or self.company_id != self.env.company or not order or order.company_id != self.company_id
+                or order.sab_purchase_ntg_review or order.state != 'sale'
+                or order.sab_offer_release_state != 'released' or self.sab_cabinet_report_review_reason()):
+            raise ValidationError(_('Bitte einen gebuchten Direktlieferschein des freigegebenen Kundenauftrags öffnen.'))
+        if lock:
+            self.env.flush_all()
+            (order | order.sudo().sab_purchase_ntg_review_ids.with_env(self.env))._sab_lock_bom_order()
+            _acquire_billing_gates(self.env.cr, order.ids)
+            self.env.invalidate_all(flush=False)
+        # Read only sales evidence, never expose BOM costs or individual mail recipients.
+        reviews = order.sudo().sab_purchase_ntg_review_ids.sorted('id')
+        reviews.with_env(self.env).check_access('read')
+        origin = order.sudo()
+        currency = order.currency_id
+        delivered = self.sudo().move_ids.sab_dispatch_production_id.bom_id.cabinet_line_id
+        headers = origin.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
+        if not delivered or delivered - headers or len(delivered) != len(self.move_ids):
+            raise ValidationError(_('Die gelieferten Verteiler sind nicht eindeutig dem Hauptauftrag zugeordnet.'))
+        notes, warnings, blockers, evidence = [], [], [], []
+        additions = defaultdict(float)
+        seen = set()
+        latest = False
+        by_cabinet = {}
+        for review in reviews:
+            status = _review_overview_status(review, origin)
+            evidence.append((review.id, status, review.sab_purchase_ntg_approved_at,
+                             review.sab_purchase_ntg_approved_snapshot))
+            if status in ('cancelled', 'no_bill'):
+                continue
+            sent = _sent_revision(review)
+            evidence.append((sent, review.sab_ntg_offer_mail_status, review.sab_ntg_offer_test))
+            if sent:
+                # A revised PDF contains the entire base order. Never sum successive PDFs.
+                if latest and sent[0] == latest[0][0]:
+                    warnings.append(_('Mehrere Versandstände am selben Tag. Reihenfolge prüfen.'))
+                if not latest or sent[0] >= latest[0][0]:
+                    latest = sent, review
+                changes = review.sab_calculation_line_ids.filtered(
+                    lambda line: line.sab_purchase_ntg_material_line_id or line.sab_increase_material_id)
+                for cabinet in changes.parent_cabinet_id.sab_purchase_ntg_origin_line_id:
+                    if cabinet.id not in by_cabinet or sent[0] >= by_cabinet[cabinet.id][0]:
+                        by_cabinet[cabinet.id] = sent[0], review
+            if status == 'documented':
+                for _line, row in _approved_sale_rows(review):
+                    if row['material_id'] in seen or row['cabinet_origin_id'] not in headers.ids:
+                        raise ValidationError(_('Doppelte oder nicht zugeordnete Nachtragsposition.'))
+                    seen.add(row['material_id'])
+                    # For increases net already represents ONLY the additional quantity.
+                    additions[row['cabinet_origin_id']] += row['net']
+                if not sent:
+                    warnings.append(_('%s ist beauftragt, der Kundenversand ist nicht belegt.') % review.name)
+                continue
+            state = dict(review._fields['sab_ntg_offer_mail_status']._description_selection(self.env))
+            label = state.get(review.sab_ntg_offer_mail_status, '')
+            if review.sab_ntg_offer_test:
+                label = _('Testversand · %s') % label
+            blockers.append(_('%(ref)s · %(status)s · Nachtrag kaufmännisch klären.',
+                              ref=review.name, status=label))
+            try:
+                pending = _customer_approval_snapshot(review, origin)['lines']
+            except ValidationError:
+                notes.append(_('%s · Kalkulation oder Zuordnung unvollständig.') % review.name)
+            else:
+                for row in pending:
+                    cabinet = headers.filtered(lambda line: line.id == row['cabinet_origin_id'])
+                    if not cabinet:
+                        raise ValidationError(_('Der Nachtrag gehört nicht zu diesem Auftrag.'))
+                    notes.append(_('%(uv)s · %(pos)s · offen %(net)s vor Nachlass, nicht beauftragt.',
+                                   uv=cabinet.description, pos=row['lv_position'], net=currency.format(row['net'])))
+                evidence.append(pending)
+
+        final = bool(seen)
+        if final:
+            problem = _order_delivery_problem(order)
+            if problem:
+                blockers.append(problem)
+        scope = headers if final else delivered
+        source = origin
+        if latest:
+            (day, channel, _scope), source = latest
+            notes.insert(0, _('Letzter belegter Angebotsstand: %(ref)s · %(date)s · %(channel)s',
+                              ref=source.name, date=day, channel=channel))
+        else:
+            message = _original_message(origin)
+            evidence.append(message)
+            if message:
+                notes.insert(0, _('Kundenmail mit PDF zum Hauptauftrag %s vom %s.') % (order.name, message[0]))
+                warnings.append(_('PDF-Inhalt ohne eindeutige Versionsbindung. Bitte den Versandbeleg prüfen.'))
+            else:
+                warnings.append(_('Kein eindeutiger Kundenversand belegt. Vergleichsbasis ist der freigegebene Hauptauftrag %s.') % order.name)
+
+        rows = origin.order_line.filtered(lambda line: not line.display_type and not line.is_downpayment)
+        if any(not line.sab_generated_from_calculation or line.sab_calculation_source_line_id.parent_cabinet_id not in headers
+               for line in rows):
+            blockers.append(_('Vertragspositionen ohne eindeutigen Verteiler bitte am Hauptauftrag prüfen.'))
+        if currency.compare_amounts(sum(rows.mapped('price_subtotal')), order.sab_offer_net_total):
+            blockers.append(_('Vertragszeilen und Angebotsnetto weichen ab. Fracht, Nachlass und Rundung prüfen.'))
+        totals, proposed = [], []
+        for header in scope.sorted('sequence'):
+            # A later revision for another cabinet copies this one's original rows.
+            # Retain this cabinet's last explicitly quoted revision, if any.
+            revision = by_cabinet[header.id][1] if header.id in by_cabinet else source
+            original = rows.filtered(lambda line: line.sab_calculation_source_line_id.parent_cabinet_id == header)
+            basis = currency.round(sum(original.mapped('price_subtotal')))
+            delta = currency.round(additions[header.id])
+            net = currency.round(basis + delta)
+            offer = (revision.sab_calculation_line_ids.filtered(
+                lambda line: line.sab_purchase_ntg_origin_line_id == header) if latest else header)
+            if len(offer) != 1 or not original:
+                raise ValidationError(_('Angebotsstand und Verteiler sind nicht eindeutig verknüpft.'))
+            price = currency.round(offer.cabinet_total * (1 - revision.sab_object_discount_percent / 100))
+            if currency.compare_amounts(price, net):
+                warnings.append(_('%s · Differenz Angebot zu Auftrag %s.') % (header.description, currency.format(price - net)))
+            notes.append(_('%(uv)s · %(ref)s · Angebot %(price)s · Auftrag %(basis)s + beauftragte Nachträge %(delta)s = %(net)s',
+                           uv=header.description, ref=revision.name, price=currency.format(price), basis=currency.format(basis),
+                           delta=currency.format(delta), net=currency.format(net)))
+            evidence.append((header.id, header.description, revision.id, original.ids, price, net))
+            totals.append(net)
+            proposed.append(price)
+        if source.sab_transport_cost:
+            blockers.append(_('Fracht ist keinem Verteiler zugeordnet. Bitte am Auftrag prüfen.'))
+        history = (origin | reviews).invoice_ids.filtered(lambda move: move.state == 'posted')
+        if history:
+            warnings.append(_('Bereits gebuchte Rechnungen oder Gutschriften vorhanden. Die Beträge oben sind vor Verrechnung.'))
+        evidence.append([(m.id, m.move_type, m.amount_untaxed) for m in history.sorted('id')])
+        return dict(picking_id=self.id, currency_id=currency.id, final=final,
+                    proposal_net=currency.round(sum(proposed)), contract_net=currency.round(sum(totals)),
+                    summary='\n'.join(notes + warnings), blocked='\n'.join(blockers) or False,
+                    requires_confirmation=bool(warnings), scope=_digest(self.id, order.id, self.date_done,
+                        self.move_ids.ids, source.id, final, evidence, bool(warnings), bool(blockers)))
+
+
+class DispatchProposal(models.TransientModel):
+    _name = 'sab.dispatch.proposal'
+    _description = 'Rechnungsvorschlag zum Direktlieferschein'
+
+    picking_id = fields.Many2one('stock.picking', string='Lieferschein', readonly=True, required=True, ondelete='cascade')
+    currency_id = fields.Many2one('res.currency', readonly=True, required=True)
+    summary = fields.Text(readonly=True)
+    blocked = fields.Text(readonly=True)
+    final = fields.Boolean(readonly=True)
+    proposal_net = fields.Monetary(string='Angebotsstand netto', readonly=True)
+    contract_net = fields.Monetary(string='Beauftragt netto', readonly=True)
+    scope = fields.Char(required=True, readonly=True)
+    requires_confirmation = fields.Boolean(readonly=True)
+    reason = fields.Text(string='Prüfergebnis / Versandnachweis')
+    confirmed = fields.Boolean(string='Abweichungen geprüft. Nur den beauftragten Umfang abrechnen.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_('Bitte den Rechnungsvorschlag am Lieferschein öffnen.'))
+
+    def write(self, vals):
+        if set(vals) - {'confirmed', 'reason'}:
+            raise AccessError(_('Der ermittelte Rechnungsumfang ist geschützt.'))
+        return super().write(vals)
+
+    @api.model
+    def _open(self, picking):
+        clean = self.with_context({}, allowed_company_ids=self.env.company.ids, lang=self.env.lang)
+        values = picking.with_env(clean.env)._sab_dispatch_proposal_values()
+        wizard = super(DispatchProposal, clean).create(dict(values, confirmed=False, reason=False))
+        return {'type': 'ir.actions.act_window', 'name': _('Rechnungsvorschlag'),
+                'res_model': self._name, 'res_id': wizard.id, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.view_sab_dispatch_proposal_form').id, 'form')],
+                'target': 'new', 'context': {'form_view_initial_mode': 'edit'}}
+
+    def action_prepare(self):
+        self.ensure_one()
+        self.check_access('write')
+        self = self.with_context({}, allowed_company_ids=self.env.company.ids, lang=self.env.lang)
+        with self.env.cr.savepoint():
+            picking = self.picking_id
+            data = picking._sab_dispatch_proposal_values(lock=True)
+            if data['scope'] != self.scope or data['blocked']:
+                raise ValidationError(data['blocked'] or _('Der Stand hat sich geändert. Bitte den Vorschlag erneut öffnen.'))
+            reason = (self.reason or '').strip()
+            if data['requires_confirmation'] and not (self.confirmed and reason):
+                raise ValidationError(_('Bitte Abweichungen prüfen, begründen und bestätigen.'))
+            action = (picking.action_sab_invoice_delivered_order() if data['final']
+                      else picking.action_sab_invoice_picking())
+            invoice = self.env['account.move'].browse(action['res_id'])
+            if invoice.state == 'draft':
+                invoice._sab_record_proposal(data, reason)
+            return action
+
+
+class DispatchProposalInvoice(models.Model):
+    _inherit = 'account.move'
+
+    sab_dispatch_proposal_proof = fields.Json(readonly=True, copy=False,
+        groups='account.group_account_invoice,base.group_system')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any(_PROOF in values for values in vals_list) or 'default_' + _PROOF in self.env.context:
+            raise AccessError(_('Die Bestätigung entsteht ausschließlich im Rechnungsvorschlag.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if _PROOF in vals:
+            raise AccessError(_('Die Prüfung des Rechnungsvorschlags ist geschützt.'))
+        return super().write(vals)
+
+    def _sab_record_proposal(self, data, reason):
+        self.ensure_one()
+        self.check_access('write')
+        record = dict(picking_id=data['picking_id'], scope=data['scope'], reason=reason,
+                      uid=self.env.uid, date=fields.Datetime.to_string(fields.Datetime.now()),
+                      net=self.amount_untaxed, contract=data['contract_net'], proposed=data['proposal_net'])
+        super(DispatchProposalInvoice, self).write({_PROOF: record})
+
+    def _post(self, soft=True):
+        for move in self.filtered(lambda m: m.move_type == 'out_invoice'):
+            picking = move.sab_invoice_cabinet_picking_id
+            final = move.sab_purchase_ntg_final_origin_id
+            if not (picking and picking.sudo().sab_direct_dispatch) and not (
+                    final and self.env['stock.picking'].sudo().search_count([
+                        ('sab_direct_dispatch', '=', True), ('sab_dispatch_order_id', '=', final.id),
+                        ('state', '=', 'done'), ('return_id', '=', False)], limit=1)):
+                continue
+            proof = move.sudo().sab_dispatch_proposal_proof or {}
+            source = self.env['stock.picking'].browse(proof.get('picking_id'))
+            if not source or (picking and picking != source) or (final and source.sab_dispatch_order_id != final):
+                raise ValidationError(_('Bitte den Rechnungsvorschlag am Direktlieferschein prüfen.'))
+            data = source._sab_dispatch_proposal_values(lock=True)
+            if (data['blocked'] or data['scope'] != proof.get('scope') or data['final'] != bool(final)
+                    or move.currency_id.compare_amounts(proof['net'], move.amount_untaxed)
+                    or (data['requires_confirmation'] and not proof.get('reason'))):
+                raise ValidationError(_('Der Rechnungsstand weicht ab. Bitte den Vorschlag am Lieferschein erneut prüfen.'))
+        return super()._post(soft=soft)

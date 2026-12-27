@@ -380,6 +380,58 @@ def _blocked():
     raise ValidationError(_("Dieser SAB-P-Lieferentwurf ist noch keine Lagerfreigabe. Drucken oder stornieren Sie ihn; die native Auslieferungsbuchung ist für diesen Entwurfsprozess noch gesperrt."))
 
 
+class CompanyCabinetDelivery(models.Model):
+    _inherit = 'res.company'
+
+    sab_direct_dispatch_product_id = fields.Many2one('product.product',
+        string='Interner Artikel für Direktlieferungen', readonly=True, copy=False,
+        ondelete='restrict', groups='base.group_system')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        field = 'sab_direct_dispatch_product_id'
+        if any(vals.get(field) for vals in vals_list) or self.sudo().default_get([field]).get(field):
+            raise ValidationError(_('Der interne Lieferartikel wird automatisch angelegt.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'sab_direct_dispatch_product_id' in vals:
+            raise ValidationError(_('Der interne Lieferartikel darf nicht ausgetauscht werden.'))
+        return super().write(vals)
+
+    def _sab_direct_dispatch_product(self):
+        """Only provision a fixed, non-stock item for the caller's active company."""
+        self.ensure_one()
+        if self != self.env.company or not self.env['project.project']._sab_has_cabinet_delivery_role():
+            raise AccessError(_('Projektleitung und Lagerberechtigung der aktiven Firma sind erforderlich.'))
+        company = self.with_context({}, allowed_company_ids=self.ids).sudo()
+        if not company.sab_direct_dispatch_product_id:
+            # Serialize first use without trusting a mutable item name or internal reference.
+            self.env.cr.execute('SELECT id FROM res_company WHERE id = %s FOR UPDATE NOWAIT', [self.id])
+            company.invalidate_recordset(['sab_direct_dispatch_product_id'])
+            if not company.sab_direct_dispatch_product_id:
+                product = company.env['product.product'].create({
+                    'name': _('Direktlieferung Verteiler'), 'company_id': company.id,
+                    'type': 'consu', 'is_storable': False, 'tracking': 'none',
+                    'uom_id': self.env.ref('uom.product_uom_unit').id, 'list_price': 0.0,
+                    'sale_ok': False, 'purchase_ok': False, 'sab_product_type': 'other',
+                })
+                super(CompanyCabinetDelivery, company).write({'sab_direct_dispatch_product_id': product.id})
+        product = company.sab_direct_dispatch_product_id.with_env(self.env)
+        product.check_access('read')
+        return product
+
+
+def _direct_dispatch_product_valid(company, product):
+    """The protected company link alone must never permit a real stock movement."""
+    return bool(product and product == company.sudo().sab_direct_dispatch_product_id
+                and product.active and product.company_id == company and product.type == 'consu'
+                and not product.is_storable and product.tracking == 'none'
+                and product.uom_id == company.env.ref('uom.product_uom_unit')
+                and not product.sale_ok and not product.purchase_ok
+                and not product.sab_is_finished_switchboard and not product.sab_is_cabinet_product)
+
+
 class ProductTemplateCabinetDelivery(models.Model):
     _inherit = 'product.template'
 
@@ -392,6 +444,8 @@ class StockPickingCabinetDelivery(models.Model):
 
     sab_dispatch_order_id = fields.Many2one('sale.order', string='SAB-P Kundenauftrag (Lieferentwurf)',
         copy=False, readonly=True, index=True, ondelete='restrict')
+    sab_direct_dispatch = fields.Boolean(string='Direktlieferung ohne Fertigproduktbestand',
+        copy=False, readonly=True, default=False)
     sab_dispatch_project_id = fields.Many2one(related='sab_dispatch_order_id.sab_project_id', string='SAB-P Lieferprojekt')
     sab_dispatch_stock_overview = fields.Text(string='Fertigproduktbestand (Momentaufnahme)',
         compute='_compute_sab_dispatch_stock_overview', compute_sudo=False)
@@ -429,7 +483,7 @@ class StockPickingCabinetDelivery(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        protected = {'sab_dispatch_order_id', 'sab_dispatch_booked_at', 'sab_dispatch_booked_by_id',
+        protected = {'sab_dispatch_order_id', 'sab_direct_dispatch', 'sab_dispatch_booked_at', 'sab_dispatch_booked_by_id',
                      'sab_dispatch_document_address', 'sab_dispatch_document_reference',
                      'sab_dispatch_document_project', 'sab_dispatch_document_order'}
         defaults = self.default_get(list(protected | {'return_id'}))
@@ -440,6 +494,8 @@ class StockPickingCabinetDelivery(models.Model):
         return super().create(vals_list)
 
     def write(self, vals):
+        if 'sab_direct_dispatch' in vals:
+            raise ValidationError(_('Der Lieferweg ist unveränderlich.'))
         metadata = {'sab_dispatch_booked_at', 'sab_dispatch_booked_by_id', 'sab_dispatch_document_address',
                     'sab_dispatch_document_reference', 'sab_dispatch_document_project', 'sab_dispatch_document_order'}
         if set(vals) & metadata and not (_POSTING.get() and _posting_covers(self.move_ids)):
@@ -525,7 +581,12 @@ class StockPickingCabinetDelivery(models.Model):
                     or move.company_id != self.company_id or move.location_id != self.location_id
                     or move.location_dest_id != self.location_dest_id):
                 return _('Verteilerfreigabe oder Lieferumfang ist nicht mehr gültig.')
-            if (not product.active or product.company_id != self.company_id or product.type != 'consu'
+            if self.sab_direct_dispatch:
+                if (not _direct_dispatch_product_valid(self.company_id, product)
+                        or move.product_uom != product.uom_id or production._sab_finished_output_move()
+                        or ('sale_line_id' in move._fields and move.sale_line_id)):
+                    return _('Direktlieferung nicht zulässig. Lieferartikel oder Einlagerung des Verteilers prüfen.')
+            elif (not product.active or product.company_id != self.company_id or product.type != 'consu'
                     or not product.is_storable or product.tracking != 'none'
                     or product.uom_id != self.env.ref('uom.product_uom_unit') or move.product_uom != product.uom_id
                     or not product.product_tmpl_id.sab_is_finished_switchboard or product.product_tmpl_id.sab_is_cabinet_product):
@@ -542,6 +603,8 @@ class StockPickingCabinetDelivery(models.Model):
                 return _('Native Lagerreservierung ist nicht mehr vollständig und eindeutig.')
             history = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
             if (history.filtered(lambda m: m.state != 'cancel').product_id != product
+                    or any(m.state != 'cancel' and m.picking_id.sab_direct_dispatch != self.sab_direct_dispatch
+                           for m in history)
                     or _cabinet_history_totals(production, history, production.sab_dispatch_approved_quantity)[3]):
                 return _('Liefermengen oder verknüpfte Lieferhistorie sind nicht mehr eindeutig.')
         return False
@@ -551,6 +614,8 @@ class StockPickingCabinetDelivery(models.Model):
         self.ensure_one()
         if not self.env.user.has_group('stock.group_stock_user'):
             raise AccessError(_('Native Lagerberechtigung ist erforderlich.'))
+        if self.sab_direct_dispatch:
+            return []
         reason = self.sab_cabinet_draft_review_reason()
         if reason:
             raise ValidationError(reason)
@@ -576,7 +641,7 @@ class StockPickingCabinetDelivery(models.Model):
     def _compute_sab_dispatch_stock_overview(self):
         for picking in self:
             picking.sab_dispatch_stock_overview = False
-            if not picking.sab_dispatch_order_id or picking.state != 'draft':
+            if not picking.sab_dispatch_order_id or picking.sab_direct_dispatch or picking.state != 'draft':
                 continue
             try:
                 rows = picking._sab_cabinet_stock_readiness()
@@ -600,6 +665,8 @@ class StockPickingCabinetDelivery(models.Model):
         """Reserve the exact draft through native stock moves, atomically, without posting."""
         self.ensure_one()
         self.check_access('write')
+        if self.sab_direct_dispatch:
+            raise ValidationError(_('Bei Direktlieferungen ist keine Lagerreservierung erforderlich.'))
         if not (self.env.user.has_group('project.group_project_manager')
                 and self.env.user.has_group('stock.group_stock_user')):
             raise AccessError(_('Projektleitung und native Lagerberechtigung sind erforderlich.'))
@@ -663,18 +730,7 @@ class StockPickingCabinetDelivery(models.Model):
                         raise ValidationError(_('Nur direkte Fertigproduktbewegungen ohne Material- oder Beschaffungskette sind zulässig.'))
                 if any(row['shortage'] for row in picking._sab_cabinet_stock_readiness()):
                     raise ValidationError(_('Fertigproduktbestand reicht nicht für den gesamten Lieferentwurf.'))
-                token = _RESERVATION.set(frozenset(moves.ids))
-                try:
-                    # No merge across cabinet identities, no procurement/scheduler.
-                    native_moves = moves.with_context(bypass_entire_pack=True)
-                    native_moves._action_confirm(merge=False, create_proc=False)
-                    native_moves._action_assign()
-                    env.flush_all()
-                    if (picking.state != 'assigned' or set(picking.move_ids.ids) != set(moves.ids)
-                            or any(not _cabinet_reservation_is_exact(move, picking) for move in moves)):
-                        raise ValidationError(_('Keine vollständige firmeneigene native Reservierung möglich. Keine Menge wurde gebucht oder reserviert.'))
-                finally:
-                    _RESERVATION.reset(token)
+                picking._sab_assign_cabinet_moves()
                 productions._sab_register_delivery_draft_generation()
                 return {'type': 'ir.actions.client', 'tag': 'reload'}
         except LockNotAvailable as exc:
@@ -682,6 +738,21 @@ class StockPickingCabinetDelivery(models.Model):
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
 
+
+    def _sab_assign_cabinet_moves(self):
+        """Native move lines for the exact document, without merging cabinets or procurement."""
+        self.ensure_one()
+        moves = self.move_ids.with_context(bypass_entire_pack=True)
+        token = _RESERVATION.set(frozenset(moves.ids))
+        try:
+            moves._action_confirm(merge=False, create_proc=False)
+            moves._action_assign()
+            self.env.flush_all()
+            if (self.state != 'assigned' or set(self.move_ids.ids) != set(moves.ids)
+                    or any(not _cabinet_reservation_is_exact(move, self) for move in moves)):
+                raise ValidationError(_('Die Liefermengen konnten nicht eindeutig vorbereitet werden. Keine Menge wurde gebucht oder reserviert.'))
+        finally:
+            _RESERVATION.reset(token)
 
     def _sab_lock_cabinet_booking_scope(self):
         self.ensure_one()
@@ -765,6 +836,7 @@ class StockPickingCabinetDelivery(models.Model):
                 or not _cabinet_posting_evidence_is_consistent(original) or self.state != 'assigned'
                 or not _cabinet_posting_evidence_is_consistent(self)
                 or self.sab_dispatch_order_id != original.sab_dispatch_order_id
+                or self.sab_direct_dispatch != original.sab_direct_dispatch
                 or self.company_id != original.company_id or self.company_id != self.env.company
                 or self.partner_id != original.partner_id or self.owner_id
                 or self.location_id != original.location_dest_id or self.location_dest_id != original.location_id
@@ -788,13 +860,26 @@ class StockPickingCabinetDelivery(models.Model):
                     or move.sab_dispatch_production_id != origin.sab_dispatch_production_id
                     or move.sab_dispatch_cabinet_label != origin.sab_dispatch_cabinet_label
                     or move.product_uom != origin.product_uom or move.product_id.tracking != 'none'
-                    or move.product_id.company_id != self.company_id or not move.product_id.is_storable
+                    or move.product_id.company_id != self.company_id
+                    or not self._sab_return_product_valid(move.product_id)
                     or move.move_orig_ids or move.move_dest_ids or move.rule_id
                     or not _cabinet_return_is_exact(move, self)):
                 return _('Die Rücknahme stimmt nicht eindeutig mit der gebuchten Lieferung überein.')
         return False
 
+    def _sab_return_product_valid(self, product):
+        if self.sab_direct_dispatch:
+            return _direct_dispatch_product_valid(self.company_id, product)
+        return product.is_storable
+
+    def action_sab_confirm_direct_delivery(self):
+        """A printed document alone is never evidence of delivery."""
+        return self._sab_book_cabinets(direct_delivery=True)
+
     def action_sab_book_cabinets(self):
+        return self._sab_book_cabinets(direct_delivery=False)
+
+    def _sab_book_cabinets(self, *, direct_delivery):
         """Post the exact prepared native delivery or selected reversal."""
         self._sab_check_cabinet_booking_role()
         picking = self.with_context({}, allowed_company_ids=[self.env.company.id])
@@ -802,8 +887,19 @@ class StockPickingCabinetDelivery(models.Model):
         try:
             with env.cr.savepoint():
                 picking._sab_lock_cabinet_booking_scope()
+                if direct_delivery != bool(picking.sab_direct_dispatch and not picking.return_id):
+                    raise ValidationError(_('Bitte die passende Bestätigung für den gewählten Lieferweg verwenden.'))
                 if picking.state == 'done' and _cabinet_posting_evidence_is_consistent(picking):
                     return {'type': 'ir.actions.client', 'tag': 'reload'}
+                if direct_delivery:
+                    if (picking.state != 'draft' or picking.move_line_ids or picking.owner_id
+                            or not _cabinet_posting_evidence_is_consistent(picking)
+                            or any(move.picked for move in picking.move_ids)):
+                        raise ValidationError(_('Nur ein offener Direktlieferschein kann bestätigt werden.'))
+                    reason = picking.sab_cabinet_draft_review_reason()
+                    if reason:
+                        raise ValidationError(reason)
+                    picking._sab_assign_cabinet_moves()
                 if picking.state != 'assigned' or picking.sab_dispatch_booked_at or picking.owner_id:
                     raise ValidationError(_('Nur vollständig vorbereitete Lieferungen oder Rücknahmen sind buchbar.'))
                 reason = picking.sab_cabinet_draft_review_reason()
@@ -829,7 +925,8 @@ class StockPickingCabinetDelivery(models.Model):
                                 or move.procure_method != 'make_to_stock' or not _cabinet_reservation_is_exact(move, picking)):
                             raise ValidationError(_('Nur eindeutige vollständig reservierte Fertigprodukte sind buchbar.'))
                     picking._sab_cabinet_return_type()
-                    picking._sab_check_cabinet_outgoing_stock()
+                    if not direct_delivery:
+                        picking._sab_check_cabinet_outgoing_stock()
                 expected = {m.id: dispatch_quantity(m.product_uom_qty) for m in moves}
                 token = _POSTING.set(frozenset(moves.ids))
                 try:
@@ -946,7 +1043,7 @@ class StockPickingCabinetDelivery(models.Model):
                 ptype = original._sab_cabinet_return_type()
                 commands = []
                 for move in original.move_ids.filtered(lambda m: m.id in selected):
-                    if (move.product_id.tracking != 'none' or not move.product_id.is_storable
+                    if (move.product_id.tracking != 'none' or not original._sab_return_product_valid(move.product_id)
                             or move.product_id.company_id != original.company_id or move.move_orig_ids or move.move_dest_ids):
                         raise ValidationError(_('Nur eindeutig gebuchte Fertigprodukte können zurückgenommen werden.'))
                     vals = {'product_id': move.product_id.id, 'product_uom_qty': selected[move.id], 'product_uom': move.product_uom.id,
@@ -961,6 +1058,7 @@ class StockPickingCabinetDelivery(models.Model):
                 token = _CREATION.set(True)
                 try:
                     picking = env['stock.picking'].create({'company_id': original.company_id.id,
+                        'sab_direct_dispatch': original.sab_direct_dispatch,
                         'partner_id': original.partner_id.id, 'picking_type_id': ptype.id,
                         'location_id': original.location_dest_id.id, 'location_dest_id': original.location_id.id,
                         'origin': _('Rücknahme von %s') % original.name, 'return_id': original.id,
@@ -1053,6 +1151,8 @@ class StockMoveCabinetDelivery(models.Model):
                     'company_id', 'location_id', 'location_dest_id', 'location_final_id', 'move_line_ids',
                     'origin_returned_move_id', 'move_orig_ids', 'move_dest_ids', 'propagate_cancel',
                     'rule_id', 'procure_method', 'picking_type_id', 'is_inventory', 'scrapped', 'reference_ids'}
+                if 'sale_line_id' in vals and self.picking_id.filtered('sab_direct_dispatch'):
+                    protected.add('sale_line_id')
                 reserving = bool(_RESERVATION.get()) and _reservation_covers(self)
                 cancelling = _cancellation_covers(self)
                 posting = bool(_POSTING.get()) and _posting_covers(self)
@@ -1476,7 +1576,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         """Explicitly approve selected finished cabinets and prepare one unreserved draft."""
         return self._sab_create_delivery_draft(release_ready=True)
 
-    def _sab_create_delivery_draft(self, *, release_ready):
+    def _sab_create_delivery_draft(self, *, release_ready, direct=False):
         self.ensure_one()
         self.check_access('write')
         self._check_scope()
@@ -1538,10 +1638,19 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                             or line.cabinet_line_id != production.bom_id.cabinet_line_id):
                         raise ValidationError(_('Der gewählte Verteiler gehört nicht zum Kundenauftrag. Bitte neu laden.'))
                     state = dispatch_state(production)
-                    if state != 'released' and not (release_ready and state == 'ready'):
+                    if state != 'released' and not (not direct and release_ready and state == 'ready'):
                         raise ValidationError(_('Der gewählte Verteiler ist nicht zur Auslieferung freigegeben.'))
                     moves = env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
-                    self._check_finished_product(production, product, moves)
+                    if direct:
+                        if production._sab_finished_output_move():
+                            raise ValidationError(_('Dieser Verteiler ist bereits eingelagert. Bitte den Lagerlieferschein verwenden.'))
+                        if not _direct_dispatch_product_valid(order.company_id, product):
+                            raise ValidationError(_('Der interne Lieferartikel ist nicht für die Direktlieferung geeignet.'))
+                        if any(m.state != 'cancel' and (not m.picking_id.sab_direct_dispatch
+                                                       or m.product_id != product) for m in moves):
+                            raise ValidationError(_('Für diesen Verteiler besteht bereits ein anderer Lieferweg.'))
+                    else:
+                        self._check_finished_product(production, product, moves)
                     available, review = _cabinet_selection_totals(production, moves, state)[3:]
                     if review or line.quantity > available:
                         raise ValidationError(_('Liefermenge übersteigt den noch verfügbaren Freigabeumfang. Bitte neu öffnen.'))
@@ -1564,12 +1673,17 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 token = _CREATION.set(True)
                 try:
                     picking = env['stock.picking'].with_context({}, allowed_company_ids=[order.company_id.id]).create({'company_id': order.company_id.id, 'partner_id': order.partner_shipping_id.id,
+                        'sab_direct_dispatch': direct,
                         'picking_type_id': ptype.id, 'location_id': source.id, 'location_dest_id': destination.id,
                         'origin': order.name, 'sab_dispatch_order_id': order.id, 'move_ids': commands})
                 finally:
                     _CREATION.reset(token)
                 if picking.state != 'draft' or len(picking.move_ids) != len(commands) or any(m.state != 'draft' or m.quantity for m in picking.move_ids):
                     raise ValidationError(_('Lieferentwurf wurde nicht ohne Buchung erzeugt.'))
+                if direct:
+                    reason = picking.sab_cabinet_draft_review_reason()
+                    if reason:
+                        raise ValidationError(reason)
                 # Write a protected generation counter on each locked production so
                 # repeatable-read transactions cannot allocate from an old snapshot.
                 productions._sab_register_delivery_draft_generation()
@@ -1836,6 +1950,43 @@ class ProductionOrderCabinetDelivery(models.Model):
         for record in (order, project, bom, bom.cabinet_line_id):
             record.check_access('read')
         return order
+
+    def action_sab_direct_delivery(self, quantities=None):
+        """One printable document per selection. Default to the full open quantity of each job."""
+        if not self or len(self.ids) != len(set(self.ids)):
+            raise ValidationError(_('Bitte jeden freigegebenen Verteiler genau einmal auswählen.'))
+        jobs = self.with_context({}, allowed_company_ids=[self.env.company.id])
+        order = jobs[0]._sab_check_dispatch_navigation()
+        for job in jobs:
+            if job._sab_check_dispatch_navigation() != order or dispatch_state(job) != 'released':
+                raise ValidationError(_('Nur zur Auslieferung freigegebene Verteiler desselben Auftrags auswählen.'))
+        if quantities is not None:
+            # JSON object keys arrive as strings. Never accept duplicate or unknown job IDs.
+            if (not isinstance(quantities, dict) or len(quantities) != len(jobs)
+                    or set(map(str, quantities)) != set(map(str, jobs.ids))
+                    or not all(dispatch_quantity(qty) for qty in quantities.values())):
+                raise ValidationError(_('Bitte für jeden gewählten Verteiler eine positive ganze Stückzahl angeben.'))
+            quantities = {int(key): int(qty) for key, qty in quantities.items()}
+        try:
+            with jobs.env.cr.savepoint():
+                action = order.action_sab_create_order_cabinet_delivery()
+                wizard = jobs.env['sab.cabinet.delivery.wizard'].browse(action['res_id'])
+                selected = wizard.line_ids.filtered(lambda line: line.production_id in jobs)
+                if (len(selected) != len(jobs) or selected.production_id != jobs
+                        or any((wizard.line_ids - selected).mapped('quantity'))):
+                    raise ValidationError(_('Die Auswahl stimmt nicht mehr mit den Fertigungsaufträgen überein.'))
+                wizard.picking_type_id = order.warehouse_id.out_type_id
+                if not _cabinet_delivery_type_eligible(wizard.picking_type_id, order.company_id):
+                    raise ValidationError(_('Das Auftragslager benötigt eine direkte einstufige Kundenauslieferung.'))
+                for line in selected:
+                    quantity = quantities[line.production_id.id] if quantities else line.available_quantity
+                    if line.review or not quantity or quantity > line.available_quantity:
+                        raise ValidationError(_('Die gewünschte Liefermenge ist für %s nicht mehr offen.') % line.cabinet_name)
+                    line.quantity = quantity
+                selected.write({'product_id': order.company_id._sab_direct_dispatch_product().id})
+                return wizard._sab_create_delivery_draft(release_ready=False, direct=True)
+        except LockNotAvailable as exc:
+            raise ValidationError(_('Der interne Lieferartikel wird gerade vorbereitet. Bitte erneut öffnen.')) from exc
 
     def action_sab_view_dispatch_material(self):
         """Current allocated material of this cabinet, without purchase or stock writes."""

@@ -352,7 +352,18 @@ def _check_purchase_ntg_document_identity(order, move):
 
 def _check_original_purchase_ntg_billing(order, pending):
     """Keep the contractual quantity/net ceiling after a review is resolved."""
-    if not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
+    direct = order.env['stock.picking'].sudo().search_count([
+        ('sab_dispatch_order_id', '=', order.id), ('sab_direct_dispatch', '=', True),
+        ('state', '!=', 'cancel'), ('return_id', '=', False)], limit=1)
+    if direct:
+        # Keep genuine advances separate. A regular sale invoice must not sidestep
+        # the delivery / proposal checks by omitting the protected picking link.
+        for move in pending:
+            lines = move.invoice_line_ids.sale_line_ids.filtered(
+                lambda line: line.order_id == order and not line.is_downpayment and not line.display_type)
+            if lines and move.sab_invoice_cabinet_picking_id.sab_dispatch_order_id != order:
+                raise ValidationError(_('Bei Direktlieferungen bitte am bestätigten Lieferschein den Rechnungsvorschlag öffnen.'))
+    elif not any(review.sab_purchase_ntg_review for review in order.sab_purchase_ntg_review_ids):
         return
     # Closing permission is not permission to charge the original twice.
     # The existing validator also checks exact invoice-line links and units.

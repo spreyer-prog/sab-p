@@ -1197,6 +1197,97 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
                                        self.env.ref("sab_project.group_sab_warehouse").id])],
         })
 
+    def test_direct_delivery_two_cabinets_without_stock_or_time(self):
+        """Print two released cabinets, then confirm delivery without faking warehouse or time entries."""
+        self.env.ref("stock.group_stock_manager").write({"user_ids": [Command.link(self.env.uid)]})
+        _package, reqs, product, purchase, cabinets = self._two_cabinet_receipt()
+        jobs = self.env["sab.production.order"]
+        for cabinet in cabinets:
+            job = jobs.browse(cabinet.action_create_production_order()["res_id"])
+            job.step_ids[0].action_done()
+            job.step_ids[1:].action_skip()
+            job.action_mark_done()
+            job.action_sab_release_for_dispatch()
+            jobs |= job
+        self.assertEqual(jobs.mapped("sab_dispatch_state"), ["released", "released"])
+        self.assertTrue(all(jobs.mapped("sab_booking_needs_material")))
+        self.assertTrue(all(jobs.mapped("sab_booking_needs_time")))
+        stock = product.with_context(location=purchase.picking_type_id.warehouse_id.lot_stock_id.id)
+        before = (stock.qty_available, stock.free_qty)
+        self.assertEqual(before[0], 5)
+
+        def check_untouched():
+            self.env.invalidate_all()
+            self.assertEqual((stock.qty_available, stock.free_qty), before)
+            for req in reqs:
+                self.assertEqual(req.project_reserved_quantity, req.quantity)
+                self.assertFalse(req.commissioned_quantity or req.sab_commission_batch_id)
+            self.assertFalse(self._events(reqs[0], "commission_issue"))
+            self.assertFalse(self._events(reqs[0], "commission_release"))
+            self.assertFalse(self.env["sab.time.entry"].search_count([("production_order_id", "in", jobs.ids)]))
+            for job in jobs:
+                self.assertFalse(job._sab_finished_output_move())
+            self.assertFalse(self.sale_order.invoice_ids)
+
+        check_untouched()
+        action = jobs.action_sab_direct_delivery()
+        self.assertEqual((action["res_model"], action["view_mode"]), ("stock.picking", "form"))
+        picking = self.env["stock.picking"].browse(action["res_id"]).ensure_one()
+        self.assertTrue(picking.sab_direct_dispatch)
+        self.assertEqual(picking.sab_dispatch_order_id, self.sale_order)
+        self.assertEqual(picking.move_ids.product_id, self.env.company.sab_direct_dispatch_product_id)
+        self.assertFalse(picking.move_ids.product_id.is_storable)
+        self.assertCountEqual(
+            [(move.sab_dispatch_production_id.id, move.sab_dispatch_cabinet_label, move.product_uom_qty)
+             for move in picking.move_ids],
+            [(job.id, job.bom_id.cabinet_line_id.description, 1) for job in jobs])
+        report_action = picking.with_context(discard_logo_check=True).action_sab_print_cabinet_delivery_draft()
+        self.assertEqual(report_action["type"], "ir.actions.report")
+        report = self.env.ref("sab_project.action_report_sab_cabinet_delivery_draft")
+        html, _format = report._render_qweb_html(report_action["report_name"], picking.ids)
+        doc = lxml_html.fromstring(html)
+        self.assertIn("ENTWURF", doc.text_content())
+        labels = doc.xpath('//table[thead/tr/th[contains(., "Verteiler")]]/tbody/tr/td[1]//text()')
+        self.assertCountEqual([label.strip() for label in labels if label.strip()], ["UV1", "UV3"])
+        self.assertEqual(picking.state, "draft")
+        self.assertFalse(picking.sab_dispatch_booked_at or picking.date_done or picking.move_line_ids)
+        check_untouched()
+
+        self.assertEqual(jobs.action_sab_dispatch_document()["res_id"], picking.id)
+        self.assertTrue(all(jobs.mapped("sab_booking_editable")))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.action_sab_reserve_cabinets()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.action_sab_book_cabinets()
+        picking.action_sab_confirm_direct_delivery()
+        self.assertEqual(picking.state, "done")
+        self.assertTrue(picking.date_done)
+        self.assertEqual(picking.sab_dispatch_booked_at, picking.date_done)
+        self.assertEqual(picking.sab_dispatch_booked_by_id, self.env.user)
+        self.assertFalse(picking.sab_cabinet_report_review_reason())
+        delivered = picking.move_ids
+        self.assertCountEqual([(move.sab_dispatch_production_id.id, move.state, move.quantity) for move in delivered],
+                              [(job.id, "done", 1) for job in jobs])
+        picking.action_sab_confirm_direct_delivery()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            jobs.action_sab_direct_delivery()
+        self.assertEqual(self.env["stock.picking"].search([("sab_dispatch_order_id", "=", self.sale_order.id)]),
+                         picking)
+        self.assertEqual(self.env["stock.move"].search([("sab_dispatch_production_id", "in", jobs.ids)]),
+                         delivered)
+        self.assertFalse(self.env["stock.quant"].search_count([
+            ("product_id", "in", delivered.product_id.ids), ("location_id.usage", "=", "internal"),
+            "|", ("quantity", "!=", 0), ("reserved_quantity", "!=", 0)]))
+        check_untouched()
+
+        returned = self.env["stock.picking"].browse(picking.action_sab_prepare_cabinet_return()["res_id"])
+        self.assertTrue(returned.sab_direct_dispatch)
+        self.assertEqual(returned.move_ids.origin_returned_move_id, delivered)
+        returned.action_sab_book_cabinets()
+        self.assertEqual(returned.state, "done")
+        self.assertFalse(self.env["stock.quant"].search_count([("product_id", "in", delivered.product_id.ids)]))
+        check_untouched()
+
     def test_dispatch_bookings_finish_two_cabinets_independently(self):
         """One shared material, one released job. No cross-cabinet or implicit postings."""
         from odoo.exceptions import AccessError

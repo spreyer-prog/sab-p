@@ -4,6 +4,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.misc import formatLang
 
 from .sab_production_dispatch import dispatch_state
+from .sab_cabinet_delivery import _cabinet_selection_totals
 
 
 _BOOKING = dict(compute='_compute_sab_dispatch_booking', compute_sudo=False,
@@ -15,7 +16,7 @@ class DispatchBooking(models.Model):
 
     sab_booking_material = fields.Char(string='Entnahmen', **_BOOKING)
     sab_booking_time = fields.Char(string='Ist-Zeit', **_BOOKING)
-    sab_booking_output = fields.Char(string='Einlagerung', **_BOOKING)
+    sab_booking_output = fields.Char(string='Lieferschein', **_BOOKING)
     sab_booking_note = fields.Text(string='Buchungsstand', **_BOOKING)
     sab_booking_warehouse = fields.Boolean(**_BOOKING)
     sab_booking_editable = fields.Boolean(**_BOOKING)
@@ -30,7 +31,9 @@ class DispatchBooking(models.Model):
         if Move.search_count([('sab_finished_production_id', '=', self.id)], limit=1):
             return _('Einlagerungsbeleg vorhanden')
         if Move.search_count([('sab_dispatch_production_id', '=', self.id),
-                              ('state', '!=', 'cancel')], limit=1):
+                              ('state', '!=', 'cancel'),
+                              '|', ('picking_id.sab_direct_dispatch', '=', False),
+                              ('state', '!=', 'draft')], limit=1):
             return _('Lieferbeleg vorhanden')
         return False
 
@@ -64,8 +67,6 @@ class DispatchBooking(models.Model):
     def _compute_sab_dispatch_booking(self):
         warehouse = (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                      or self.env.user.has_group('sab_project.group_sab_warehouse'))
-        category_missing = (self.env.user.has_group('stock.group_stock_manager')
-                            and not self.env['sab.finished.output.wizard']._sab_has_output_category())
         for job in self:
             job.sab_booking_warehouse = warehouse
             job.sab_booking_material = job.sab_booking_time = job.sab_booking_output = False
@@ -76,10 +77,8 @@ class DispatchBooking(models.Model):
                 continue
             try:
                 job._sab_read_dispatch_bookings()
-                if category_missing and job.sab_booking_editable and job.sab_can_open_dispatch:
-                    job.sab_booking_output = _('Offen · Kategorie fehlt')
-                    job.sab_booking_note += '\n' + _(
-                        'Unter „Fertigprodukt einlagern“ eine Kategorie mit FIFO oder Durchschnittskosten einrichten.')
+                if job.sab_can_open_dispatch and not job.sab_finished_output_move_id:
+                    job.sab_booking_output = job._sab_dispatch_document_status()
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                 job.sab_booking_material = _('Prüfen')
                 job.sab_booking_note = _('Buchungsnachweise oder Zugriffsrechte prüfen. Keine automatische Buchung.')
@@ -124,7 +123,7 @@ class DispatchBooking(models.Model):
 
         if not self.sab_can_open_dispatch:
             self.sab_booking_material = _('Lagerzugriff fehlt')
-            notes.insert(0, _('Material und Einlagerung vom Lager prüfen lassen.'))
+            notes.insert(0, _('Material vom Lager prüfen lassen.'))
         else:
             data = self._sab_production_cost_review()
             if data['review'] or data['coverage'] or not data['required']:
@@ -143,9 +142,79 @@ class DispatchBooking(models.Model):
                 self.sab_booking_material = _('Gebucht')
                 notes.insert(0, _('Material vollständig entnommen und bewertet.'))
                 self.sab_booking_can_store = not self.sab_booking_needs_time
-        if self.sab_booking_can_store:
-            self.sab_booking_output = _('Kosten prüfen')
-            notes.append(_('Herstellkosten prüfen und Fertigprodukt einlagern.'))
-        elif self.sab_can_open_dispatch:
-            notes.append(_('Einlagerung offen. Die technische Freigabe bucht weder Material noch Zeit.'))
+        notes.append(_('Lieferschein ohne Einlagerung. Die tatsächliche Auslieferung separat bestätigen.'))
         self.sab_booking_note = '\n'.join(notes)
+
+    def _sab_dispatch_document_status(self):
+        self.ensure_one()
+        if self.sab_dispatch_state == 'ready':
+            return _('Freigabe fehlt')
+        moves = self.env['stock.move'].search([('sab_dispatch_production_id', '=', self.id)])
+        _approved, reserved, delivered, remaining, review = _cabinet_selection_totals(self, moves, 'released')
+        if review:
+            return _('Belege prüfen')
+        if moves.filtered(lambda m: m.origin_returned_move_id and m.state not in ('done', 'cancel')):
+            return _('Rücknahme offen')
+        if reserved:
+            return _('Entwurf')
+        if delivered:
+            return _('Teillieferung') if remaining else _('Geliefert')
+        return _('Erstellen') if remaining else _('Belege prüfen')
+
+    def action_sab_dispatch_document(self):
+        """Open an existing note, or create one draft for the selected released cabinets."""
+        if not self or len(self.ids) != len(set(self.ids)):
+            raise ValidationError(_('Bitte jeden freigegebenen Verteiler genau einmal auswählen.'))
+        order = self[0]._sab_check_dispatch_navigation()
+        for job in self:
+            if job._sab_check_dispatch_navigation() != order or dispatch_state(job) != 'released':
+                raise ValidationError(_('Bitte nur zur Auslieferung freigegebene Verteiler desselben Auftrags auswählen.'))
+        moves = self.env['stock.move'].search([
+            ('sab_dispatch_production_id', 'in', self.ids), ('state', '!=', 'cancel')])
+        opened = moves.filtered(lambda m: m.state != 'done')
+        if opened:
+            if len(opened.picking_id) == 1 and opened.sab_dispatch_production_id == self:
+                return opened.picking_id._sab_open_cabinet_picking(opened.picking_id)
+            raise ValidationError(_('Für einen Teil der Auswahl gibt es bereits Entwürfe. Bitte die Belege einzeln öffnen.'))
+        if moves:
+            by_job = moves.grouped('sab_dispatch_production_id')
+            if all(job in by_job and _cabinet_selection_totals(job, by_job[job], 'released')[3:] == (0, False)
+                   for job in self):
+                if len(moves.picking_id) == 1:
+                    return moves.picking_id._sab_open_cabinet_picking(moves.picking_id)
+                return (self.action_sab_view_dispatch_documents() if len(self) == 1
+                        else order.action_sab_view_order_cabinet_documents())
+        # Preserve the stock path for actual inventory and historic stock deliveries.
+        stocked = self.filtered(lambda job: job._sab_finished_output_move()) | moves.filtered(
+            lambda m: not m.picking_id.sab_direct_dispatch).sab_dispatch_production_id
+        if stocked and stocked != self:
+            raise ValidationError(_('Eingelagerte und direkt gelieferte Verteiler bitte getrennt auswählen.'))
+        if stocked:
+            return (self.action_sab_prepare_cabinet_delivery() if len(self) == 1
+                    else self.action_sab_prepare_selected_cabinets())
+        return self.action_sab_direct_delivery()
+
+
+class ProjectDispatchSelection(models.Model):
+    _inherit = 'project.project'
+
+    def action_sab_choose_dispatch(self):
+        action = self.action_view_sab_dispatch_releases()
+        action['name'] = _('Verteiler für Lieferschein auswählen')
+        action['domain'].extend([('state', '=', 'done'), ('sab_dispatch_approved_at', '!=', False)])
+        return action
+
+
+class OrderDispatchSelection(models.Model):
+    _inherit = 'sale.order'
+
+    def action_sab_choose_dispatch(self):
+        self.ensure_one()
+        self.check_access('read')
+        order = self._sab_checked_delivery_origin() if self.sab_purchase_ntg_review else self
+        if not order.sab_can_create_order_cabinet_delivery:
+            raise ValidationError(_('Bitte einen beauftragten SAB-P-Auftrag der aktuellen Firma öffnen.'))
+        action = order.sab_project_id.action_sab_choose_dispatch()
+        action['domain'].append(('order_id', '=', order.id))
+        action['name'] = _('Lieferschein · %s') % order.name
+        return action

@@ -664,3 +664,17 @@ Die physische Freigabe bleibt eine eigene Entscheidung. Sie erzeugt keine Entnah
 ### 27.12.2026 – Voraussetzung für die Einlagerung (.420)
 
 Fehlt in der aktuellen Firma eine sichtbare Produktkategorie mit FIFO oder Durchschnittskosten, sieht die Lagerverwaltung mit Projektleitungsrechten den Hinweis bereits in der Auslieferungsfreigabe. Der Einlagerungsdialog bietet nur diese Kostenmethoden zur Auswahl. Die Produktverwaltung kann im gleichen Feld über „Erstellen und bearbeiten“ eine neue Kategorie mit der betrieblich freigegebenen Bewertung anlegen. Bestehende Artikel und Kategorien bleiben unverändert.
+
+### 27.12.2026 – Direkter Lieferschein und Rechnungsvorschlag (.421)
+
+Für die direkte Auslieferung entfällt die Einlagerung aus den Abschnitten .419 und .420. Für bereits eingelagerte Verteiler gilt weiterhin der vorhandene Lagerweg.
+
+1. In „Projekte → Auslieferungsfreigaben“ den fertiggestellten Verteiler freigeben. Bedarfe und Zeiten bleiben zur Kontrolle sichtbar. Nur tatsächlich fehlende Buchungen nachholen. Ein vorhandener Direktentwurf lässt diese Korrekturen bis zur Übergabe zu.
+2. In der Zeile „Lieferschein“ wählen oder mehrere freigegebene Verteiler desselben Auftrags markieren und „Lieferschein für Auswahl“ anklicken. Auch „Lieferschein erstellen“ im Angebot führt zur Auswahl des zugehörigen Hauptauftrags. Ein erneuter Aufruf öffnet den bestehenden Beleg.
+3. Der druckbare Entwurf enthält pro Verteiler eine Position mit der offenen Stückzahl. Er bindet die Liefermenge. Die Suite legt beim ersten direkten Entwurf je Firma einen internen, nicht bestandsgeführten Artikel an. Es gibt keine Schrankbewertung und keine erneute Materialentnahme.
+4. Erst bei tatsächlicher Übergabe „Auslieferung bestätigen“. Die Suite dokumentiert Benutzer und Zeitpunkt. Einen ungenutzten Entwurf stornieren. Nach Übergabe eine Rücknahme gesondert erfassen.
+5. „Rechnungsvorschlag“ zeigt je Verteiler den letzten zuordenbaren Kundenversand und die beauftragten Nettowerte. Postausgang und Testmails zählen nicht als Kundenversand. Fehlende Nachweise und Differenzen prüfen, begründen und bestätigen. Offene Nachträge zuerst kaufmännisch klären. Der Vorschlag allein erteilt keine Kundenfreigabe. Bei beauftragten Nachträgen gilt die Schlussrechnung über den vollständig gelieferten Auftrag. Die endgültige Buchung prüft die Belege und den geprüften Stand erneut.
+
+### Späterer Betrieb mit Docker Desktop
+
+Entwicklungsziel bleibt eine auf Odoo 19 Community installierbare SAB-P Suite mit PostgreSQL. Die Integrationstests nutzen bereits Container für beide Komponenten. Für einen Desktop-Piloten eine getrennte leere Testdatenbank, dauerhafte Speicher für Datenbank und Odoo-Dateien, rein lokalen Zugriff sowie gesperrten externen Mailversand vorsehen. Vor einem Wechsel verwendete Enterprise-Funktionen und die Übernahme der benötigten Daten einzeln prüfen. Eine wiederhergestellte Sicherung inklusive Dateianhängen und ein vollständiger Test vom Angebot bis zur E-Rechnung gehören zur Abnahme.

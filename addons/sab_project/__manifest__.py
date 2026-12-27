@@ -1,7 +1,7 @@
 {
     "name": "SAB-P Suite",
     "summary": "SAB-P Suite für Projekt, Kalkulation, Fertigung, Einkauf, Lager, Dokumente, Zeiterfassung, Nachkalkulation, Mitarbeiter-Mobile und Kundenportal",
-    "version": "19.0.5.178.420",
+    "version": "19.0.5.178.421",
     "category": "Services/Project",
     "author": "SAB-P GmbH",
     "license": "LGPL-3",
@@ -25,7 +25,7 @@
         "views/sab_commission_batch_views.xml", "report/sab_commission_batch_report.xml",
         "views/sab_odoo_commissioning_views.xml", "views/sab_odoo_purchase_approval_views.xml", "views/sab_purchase_bulk_and_merge_views.xml", "views/sab_odoo_receipt_security_views.xml", "views/sab_supplier_confirmation_views.xml", "views/sab_three_way_match_views.xml", "wizard/sab_supplier_choice_wizard_views.xml", "wizard/sab_receipt_entry_views.xml", "wizard/sab_receipt_correction_views.xml",
         "report/sab_purchase_order_report.xml", "report/sab_purchase_order_delivery_report.xml", "report/sab_purchase_order_procurement_package_report.xml", "report/sab_procurement_picking_report.xml", "report/sab_receipt_assignment_list_report.xml",
-        "views/sab_dispatch_time_views.xml", "views/sab_dispatch_material_views.xml", "views/sab_dispatch_booking_views.xml",
+        "views/sab_dispatch_time_views.xml", "views/sab_dispatch_material_views.xml", "views/sab_dispatch_booking_views.xml", "views/sab_dispatch_proposal_views.xml",
         "views/sab_project_document_views.xml", "views/sab_time_entry_views.xml", "views/sab_project_controlling_views.xml",
         "views/sab_employee_mobile_views.xml", "views/sab_employee_feedback_views.xml", "views/sab_customer_status_views.xml",
         "views/sab_customer_portal_templates.xml", "wizard/sab_calculation_import_views.xml", "wizard/sab_datanorm_import_views.xml",

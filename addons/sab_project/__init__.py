@@ -75,3 +75,4 @@ from .models import sab_xrechnung_customer
 from .models import sab_dispatch_booking
 from .models import sab_dispatch_material
 from .models import sab_dispatch_time
+from .models import sab_dispatch_proposal

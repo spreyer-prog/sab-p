@@ -257,7 +257,8 @@ class ExistingDraftReview(unittest.TestCase):
         env.company = 2
         self.p = N(ensure_one=lambda: None, check_access=read, sab_dispatch_order_id=order, state='draft', return_id=False,
                    company_id=2, env=env, partner_id=partner, move_ids=moves, location_id=source,
-                   location_dest_id=destination, picking_type_id=picking_type)
+                   location_dest_id=destination, picking_type_id=picking_type, sab_direct_dispatch=False)
+        self.move.picking_id = self.p
 
     def test_valid(self):
         self.assertFalse(self.check(self.p))

@@ -1412,7 +1412,7 @@ class TestMaterialControl(TransactionCase):
         order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
         return income
 
-    def test_native_purchase_ntg_final_from_booked_delivery(self):
+    def _single_dispatch_supplement(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
         order = self.order(names=('UV1',))
@@ -1429,6 +1429,61 @@ class TestMaterialControl(TransactionCase):
         manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
         manual.write({'description': 'SYN Nachtrag UV1 zur Lieferung', 'work_minutes': 15})
         manual.action_apply()
+        return order, cabinet, review, source
+
+    def test_direct_delivery_reconciles_sent_supplement(self):
+        order, cabinet, review, _source = self._single_dispatch_supplement()
+        income = self._ntg_invoice_accounts(order)
+        rows = (order | review).order_line.filtered(lambda row: not row.display_type)
+        rows.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        external = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
+        external.reference = 'SYN Brief zum Nachtrag'
+        external.action_record()
+        job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+        for step in job.step_ids.sorted('sequence'):
+            step.action_done()
+        job.action_mark_done()
+        with self.assertRaises(ValidationError):
+            job.action_sab_dispatch_document()
+        job.action_sab_release_for_dispatch()
+        self.assertIn(('order_id', '=', order.id), review.action_sab_choose_dispatch()['domain'])
+        picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+        self.assertEqual(job.action_sab_dispatch_document()['res_id'], picking.id)
+        with self.assertRaises(ValidationError):
+            picking.action_sab_dispatch_proposal()
+        picking.action_sab_confirm_direct_delivery()
+        self.assertEqual(job.action_sab_dispatch_document()['res_id'], picking.id)
+
+        def proposal():
+            return self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
+
+        pending = proposal()
+        self.assertIn(review.name, pending.summary)
+        self.assertTrue(pending.blocked)
+        self.assertGreater(pending.proposal_net, pending.contract_net)
+        with self.assertRaises(ValidationError):
+            pending.action_prepare()
+        self.assertFalse((order | review).invoice_ids)
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag'})
+        review.action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(ValidationError):
+            pending.action_prepare()
+        checked = proposal()
+        self.assertTrue(checked.final)
+        self.assertFalse(checked.blocked, checked.blocked)
+        self.assertAlmostEqual(checked.contract_net, order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
+        self.assertAlmostEqual(checked.proposal_net, checked.contract_net, places=2)
+        checked.write({'confirmed': True, 'reason': 'SYN Beauftragung geprüft'})
+        invoice = self.env['account.move'].browse(checked.action_prepare()['res_id'])
+        self.assertEqual(invoice.state, 'draft')
+        self.assertEqual(invoice.sab_purchase_ntg_final_origin_id, order)
+        self.assertAlmostEqual(invoice.amount_untaxed, checked.contract_net, places=2)
+        invoice.action_sab_book_ntg_final()
+        self.assertEqual(invoice.state, 'posted')
+
+    def test_native_purchase_ntg_final_from_booked_delivery(self):
+        order, cabinet, review, source = self._single_dispatch_supplement()
         review.write({'sab_purchase_ntg_approval_reference': 'SYN beauftragter Nachtrag zur Lieferung'})
         review.action_sab_purchase_ntg_approve_customer()
         contract = order.order_line.filtered(lambda row: not row.display_type)
@@ -6228,8 +6283,12 @@ class TestMaterialControl(TransactionCase):
     def test_sab_cabinet_delivery_unallocated_freight_blocks_invoice(self):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40, expect_block=True)
 
+    def test_direct_cabinet_proposal_to_xrechnung(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=5,
+                                                 from_picking=True, direct=True)
+
     def _check_cabinet_without_billable_ntg(self, *, no_bill, object_discount=0,
-                                          freight=0, from_picking=False, expect_block=False):
+                                          freight=0, from_picking=False, expect_block=False, direct=False):
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
@@ -6277,19 +6336,28 @@ class TestMaterialControl(TransactionCase):
         for step in job.step_ids.sorted('sequence'):
             step.action_done()
         job.action_mark_done()
-        # Separate synthetic stock fixture, independent of production costing.
-        product = self.env['product.product'].create({
-            'name': 'SYN Fertigprodukt ohne Nachtrag', 'type': 'consu', 'is_storable': True,
-            'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
-            'sab_is_finished_switchboard': True})
-        self.env['stock.quant']._update_available_quantity(product, order.warehouse_id.lot_stock_id, 1)
-        action = order.action_sab_create_order_cabinet_delivery()
-        delivery = self.env[action['res_model']].browse(action['res_id'])
-        delivery.picking_type_id = order.warehouse_id.out_type_id
-        delivery.line_ids.write({'quantity': 1, 'product_id': product.id})
-        picking = self.env['stock.picking'].browse(delivery.action_sab_release_and_prepare_delivery()['res_id'])
-        picking.action_sab_reserve_cabinets()
-        picking.action_sab_book_cabinets()
+        if direct:
+            job.action_sab_release_for_dispatch()
+            picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+            with self.assertRaisesRegex(ValidationError, 'Rechnungsvorschlag'), self.env.cr.savepoint():
+                unlinked = order._create_invoices()
+                unlinked.action_post()
+            self.assertFalse(order.invoice_ids)
+            picking.action_sab_confirm_direct_delivery()
+        else:
+            # Separate synthetic stock fixture, independent of production costing.
+            product = self.env['product.product'].create({
+                'name': 'SYN Fertigprodukt ohne Nachtrag', 'type': 'consu', 'is_storable': True,
+                'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
+                'sab_is_finished_switchboard': True})
+            self.env['stock.quant']._update_available_quantity(product, order.warehouse_id.lot_stock_id, 1)
+            action = order.action_sab_create_order_cabinet_delivery()
+            delivery = self.env[action['res_model']].browse(action['res_id'])
+            delivery.picking_type_id = order.warehouse_id.out_type_id
+            delivery.line_ids.write({'quantity': 1, 'product_id': product.id})
+            picking = self.env['stock.picking'].browse(delivery.action_sab_release_and_prepare_delivery()['res_id'])
+            picking.action_sab_reserve_cabinets()
+            picking.action_sab_book_cabinets()
         self.assertEqual(picking.state, 'done')
         self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
         if expect_block:
@@ -6307,6 +6375,15 @@ class TestMaterialControl(TransactionCase):
                 picking.action_sab_invoice_delivered_order()
             self.assertFalse((order | review).invoice_ids)
             result = picking.action_sab_invoice_picking()
+        elif direct:
+            wizard = self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
+            self.assertFalse(wizard.blocked, wizard.blocked)
+            self.assertTrue(wizard.requires_confirmation)
+            self.assertAlmostEqual(wizard.contract_net, order.amount_untaxed, places=2)
+            with self.assertRaises(ValidationError):
+                wizard.action_prepare()
+            wizard.write({'confirmed': True, 'reason': 'SYN Versandbeleg des Hauptauftrags geprüft'})
+            result = wizard.action_prepare()
         elif from_picking:
             self.assertFalse(order.sab_purchase_ntg_review_ids)
             result = picking.action_sab_invoice_picking()
