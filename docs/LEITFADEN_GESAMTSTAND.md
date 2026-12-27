@@ -572,7 +572,7 @@ Ergänztes Projektmaterial auch bei interner Kostenübernahme beschaffen. Verfü
 
 Projektleitung, Administratoren und Mitglieder von „SAB-P Fertigungsleitung – Monitor verwalten“ können Projekt oder Verteiler markieren und nach Rückfrage „Ausblenden“ wählen. Die Projektauswahl umfasst auch die übrigen Seiten der aktuellen Ansicht. Die Auswahl gilt für die aktive Firma. Zurückholen über „Ausgeblendet“ → Auswahl → „Einblenden“. Projekt, Stückliste, Bestand und Fertigungsstatus bleiben dabei erhalten.
 
-„Fertig melden“ erscheint einzeln an eindeutig zugeordneten, bearbeitbaren Fertigungsaufträgen. Dafür zuerst die Mehrfachauswahl aufheben. Die regulären Prüfungen des Fertigungsauftrags gelten weiter. Bis zur Auslieferung bleibt der Verteiler im Monitor sichtbar, sofern ihn die Leitung nicht ausblendet. Die reine Monitorrolle hat nur Leserechte.
+„Fertig melden“ erscheint einzeln an eindeutig zugeordneten, bearbeitbaren Fertigungsaufträgen. Dafür zuerst die Mehrfachauswahl aufheben. Die regulären Prüfungen des Fertigungsauftrags gelten weiter. Bis zur bestätigten Auslieferungsfreigabe bleibt der Verteiler im Monitor sichtbar, sofern ihn die Leitung nicht ausblendet. Die reine Monitorrolle hat nur Leserechte.
 
 ### Stücklistenübersicht (.404)
 
@@ -630,3 +630,13 @@ Bei neuen Kopien und Revisionen erzeugt die SAB-P-Kalkulation ihre Verkaufszeile
 „Kaufmännisch prüfen“ zeigt neue Positionen und Mehrmengen mit bisheriger und neuer Menge, Differenz, Stück-VK, Mehrpreis und gemeinsamem Nettowert. Nach der Entscheidung sieht man den festgeschriebenen Umfang. Zeiten über acht Stunden je Einheit sind hervorgehoben.
 
 Beim Kalkulationsartikel werden Montagezeit, Zusatzzeit und Gesamtzeit in Minuten angezeigt. Die Zusatzzeit wird addiert. Eine Zeitkorrektur im einzelnen Nachtragsentwurf ändert weder den Artikelstamm noch den ursprünglichen Auftrag. Bei einer Mehrmenge gilt der bereits vereinbarte Stückpreis der zugehörigen Ausgangsposition.
+
+### 27.12.2026 – Fertigungsliste und Auslieferungsfreigabe (.416)
+
+Unter „Technik → Fertigungsaufträge“ ist „Offene Fertigung“ voreingestellt. Solange die Auslieferungsfreigabe aussteht, bleibt auch ein fertiger Verteiler sichtbar. Mit bestätigter Freigabe entfällt er in der aktiven Liste und beim nächsten Aktualisieren im Fertigungsmonitor. Die übrigen Verteiler desselben Auftrags behalten ihren eigenen Stand. Eine ungültige frühere Freigabe erfordert eine neue Prüfung.
+
+Freigegebene Verteiler bleiben unter „Projekte → Projekt öffnen → Auslieferungsfreigaben“ erreichbar. In der Fertigungsliste lassen sich alle Aufträge durch Entfernen des Filters „Offene Fertigung“ anzeigen. Die Auslieferungsfreigabe selbst erzeugt keine Lagerbewegung und keine Rechnung. Auch bei einer Teillieferung wird die Restmenge im Lieferdialog geführt.
+
+Die Projektleitung kann direkt in der Verteilerzeile „Protokolle vorbereiten“ oder bei vorhandenen Dokumenten „Protokolle öffnen“ wählen. Im Fertigungsauftrag sind dieselben Funktionen verfügbar. Die Vorbereitung erzeugt Vorlagen. Prüfergebnisse müssen tatsächlich erfasst und geprüft werden.
+
+Unter „Technik → Protokolle“ erscheinen zunächst die Verteiler mit der Zahl ihrer Dokumente. Der Pfeil öffnet die Blätter eines Verteilers. Die Gruppierung verwendet die konkrete Verteilerstückliste, sodass gleichnamige Verteiler getrennt bleiben. In der Spalte „Verteiler / Schrank“ ist bei mehreren Schränken die laufende Nummer sichtbar. Die gewünschten Zeilen markieren und „Ausgewählte Blätter einzeln drucken / speichern“ wählen. Vorlagen, Blattformat, Drucker und Kopien folgen den vorhandenen Druckprofilen.

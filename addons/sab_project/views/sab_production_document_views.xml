@@ -4,26 +4,26 @@
         <field name="name">sab.production.document.list</field>
         <field name="model">sab.production.document</field>
         <field name="arch" type="xml">
-            <list string="Protokolle &amp; Fertigungsdokumente" create="0">
+            <list string="Protokolle &amp; Fertigungsdokumente" create="0" expand="0"
+                  default_order="cabinet_instance_no, document_type, sab_protocol_revision desc, id desc">
                 <header>
                     <button name="action_print_documents_separately"
                             type="object"
                             string="Ausgewählte Blätter einzeln drucken / speichern"
-                            class="btn-primary"
-                            display="always"/>
+                            class="btn-primary"/>
                 </header>
-                <field name="project_reference" string="Auftrag"/>
-                <field name="project_name"/>
-                <field name="customer_name"/>
-                <field name="cabinet_name" string="Verteiler"/>
-                <field name="cabinet_instance_label" string="Physischer Schrank"/>
-                <field name="sab_cabinet_serial" optional="show"/>
-                <field name="cabinet_product_id" string="Schrankprodukt" optional="show"/>
-                <field name="document_type"/>
+                <field name="document_type" string="Dokument"/>
+                <field name="cabinet_instance_label" string="Verteiler / Schrank"/>
+                <field name="sab_cabinet_serial" string="Seriennummer" optional="show"/>
                 <field name="sab_protocol_revision" string="Prüfstand" optional="show"/>
                 <field name="state" widget="badge"/>
-                <field name="delivery_date" optional="show"/>
-                <field name="responsible_name" optional="show"/>
+                <field name="project_reference" string="Auftrag" optional="hide"/>
+                <field name="project_name" optional="hide"/>
+                <field name="customer_name" optional="hide"/>
+                <field name="cabinet_name" string="Verteiler" optional="hide"/>
+                <field name="cabinet_product_id" string="Schrankprodukt" optional="hide"/>
+                <field name="delivery_date" optional="hide"/>
+                <field name="responsible_name" optional="hide"/>
             </list>
         </field>
     </record>
@@ -37,6 +37,7 @@
                 <field name="project_name"/>
                 <field name="customer_name"/>
                 <field name="cabinet_name"/>
+                <field name="cabinet_bom_id" string="Auftrag / Verteiler"/>
                 <field name="cabinet_instance_label"/>
                 <field name="cabinet_product_id"/>
                 <field name="document_type"/>
@@ -268,7 +269,7 @@
         <field name="view_mode">list,form</field>
         <field name="view_id" ref="view_sab_production_document_list"/>
         <field name="search_view_id" ref="view_sab_production_document_search"/>
-        <field name="context">{'create': False}</field>
+        <field name="context">{'create': False, 'search_default_group_cabinet': 1}</field>
     </record>
 
     <menuitem id="sab_production_document_menu"

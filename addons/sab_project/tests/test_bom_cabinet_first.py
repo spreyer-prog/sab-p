@@ -1193,8 +1193,18 @@ class TestCabinetFirstBom(TransactionCase):
         models = ('stock.picking', 'stock.move', 'account.move', 'purchase.order')
         before = {name: self.env[name].search_count([]) for name in models}
         quote_before = order.read(['state', 'amount_total'])[0]
+        list_action = self.env.ref('sab_project.action_sab_production_order')
+        self.assertEqual(literal_eval(list_action.context)['search_default_open_production'], 1)
+        search = etree.fromstring(list_action.search_view_id.arch_db.encode())
+        def listed(name='open_production'):
+            domain = literal_eval(search.xpath('//filter[@name=$name]', name=name)[0].get('domain'))
+            return set(Production.search([('order_id', '=', order.id)] + domain).ids)
+        self.assertEqual(listed(), {first.id, second.id})
+        self.assertFalse(listed('dispatch_released'))
         first.action_sab_release_for_dispatch()
         self.assertEqual(first.sab_dispatch_state, 'released')
+        self.assertEqual(listed(), {second.id})
+        self.assertEqual(listed('dispatch_released'), {first.id})
         self.assertEqual(first.sab_dispatch_approved_by_id, self.env.user)
         approval = first.sab_dispatch_approved_at
         self.assertTrue(approval)
@@ -1222,6 +1232,7 @@ class TestCabinetFirstBom(TransactionCase):
             cabinet.invalidate_recordset(['quantity'], flush=False)
             first.invalidate_recordset(['sab_dispatch_state'], flush=False)
             self.assertEqual(first.sab_dispatch_state, 'review')
+            self.assertEqual(listed(), {first.id, second.id})
             self.assertEqual(first.sab_dispatch_approved_quantity, quantity)
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 first.action_sab_release_for_dispatch()
@@ -1259,6 +1270,7 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(action['res_model'], 'sab.production.order')
         self.assertEqual(set(Production.search(action['domain']).ids), set((first | second).ids))
         self.assertFalse(action['context']['create'])
+        self.assertNotIn('search_default_open_production', action['context'])
         self.assertEqual({name: self.env[name].search_count([]) for name in models}, before)
         self.assertEqual(order.read(['state', 'amount_total'])[0], quote_before)
 
@@ -1929,6 +1941,13 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(job.state, 'done')
         self.assertFalse(job.sab_dispatch_approved_at)
         self.assertIn(first, keys(display))
+        job.with_user(lead.env.user).action_sab_release_for_dispatch()
+        self.assertEqual(keys(display), {second})
+        self.assertEqual(keys(lead), {second})
+        self.assertNotIn(str(first), lead.sab_wallboard_snapshot()['controls'])
+        self.assertNotIn(first, keys(lead, True))
+        self.assertEqual(job.state, 'done')
+        self.assertTrue(job.sab_dispatch_approved_at)
 
     def test_native_cabinet_delivery_release_ready_and_full_billing_gate(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
@@ -2512,8 +2531,11 @@ class TestCabinetFirstBom(TransactionCase):
         cabinet_ids = boms.cabinet_line_id.ids
         monitor_rows = {r['cabinet']: r for r in Production.sab_wallboard_snapshot()['rows']
                         if r['key'] in cabinet_ids}
-        self.assertEqual(monitor_rows['UV1']['delivered'], 2)
-        self.assertEqual(monitor_rows['UV1']['open'], 1)
+        # The dispatch wizard still shows the open unit. Both released
+        # cabinets have already left the manufacturing queue.
+        self.assertEqual(set(monitor_rows), {'UV2'})
+        self.assertEqual(row(new_wizard(), 'UV1').delivered_quantity, 2)
+        self.assertEqual(row(new_wizard(), 'UV1').available_quantity, 1)
         self.assertEqual(monitor_rows['UV2']['delivered'], 0)
         self.assertEqual(monitor_rows['UV2']['open'], 1)
         # Fault injection on this synthetic fixture only; rollback before any

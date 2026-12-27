@@ -112,9 +112,13 @@ class ProductionWallboard(models.Model):
                 release = 'unstarted'
                 if job:
                     release = dispatch_state(job)
-                    approved = job.sab_dispatch_approved_quantity if release == 'released' else 0
+                    # A released cabinet belongs to dispatch, even before a
+                    # delivery draft exists. Keep its job in by_cabinet so it
+                    # can never reappear as an unplanned cabinet.
+                    if release == 'released':
+                        continue
                     moves = Move.browse(by_job[job.id])
-                    reserved, delivered, available, invalid = _cabinet_history_totals(job, moves, approved)
+                    reserved, delivered, available, invalid = _cabinet_history_totals(job, moves, 0)
                     review = review or invalid
                     products = len(moves.filtered(lambda move: move.state != 'cancel').product_id)
                 finished = bool(job and job.state == 'done' and job.finished_at)

@@ -1049,7 +1049,8 @@ class SabProductionOrderDocuments(models.Model):
             {
                 "name": _("Protokolle & Fertigungsdokumente"),
                 "domain": domain,
-                "context": {"default_production_order_id": self.id},
+                "context": {"default_production_order_id": self.id, "create": False,
+                            "search_default_group_cabinet": 1},
                 "target": "main",
             }
         )

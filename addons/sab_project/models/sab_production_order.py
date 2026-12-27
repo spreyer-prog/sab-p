@@ -58,7 +58,7 @@ class SabProductionOrder(models.Model):
         ("blocked", "Nicht freigabefähig"), ("ready", "Freigabe ausstehend"),
         ("released", "Auslieferungsfreigabe erteilt"),
         ("review", "Freigabeumfang prüfen"),
-    ], string="Auslieferungsfreigabe", compute="_compute_sab_dispatch_state", groups="project.group_project_manager")
+    ], string="Auslieferungsfreigabe", compute="_compute_sab_dispatch_state", search="_search_sab_dispatch_state", groups="project.group_project_manager")
 
     sab_dispatch_cabinet_name = fields.Char(string="Verteiler", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
     sab_dispatch_ordered_quantity = fields.Float(string="Beauftragte Schrankmenge", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
@@ -155,6 +155,31 @@ class SabProductionOrder(models.Model):
     def _compute_sab_dispatch_state(self):
         for production in self:
             production.sab_dispatch_state = dispatch_state(production)
+
+    @api.model
+    def _search_sab_dispatch_state(self, operator, value):
+        """Use the same current cabinet and approval evidence as the status badge."""
+        if operator not in ("in", "not in", "=", "!="):
+            return NotImplemented
+        states = {"blocked", "ready", "review", "released"}
+        wanted = states.intersection(value if operator in ("in", "not in") else [value])
+        if operator in ("not in", "!="):
+            wanted = states - wanted
+        # A non-completed production is always blocked. Search the smaller
+        # positive set and invert the result for the default production list.
+        inverse = "blocked" in wanted
+        positive = states - wanted if inverse else wanted
+        if not positive:
+            return [] if inverse else [("id", "in", [])]
+        domain = [("state", "=", "done"), ("finished_at", "!=", False),
+                  ("order_id.company_id", "=", self.env.company.id)]
+        if "ready" not in positive:
+            domain.append(("sab_dispatch_approved_at", "!=", False))
+        elif positive == {"ready"}:
+            domain.append(("sab_dispatch_approved_at", "=", False))
+        candidates = self.search(domain, order="id")
+        ids = candidates.filtered(lambda job: job.sab_dispatch_state in positive).ids
+        return [("id", "not in" if inverse else "in", ids)]
 
     def _sab_register_delivery_draft_generation(self):
         """Private row-version write for concurrent draft allocation; never change approval evidence."""

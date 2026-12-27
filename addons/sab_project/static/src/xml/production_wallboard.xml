@@ -87,7 +87,7 @@
                         </tr></tbody>
                     </table>
                 </div>
-                <div class="text-muted mt-3">Nur aktive Projekte und beauftragte Verteiler der aktiven Firma. Offene Menge = beauftragt minus bestätigte Netto-Auslieferung. Ein Entwurf, eine Freigabe oder eine Fertigmeldung ist keine Lieferung. Bestandsverfügbarkeit wird hier nicht zugesagt.
+                <div class="text-muted mt-3">Fertige Verteiler bleiben bis zur bestätigten Auslieferungsfreigabe sichtbar. Danach findest du sie im Projekt unter „Auslieferungsfreigaben“. Die Freigabe bucht keine Lieferung.
                     <t t-if="state.hidden || state.selected.length"> Automatischer Seitenwechsel pausiert.</t>
                     <t t-else=""> Seiten wechseln alle 20 Sekunden.</t>
                 </div>

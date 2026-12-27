@@ -138,4 +138,5 @@ class SaleOrderProductionRecovery(models.Model):
         return {'type': 'ir.actions.act_window', 'name': _('Fertigungsaufträge – %s') % self.name,
                 'res_model': 'sab.production.order', 'view_mode': 'list,form',
                 'views': [(False, 'list'), (False, 'form')], 'target': 'current',
-                'domain': [('id', 'in', jobs.ids)], 'context': {'create': False}}
+                'domain': [('id', 'in', jobs.ids)],
+                'context': {'create': False, 'search_default_open_production': 1}}

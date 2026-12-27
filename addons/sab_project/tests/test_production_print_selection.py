@@ -158,6 +158,34 @@ class TestSabProductionPrintSelection(TransactionCase):
         self.assertIn("action_print_documents_separately", source)
         self.assertIn("Ausgewählte Blätter einzeln drucken / speichern", source)
 
+    def test_compact_protocol_groups_keep_distinct_cabinets_and_selected_sheets(self):
+        from ast import literal_eval
+        from lxml import etree
+
+        action = self.env.ref("sab_project.action_sab_production_documents")
+        self.assertEqual(literal_eval(action.context)["search_default_group_cabinet"], 1)
+        search = etree.fromstring(action.search_view_id.arch_db.encode())
+        grouping = search.xpath("//filter[@name='group_cabinet']/@context")[0]
+        self.assertEqual(literal_eval(grouping)["group_by"], "cabinet_bom_id")
+        self.assertEqual(etree.fromstring(action.view_id.arch_db.encode()).get("expand"), "0")
+        # Two different physical BOMs with matching visible names must never
+        # share a print selection just because the cabinet labels are equal.
+        other = self.env["sab.offer.calculation.line"].create({
+            "order_id": self.order.id, "line_type": "cabinet",
+            "description": self.cabinet.description, "quantity": 1, "sequence": 100})
+        second = self.cabinet_bom.copy({"cabinet_line_id": other.id, "name": self.cabinet_bom.name})
+        result = self.production.action_prepare_production_documents()["params"]["action"]
+        self.assertEqual(result["context"]["search_default_group_cabinet"], 1)
+        Document = self.env["sab.production.document"]
+        counts = Document._read_group(result["domain"], ["cabinet_bom_id"], ["__count"])
+        self.assertEqual({row.id: size for row, size in counts}, {self.cabinet_bom.id: 22, second.id: 11})
+        selected = self.production.document_ids.filtered(
+            lambda doc: doc.cabinet_bom_id == second and doc.document_type in ("production_test", "final_inspection"))
+        self.assertEqual(len(selected), 2)
+        jobs = selected.action_print_documents_separately()["params"]["jobs"]
+        self.assertEqual({job["action"]["context"]["active_id"] for job in jobs}, set(selected.ids))
+        self.assertTrue(all(doc.state == "draft" for doc in self.production.document_ids))
+
     def test_document_navigation_returns_to_the_sab_p_suite(self):
         action = self.production.action_view_production_documents()
 
