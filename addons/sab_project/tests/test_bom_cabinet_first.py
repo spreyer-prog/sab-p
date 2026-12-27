@@ -2143,3 +2143,87 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(last_picking.state, 'done')
         self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 3)
 
+    def test_sab_finished_output_single_native_booking(self):
+        from unittest.mock import patch
+        from odoo.exceptions import AccessError
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_manager'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'), quantities=(3, 1))
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(boms[0].action_create_production_order()['res_id'])
+        other = self.env['sab.production.order'].browse(boms[1].action_create_production_order()['res_id'])
+        category = self.env['product.category'].create({
+            'name': 'SYN Fertigprodukt', 'property_cost_method': 'average',
+            'property_valuation': 'periodic'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production._sab_book_finished_output(category, 300.0, 'SYN bestätigter Wert')
+        production.step_ids.sorted('sequence')[0].action_done()
+        production.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+        action = production.action_sab_finish_and_open_output()
+        self.assertEqual(action['res_model'], 'sab.finished.output.wizard')
+        self.assertEqual(production.state, 'done')
+        self.assertFalse(production._sab_finished_output_move())
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production._sab_book_finished_output(category, 300.0, 'SYN fehlendes Material')
+        # Exercise the actual native output accounting and quant path independently
+        # of the separately tested material-source prerequisite.
+        source = self.env['stock.location'].create({
+            'name': 'SYN Produktionsort', 'usage': 'production', 'company_id': order.company_id.id})
+        Move = self.env['stock.move']
+        before = Move.search_count([])
+        with patch.object(type(production), '_sab_finished_output_material_source',
+                          return_value=(source, 200.0)):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                production._sab_book_finished_output(category, 100.0, 'SYN zu niedriger Wert')
+            move = production._sab_book_finished_output(category, 300.0, 'SYN geprüfter Herstellwert')
+            self.assertEqual(production._sab_book_finished_output(category, 300.0, 'SYN Wiederholung'), move)
+        self.assertEqual(Move.search_count([]), before + 1)
+        self.assertEqual(move.state, 'done')
+        self.assertEqual(move.quantity, 3)
+        self.assertEqual(move.value, 300.0)
+        self.assertEqual(move.sab_finished_production_id, production)
+        self.assertEqual(move.location_id, source)
+        self.assertEqual(move.location_dest_id, order.warehouse_id.lot_stock_id)
+        self.assertFalse(move.is_inventory)
+        self.assertFalse(other._sab_finished_output_move())
+        quants = self.env['stock.quant'].search([
+            ('product_id', '=', move.product_id.id), ('location_id', '=', move.location_dest_id.id)])
+        self.assertEqual(sum(quants.mapped('quantity')), 3)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move.write({'product_uom_qty': 6})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            move.copy()
+        production.action_sab_release_for_dispatch()
+        wizard = self.env['sab.cabinet.delivery.wizard'].browse(
+            production.action_sab_prepare_cabinet_delivery()['res_id'])
+        self.assertEqual(wizard.line_ids.product_id, move.product_id)
+        self.assertEqual(wizard.line_ids.eligible_product_ids, move.product_id)
+
+    def test_sab_cabinet_evaluation_includes_unstarted_and_booked_hours(self):
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'))
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(boms[0].action_create_production_order()['res_id'])
+        self.env['sab.time.entry'].create({
+            'name': 'SYN Mechanik', 'production_step_id': production.step_ids[0].id,
+            'activity_type': 'mechanical', 'hours': 2.5, 'state': 'confirmed'})
+        self.env['sab.time.entry'].create({
+            'name': 'SYN Entwurf', 'production_step_id': production.step_ids[0].id,
+            'activity_type': 'mechanical', 'hours': 1.0, 'state': 'draft'})
+        action = order.action_sab_cabinet_evaluation()
+        self.assertEqual(action['res_id'], order.id)
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.view_sab_cabinet_evaluation_form').id, 'form')])
+        rows = order._sab_cabinet_evaluation_rows(order)
+        by_name = {row['name']: row for row in rows}
+        self.assertEqual(set(by_name), {'UV1', 'UV2'})
+        self.assertEqual(by_name['UV1']['actual'], 2.5)
+        self.assertEqual(by_name['UV1']['actual_mechanical'], 2.5)
+        self.assertEqual(by_name['UV1']['draft'], 1.0)
+        self.assertIsNone(by_name['UV2']['actual'])
+        self.assertEqual(by_name['UV1']['material'], 60.0)
+        self.assertEqual(by_name['UV2']['material'], 60.0)
+        self.assertIn('UV1', order.sab_cabinet_evaluation_html)
+        self.assertIn('UV2', order.sab_cabinet_evaluation_html)
+        self.assertIn('2.50 h', order.sab_cabinet_evaluation_html)

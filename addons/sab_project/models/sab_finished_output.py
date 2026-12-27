@@ -1,0 +1,353 @@
+"""One native finished-cabinet output per production, without re-consuming components."""
+from contextvars import ContextVar
+from math import isfinite
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+from psycopg2.errors import LockNotAvailable
+
+from .sab_production_dispatch import dispatch_quantity, dispatch_state, dispatch_scope, lock_dispatch_rows
+from .sab_cabinet_delivery import _cabinet_delivery_type_eligible
+
+_OUTPUT = ContextVar('sab_finished_output_scope', default=None)
+_EVIDENCE = frozenset({'sab_finished_production_id', 'sab_finished_value',
+                       'sab_finished_value_note', 'sab_finished_booked_by_id'})
+_STRUCTURE = frozenset({'product_id', 'product_uom', 'product_uom_qty', 'quantity', 'picked',
+                       'location_id', 'location_dest_id', 'location_final_id', 'company_id',
+                       'picking_id', 'picking_type_id', 'move_line_ids', 'state', 'is_inventory',
+                       'origin_returned_move_id', 'move_orig_ids', 'move_dest_ids', 'scrapped',
+                       'rule_id', 'procure_method', 'value_manual'})
+
+
+def _output_allowed(env, production_id):
+    return _OUTPUT.get() == (env.cr, env.uid, production_id)
+
+
+def _validated_value(value, reason, currency, known_direct):
+    if (not isfinite(value) or value <= 0 or not (reason or '').strip()
+            or not isfinite(known_direct) or known_direct < 0
+            or currency.compare_amounts(value, known_direct) < 0):
+        raise ValidationError(_('Herstellwert mit Beleggrund angeben; er darf nachgewiesene direkte Kosten nicht unterschreiten.'))
+    return currency.round(value)
+
+
+class NativeFinishedOutput(models.Model):
+    _inherit = 'stock.move'
+
+    sab_finished_production_id = fields.Many2one('sab.production.order', string='SAB-P Fertigprodukteinlagerung',
+        readonly=True, copy=False, index=True, ondelete='restrict')
+    sab_finished_value = fields.Monetary(string='Bestätigter Herstellwert', currency_field='company_currency_id',
+        readonly=True, copy=False)
+    sab_finished_value_note = fields.Text(string='Herstellwertnachweis', readonly=True, copy=False)
+    sab_finished_booked_by_id = fields.Many2one('res.users', readonly=True, copy=False, ondelete='restrict')
+
+    _sab_unique_finished_output = models.Constraint('UNIQUE(sab_finished_production_id)',
+        'Für diesen Fertigungsauftrag existiert bereits eine Fertigprodukteinlagerung.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        defaults = self.default_get(list(_EVIDENCE))
+        for vals in vals_list:
+            pid = vals.get('sab_finished_production_id', defaults.get('sab_finished_production_id'))
+            if (pid or _EVIDENCE.intersection(vals) or any(defaults.get(key) for key in _EVIDENCE)):
+                if not pid or not _output_allowed(self.env, pid):
+                    raise AccessError(_('Fertigprodukte ausschließlich über die SAB-P Fertigung einlagern.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if _EVIDENCE.intersection(vals):
+            raise AccessError(_('Der Nachweis der Fertigprodukteinlagerung ist unveränderlich.'))
+        for move in self.filtered('sab_finished_production_id'):
+            if _STRUCTURE.intersection(vals) and not _output_allowed(self.env, move.sab_finished_production_id.id):
+                raise AccessError(_('Gebuchte Fertigprodukteinlagerung nicht direkt ändern.'))
+        return super().write(vals)
+
+    def unlink(self):
+        if self.filtered('sab_finished_production_id'):
+            raise AccessError(_('Fertigprodukteinlagerung nicht löschen.'))
+        return super().unlink()
+
+    def copy_data(self, default=None):
+        if self.filtered('sab_finished_production_id'):
+            raise AccessError(_('Fertigprodukteinlagerung nicht kopieren.'))
+        return super().copy_data(default)
+
+    def _action_done(self, *args, **kwargs):
+        if any(not _output_allowed(self.env, move.sab_finished_production_id.id)
+               for move in self.filtered('sab_finished_production_id')):
+            raise AccessError(_('Fertigprodukte ausschließlich über die SAB-P Fertigung einlagern.'))
+        return super()._action_done(*args, **kwargs)
+
+    def _skip_push(self):
+        self.ensure_one()
+        return bool(self.sab_finished_production_id) or super()._skip_push()
+
+    def _get_value_from_production(self, quantity, at_date=None):
+        self.ensure_one()
+        if not self.sab_finished_production_id:
+            return super()._get_value_from_production(quantity, at_date=at_date)
+        total_qty = dispatch_quantity(self.product_uom_qty)
+        if not total_qty or not isfinite(quantity) or quantity < 0 or quantity > total_qty:
+            raise ValidationError(_('Unzulässige Wertmenge der Fertigprodukteinlagerung.'))
+        if not isfinite(self.sab_finished_value) or self.sab_finished_value <= 0:
+            raise ValidationError(_('Fertigprodukt hat keinen bestätigten Herstellwert.'))
+        return {'value': self.sab_finished_value * quantity / total_qty, 'quantity': quantity,
+                'description': _('SAB-P bestätigter Herstellwert der Fertigprodukteinlagerung')}
+
+
+class NativeFinishedOutputLine(models.Model):
+    _inherit = 'stock.move.line'
+
+    def _sab_check_finished_output_lines(self, moves):
+        if any(not _output_allowed(self.env, move.sab_finished_production_id.id)
+               for move in moves.filtered('sab_finished_production_id')):
+            raise AccessError(_('Gebuchte Fertigprodukteinlagerung nicht direkt ändern.'))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        default_move = self.default_get(['move_id']).get('move_id')
+        self._sab_check_finished_output_lines(self.env['stock.move'].browse(
+            [mid for vals in vals_list if (mid := vals.get('move_id', default_move))]))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        moves = self.move_id | self.env['stock.move'].browse(vals.get('move_id') or [])
+        self._sab_check_finished_output_lines(moves)
+        return super().write(vals)
+
+    def unlink(self):
+        self._sab_check_finished_output_lines(self.move_id)
+        return super().unlink()
+
+
+class ProductionFinishedOutput(models.Model):
+    _inherit = 'sab.production.order'
+
+    sab_can_manage_finished_output = fields.Boolean(compute='_compute_sab_finished_output',
+        compute_sudo=False, groups='project.group_project_manager')
+    sab_finished_output_move_id = fields.Many2one('stock.move', compute='_compute_sab_finished_output',
+        string='Fertigprodukteinlagerung', compute_sudo=False, groups='project.group_project_manager')
+    sab_finished_output_status = fields.Char(compute='_compute_sab_finished_output',
+        string='Einlagerungsstatus', compute_sudo=False, groups='project.group_project_manager')
+
+    def _sab_finished_output_move(self):
+        self.ensure_one()
+        self.check_access('read')
+        result = self.env['stock.move'].sudo().search([('sab_finished_production_id', '=', self.id)]).with_env(self.env)
+        result.check_access('read')
+        return result
+
+    @api.depends_context('uid', 'company')
+    @api.depends('state', 'bom_id', 'finished_at')
+    def _compute_sab_finished_output(self):
+        for production in self:
+            production.sab_can_manage_finished_output = bool(
+                self.env.user.has_group('project.group_project_manager')
+                and self.env.user.has_group('stock.group_stock_manager'))
+            production.sab_finished_output_move_id = False
+            production.sab_finished_output_status = False
+            if (not production.id or production.bom_id.bom_scope != 'cabinet'
+                    or not self.env.user.has_group('stock.group_stock_user')):
+                continue
+            try:
+                move = production._sab_finished_output_move()
+                production.sab_finished_output_move_id = move
+                if move:
+                    production.sab_finished_output_status = _('Eingelagert') if move.state == 'done' else _('Buchung prüfen')
+                elif production.state == 'done':
+                    production.sab_finished_output_status = _('Einlagerung ausstehend')
+            except AccessError:
+                production.sab_finished_output_status = _('Einlagerungsnachweis nicht lesbar')
+
+    def _sab_check_finished_output_role(self):
+        self.ensure_one()
+        if not (self.env.user.has_group('project.group_project_manager')
+                and self.env.user.has_group('stock.group_stock_manager')):
+            raise AccessError(_('Projektleitung und Lagerverwaltung sind für diese Einlagerung erforderlich.'))
+        self.check_access('write')
+        return self._sab_check_dispatch_navigation()
+
+    def action_sab_finish_and_open_output(self):
+        self.ensure_one()
+        self._sab_check_finished_output_role()
+        self.action_mark_done()
+        return self.action_sab_open_finished_output()
+
+    def action_sab_open_finished_output(self):
+        self.ensure_one()
+        self._sab_check_finished_output_role()
+        move = self._sab_finished_output_move()
+        if move:
+            return self.action_sab_view_finished_output()
+        if dispatch_state(self) not in ('ready', 'released'):
+            raise ValidationError(_('Nur vollständig fertiggestellte Verteiler können eingelagert werden.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Fertigprodukt einlagern'),
+                'res_model': 'sab.finished.output.wizard', 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.view_sab_finished_output_wizard_form').id, 'form')],
+                'context': {'default_production_id': self.id}, 'target': 'new'}
+
+    def action_sab_view_finished_output(self):
+        self.ensure_one()
+        self._sab_check_dispatch_navigation()
+        move = self._sab_finished_output_move()
+        if not move:
+            raise ValidationError(_('Noch keine Fertigprodukteinlagerung vorhanden.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Fertigprodukteinlagerung'),
+                'res_model': 'stock.move', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.view_sab_finished_output_move_list').id, 'list')],
+                'domain': [('id', '=', move.id)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
+    def _sab_finished_output_material_source(self):
+        self.ensure_one()
+        data = self._sab_production_cost_review()
+        if (data['review'] or data['coverage'] or not data['required'] or data['open']
+                or not data['moves'] or data['native'] is None):
+            raise ValidationError(_('Material muss vollständig und eindeutig kommissioniert und nativ bewertet sein.'))
+        if data['draft'] or not data['confirmed']:
+            raise ValidationError(_('Vor Einlagerung die tatsächlichen Fertigungszeiten vollständig buchen.'))
+        moves = self.env['stock.move'].sudo().search([
+            ('sab_source_cabinet_bom_id', '=', self.bom_id.id),
+            ('picking_id.sab_is_suite_commissioning', '=', True), ('state', '=', 'done'),
+        ]).with_env(self.env)
+        moves.check_access('read')
+        source = moves.location_dest_id
+        if (len(moves) != data['moves'] or len(source) != 1 or source.usage != 'production'
+                or (source.company_id and source.company_id != self.order_id.company_id)):
+            raise ValidationError(_('Eindeutiger Produktionslagerort der gebuchten Materialentnahmen fehlt.'))
+        return source, data['native'] + data['labor']
+
+    def _sab_book_finished_output(self, category, value, reason):
+        self.ensure_one()
+        order = self._sab_check_finished_output_role()
+        env = self.env
+        env.flush_all()
+        try:
+            with env.cr.savepoint():
+                lock_dispatch_rows(env.cr, 'sab_production_order', self.ids)
+                env.invalidate_all(flush=False)
+                order = self._sab_check_finished_output_role()
+                existing = self._sab_finished_output_move()
+                if existing:
+                    if existing.state != 'done':
+                        raise ValidationError(_('Vorhandenen Einlagerungsnachweis prüfen.'))
+                    return existing
+                bom, project, cabinet, steps = self.bom_id, self.project_id, self.bom_id.cabinet_line_id, self.step_ids
+                for table, records in [('sale_order', order), ('project_project', project),
+                        ('sab_project_bom', bom), ('sab_offer_calculation_line', cabinet), ('sab_production_step', steps)]:
+                    records.check_access('read')
+                    lock_dispatch_rows(env.cr, table, records.ids)
+                env.invalidate_all(flush=False)
+                if (self.order_id != order or self.project_id != project or self.bom_id != bom
+                        or self.bom_id.cabinet_line_id != cabinet or self.step_ids != steps
+                        or dispatch_state(self) not in ('ready', 'released')):
+                    raise ValidationError(_('Fertigungsumfang nicht mehr gültig.'))
+                if env['stock.move'].sudo().search_count([
+                        ('sab_dispatch_production_id', '=', self.id), ('state', '!=', 'cancel')]):
+                    raise ValidationError(_('Es existieren bereits Lieferbelege. Keine nachträgliche Einlagerung ohne gesonderte Prüfung.'))
+                qty = dispatch_scope(self)['quantity']
+                source, known_direct = self._sab_finished_output_material_source()
+                company = order.company_id
+                currency = company.currency_id
+                value = _validated_value(value, reason, currency, known_direct)
+                warehouse = order.warehouse_id
+                if not _cabinet_delivery_type_eligible(warehouse.out_type_id, company):
+                    raise ValidationError(_('Direktes Auslieferungslager des Auftrags fehlt.'))
+                destination = warehouse.lot_stock_id
+                for record in (source, destination, category):
+                    record.check_access('read')
+                if not category or category.with_company(company).property_cost_method not in ('fifo', 'average'):
+                    raise ValidationError(_('Eine Fertigproduktkategorie mit FIFO oder Durchschnittskosten ist erforderlich.'))
+                product = env['product.product'].with_context({},
+                    allowed_company_ids=[company.id]).create({
+                        'name': '%s / %s / %s' % (project.display_name, order.name, cabinet.description),
+                        'default_code': 'SAB-FP-%s' % self.id, 'type': 'consu', 'is_storable': True,
+                        'tracking': 'none', 'uom_id': env.ref('uom.product_uom_unit').id,
+                        'company_id': company.id, 'categ_id': category.id, 'sale_ok': False,
+                        'purchase_ok': False, 'sab_is_finished_switchboard': True,
+                    })
+                if product.cost_method not in ('fifo', 'average'):
+                    raise ValidationError(_('Produktbewertung unterstützt den bestätigten Herstellwert nicht.'))
+                if product.valuation == 'real_time' and not source.valuation_account_id:
+                    raise ValidationError(_('Für permanente Bewertung muss der Produktionslagerort ein Bewertungskonto besitzen.'))
+                token = _OUTPUT.set((env.cr, env.uid, self.id))
+                try:
+                    move = env['stock.move'].with_context({}, allowed_company_ids=[company.id]).create({
+                        'product_id': product.id, 'product_uom': product.uom_id.id,
+                        'product_uom_qty': qty, 'company_id': company.id,
+                        'location_id': source.id, 'location_dest_id': destination.id,
+                        'origin': self.name, 'procure_method': 'make_to_stock',
+                        'sab_finished_production_id': self.id,
+                        'sab_finished_value': value, 'sab_finished_value_note': reason.strip(),
+                        'sab_finished_booked_by_id': env.uid,
+                    })
+                    move._action_confirm(merge=False, create_proc=False)
+                    move.quantity = qty
+                    move.picked = True
+                    done = move._action_done(cancel_backorder=True)
+                    if (done != move or move.state != 'done' or move.quantity != qty
+                            or not move.is_in or currency.compare_amounts(move.value, value)
+                            or move.location_id != source or move.location_dest_id != destination
+                            or move.picking_id or move.move_orig_ids or move.move_dest_ids):
+                        raise ValidationError(_('Native Einlagerung oder Bewertung entspricht nicht dem bestätigten Umfang.'))
+                finally:
+                    _OUTPUT.reset(token)
+                self.invalidate_recordset(['sab_finished_output_move_id', 'sab_finished_output_status'])
+                return move
+        except LockNotAvailable as exc:
+            raise ValidationError(_('Fertigungsauftrag wird gleichzeitig bearbeitet. Bitte neu öffnen.')) from exc
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+
+class FinishedOutputWizard(models.TransientModel):
+    _name = 'sab.finished.output.wizard'
+    _description = 'SAB-P Fertigprodukt sicher einlagern'
+
+    production_id = fields.Many2one('sab.production.order', required=True, readonly=True, ondelete='cascade')
+    quantity = fields.Float(related='production_id.sab_dispatch_ordered_quantity', readonly=True)
+    currency_id = fields.Many2one(related='production_id.order_id.company_id.currency_id', readonly=True)
+    category_id = fields.Many2one('product.category', string='Fertigproduktkategorie', required=True)
+    value = fields.Monetary(string='Bestätigter Herstellwert gesamt', required=True, currency_field='currency_id')
+    reason = fields.Text(string='Nachweis / Begründung des Herstellwerts', required=True)
+    confirmed = fields.Boolean(string='Fertigprodukte physisch fertig und noch nicht eingelagert')
+
+    def action_book(self):
+        self.ensure_one()
+        self.check_access('write')
+        if not self.confirmed:
+            raise ValidationError(_('Physische Fertigstellung und noch fehlende Einlagerung ausdrücklich bestätigen.'))
+        production = self.production_id
+        production._sab_book_finished_output(self.category_id, self.value, self.reason)
+        return production.action_sab_view_finished_output()
+
+
+class CabinetDeliveryFinishedOutput(models.TransientModel):
+    _inherit = 'sab.cabinet.delivery.wizard'
+
+    def _eligible_finished_products(self, production):
+        products = super()._eligible_finished_products(production)
+        if not products or not production:
+            return products
+        own = production._sab_finished_output_move()
+        if own:
+            return products & own.product_id if own.state == 'done' else products.browse()
+        outputs = self.env['stock.move'].sudo().search([
+            ('sab_finished_production_id', '!=', False), ('product_id', 'in', products.ids)])
+        return products - outputs.product_id.with_env(self.env)
+
+    def _check_finished_product(self, production, product, moves):
+        super()._check_finished_product(production, product, moves)
+        if product not in self._eligible_finished_products(production):
+            raise ValidationError(_('Fertigprodukt gehört zu einem anderen Fertigungsauftrag.'))
+
+    def _line_commands(self):
+        commands = super()._line_commands()
+        for command in commands:
+            if command[0] != 0 or not command[2].get('production_id'):
+                continue
+            production = self.env['sab.production.order'].browse(command[2]['production_id'])
+            own = production._sab_finished_output_move()
+            if own and own.state == 'done':
+                command[2]['product_id'] = own.product_id.id
+        return commands
