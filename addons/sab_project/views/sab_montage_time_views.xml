@@ -37,6 +37,9 @@
             <xpath expr="//field[@name='product_line_ids']/list/field[@name='sequence']" position="before">
                 <field name="is_auto_montage_time" column_invisible="1"/>
             </xpath>
+            <xpath expr="//field[@name='product_line_ids']/list/field[@name='sab_placeholder']" position="attributes">
+                <attribute name="readonly">is_auto_montage_time</attribute>
+            </xpath>
             <xpath expr="//field[@name='product_line_ids']/list/field[@name='odoo_product_id']" position="attributes">
                 <attribute name="readonly">is_auto_montage_time</attribute>
             </xpath>
@@ -47,7 +50,7 @@
                 <attribute name="readonly">is_auto_montage_time</attribute>
             </xpath>
             <xpath expr="//field[@name='product_line_ids']/list/field[@name='unit_purchase_price']" position="attributes">
-                <attribute name="invisible">is_auto_montage_time</attribute>
+                <attribute name="invisible" add="is_auto_montage_time" separator=" or "/>
             </xpath>
             <xpath expr="//field[@name='product_line_ids']/list/field[@name='purchase_total']" position="attributes">
                 <attribute name="invisible">is_auto_montage_time</attribute>

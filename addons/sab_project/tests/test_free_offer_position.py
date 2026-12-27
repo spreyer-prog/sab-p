@@ -1,5 +1,6 @@
-"""Synthetic quotation rows that do not refer to an article master."""
+"""Synthetic free quotation rows and non-stock placeholder components."""
 from odoo.exceptions import ValidationError
+from odoo.fields import Command
 from odoo.tests.common import TransactionCase
 
 
@@ -96,3 +97,73 @@ class TestSabFreeOfferPosition(TransactionCase):
                        {"odoo_product_id": product.id}, {"calculation_item_id": item.id}):
             with self.subTest(values=values), self.assertRaises(ValidationError), self.env.cr.savepoint():
                 self._free(**values)
+
+    @staticmethod
+    def _placeholder(**values):
+        return {"sab_placeholder": True, "sab_placeholder_text": "SYN Sonderanteil",
+                "quantity": 2, "sab_placeholder_ek": 20, "sab_placeholder_factor": "H2", **values}
+
+    def test_inactive_item_placeholder_validation_and_product_switch(self):
+        item = self.env["sab.calculation.item"].create({
+            "name": "SYN Entwurf", "quotation_text": "SYN Entwurf", "status": "inactive",
+        })
+        product = self.env["product.product"].create({"name": "SYN Bauteil", "standard_price": 5})
+        components = self.env["sab.calculation.item.line"]
+        row = components.create({"calculation_item_id": item.id, "odoo_product_id": product.id})
+        row.write(self._placeholder())
+        self.assertFalse(row.odoo_product_id or row.product_id or row.selected_supplier_product_id)
+        self.assertEqual((row.unit_purchase_price, row.purchase_total), (20, 40))
+        self.assertEqual((item.purchase_total, item.sab_placeholder_purchase_total), (40, 40))
+        for invalid in ({"sab_placeholder_text": "  "}, {"quantity": 0}, {"sab_placeholder_ek": -1},
+                        {"sab_placeholder_factor": False}, {"optional": True}, {"fixed_quantity": True},
+                        {"odoo_product_id": product.id}, {"sab_placeholder": False}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValidationError), self.env.cr.savepoint():
+                row.write(invalid)
+        row.write({"sab_placeholder": False, "odoo_product_id": product.id})
+        self.assertFalse(row.sab_placeholder_text or row.sab_placeholder_ek or row.sab_placeholder_factor)
+        self.assertEqual(row.odoo_product_id, product)
+        self.assertEqual(item.sab_placeholder_purchase_total, 0)
+
+    def test_placeholder_only_ntg_rounds_each_unit_once(self):
+        self.order.sab_calculation_source = "lv"
+        component = self._placeholder(quantity=3, sab_placeholder_ek=7.83, sab_placeholder_factor="H3")
+        item = self.env["sab.calculation.item"].create({
+            "name": "SYN Pauschale", "quotation_text": "SYN Pauschale",
+            "product_line_ids": [Command.create(component)],
+        })
+        line = self.Line.create({"order_id": self.order.id, "calculation_item_id": item.id,
+                                 "quantity": 2, "lv_position": "NTG 1", "is_ntg": True})
+        self.assertTrue(line.is_ntg)
+        self.assertFalse(line.component_snapshot_ids)
+        self._assert_prices(line, 27)  # 3 × round(7.83 × 1.15), no extra NTG surcharge
+
+    def test_placeholder_component_factors_snapshot_and_physical_bom(self):
+        material = self.env["sab.product"].create({
+            "name": "SYN Material", "price_mode": "fixed", "fixed_purchase_price": 20,
+        })
+        item = self.env["sab.calculation.item"].create({
+            "name": "SYN Mischartikel", "quotation_text": "SYN Mischartikel",
+            "product_line_ids": [
+                Command.create({"product_id": material.id, "quantity": 2}),
+                Command.create(self._placeholder()),
+                Command.create(self._placeholder(sab_placeholder_text="SYN Montagezubehör",
+                                                 quantity=1, sab_placeholder_ek=10, sab_placeholder_factor="H6")),
+            ],
+        })
+        self.Line.create({"order_id": self.order.id, "line_type": "cabinet", "sequence": 10, "description": "UV1"})
+        line = self.Line.create({"order_id": self.order.id, "calculation_item_id": item.id, "quantity": 3, "sequence": 20})
+        self.Line.create({"order_id": self.order.id, "line_type": "cabinet_end", "sequence": 30})
+        self.assertEqual((line.unit_material_purchase, line.material_purchase_total), (90, 270))
+        self.assertEqual(len(line.component_snapshot_ids), 1)
+        self.assertEqual({entry["factor"] for entry in line.sab_placeholder_snapshot}, {"H2", "H6"})
+        self._assert_prices(line, 112)  # 40 × 1.25 × 1.10 + 2 × 20 × H2 + 10 × H6
+        item.product_line_ids.filtered("sab_placeholder").write({"sab_placeholder_ek": 99})
+        self.order.sab_trade_factor_6 = 1.50
+        self._assert_prices(line, 114)
+        self.order.action_sab_release_offer()
+        self.order.write({"state": "sale"})
+        self.order.action_generate_sab_cabinet_boms()
+        physical = self.order.sab_matrix_cabinet_ids.line_ids
+        self.assertEqual(len(physical), 1)
+        self.assertEqual(physical.odoo_product_id, material.odoo_product_id)
+        self.assertEqual((physical.quantity, physical.purchase_total), (6, 120))

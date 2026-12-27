@@ -33,6 +33,19 @@ class SabOfferCalculationRuntime(models.Model):
             else False
         )
         target_line_type = vals.get("line_type") or current_line_type
+        if not self and not vals.get("calculation_item_id"):
+            vals["sab_placeholder_snapshot"] = False
+        elif self and "sab_placeholder_snapshot" in vals:
+            # Only a complete refresh from the catalog may replace frozen H inputs.
+            if (not self.calculation_item_id or "component_snapshot_ids" not in vals
+                    or vals["sab_placeholder_snapshot"] != self._snapshot_values(
+                        self.calculation_item_id)["sab_placeholder_snapshot"]):
+                raise ValidationError("Platzhalter bitte über den Kalkulationsartikel aktualisieren.")
+        if (current_line_type == "item" and self.sab_placeholder_snapshot
+                and (vals.get("odoo_product_id") or vals.get("calculation_item_id") is False
+                     or target_line_type != "item")):
+            vals["sab_placeholder_snapshot"] = False
+            vals["component_snapshot_ids"] = [(5, 0, 0)]
 
         if target_line_type == "cabinet":
             vals["line_type"] = "cabinet"
@@ -50,7 +63,27 @@ class SabOfferCalculationRuntime(models.Model):
             item = self.env["sab.calculation.item"].browse(vals["calculation_item_id"]).exists()
             vals.update({"line_type": "item", "odoo_product_id": False})
             if item:
-                for key, value in self._snapshot_values(item).items(): vals.setdefault(key, value)
+                snapshot = self._snapshot_values(item)
+                if self and (self.sab_placeholder_snapshot or snapshot["sab_placeholder_snapshot"]):
+                    if self.calculation_item_id != item:
+                        # Replacing a mixed item must also remove all old physical parts.
+                        vals.update(snapshot)
+                        vals["component_snapshot_ids"] = [(5, 0, 0)] + self._component_commands(item)
+                    return vals
+                if (not self and "sab_placeholder_snapshot" in vals
+                        and vals["sab_placeholder_snapshot"] != snapshot["sab_placeholder_snapshot"]):
+                    # A copy/revision may carry an older catalog version. Only
+                    # accept its frozen values if they match a readable source.
+                    originals = self.search([
+                        ("calculation_item_id", "=", item.id),
+                        ("source_write_date", "=", vals.get("source_write_date") or False),
+                        ("unit_material_purchase", "=", vals.get("unit_material_purchase", 0.0)),
+                    ])
+                    if not any(row.sab_placeholder_snapshot == vals["sab_placeholder_snapshot"]
+                               for row in originals):
+                        raise ValidationError("Die Platzhalter stimmen mit keinem gespeicherten Angebot überein.")
+                for key, value in snapshot.items():
+                    vals.setdefault(key, value)
                 vals.setdefault("component_snapshot_ids", self._component_commands(item))
         elif vals.get("odoo_product_id"):
             product = self.env["product.product"].browse(vals["odoo_product_id"]).exists()
@@ -120,7 +153,8 @@ class SabOfferCalculationRuntime(models.Model):
                 if record.order_id.sab_offer_release_state == "released": raise ValidationError("Das Angebot ist zum Verschicken freigegeben und festgeschrieben. Bitte für Änderungen eine neue Revision anlegen.")
         # Multi-record writes can contain different semantic line types. Prepare
         # each record separately whenever source-defining fields are touched.
-        source_fields = {"line_type", "odoo_product_id", "calculation_item_id", "quantity"}
+        source_fields = {"line_type", "odoo_product_id", "calculation_item_id", "quantity",
+                         "sab_placeholder_snapshot"}
         if len(self) > 1 and set(vals) & source_fields:
             for record in self:
                 record.write(dict(vals))

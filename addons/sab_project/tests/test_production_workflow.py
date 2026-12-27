@@ -1,5 +1,8 @@
+from datetime import date
+
 from odoo.exceptions import AccessError, ValidationError
-from odoo.tests.common import TransactionCase
+from odoo.fields import Command
+from odoo.tests.common import TransactionCase, new_test_user
 
 
 class TestSabProductionWorkflow(TransactionCase):
@@ -15,6 +18,78 @@ class TestSabProductionWorkflow(TransactionCase):
     def test_production_requires_released_bom(self):
         with self.assertRaises(ValidationError):
             self.env["sab.production.order"].create({"name": "FA gesperrt", "bom_id": self.bom.id})
+
+    def test_delivery_dates_follow_project_unless_overridden_per_cabinet(self):
+        manager = new_test_user(self.env, login="syn_delivery_planner",
+                                groups="base.group_user,project.group_project_manager,sales_team.group_sale_manager")
+        employee = new_test_user(self.env, login="syn_delivery_employee",
+                                 groups="base.group_user,sab_project.group_sab_employee")
+        original, revised = date(2031, 4, 10), date(2031, 4, 17)
+        early, late = date(2031, 4, 8), date(2031, 4, 22)
+        self.project.sab_delivery_date = original
+        order = self.env["sale.order"].create({
+            "partner_id": self.partner.id, "sab_project_id": self.project.id, "sab_calculation_source": "schematic",
+        })
+        material = self.env["sab.product"].create({
+            "name": "SYN Material Terminplanung", "price_mode": "fixed", "fixed_purchase_price": 10,
+        })
+        item = self.env["sab.calculation.item"].create({
+            "name": "SYN Position", "quotation_text": "SYN Position",
+            "product_line_ids": [Command.create({"product_id": material.id, "quantity": 1, "unit": "pcs"})],
+        })
+        line = self.env["sab.offer.calculation.line"]
+        for offset, name in ((0, "UV1"), (100, "UV2")):
+            line.create({"order_id": order.id, "line_type": "cabinet", "description": name, "sequence": offset + 10})
+            line.create({"order_id": order.id, "calculation_item_id": item.id, "quantity": 1, "sequence": offset + 20})
+            line.create({"order_id": order.id, "line_type": "cabinet_end", "sequence": offset + 30})
+        order.action_sab_release_offer()
+        order.write({"state": "sale"})
+        order.action_generate_sab_cabinet_boms()
+        cabinets = order.sab_matrix_cabinet_ids
+        cabinets.action_release()
+        order.action_sab_plan_missing_production()
+        first, second = cabinets.production_order_ids.sorted("id")
+
+        def check_dates(project_date, first_date, second_date):
+            self.assertEqual(self.project.sab_delivery_date, project_date)
+            offer = order.with_user(manager)
+            self.assertEqual(offer.sab_has_split_delivery, first_date != second_date)
+            self.assertEqual(len(offer.sab_schedule_cabinet_ids), 2)
+            project_view = self.project.with_user(manager)
+            self.assertEqual(project_view.sab_schedule_cabinet_ids, offer.sab_schedule_cabinet_ids)
+            jobs = self.env["sab.production.order"].with_user(manager).search(
+                project_view.action_sab_cabinet_dates()["domain"])
+            self.assertEqual(set(jobs.ids), {first.id, second.id})
+            for job, expected in ((first, first_date), (second, second_date)):
+                header = job.bom_id.cabinet_line_id.with_user(manager)
+                self.assertIn(header, offer.sab_schedule_cabinet_ids)
+                self.assertEqual(header.sab_schedule_job_id, job)
+                self.assertEqual(header.sab_schedule_date, expected)
+                self.assertEqual(header.sab_schedule_progress, job.progress_percent)
+                self.assertEqual(header.sab_schedule_step, job.sab_current_step_label)
+                self.assertEqual(header.sab_schedule_stock, job.sab_material_availability_label)
+                self.assertEqual(job.delivery_date, expected)
+                self.assertTrue(job.step_ids)
+                self.assertEqual(set(job.step_ids.mapped("delivery_date")), {expected})
+
+        check_dates(original, original, original)
+        self.assertFalse(first.sab_cabinet_delivery_date or second.sab_cabinet_delivery_date)
+        self.assertTrue(first.with_user(manager).sab_can_edit_delivery_date)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            first.with_user(employee).write({"delivery_date": early})
+        first.with_user(manager).write({"delivery_date": early})
+        self.assertEqual(first.sab_cabinet_delivery_date, early)
+        check_dates(original, early, original)
+        self.project.sab_delivery_date = revised
+        check_dates(revised, early, revised)
+        second.with_user(manager).write({"delivery_date": late})
+        self.env.invalidate_all()
+        check_dates(revised, early, late)
+        first.with_user(manager).write({"delivery_date": False})
+        self.assertFalse(first.sab_cabinet_delivery_date)
+        check_dates(revised, revised, late)
+        self.project.sab_delivery_date = False
+        check_dates(False, False, late)
 
     def test_default_steps_receive_work_areas(self):
         self.bom.state = "released"

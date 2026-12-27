@@ -54,8 +54,16 @@ class ProductionWallboard(models.Model):
             ('sab_project_id.active', '=', True),
             '|', ('sab_project_id.company_id', '=', False),
                  ('sab_project_id.company_id', '=', company.id),
-            '|', ('sab_project_id.sab_delivery_date', '=', False),
-                 ('sab_project_id.sab_delivery_date', '<=', until),
+            # A single cabinet can be due before the project. Let SQL find
+            # those orders without loading the entire production backlog.
+            '|', '|', ('sab_project_id.sab_delivery_date', '=', False),
+                      ('sab_project_id.sab_delivery_date', '<=', until),
+                 ('sab_bom_ids', 'any', [
+                     ('bom_scope', '=', 'cabinet'),
+                     ('production_order_ids', 'any', [
+                         ('state', '!=', 'cancel'), ('delivery_date', '<=', until),
+                     ]),
+                 ]),
         ])
         Production = env['sab.production.order']
         Move = env['stock.move']
@@ -85,7 +93,6 @@ class ProductionWallboard(models.Model):
         rows = []
         for order in orders:
             project = order.sab_project_id
-            deadline = project.sab_delivery_date
             unlinked = (order.id in bad_orders or
                         _has_unlinked_customer_delivery(env, order))
             for cabinet in order.sab_calculation_line_ids.filtered(
@@ -97,6 +104,10 @@ class ProductionWallboard(models.Model):
                 review = len(active) > 1 or any(
                     by_job[job.id] for job in candidates if job.state == 'cancel')
                 job = active[0] if len(active) == 1 else None
+                # Unplanned or ambiguous cabinets keep the project's deadline.
+                deadline = job.delivery_date if job else project.sab_delivery_date
+                if deadline and deadline > until:
+                    continue
                 reserved = delivered = available = products = 0
                 release = 'unstarted'
                 if job:

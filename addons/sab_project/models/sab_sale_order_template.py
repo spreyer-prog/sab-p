@@ -47,7 +47,12 @@ class SaleOrder(models.Model):
             normal_material = sum(lines.mapped("material_purchase_total")); auxiliary_material = sum(lines.mapped("auxiliary_purchase_total")); total_minutes = sum(lines.mapped("total_time_minutes"))
             order.sab_material_purchase_total = normal_material; order.sab_auxiliary_purchase_total = auxiliary_material
             order.sab_mechanical_hours = sum(lines.mapped("mechanical_time_minutes")) / 60.0; order.sab_wiring_hours = sum(lines.mapped("wiring_time_minutes")) / 60.0; order.sab_testing_hours = sum(lines.mapped("testing_time_minutes")) / 60.0; order.sab_calculated_hours = total_minutes / 60.0; order.sab_space_units = sum(lines.mapped("space_units"))
-            normal_cost = normal_material * (order.sab_material_factor or 0.0); auxiliary_cost = auxiliary_material * (order.sab_material_factor or 0.0) * (order.sab_aux_material_factor or 0.0)
+            placeholder_cost = sum(
+                row["cost"] * line.quantity for line in lines
+                for row in (line.sab_placeholder_snapshot or ())
+            )
+            normal_cost = (normal_material - placeholder_cost) * (order.sab_material_factor or 0.0) + placeholder_cost
+            auxiliary_cost = auxiliary_material * (order.sab_material_factor or 0.0) * (order.sab_aux_material_factor or 0.0)
             order.sab_material_cost = normal_cost + auxiliary_cost; order.sab_labor_cost = order.sab_calculated_hours * (order.sab_hourly_rate or 0.0) * (order.sab_time_factor or 0.0) * (order.sab_difficulty_factor or 0.0); order.sab_direct_cost = order.sab_material_cost + order.sab_labor_cost
             order.sab_commercial_factor = (order.sab_packaging_factor or 0.0) * (order.sab_skonto_factor or 0.0) * (order.sab_margin_factor or 0.0) * (order.sab_rebate_factor or 0.0); order.sab_recommended_net_price = order.sab_direct_cost * order.sab_commercial_factor
 

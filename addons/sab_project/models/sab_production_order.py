@@ -15,6 +15,7 @@ DEFAULT_PRODUCTION_STEPS = [
     (70, "Prüfung", "sab_project.sab_work_area_testing"),
     (80, "Endkontrolle", "sab_project.sab_work_area_final_inspection"),
 ]
+DELIVERY_DATE_FIELDS = frozenset({"delivery_date", "sab_cabinet_delivery_date"})
 
 
 class SabProductionOrder(models.Model):
@@ -32,7 +33,16 @@ class SabProductionOrder(models.Model):
     planned_start = fields.Datetime(string="Geplanter Start", tracking=True)
     started_at = fields.Datetime(string="Tatsächlicher Start", readonly=True, tracking=True)
     finished_at = fields.Datetime(string="Fertiggestellt am", readonly=True, tracking=True)
-    delivery_date = fields.Date(related="project_id.sab_delivery_date", string="Liefertermin", readonly=True)
+    sab_cabinet_delivery_date = fields.Date(
+        string="Fester Kundentermin", copy=False, tracking=True,
+        help="Gilt nur für diesen Verteiler. Ohne Festlegung folgt der Termin der Projektplanung.",
+    )
+    delivery_date = fields.Date(
+        string="Liefertermin", compute="_compute_delivery_date", inverse="_inverse_delivery_date",
+        store=True, index=True, copy=False,
+        help="Zum Zurücksetzen auf den voraussichtlichen Projekttermin das Datum löschen.",
+    )
+    sab_can_edit_delivery_date = fields.Boolean(compute="_compute_sab_can_edit_delivery_date")
     step_ids = fields.One2many(comodel_name="sab.production.step", inverse_name="production_order_id", string="Fertigungsschritte", copy=True)
     progress_percent = fields.Float(string="Fortschritt (%)", compute="_compute_progress", store=True)
     note = fields.Html(string="Fertigungshinweise")
@@ -52,6 +62,57 @@ class SabProductionOrder(models.Model):
 
     sab_dispatch_cabinet_name = fields.Char(string="Verteiler", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
     sab_dispatch_ordered_quantity = fields.Float(string="Beauftragte Schrankmenge", compute="_compute_sab_dispatch_identity", groups="project.group_project_manager")
+
+    @api.depends("sab_cabinet_delivery_date", "project_id.sab_delivery_date")
+    def _compute_delivery_date(self):
+        for production in self:
+            production.delivery_date = production.sab_cabinet_delivery_date or production.project_id.sab_delivery_date
+
+    def _inverse_delivery_date(self):
+        for production in self:
+            production.sab_cabinet_delivery_date = production.delivery_date
+            # The ORM protects the effective field from recomputation during its inverse.
+            if not production.delivery_date:
+                production.delivery_date = production.project_id.sab_delivery_date
+
+    @api.depends_context("uid", "company")
+    @api.depends("state", "sab_dispatch_draft_generation", "project_id.active", "project_id.company_id",
+                 "order_id.company_id", "order_id.state", "order_id.sab_project_id", "order_id.sab_purchase_ntg_review",
+                 "bom_id.state", "bom_id.bom_scope", "bom_id.cabinet_line_id.line_type", "bom_id.cabinet_line_id.order_id")
+    def _compute_sab_can_edit_delivery_date(self):
+        allowed = self._sab_editable_delivery_ids()
+        for production in self:
+            production.sab_can_edit_delivery_date = production.id in allowed
+
+    def _sab_editable_delivery_ids(self, *, enforce=False):
+        # Only read the scope and dispatch evidence elevated. Planning does not require stock access.
+        if not self:
+            return set()
+        if not self.env.su and not self.env.user.has_group("project.group_project_manager"):
+            if enforce:
+                raise AccessError(_("Nur die Projektleitung darf Kundentermine von Verteilern ändern."))
+            return set()
+        company = self.env.company
+        writable = self._filtered_access("read")._filtered_access("write")
+        allowed = writable.sudo().filtered(lambda p:
+            p.order_id.company_id == company and (not p.project_id.company_id or p.project_id.company_id == company))
+        if enforce and len(allowed) != len(self):
+            raise AccessError(_("Sie dürfen nur Liefertermine für berechtigte Fertigungsaufträge der aktiven Firma ändern."))
+        eligible = allowed.filtered(lambda p:
+            p.state != "cancel" and p.project_id.active and p.order_id.sab_project_id == p.project_id
+            and p.order_id.state in ("sale", "done") and not p.order_id.sab_purchase_ntg_review
+            and p.bom_id.state == "released" and p.bom_id.bom_scope == "cabinet"
+            and p.bom_id.cabinet_line_id.line_type == "cabinet" and p.bom_id.cabinet_line_id.order_id == p.order_id)
+        if enforce and len(eligible) != len(self):
+            raise ValidationError(_("Liefertermine können nur für freigegebene Verteiler in aktiven Projekten mit gültigem Kundenauftrag geändert werden."))
+        if not eligible:
+            return set()
+        dispatched = self.env["stock.move"].sudo().search([
+            ("sab_dispatch_production_id", "in", eligible.ids), ("state", "!=", "cancel"),
+        ]).sab_dispatch_production_id
+        if enforce and dispatched:
+            raise ValidationError(_("Für den Verteiler besteht bereits ein Lieferschein oder Lieferscheinentwurf. Der Liefertermin ist gesperrt."))
+        return set(eligible.ids) - set(dispatched.ids)
 
     @api.depends("bom_id.bom_scope", "bom_id.cabinet_line_id.description", "bom_id.cabinet_line_id.quantity")
     def _compute_sab_dispatch_identity(self):
@@ -196,7 +257,9 @@ class SabProductionOrder(models.Model):
                     commands.append((0, 0, {"sequence": sequence, "name": name, "work_area_id": work_area.id if work_area else False}))
                 vals["step_ids"] = commands
             prepared.append(vals)
-        return super().create(prepared)
+        productions = super().create(prepared)
+        productions.filtered("sab_cabinet_delivery_date")._sab_editable_delivery_ids(enforce=True)
+        return productions
 
     def action_start(self):
         for record in self:
@@ -246,6 +309,12 @@ class SabProductionOrder(models.Model):
         return True
 
     def write(self, vals):
+        if DELIVERY_DATE_FIELDS.intersection(vals):
+            if {"state", "bom_id", "order_id", "project_id"}.intersection(vals):
+                raise ValidationError(_("Änderungen an Status oder Zuordnung getrennt vom Liefertermin speichern."))
+            self.check_access("write")
+            self._sab_lock_dispatch_step_parent()
+            self._sab_editable_delivery_ids(enforce=True)
         if vals.get("state") == "done":
             # The step guard locks this parent for every step mutation.
             self.check_access("write")
@@ -265,7 +334,7 @@ class SabProductionOrder(models.Model):
                     raise ValidationError(_("Bitte die Aktion Fertigungsauftrag abschließen verwenden."))
         if APPROVAL_FIELDS.intersection(vals):
             raise ValidationError(_("Auslieferungsfreigaben werden ausschließlich über die Freigabeaktion erteilt."))
-        if any(record.state == "done" for record in self) and set(vals) - {"responsible_user_id", "note"}:
+        if any(record.state == "done" for record in self) and set(vals) - {"responsible_user_id", "note"} - DELIVERY_DATE_FIELDS:
             raise ValidationError(_("Ein abgeschlossener Fertigungsauftrag ist gesperrt."))
         return super().write(vals)
 

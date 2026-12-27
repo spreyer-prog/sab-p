@@ -10,7 +10,7 @@ class SabOfferCalculationLineSwitchboard(models.Model):
         """Snapshot normal BOM material only; auxiliary material remains calculation-only."""
         result = []
         for line in item.product_line_ids:
-            if line.position_type in ("auxiliary_material", "information", "heading", "subtotal", "alternative"):
+            if line.sab_placeholder or line.position_type in ("auxiliary_material", "information", "heading", "subtotal", "alternative"):
                 continue
             odoo_product = line.odoo_product_id or (line.product_id.odoo_product_id if line.product_id else False)
             if not (odoo_product or line.product_id):

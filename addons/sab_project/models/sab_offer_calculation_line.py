@@ -31,6 +31,10 @@ class SabOfferCalculationLine(models.Model):
     # historical, unbound legacy offers. New rows opt in at creation.
     sab_ntg_factor_v1 = fields.Boolean(default=False, readonly=True, copy=True)
     source_write_date = fields.Datetime(readonly=True, copy=True)
+    sab_placeholder_snapshot = fields.Json(
+        string="Kalkulationsplatzhalter", readonly=True, copy=True,
+        help="Freitext, Menge, EK und H-Stufe bei Übernahme aus der Kalkulationsdatenbank.",
+    )
     component_snapshot_ids = fields.One2many("sab.offer.calculation.component", "offer_calculation_line_id", copy=True, readonly=True)
     unit_material_purchase = fields.Monetary(currency_field="currency_id", readonly=True, copy=True)
     unit_auxiliary_purchase = fields.Monetary(currency_field="currency_id", readonly=True, copy=True)
@@ -143,12 +147,30 @@ class SabOfferCalculationLine(models.Model):
 
     @staticmethod
     def _snapshot_values(item):
-        return {"description": item.quotation_text or item.name, "source_write_date": item.write_date, "unit_material_purchase": item.purchase_total or 0.0, "unit_auxiliary_purchase": item.auxiliary_purchase_total or 0.0, "unit_mechanical_minutes": item.mechanical_time_minutes or 0.0, "unit_wiring_minutes": item.wiring_time_minutes or 0.0, "unit_testing_minutes": item.testing_time_minutes or 0.0, "unit_total_minutes": item.total_time_minutes or 0.0, "unit_space_units": item.space_units or 0.0}
+        # Keep these components out of the physical BOM. Freeze the EK including
+        # its original line rounding, but apply the quote's own H factors.
+        placeholders = [
+            {"text": row.sab_placeholder_text, "qty": row.quantity, "unit": row.unit,
+             "ek": row.sab_placeholder_ek, "cost": row.purchase_total,
+             "factor": row.sab_placeholder_factor}
+            for row in item.product_line_ids if row.sab_placeholder
+        ]
+        return {
+            "description": item.quotation_text or item.name, "source_write_date": item.write_date,
+            "sab_placeholder_snapshot": placeholders or False,
+            "unit_material_purchase": item.purchase_total or 0.0,
+            "unit_auxiliary_purchase": item.auxiliary_purchase_total or 0.0,
+            "unit_mechanical_minutes": item.mechanical_time_minutes or 0.0,
+            "unit_wiring_minutes": item.wiring_time_minutes or 0.0,
+            "unit_testing_minutes": item.testing_time_minutes or 0.0,
+            "unit_total_minutes": item.total_time_minutes or 0.0,
+            "unit_space_units": item.space_units or 0.0,
+        }
 
     @staticmethod
     def _product_values(product):
         m=getattr(product,"sab_mechanical_time_minutes",0.0) or 0.0; w=getattr(product,"sab_wiring_time_minutes",0.0) or 0.0; t=getattr(product,"sab_testing_time_minutes",0.0) or 0.0
-        return {"description":product.display_name,"source_write_date":product.write_date,"unit_material_purchase":getattr(product,"sab_calculated_purchase_price",0.0) or product.standard_price or 0.0,"unit_auxiliary_purchase":0.0,"unit_mechanical_minutes":m,"unit_wiring_minutes":w,"unit_testing_minutes":t,"unit_total_minutes":m+w+t,"unit_space_units":getattr(product,"sab_space_units",0.0) or 0.0}
+        return {"description":product.display_name,"source_write_date":product.write_date,"sab_placeholder_snapshot":False,"unit_material_purchase":getattr(product,"sab_calculated_purchase_price",0.0) or product.standard_price or 0.0,"unit_auxiliary_purchase":0.0,"unit_mechanical_minutes":m,"unit_wiring_minutes":w,"unit_testing_minutes":t,"unit_total_minutes":m+w+t,"unit_space_units":getattr(product,"sab_space_units",0.0) or 0.0}
 
     @staticmethod
     def _component_commands(item):

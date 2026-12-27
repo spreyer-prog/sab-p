@@ -33,15 +33,17 @@ class SabOfferLineLivePreview(models.Model):
             # Cabinet products are references, not priced item rows.
             self.update(dict.fromkeys(SNAPSHOT_NUMERIC_FIELDS, 0.0))
             self.source_write_date = False
+            self.sab_placeholder_snapshot = False
             return
 
         if self.sab_free_position:
+            self.sab_placeholder_snapshot = False
             self.update(self._sab_free_snapshot({}))
             return
         origin = self._origin
         if not (self.calculation_item_id or self.odoo_product_id):
             values = dict.fromkeys(SNAPSHOT_NUMERIC_FIELDS, 0.0)
-            values.update(source_write_date=False, description=False)
+            values.update(source_write_date=False, description=False, sab_placeholder_snapshot=False)
         elif (
             origin
             and origin.line_type == "item"
@@ -53,6 +55,7 @@ class SabOfferLineLivePreview(models.Model):
             values = {name: origin[name] for name in SNAPSHOT_NUMERIC_FIELDS}
             values.update(
                 source_write_date=origin.source_write_date,
+                sab_placeholder_snapshot=origin.sab_placeholder_snapshot,
                 description=origin.description,
             )
         elif self.calculation_item_id:

@@ -7,6 +7,12 @@ from odoo.exceptions import AccessError, UserError
 class ProjectProject(models.Model):
     _inherit = "project.project"
 
+    def action_sab_cabinet_dates(self):
+        action = self.action_view_sab_dispatch_releases()
+        action["name"] = _("Liefertermine je Verteiler")
+        action["domain"].append(("state", "!=", "cancel"))
+        return action
+
     def action_view_sab_dispatch_releases(self):
         self.ensure_one()
         if not self.env.user.has_group("project.group_project_manager"):

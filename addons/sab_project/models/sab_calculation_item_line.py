@@ -1,4 +1,8 @@
-from odoo import api, fields, models
+from math import isfinite
+
+from odoo import api, fields, models, _
+from odoo.exceptions import ValidationError
+from odoo.fields import Command
 
 
 class SabCalculationItemLine(models.Model):
@@ -12,6 +16,16 @@ class SabCalculationItemLine(models.Model):
         ("normal", "Normal"), ("auxiliary_material", "Hilfsmaterial"), ("alternative", "Alternative"),
         ("information", "Information"), ("heading", "Überschrift"), ("subtotal", "Zwischensumme"),
     ], string="Positionstyp", required=True, default="normal", index=True)
+
+    sab_placeholder = fields.Boolean(
+        string="Platzhalter", help="Freitext mit eigenem EK und Handelsfaktor. Kein Materialbedarf.",
+    )
+    sab_placeholder_text = fields.Char(string="Freitext")
+    sab_placeholder_ek = fields.Float(string="Netto-EK je Einheit", digits=(16, 4))
+    sab_placeholder_factor = fields.Selection(
+        [(f"H{i}", f"H{i}") for i in range(1, 7)], string="H-Faktor",
+        help="Im Angebot gilt für diese Zeile ausschließlich der gewählte Handelsfaktor.",
+    )
 
     odoo_product_id = fields.Many2one("product.product", string="Produkt", ondelete="restrict", index=True)
     alternative_odoo_product_ids = fields.Many2many(
@@ -39,7 +53,42 @@ class SabCalculationItemLine(models.Model):
                AND p.odoo_product_id IS NOT NULL
         """)
 
+    @api.model
+    def _sab_reset_line_source(self, placeholder):
+        if placeholder:
+            return {
+                "odoo_product_id": False, "product_id": False,
+                "alternative_odoo_product_ids": [Command.clear()], "alternative_product_ids": [Command.clear()],
+                "position_type": "normal", "fixed_quantity": False, "optional": False,
+            }
+        return {"sab_placeholder_text": False, "sab_placeholder_ek": 0.0, "sab_placeholder_factor": False}
+
+    @api.onchange("sab_placeholder")
+    def _onchange_sab_placeholder(self):
+        for line in self:
+            line.update(line._sab_reset_line_source(line.sab_placeholder))
+
+    @api.constrains("sab_placeholder", "sab_placeholder_text", "sab_placeholder_factor", "sab_placeholder_ek",
+                    "quantity", "position_type", "optional", "fixed_quantity", "is_auto_montage_time",
+                    "product_id", "odoo_product_id", "alternative_product_ids", "alternative_odoo_product_ids")
+    def _check_sab_placeholder(self):
+        for line in self.with_context(active_test=False):
+            if not line.sab_placeholder:
+                if line.sab_placeholder_text or line.sab_placeholder_ek or line.sab_placeholder_factor:
+                    raise ValidationError(_("Freitext, eigener EK und H-Faktor gehören nur zu einem Platzhalter."))
+                continue
+            if (line.odoo_product_id or line.product_id or line.alternative_odoo_product_ids
+                    or line.alternative_product_ids or line.is_auto_montage_time):
+                raise ValidationError(_("Ein Platzhalter darf kein Produkt, Alternativprodukt oder Montagezeit enthalten."))
+            if line.position_type != "normal" or line.optional or line.fixed_quantity:
+                raise ValidationError(_("Ein Platzhalter benötigt eine normale Position ohne Festmenge oder Option."))
+            if not (line.sab_placeholder_text or "").strip() or not line.sab_placeholder_factor:
+                raise ValidationError(_("Bitte Freitext und H-Faktor für den Platzhalter eingeben."))
+            if any(not isfinite(value) or value <= 0 for value in (line.quantity, line.sab_placeholder_ek)):
+                raise ValidationError(_("Menge und Netto-EK je Einheit müssen beim Platzhalter größer als null sein."))
+
     @api.depends(
+        "sab_placeholder", "sab_placeholder_ek",
         "odoo_product_id", "odoo_product_id.sab_price_mode", "odoo_product_id.sab_fixed_purchase_price",
         "odoo_product_id.sab_supplier_product_ids.active", "odoo_product_id.sab_supplier_product_ids.preferred",
         "odoo_product_id.sab_supplier_product_ids.net_purchase_price",
@@ -50,7 +99,9 @@ class SabCalculationItemLine(models.Model):
         for line in self:
             selected = False
             price = 0.0
-            if line.odoo_product_id:
+            if line.sab_placeholder:
+                price = line.sab_placeholder_ek
+            elif line.odoo_product_id:
                 product = line.odoo_product_id
                 price = product.sab_calculated_purchase_price or product.standard_price or 0.0
                 if product.sab_price_mode == "supplier":
@@ -84,3 +135,14 @@ class SabCalculationItemLine(models.Model):
                 last_line = self.search([("calculation_item_id", "=", calculation_item_id)], order="sequence desc, id desc", limit=1)
                 vals["sequence"] = last_line.sequence + 10 if last_line else 10
         return super().create(vals_list)
+
+    def write(self, vals):
+        if "sab_placeholder" in vals:
+            if vals["sab_placeholder"] and any(self.mapped("is_auto_montage_time")):
+                raise ValidationError(_("Die automatische Montagezeit kann nicht zum Platzhalter werden."))
+            if (not vals["sab_placeholder"] and self.filtered("sab_placeholder")
+                    and not (vals.get("odoo_product_id") or vals.get("product_id"))):
+                raise ValidationError(_("Bitte beim Wechsel vom Platzhalter zum Produkt einen Artikel auswählen."))
+            # Clear the previous source even if the client omitted its hidden fields.
+            vals = {**self._sab_reset_line_source(vals["sab_placeholder"]), **vals}
+        return super().write(vals)

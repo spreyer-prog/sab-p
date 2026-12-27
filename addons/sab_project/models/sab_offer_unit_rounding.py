@@ -11,6 +11,14 @@ from math import isfinite
 from .sab_offer_free_position import TRADE_FIELDS
 
 
+def _trade_unit_price(order, currency, mode, ek):
+    """H1–H6 always round the unit price before multiplying by quantity."""
+    factor = order["sab_trade_factor_" + mode[1:]]
+    if not isfinite(factor) or factor <= 0:
+        raise ValidationError("Bitte für %s einen positiven Handelsfaktor hinterlegen." % mode)
+    return currency.round(ek * factor)
+
+
 class SaleOrderUnitRounding(models.Model):
     _inherit = "sale.order"
 
@@ -83,6 +91,10 @@ class SaleOrderUnitRounding(models.Model):
             values["sab_price_rounding_version"] = policy
         return super().create(prepared)
 
+    def _sab_has_special_pricing(self):
+        return any(line.sab_free_position or line.sab_placeholder_snapshot
+                   for line in self.sab_calculation_line_ids)
+
     def write(self, vals):
         if "sab_price_rounding_version" in vals:
             for order in self:
@@ -105,11 +117,11 @@ class SaleOrderUnitRounding(models.Model):
         if price_fields.intersection(vals) or changed_trade:
             orders = self.filtered(lambda order: (order.sab_price_rounding_version == "unit_v1"
                                     or "sab_additional_order_factor" in vals
-                                    or any(order.sab_calculation_line_ids.mapped("sab_free_position")))
+                                    or order._sab_has_special_pricing())
                                    and order.state in ("draft", "sent")
                                    and order.sab_offer_release_state != "released")
             if not price_fields.intersection(vals):
-                orders = orders.filtered(lambda order: any(order.sab_calculation_line_ids.mapped("sab_free_position")))
+                orders = orders.filtered(lambda order: order._sab_has_special_pricing())
             orders.mapped("sab_calculation_line_ids")._sync_customer_order_lines()
         return result
 
@@ -119,6 +131,7 @@ class SaleOrderUnitRounding(models.Model):
 
     @api.depends("sab_price_rounding_version",
                  "sab_calculation_line_ids.sab_free_position",
+                 "sab_calculation_line_ids.sab_placeholder_snapshot",
                  "sab_calculation_line_ids.recommended_net_price",
                  "sab_calculation_line_ids.line_type",
                  "sab_calculation_line_ids.is_ntg",
@@ -128,7 +141,7 @@ class SaleOrderUnitRounding(models.Model):
         super()._compute_sab_calculation_totals()
         for order in self:
             if (order.sab_price_rounding_version == "unit_v1"
-                    or any(order.sab_calculation_line_ids.mapped("sab_free_position"))
+                    or order._sab_has_special_pricing()
                     or order.sab_calculation_line_ids.filtered(
                         lambda line: line.line_type == "item" and line.is_ntg
                         and line._sab_ntg_factor_enabled())):
@@ -148,7 +161,8 @@ class SabOfferLineUnitRounding(models.Model):
                  "unit_auxiliary_purchase", "unit_total_minutes", "currency_id",
                  "currency_id.rounding", "is_ntg", "sab_ntg_factor_v1", "sab_position_choice",
                  "order_id.sab_additional_order_factor", "sab_free_position", "sab_free_ek",
-                 "sab_free_mode", *("order_id." + name for name in TRADE_FIELDS))
+                 "sab_free_mode", "sab_placeholder_snapshot",
+                 *("order_id." + name for name in TRADE_FIELDS))
     def _compute_price(self):
         # Like Excel H1–H6, trade pricing replaces the whole commercial formula.
         # Minutes and space still count for production planning.
@@ -157,14 +171,12 @@ class SabOfferLineUnitRounding(models.Model):
         for line in trade:
             order = line.order_id
             currency = line.currency_id or order.company_id.currency_id or self.env.company.currency_id
-            factor = order["sab_trade_factor_" + line.sab_free_mode[1:]]
-            if not isfinite(factor) or factor <= 0:
-                raise ValidationError("Bitte für %s einen positiven Handelsfaktor hinterlegen." % line.sab_free_mode)
-            unit = currency.round(line.sab_free_ek * factor)
+            unit = _trade_unit_price(order, currency, line.sab_free_mode, line.sab_free_ek)
             line.unit_recommended_net_price = unit
             line.recommended_net_price = currency.round(unit * line.quantity)
         standard = self - trade
-        legacy = standard.filtered(lambda line: line.order_id.sab_price_rounding_version != "unit_v1")
+        legacy = standard.filtered(lambda line: line.order_id.sab_price_rounding_version != "unit_v1"
+                                   and not line.sab_placeholder_snapshot)
         if legacy:
             # Keep historical calculation, including its rounding, unchanged.
             super(SabOfferLineUnitRounding, legacy)._compute_price()
@@ -174,16 +186,28 @@ class SabOfferLineUnitRounding(models.Model):
                 line.recommended_net_price = 0.0
                 continue
             order = line.order_id
-            currency = line.currency_id or order.company_id.currency_id
-            material = (line.unit_material_purchase * order.sab_material_factor
+            currency = line.currency_id or order.company_id.currency_id or self.env.company.currency_id
+            placeholders = line.sab_placeholder_snapshot or ()
+            # The catalog EK includes the placeholders. Remove their cost before
+            # applying any standard factors, and add their H prices after NTG.
+            normal_ek = line.unit_material_purchase - sum(row["cost"] for row in placeholders)
+            trade_vk = sum(currency.round(
+                _trade_unit_price(order, currency, row["factor"], row["ek"]) * row["qty"]
+            ) for row in placeholders)
+            material = (normal_ek * order.sab_material_factor
                         + line.unit_auxiliary_purchase * order.sab_material_factor
                         * order.sab_aux_material_factor)
             labor = (line.unit_total_minutes / 60.0 * order.sab_hourly_rate
                      * order.sab_time_factor * order.sab_difficulty_factor)
             factor = (order.sab_packaging_factor * order.sab_skonto_factor
                       * order.sab_margin_factor * order.sab_rebate_factor)
-            # Excel reference AC is rounded before the supplement multiplier.
-            unit_price = currency.round((material + labor) * factor)
-            unit_price = currency.round(unit_price * line._sab_ntg_multiplier())
+            unit_price = (material + labor) * factor
+            if order.sab_price_rounding_version == "unit_v1":
+                # Excel reference AC is rounded before the supplement multiplier.
+                unit_price = currency.round(currency.round(unit_price) * line._sab_ntg_multiplier())
+                unit_price = currency.round(unit_price + trade_vk)
+            else:
+                # The standard share of a legacy quote retains total-first rounding.
+                unit_price = unit_price * line._sab_ntg_multiplier() + trade_vk
             line.unit_recommended_net_price = unit_price
             line.recommended_net_price = currency.round(unit_price * line.quantity)

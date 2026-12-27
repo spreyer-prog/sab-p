@@ -585,3 +585,15 @@ In der technischen Matrix bei einem zusätzlichen Artikel zuerst die Menge beim 
 Im Einkauf muss sich ein Verteiler für zulässige Ergänzungen auch dann öffnen lassen, wenn bestehende Positionen gesperrt sind. Ausgelöste Bestellungen und gebuchte Bewegungen bleiben geschützt.
 
 In der Angebotskalkulation den gefundenen Kalkulationsartikel mit Enter oder Tab übernehmen und die markierte Menge direkt überschreiben.
+
+### Liefertermine und Fertigungsstand je Verteiler (.407)
+
+Im Projekt unter „Angebotsdaten“ den voraussichtlichen Liefertermin setzen. Der benachbarte Reiter „Liefertermine“ zeigt die Verteiler der bestätigten Aufträge, vor der ersten Beauftragung die des jüngsten offenen Angebots. Ein interner Nachtrag erzeugt keinen zweiten Verteiler. Bei unterschiedlichen Terminen erscheint die Übersicht auch im betreffenden Angebot und in seiner technischen Nachtragsfassung.
+
+Unter „Technik → Fertigungsaufträge“ oder im Projekt über „Liefertermine → Liefertermine bearbeiten“ trägt die Projektleitung nach der technischen Freigabe den Kundentermin in die Spalte „Liefertermin“ ein. Das Datum gilt nur für diesen Verteiler. Auftragsdetails über den Pfeil öffnen. Dort lässt sich unter „Fester Kundentermin“ auch ein Tag fest zusagen, der dem bisherigen Projekttermin entspricht. Ein leeres Feld übernimmt wieder den Projekttermin. Sobald für den Verteiler ein nicht stornierter Lieferschein oder dessen Entwurf vorliegt, ist das individuelle Datum gesperrt.
+
+Der Fertigungsmonitor und die Fertigungsschritte folgen dem jeweils wirksamen Datum. Die Prozentanzeige für die Fertigung zählt erledigte Schritte ohne entfallene Schritte. Der Materialstand berücksichtigt reserviertes und bereits entnommenes Material. Bei vollständig bepreistem Bedarf wird der Anteil nach Einkaufswert gewichtet, andernfalls nach Deckung der einzelnen Positionen. 100 % gibt es erst, wenn alle Pflichtpositionen gedeckt sind. Bei fehlender Freigabe oder unklarer Zuordnung erscheint ein Hinweis.
+
+### Platzhalter innerhalb eines Kalkulationsartikels (.407)
+
+Unter „Produktpositionen“ ein Produkt wählen oder „Platzhalter hinzufügen“ verwenden. Das Häkchen „Platzhalter“ wechselt die Quelle einer Zeile. Freitext, Menge, Netto-EK je Einheit und genau einen Handelsfaktor H1 bis H6 angeben. Die H-Stufe verwendet den im Angebot hinterlegten Faktor. Reale Produkte und Platzhalter können in einem Artikel kombiniert werden. Für Platzhalter entsteht kein Lager- oder Bestellbedarf. Wenn später Material bestellt werden muss, vor der Übernahme in die Kalkulation das konkrete Produkt einsetzen. Bereits gespeicherte Angebotspositionen behalten den übernommenen Kostenstand.

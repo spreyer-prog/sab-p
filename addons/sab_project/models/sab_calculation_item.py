@@ -51,6 +51,9 @@ class SabCalculationItem(models.Model):
     additional_time_minutes = fields.Float(string="Zusatzzeit in Minuten", default=0.0)
     total_time_minutes = fields.Float(string="Gesamtzeit in Minuten", compute="_compute_total_time_minutes", store=True)
     purchase_total = fields.Float(string="Material-EK normal", digits=(16, 2), compute="_compute_purchase_totals", store=True)
+    sab_placeholder_purchase_total = fields.Float(
+        string="Davon Platzhalter-EK", digits=(16, 2), compute="_compute_placeholder_total",
+    )
     auxiliary_purchase_total = fields.Float(string="Hilfsmaterial-EK", digits=(16, 2), compute="_compute_purchase_totals", store=True)
     optional_purchase_total = fields.Float(string="Optionaler Material-EK", digits=(16, 2), compute="_compute_purchase_totals", store=True)
 
@@ -78,6 +81,7 @@ class SabCalculationItem(models.Model):
 
     @api.depends(
         "product_line_ids.quantity",
+        "product_line_ids.sab_placeholder",
         "product_line_ids.odoo_product_id.sab_space_units",
         "product_line_ids.odoo_product_id.sab_mechanical_time_minutes",
         "product_line_ids.odoo_product_id.sab_wiring_time_minutes",
@@ -91,6 +95,8 @@ class SabCalculationItem(models.Model):
         for record in self:
             base_space = base_mechanical = base_wiring = base_testing = 0.0
             for line in record.product_line_ids:
+                if line.sab_placeholder:
+                    continue
                 quantity = line.quantity or 0.0
                 if line.odoo_product_id:
                     product = line.odoo_product_id
@@ -114,7 +120,15 @@ class SabCalculationItem(models.Model):
         for record in self:
             record.total_time_minutes = record.mechanical_time_minutes + record.wiring_time_minutes + record.testing_time_minutes + record.additional_time_minutes
 
-    @api.depends("product_line_ids.purchase_total", "product_line_ids.optional", "product_line_ids.position_type")
+    @api.depends("product_line_ids.sab_placeholder", "product_line_ids.purchase_total")
+    def _compute_placeholder_total(self):
+        for item in self:
+            item.sab_placeholder_purchase_total = sum(
+                line.purchase_total for line in item.product_line_ids if line.sab_placeholder
+            )
+
+    @api.depends("product_line_ids.purchase_total", "product_line_ids.optional", "product_line_ids.position_type",
+                 "product_line_ids.sab_placeholder", "product_line_ids.sab_placeholder_ek")
     def _compute_purchase_totals(self):
         for record in self:
             normal_total = auxiliary_total = optional_total = 0.0

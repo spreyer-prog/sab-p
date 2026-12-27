@@ -814,6 +814,13 @@ def run_browser(base, fixture_path, evidence):
             from check_live_form_history import exercise_form_history
             page.goto(f'/odoo/project.project/{fixture["project"]}')
             exercise_form_history(page, expect, evidence, HISTORY_PROJECT_NOTE, 'project')
+            page.locator('a[name="sab_project_cabinet_delivery_schedule"]').click()
+            schedule = page.locator('.o_field_widget[name="sab_schedule_cabinet_ids"]:visible')
+            expect(schedule.locator('tr.o_data_row')).to_have_count(3)
+            for uv in ('UV1', 'UV2', 'UV3'):
+                expect(schedule.locator('td[name="description"]').filter(has_text=uv)).to_have_count(1)
+            expect(schedule.locator('.o_progressbar')).to_have_count(3)
+            print('LIVE_CABINET_SCHEDULE_PASS: three cabinets on project before first release')
             page.goto(f'/odoo/sale.order/{fixture["order"]}')
             exercise_form_history(page, expect, evidence, HISTORY_ORDER_NOTE, 'sale-order')
             page.locator('button[name="action_open_sab_material_matrix"]:visible').click()

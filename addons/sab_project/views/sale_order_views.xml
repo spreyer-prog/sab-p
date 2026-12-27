@@ -93,6 +93,7 @@
             </xpath>
             <xpath expr="//notebook[page[@name='order_lines']]" position="before">
                 <field name="sab_purchase_ntg_pending_billing" invisible="1"/>
+                <field name="sab_has_split_delivery" groups="project.group_project_manager" invisible="1"/>
                 <div class="alert alert-warning" role="alert" invisible="sab_purchase_ntg_review or not sab_purchase_ntg_pending_billing">
                     Zum Auftrag gehören Nachträge. Bitte die Schlussrechnung im Reiter „Beauftragung und Abrechnung“ prüfen.
                 </div>
@@ -123,6 +124,7 @@
                             <field name="sab_free_ek" column_invisible="1"/>
                             <field name="sab_free_minutes" column_invisible="1"/>
                             <field name="sab_free_space" column_invisible="1"/>
+                            <field name="sab_placeholder_snapshot" column_invisible="1" readonly="1"/>
                             <field name="parent_section_id" column_invisible="1"/>
                             <field name="sequence" widget="handle" string="Pos."/>
                             <field name="hierarchy_marker" string="" readonly="1" width="24px"/>
@@ -157,6 +159,22 @@
                         <field name="sab_offer_vat_total" string="Umsatzsteuer" readonly="1"/>
                         <field name="sab_offer_gross_total" string="Brutto-Angebotssumme" readonly="1"/>
                     </group>
+                </page>
+                <page string="Liefertermine" name="sab_cabinet_delivery_schedule"
+                      groups="project.group_project_manager" invisible="not sab_has_split_delivery">
+                    <field name="sab_schedule_cabinet_ids" readonly="1" nolabel="1">
+                        <list create="0" edit="0" delete="0" default_order="sequence,id">
+                            <field name="sequence" column_invisible="True"/>
+                            <field name="description" string="Verteiler"/>
+                            <field name="sab_schedule_date"/>
+                            <field name="sab_schedule_origin" widget="badge" decoration-success="sab_schedule_origin == 'customer'"/>
+                            <field name="sab_schedule_step"/>
+                            <field name="sab_schedule_progress" widget="progressbar"/>
+                            <field name="sab_schedule_complete" column_invisible="True"/>
+                            <field name="sab_schedule_stock" widget="badge" decoration-success="sab_schedule_complete"
+                                   decoration-warning="not sab_schedule_complete"/>
+                        </list>
+                    </field>
                 </page>
                 <page string="Technische Nachträge" name="sab_purchase_ntg_reviews" invisible="not sab_purchase_ntg_review and not sab_purchase_ntg_review_ids">
                     <field name="sab_purchase_ntg_no_bill_at" invisible="1"/>

@@ -1764,6 +1764,88 @@ class TestCabinetFirstBom(TransactionCase):
         snapshot = Production.with_user(reader).sab_wallboard_snapshot()
         self.assertFalse(any(r['key'] in cabinet_ids for r in snapshot['rows']))
 
+    def test_production_overview_cabinet_status(self):
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order()
+        boms = self.cabinets(order)
+        boms.action_release()
+        Production = self.env['sab.production.order']
+        first, second = [Production.browse(bom.action_create_production_order()['res_id']) for bom in boms]
+        self.assertIn(first.step_ids[0].name, first.sab_current_step_label)
+        self.assertFalse(first.sab_material_availability_known)
+        self.assertTrue(first.sab_material_availability_label)
+        package = self.package(order, boms)
+        package.action_release_for_purchase()
+        self.assertTrue(first.sab_material_availability_known)
+        self.assertEqual(first.sab_material_availability_percent, 0)
+        requirement = package.purchase_requirement_ids.filtered(lambda req: req.source_cabinet_bom_id == boms[0])
+        self.assertEqual(requirement.quantity, 6)
+        Movement = self.env['sab.stock.movement'].sudo()
+        product = requirement._movement_product_values()
+        Movement.create(dict(product, movement_type='receipt', quantity=6, unit=requirement.unit, unit_cost=10))
+        values = dict(product, unit=requirement.unit, project_id=self.project.id,
+                      purchase_requirement_id=requirement.id, source_cabinet_bom_id=boms[0].id)
+        Movement.create(dict(values, movement_type='reserve', quantity=3))
+        self.assertEqual(first.sab_material_availability_percent, 50)
+        self.assertEqual(first.sab_material_availability_label, '50 %')
+        self.assertTrue(second.sab_material_availability_known)
+        self.assertEqual(second.sab_material_availability_percent, 0)
+        self.assertEqual(package.sab_material_available_percent, 25)
+        Movement.create(dict(values, movement_type='release', quantity=3))
+        Movement.create(dict(values, movement_type='issue', quantity=3))
+        self.assertEqual(first.sab_material_availability_percent, 50)
+        Movement.create(dict(values, movement_type='reserve', quantity=3))
+        self.assertEqual(first.sab_material_availability_percent, 100)
+        self.assertEqual(second.sab_material_availability_percent, 0)
+        first.action_start()
+        step = first.step_ids[1]
+        step.write({'state': 'in_progress'})
+        self.assertEqual(first.sab_current_step_label, step.name)
+        step.write({'state': 'paused'})
+        self.assertIn(step.name, first.sab_current_step_label)
+        self.assertNotEqual(first.sab_current_step_label, step.name)
+
+    def test_production_wallboard_cabinet_dates(self):
+        from datetime import timedelta
+
+        manager = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN Monitor Termine', 'login': 'syn-wall-dates@example.invalid',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('project.group_project_manager').id])],
+        })
+        Production = self.env['sab.production.order']
+        board = Production.with_user(manager)
+        today = fields.Date.context_today(board)
+        yesterday = today - timedelta(days=1)
+        limit = today + timedelta(days=30)
+        self.project.sab_delivery_date = limit + timedelta(days=1)
+        boms = self.cabinets(self.order(names=('SYN Früh', 'SYN Spät', 'SYN Ungeplant')))
+        boms.action_release()
+        first, second, third = [bom.cabinet_line_id.id for bom in boms]
+        early, late = [Production.browse(bom.action_create_production_order()['res_id'])
+                       for bom in boms[:2]]
+        early.write({'delivery_date': fields.Date.to_string(yesterday)})
+        late.write({'delivery_date': fields.Date.to_string(limit + timedelta(days=2))})
+
+        def dates():
+            snapshot = board.sab_wallboard_snapshot()
+            rows = [r for r in snapshot['rows'] if r['key'] in (first, second, third)]
+            self.assertEqual(set(snapshot['controls']) & {str(first), str(second), str(third)},
+                             {str(row['key']) for row in rows})
+            return [(row['key'], row['deadline'], row['due']) for row in rows]
+
+        overdue = (first, fields.Date.to_string(yesterday), 'late')
+        unplanned = (third, fields.Date.to_string(today), 'today')
+        last_day = (second, fields.Date.to_string(limit), 'planned')
+        self.assertEqual(dates(), [overdue])
+        self.project.sab_delivery_date = today
+        self.assertEqual(dates(), [overdue, unplanned])
+        late.write({'delivery_date': fields.Date.to_string(limit)})
+        self.assertEqual(dates(), [overdue, unplanned, last_day])
+        self.project.sab_delivery_date = False
+        self.assertEqual(dates(), [overdue, last_day, (third, '', 'missing')])
+
     def test_production_wallboard_selection(self):
         from odoo.exceptions import AccessError
 
