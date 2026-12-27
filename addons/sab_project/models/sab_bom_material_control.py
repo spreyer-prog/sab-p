@@ -412,8 +412,7 @@ class MaterialBom(models.Model):
             raise ValidationError(_('Fremde Schrankzuordnung.'))
         # A buyer can check the existence of manufacturing history without
         # acquiring permission to read confidential production records.
-        if cabinets and self.env['sab.production.order'].sudo().search_count([
-                ('bom_id', 'in', cabinets.ids)]):
+        if cabinets._sab_production_blocked_bom_ids(lock=True):
             raise ValidationError(_('Für einen betroffenen Schrank besteht bereits ein Fertigungsauftrag. Bitte eine abgestimmte technische Revision durchführen.'))
         return True
 

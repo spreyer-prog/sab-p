@@ -109,7 +109,12 @@ class MaterialCostReview(models.TransientModel):
             if self.env.context.get('sab_matrix_handover') and self.bom_id.sab_cabinet_first:
                 return {'type': 'ir.actions.act_window_close'}
             return action
-        self.bom_id.action_release()
+        with self.env.cr.savepoint():
+            cabinet = self.bom_id
+            newly_approved = cabinet.sab_cabinet_first and cabinet.bom_scope == 'cabinet' and cabinet.state == 'draft'
+            cabinet.action_release()
+            if newly_approved:
+                self.env['sab.production.order']._sab_plan_cabinet_jobs(cabinet)
         return {'type': 'ir.actions.act_window_close'}
 
 

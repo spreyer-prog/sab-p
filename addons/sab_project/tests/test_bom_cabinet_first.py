@@ -264,6 +264,12 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(set(boms.mapped('state')), {'draft'})
         released = boms.action_sab_technical_release(saved['version'], first.ids, False, review['review_ids'])
         self.assertEqual((first.state, second.state), ('released', 'draft'))
+        planned, = first.production_order_ids
+        self.assertTrue(planned.sab_planned_from_release)
+        self.assertEqual(planned.state, 'planned')
+        self.assertFalse(planned.started_at)
+        self.assertEqual(set(planned.step_ids.mapped('state')), {'pending'})
+        self.assertFalse(second.production_order_ids)
         self.assertEqual({col['id']: col['editable'] for col in released['columns']},
                          {first.id: False, second.id: True})
         self.assertEqual(first.sab_material_release_ek, 80)
@@ -290,6 +296,46 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(second.sab_handover_package_id.source_cabinet_bom_ids, second)
         self.assertEqual(len(order.sab_bom_ids.filtered(lambda b: b.bom_scope == 'procurement')), 2)
         self.assertFalse((package | second.sab_handover_package_id).purchase_requirement_ids)
+        self.assertFalse(boms.sab_handover_package_id.production_order_ids)
+        self.assertEqual(first.production_order_ids, planned)
+        other, = second.production_order_ids
+        self.assertTrue(other.sab_planned_from_release)
+        self.assertTrue(all(c['correctable'] for c in boms.action_sab_technical_grid()['columns']))
+        planned.action_start()
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        other.step_ids[:1].action_skip()
+        self.assertEqual(other.state, 'planned')
+        locked = boms.action_sab_technical_grid()
+        self.assertFalse(any(c['correctable'] for c in locked['columns']))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            boms.action_sab_technical_correct(locked['version'], first.id, [dict(changes[0], qty=9)], True)
+
+    def test_technical_release_recovers_only_missing_planned_orders(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        first, second, draft = self.cabinets(order)
+        foreign = self.cabinets(self.order(names=('UV1',)))
+        # Simulate previously released cabinets in the same project.
+        (first | second).action_release()
+        foreign.action_release()
+        package = self.package(order, first | second)
+        first.action_create_production_order()
+        existing, = first.production_order_ids
+        self.assertFalse(existing.sab_planned_from_release)
+        self.assertFalse(second.production_order_ids)
+        self.assertTrue(order.sab_missing_production)
+        action = order.action_sab_plan_missing_production()
+        self.assertFalse(order.sab_missing_production)
+        self.assertEqual((action['type'], action['res_model']), ('ir.actions.act_window', 'sab.production.order'))
+        recovered, = second.production_order_ids
+        self.assertTrue(recovered.sab_planned_from_release)
+        self.assertEqual(recovered.state, 'planned')
+        self.assertEqual(self.env[action['res_model']].search(action['domain']), existing | recovered)
+        order.action_sab_plan_missing_production()
+        self.assertEqual(first.production_order_ids, existing)
+        self.assertFalse(existing.sab_planned_from_release)
+        self.assertEqual(second.production_order_ids, recovered)
+        self.assertFalse((draft | package | foreign).production_order_ids)
+        self.assertFalse(package.purchase_requirement_ids)
 
     def test_technical_grid_handover_requires_complete_selection_and_confirmation(self):
         boms = self.cabinets(self.order())

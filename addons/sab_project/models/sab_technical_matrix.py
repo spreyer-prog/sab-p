@@ -245,7 +245,7 @@ class TechnicalMatrix(models.Model):
             reqs._sab_lock_material_ordering()
         if (package.sab_prepick_state not in (False, 'none') or package.picking_state != 'not_assigned'
                 or reqs.sab_commission_batch_id or any(r.sab_prepick_line_state not in (False, 'none') for r in reqs)
-                or package.env['sab.production.order'].search_count([('bom_id', 'in', (package | cabinets).ids)])):
+                or (package | cabinets)._sab_production_blocked_bom_ids(lock=lock)):
             return _('Für diese Gesamtstückliste läuft bereits die Kommissionierung oder Fertigung.')
         if (any(r.state not in ('open', 'cancel') or r.purchase_order_line_id or r.odoo_purchase_line_id
                 or r.stock_movement_id for r in reqs)
@@ -268,13 +268,12 @@ class TechnicalMatrix(models.Model):
         candidates = self.filtered(lambda b: b.state == 'released' and b.sab_cabinet_first)
         packages = candidates.sab_handover_package_id.filtered(lambda p: p.purchase_release_state == 'released')
         reasons = {p.id: p._sab_handover_correction_block() for p in packages}
-        production = set(self.env['sab.production.order'].sudo().search([
-            ('bom_id', 'in', candidates.ids)]).bom_id.ids) if candidates else set()
+        production = candidates._sab_production_blocked_bom_ids()
         blocks = {}
         for cabinet in candidates:
             package = cabinet.sab_handover_package_id
             if cabinet.id in production:
-                blocks[cabinet.id] = _('Für diesen Verteiler besteht bereits ein Fertigungsauftrag.')
+                blocks[cabinet.id] = _('Für diesen Verteiler ist die Fertigung bereits in Bearbeitung oder separat beauftragt.')
             elif package.id in reasons:
                 blocks[cabinet.id] = reasons[package.id]
             elif cabinet.sab_handed_over or (package and package.purchase_release_state != 'not_released'):
@@ -444,9 +443,8 @@ class TechnicalMatrix(models.Model):
             chosen.write({'acknowledge_unknown': acknowledge_unknown})
             for review in chosen.sorted(lambda r: r.bom_id.id):
                 review.action_confirm()
-            # The checked selection is already the explicit technical handover.
-            # Reuse the locked, permission-checked package workflow; never
-            # create an order or grant the commercial purchase authorization.
+            # Each selected cabinet now has its own planned production job.
+            # The package neither orders material nor authorizes purchasing.
             wizard = self.env['sab.procurement.package.wizard'].with_context({
                 k: v for k, v in self.env.context.items() if not k.startswith('default_')
             }).create({'order_id': selected.order_id.id, 'sab_cabinet_first': True,
@@ -479,7 +477,7 @@ class TechnicalMatrix(models.Model):
         movements = [('source_cabinet_bom_id', '=', self.id)]
         if handed_over:
             movements.append(('movement_type', 'not in', ['reserve', 'release']))
-        if (self.env['sab.production.order'].sudo().search_count([('bom_id', 'in', scope.ids)])
+        if (scope._sab_production_blocked_bom_ids(lock=True)
                 or self.env['sab.purchase.requirement'].sudo().search_count([('bom_id', 'in', check_boms.ids)])
                 or self.env['sab.stock.movement'].sudo().search_count(movements)):
             raise ValidationError(_('Für diese Stückliste bestehen bereits Folgebelege. Bitte die Änderung abstimmen.'))

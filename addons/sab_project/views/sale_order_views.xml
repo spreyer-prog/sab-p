@@ -57,6 +57,11 @@
                         class="btn-secondary"
                         invisible="not sab_project_id or sab_purchase_ntg_review"/>
                 <button name="action_sab_open_purchase_ntg_reviews" type="object" string="Technische Überarbeitung / Nachtragsangebot vorhanden" class="btn-secondary" invisible="not sab_purchase_ntg_review_ids"/>
+                <field name="sab_missing_production" groups="project.group_project_manager" invisible="1"/>
+                <button name="action_sab_plan_missing_production" type="object"
+                        string="Fehlende Fertigungsaufträge anlegen" class="btn-secondary"
+                        groups="project.group_project_manager" invisible="not sab_missing_production"
+                        confirm="Für die bereits technisch freigegebenen Verteiler dieses Auftrags fehlende Fertigungsaufträge im Status „Geplant“ anlegen? Vorhandene Aufträge bleiben unverändert."/>
                 <button name="action_generate_sab_bom"
                         type="object"
                         string="Stückliste erzeugen"

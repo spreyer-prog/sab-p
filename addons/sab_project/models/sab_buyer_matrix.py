@@ -196,10 +196,8 @@ class BuyerMatrix(models.Model):
                                     rows=rows, sources=[s._sab_material_row() for s in sources.sorted("id")])])
         return cabinets, rows, version
 
-    def _sab_buyer_locked_lines(self, cabinets):
-        # Existence flags only. Downstream records need not be readable by buyers.
-        held = set(self.env["sab.production.order"].sudo().search([
-            ("bom_id", "in", cabinets.ids)]).bom_id.ids)
+    def _sab_buyer_locked_lines(self, cabinets, *, lock=False):
+        held = cabinets._sab_production_blocked_bom_ids(lock=lock)
         if self.sab_prepick_state in ("open", "review"):
             held.update(cabinets.ids)
         blocked = set()
@@ -442,7 +440,7 @@ class BuyerMatrix(models.Model):
             groups[edit["key"]][lid] = (qty, price)
         if not additions and (not groups or not any(not row["removed"] for row in proposed.values())):
             raise ValidationError(_("Bitte Material ändern. Mindestens eine Position muss im Verteiler verbleiben."))
-        held, blocked = self._sab_buyer_locked_lines(cabinets)
+        held, blocked = self._sab_buyer_locked_lines(cabinets, lock=lock)
         affected = self.env["sab.project.bom.line"]
         for key in groups:
             lines = self._sab_matrix_group_for_key(key).line_ids.filtered(lambda l: l.source_cabinet_bom_id == cabinet)

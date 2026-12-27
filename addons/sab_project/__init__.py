@@ -68,3 +68,4 @@ from .models import sab_commission_batch
 # Load evaluation after material group, comparison and purchase allocation models.
 from .models import sab_cabinet_evaluation
 from .models import sab_ntg_delivery
+from .models import sab_release_production

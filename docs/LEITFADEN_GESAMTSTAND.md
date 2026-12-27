@@ -535,3 +535,11 @@ Sobald die Fertigung einen Verteiler fertig gemeldet hat, kann die Projektleitun
 4. Bei Nachträgen die Beauftragung am Hauptauftrag unter „Beauftragung und Abrechnung“ dokumentieren. Wenn alle Verteiler vollständig geliefert sind, mit Rechnungsrechten im gebuchten Lieferschein „Schlussrechnung vorbereiten“ wählen. Die gemeinsame Rechnung berücksichtigt den Hauptauftrag und die beauftragten Nachträge einschließlich Aufschlag sowie bereits abgerechnete Beträge. Entwurf prüfen und gesondert buchen.
 
 Offene Lieferungen oder Rücknahmen und fehlende Restmengen sperren die gemeinsame Schlussrechnung bei laufender Auslieferung auch vor der Buchung. Ein erneuter Aufruf öffnet den vorhandenen Beleg. Für die technische Kalkulation und den Angebotsversand ist weiterhin keine Rechnungsfunktion erforderlich.
+
+### Fertigungsauftrag bei technischer Freigabe ab 19.0.5.178.398
+
+Bei der technischen Freigabe in der Matrix oder in der Einzelprüfung plant die Suite für jeden ausgewählten Verteiler genau einen Fertigungsauftrag mit acht Arbeitsschritten ein. Die Projektleitung findet ihn unter „Technik → Fertigungsaufträge“. Entwürfe und die Gesamtstückliste erhalten keinen eigenen Auftrag. Der Status „Geplant“ löst weder einen Arbeitsbeginn noch eine Bestellung aus.
+
+Für früher freigegebene Verteiler öffnet die Projektleitung den bestätigten Hauptauftrag und wählt „Fehlende Fertigungsaufträge anlegen“. Die Schaltfläche erscheint bei fehlenden Aufträgen. Nach Bestätigung öffnet sich die Liste der zugehörigen Fertigungsaufträge. Die Funktion behält vorhandene Aufträge bei und reaktiviert keine Stornierungen. Es erfolgt keine rückwirkende Sammeländerung.
+
+Ein automatisch eingeplanter Auftrag ohne begonnene Arbeit oder Folgebelege lässt die bisherigen Korrekturmöglichkeiten der Technik und des Einkaufs bestehen. Sobald die Arbeit am Verteiler begonnen hat, ist eine Änderung über die Matrix gesperrt. Die Fertigmeldung bleibt Voraussetzung für den Lieferschein.

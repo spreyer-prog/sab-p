@@ -2969,6 +2969,8 @@ class TestMaterialControl(TransactionCase):
         action = cabinet.action_review_material_costs()
         review = self.env['sab.bom.material.review'].with_user(engineer).browse(action['res_id'])
         review.action_confirm()
+        self.assertEqual(cabinet.production_order_ids.state, 'planned')
+        self.assertTrue(cabinet.production_order_ids.sab_planned_from_release)
         self.assertEqual(cabinet.state, 'released')
         self.assertEqual(cabinet.sab_material_reviewed_by_id, engineer)
         self.assertEqual(cabinet.sab_material_calculated_ek, 60)
@@ -3872,6 +3874,8 @@ class TestMaterialControl(TransactionCase):
         first, second = cabinets
         first.line_ids.quantity = 8  # Quoted 6, technically released 8, corrected to 9 below.
         package = self.package(order, cabinets)
+        order.action_sab_plan_missing_production()
+        self.assertTrue(all(cabinets.production_order_ids.mapped('sab_planned_from_release')))
         package.action_release_for_purchase()
         restrict_sales_access(self, buyer, order)
         matrix = package.with_user(buyer)
