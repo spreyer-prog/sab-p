@@ -81,7 +81,7 @@ _SOURCE_FIELDS = ('bom_id', 'source_cabinet_bom_id', 'source_cabinet_line_id',
                   'odoo_product_id', 'product_id', 'supplier_product_id')
 _SOURCE_VALUES = ('quantity', 'unit', 'unit_purchase_price', 'optional', 'note',
                   'sab_extra_material_usage')
-_SOURCE_DEPENDS = ('sab_material_removed',) + _SOURCE_FIELDS + _SOURCE_VALUES + PHYSICAL_SCOPE_DEPENDS
+_SOURCE_DEPENDS = ('sab_material_removed', 'sab_ntg_purchase_basis') + _SOURCE_FIELDS + _SOURCE_VALUES + PHYSICAL_SCOPE_DEPENDS
 _QUANTITY_DEPENDS = ('sab_calculation_line_ids.sab_increase_material_id',
     'sab_calculation_line_ids.sab_increase_material_qty', 'sab_calculation_line_ids.quantity',
     'sab_calculation_line_ids.unit_recommended_net_price',
@@ -94,10 +94,19 @@ _DECISION_DEPENDS = (*_QUANTITY_DEPENDS, 'state', 'sab_purchase_ntg_review', 'sa
 
 def _purchase_ntg_source_snapshot(review):
     """JSON-compatible, exact active material scope; no current catalogue prices."""
-    entries = [[row.id, *[getattr(row, key).id or False for key in _SOURCE_FIELDS],
-             *[getattr(row, key) for key in _SOURCE_VALUES]]
-            for row in sorted(review.sab_purchase_ntg_source_ids, key=lambda row: row.id)
-            if not row.sab_material_removed]
+    entries = []
+    for row in sorted(review.sab_purchase_ntg_source_ids, key=lambda row: row.id):
+        if row.sab_material_removed:
+            continue
+        # Compare contractual buying terms while retaining all live identities,
+        # quantities, units, notes and the physical/requirement checks.
+        basis = getattr(row, 'sab_ntg_purchase_basis', False) or {}
+        relations = {key: getattr(row, key).id or False for key in _SOURCE_FIELDS}
+        values = {key: getattr(row, key) for key in _SOURCE_VALUES}
+        if basis:
+            relations['supplier_product_id'] = basis['supplier_product_id']
+            values['unit_purchase_price'] = basis['unit_purchase_price']
+        entries.append([row.id, *relations.values(), *values.values()])
     for line in sorted((line for line in getattr(review, 'sab_calculation_line_ids', ())
                         if getattr(line, 'sab_increase_material_id', False)), key=lambda line: line.id):
         material = line.sab_increase_material_id

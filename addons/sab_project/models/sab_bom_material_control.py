@@ -514,6 +514,11 @@ class MaterialBomLine(models.Model):
         string='Zusätzliche Materialverwendung', readonly=True, copy=False)
     sab_purchase_ntg_revision_id = fields.Many2one('sale.order', string='Technischer Nachtragsentwurf',
         readonly=True, copy=False, index=True, ondelete='restrict')
+    # Set once on the procurement row when an already priced / decided
+    # supplement first receives different buying conditions. Existing offers
+    # keep their original snapshot shape, including an initially empty vendor.
+    sab_ntg_purchase_basis = fields.Json(
+        string='Einkaufsbasis der Nachtragskalkulation', readonly=True, copy=False)
     sab_cabinet_label = fields.Char(string='Verteiler / Schrank', compute='_compute_material_cabinet')
 
     @api.depends('bom_id.cabinet_line_id.description', 'source_cabinet_bom_id.cabinet_line_id.description')
@@ -558,7 +563,7 @@ class MaterialBomLine(models.Model):
         for incoming in vals_list:
             vals = dict(incoming)
             if any(name in vals or 'default_' + name in self.env.context
-                   for name in ('sab_extra_material_usage', 'sab_purchase_ntg_revision_id')):
+                   for name in ('sab_extra_material_usage', 'sab_purchase_ntg_revision_id', 'sab_ntg_purchase_basis')):
                 raise AccessError(_('Die zusätzliche Materialverwendung wird ausschließlich im freigegebenen Einkaufsdialog gesetzt.'))
             if vals.get('sab_material_removed') and not _SERVICE.get():
                 raise ValidationError(_('Entfallene Positionen werden nur über den Änderungsdialog gekennzeichnet.'))
@@ -569,7 +574,7 @@ class MaterialBomLine(models.Model):
         return super().create(prepared)
 
     def write(self, vals):
-        if {'sab_extra_material_usage', 'sab_purchase_ntg_revision_id'}.intersection(vals):
+        if {'sab_extra_material_usage', 'sab_purchase_ntg_revision_id', 'sab_ntg_purchase_basis'}.intersection(vals):
             raise AccessError(_('Die zusätzliche Materialverwendung und Nachtragsverknüpfung sind festgeschrieben.'))
         if 'sab_material_removed' in vals and not _SERVICE.get():
             raise ValidationError(_('Bitte Positionen über den Materialänderungsdialog entfernen.'))
@@ -601,6 +606,50 @@ class MaterialBomLine(models.Model):
         super(SabProjectBomLine, source).write({'sab_extra_material_usage': usage})
         super(SabProjectBomLine, self).write({'sab_extra_material_usage': usage,
                                              'sab_purchase_ntg_revision_id': revision.id if revision else False})
+
+    def _sab_apply_supplier_pair(self, supplier, price):
+        """Only for the locked, validated pair in _sab_apply_supplier_costs.
+
+        No client-supplied field list. The procurement row and its cabinet
+        receive the same buying terms. Contractual lines are never rewritten.
+        """
+        self.ensure_one()
+        physical = self.source_cabinet_line_id
+        if (not _SERVICE.get() or not physical or self.bom_id.bom_scope != 'procurement'
+                or physical.bom_id != self.source_cabinet_bom_id
+                or self.sab_extra_material_usage != physical.sab_extra_material_usage
+                or self.sab_material_removed or physical.sab_material_removed
+                or self.optional or physical.optional):
+            raise ValidationError(_('Die Materialzuordnung zum Verteiler ist nicht eindeutig.'))
+        terms = {'supplier_product_id': supplier.id, 'unit_purchase_price': price}
+        revision = self.sab_purchase_ntg_revision_id
+        if self.sab_extra_material_usage == 'ntg' or revision:
+            if (self.sab_extra_material_usage != 'ntg' or not revision or not revision.sab_purchase_ntg_review
+                    or revision.sab_revision_of_id != self.bom_id.order_id
+                    or revision.company_id != self.env.company
+                    or physical.sab_purchase_ntg_revision_id):
+                raise ValidationError(_('Die Nachtragsposition ist nicht eindeutig dem Auftrag zugeordnet.'))
+            preserve = self.sab_purchase_ntg_calculation_ids or revision.sab_purchase_ntg_no_bill_at
+        else:
+            preserve = self.env['sab.offer.calculation.line'].search_count([
+                ('sab_increase_material_id', '=', self.id),
+                ('order_id.sab_purchase_ntg_review', '=', True),
+                ('order_id.sab_revision_of_id', '=', self.bom_id.order_id.id),
+            ], limit=1)
+            if not preserve:
+                physical._sab_apply_controlled_values(terms)
+                self._sab_apply_controlled_values(terms)
+                return
+        package_terms = dict(terms)
+        if preserve and not self.sab_ntg_purchase_basis:
+            package_terms['sab_ntg_purchase_basis'] = {
+                'supplier_product_id': self.supplier_product_id.id or False,
+                'unit_purchase_price': self.unit_purchase_price,
+            }
+        # The same released-line write boundary as _sab_apply_controlled_values,
+        # without granting the material editor permission to reprice a contract.
+        super(SabProjectBomLine, physical).write(terms)
+        super(SabProjectBomLine, self).write(package_terms)
 
     def _sab_apply_controlled_values(self, values):
         """Only called after role, allocation, history and concurrency validation."""
@@ -907,6 +956,17 @@ class MaterialRequirementGuard(models.Model):
                     raise ValidationError(_('Materialanforderung und Stückliste weichen voneinander ab. Bitte vor der Lieferantenauswahl klären.'))
             prepared.append((requirement, supplier, float(price), managed, changed))
         with self.env.cr.savepoint(), _service():
+            # The order lock precedes both approval and pricing. Purchasing
+            # needs no sales ACLs to keep this internal purchase basis intact.
+            changed = self.browse([r.id for r, _, _, managed, edited in prepared if managed and edited])
+            ntg = changed.sudo().bom_line_id.filtered('sab_purchase_ntg_revision_id')
+            if ntg:
+                from .sab_purchase_ntg_billing import _acquire_billing_gates, _lock_ntg_source_rows
+                revisions = ntg.sab_purchase_ntg_revision_id
+                revisions._sab_lock_bom_order()
+                _acquire_billing_gates(self.env.cr, ntg.bom_id.order_id.ids)
+                _lock_ntg_source_rows(ntg | ntg.source_cabinet_line_id)
+                revisions.invalidate_recordset()
             packages = self.mapped('bom_id').filtered(lambda b: b.sab_cabinet_first and b.bom_scope == 'procurement')
             for package in packages:
                 entries = [entry for entry in prepared if entry[0].bom_id == package and entry[4]]
@@ -918,8 +978,7 @@ class MaterialRequirementGuard(models.Model):
                 for requirement, supplier, price, _managed, _changed in entries:
                     line = requirement.bom_line_id
                     values = {'supplier_product_id': supplier.id, 'unit_purchase_price': price}
-                    line.source_cabinet_line_id.sudo()._sab_apply_controlled_values(values)
-                    line.sudo()._sab_apply_controlled_values(values)
+                    line.sudo()._sab_apply_supplier_pair(supplier, price)
                     # Never reapply quantities, status or technical fields here.
                     requirement.write(values)
                     cabinets |= line.source_cabinet_bom_id

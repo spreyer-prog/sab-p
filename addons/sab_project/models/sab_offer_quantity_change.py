@@ -171,6 +171,7 @@ class OfferQuantityReview(models.Model):
                 cabinet_id=cabinet.id, cabinet_origin_id=cabinet.cabinet_line_id.id, product_id=product.id,
                 lv_position=_('Mehrmenge %s · %s') % (len(entries) + 1, base.lv_position or cabinet.cabinet_line_id.description),
                 description=row.description, quantity=units, base_quantity=base.quantity,
-                material_quantity=added, material_unit=material.unit, unit_ek=material.unit_purchase_price,
+                material_quantity=added, material_unit=material.unit,
+                unit_ek=(material.sab_ntg_purchase_basis or {}).get('unit_purchase_price', material.unit_purchase_price),
                 unit_vk=unit_vk, net=net, minutes_per_unit=row.unit_total_minutes))
         return entries

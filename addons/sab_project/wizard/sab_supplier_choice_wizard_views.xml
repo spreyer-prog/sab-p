@@ -7,8 +7,8 @@
             <form string="Lieferant auswählen">
                 <sheet>
                     <div class="alert alert-info" role="alert">
-                        Lieferant und Einkaufspreis prüfen. Der Materialvergleich bewertet den gesamten Bedarf einschließlich Lageranteil; der Bestellwert verwendet nur die jetzt gewählte Bestellmenge.
-                        Bei unverändertem Lieferanten bleibt der bereits festgelegte EK erhalten. Fehlende Angebots- oder Technikwerte bleiben leer. Die Anzeige der Artikel-Ampel ersetzt keine Freigabe.
+                        Der Materialvergleich berücksichtigt den gesamten Bedarf einschließlich Lagerbestand. Der Bestellwert gilt für die gewählte Bestellmenge.
+                        Lieferant und EK lassen sich auch bei Nachträgen ändern. Der kalkulierte Kundenpreis bleibt gleich. Bei gleichem Lieferanten wird der bisherige EK vorgeschlagen. Fehlende Angebots- oder Technikwerte bleiben leer. Die Anzeige der Artikel-Ampel ersetzt keine Freigabe.
                     </div>
                     <field name="review_only" invisible="1"/>
                     <field name="cost_review_scope" invisible="1"/>

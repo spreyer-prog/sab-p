@@ -6224,3 +6224,192 @@ class TestMaterialControl(TransactionCase):
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 picking.action_sab_invoice_picking()
         self.assertEqual(order.invoice_ids, invoice)
+
+    def test_ntg_supplier_choice_preserves_offer_approval_and_invoice(self):
+        """Technical NTG without a vendor, then a different vendor and a negotiated net EK."""
+        order = self.order(names=('UV1',), sab_additional_order_factor=1.2)
+        cabinet = self.cabinets(order)
+        product = self.replacement.odoo_product_id
+        product.standard_price = 17
+        grid = cabinet.action_sab_technical_grid()
+        saved = cabinet.action_sab_technical_save(grid['version'], [
+            dict(bom_id=cabinet.id, key='odoo:%s:pcs:0' % product.id, line_id=0, qty=2, usage='project_ntg')])
+        review = cabinet.action_sab_technical_review(saved['version'])
+        change, = review['cabinets'][0]['changes']
+        cabinet.action_sab_technical_release(saved['version'], cabinet.ids, False, review['review_ids'], [
+            dict(bom_id=cabinet.id, key=change['decision_key'], usage='project_ntg')])
+        package = cabinet.sab_handover_package_id
+        package.action_release_for_purchase()
+        revision = order.sab_purchase_ntg_open_review_id
+        source = revision.sab_purchase_ntg_source_ids.ensure_one()
+        req = package.purchase_requirement_ids.filtered(lambda r: r.bom_line_id == source).ensure_one()
+        self.assertFalse(req.supplier_product_id)
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN Nachtrag UV1 mit Lieferantenwechsel', 'work_minutes': 15})
+        manual.action_apply()
+        line = source.sab_purchase_ntg_selected_line_id
+        sale = revision.order_line.filtered(lambda r: r.sab_calculation_source_line_id == line).ensure_one()
+        self.assertEqual((line.quantity, line.unit_material_purchase), (2, 17))
+        vk = line.unit_recommended_net_price
+        net = line.recommended_net_price
+        self.assertGreater(vk, 0)
+        contract = (order | revision).order_line.read(['product_uom_qty', 'price_unit', 'price_subtotal'])
+        totals = order.amount_untaxed, revision.amount_untaxed
+        document = revision._sab_ntg_offer_fingerprint()
+        self.assertEqual(revision._sab_ntg_offer_data()['net'], net)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            source.write({'sab_ntg_purchase_basis': {'unit_purchase_price': 1}})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            source.with_context(default_sab_ntg_purchase_basis={'unit_purchase_price': 1}).create({})
+        wrong_article = self.supplier_product(self.product)
+        baseline = package.sab_material_calculated_ek, package.sab_material_technical_ek
+        original = package.sab_material_current_ek
+        first = self.supplier_product(self.replacement)
+        other = self.env['sab.supplier.product'].create({
+            'supplier_id': self.env['sab.supplier'].create({'name': 'SYN NTG Lieferant B'}).id,
+            'product_id': self.replacement.id, 'supplier_article_number': 'SYN-NTG-B', 'purchase_price': 14})
+        buyer = self._matrix_buyer()
+        restrict_sales_access(self, buyer, order)
+        demand = req.with_user(buyer)
+
+        def choice(action):
+            self.assertEqual(action['res_model'], 'sab.supplier.choice.wizard')
+            wizard = demand.env[action['res_model']].browse(action['res_id'])
+            self.assertTrue(wizard.review_only and wizard.can_apply_without_order)
+            self.assertEqual(wizard.line_ids.requirement_id, req)
+            return wizard
+
+        def check_values(article, cost):
+            self.env.invalidate_all()
+            for row in (req, source, source.source_cabinet_line_id):
+                self.assertEqual((row.odoo_product_id, row.quantity, row.supplier_product_id, row.unit_purchase_price),
+                                 (product, 2, article, cost))
+            self.assertEqual(package.sab_material_current_ek, original + 2 * (cost - 17))
+            self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
+            self.assertEqual((order.amount_untaxed, revision.amount_untaxed), totals)
+            self.assertEqual(revision._sab_ntg_offer_fingerprint(), document)
+            self.assertEqual(revision._sab_ntg_offer_data()['net'], net)
+            self.assertEqual((order | revision).order_line.read(['product_uom_qty', 'price_unit', 'price_subtotal']),
+                             contract)
+            self.assertEqual((line.unit_material_purchase, line.unit_recommended_net_price,
+                              line.recommended_net_price), (17, vk, net))
+            self.assertFalse(package.purchase_requirement_ids.odoo_purchase_line_id)
+
+        # The missing-supplier path shows "Übernehmen und Kosten prüfen".
+        initial = choice(demand.action_sab_review_order_costs())
+        self.assertEqual(initial.cost_review_scope, req.ids)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            initial.line_ids.supplier_product_id = wrong_article
+            initial.action_apply_without_order()
+        self.assertFalse(req.supplier_product_id or source.sab_ntg_purchase_basis)
+        initial.line_ids.write({'supplier_product_id': first.id, 'selected_unit_purchase_price': 16})
+        result = initial.action_apply_without_order()
+        self.assertEqual(result['res_model'], 'sab.purchase.cost.review')
+        stale = demand.env[result['res_model']].browse(result['res_id'])
+        check_values(first, 16)
+        self.assertEqual(source.sab_ntg_purchase_basis, {'unit_purchase_price': 17, 'supplier_product_id': False})
+        revision.sab_purchase_ntg_approval_reference = 'SYN Preis laut Nachtragsangebot'
+        revision.action_sab_purchase_ntg_approve_customer()
+        approval = deepcopy(revision.sab_purchase_ntg_approved_snapshot)
+        self.assertEqual(revision.sab_purchase_ntg_approved_net, net)
+
+        # Changing the vendor must not invalidate an approved quote. A separate EK-only edit follows.
+        switch = choice(demand.action_sab_matrix_review_supplier())
+        switch.line_ids.supplier_product_id = other
+        self.assertEqual(switch.line_ids.selected_unit_purchase_price, 14)
+        switch.action_apply_without_order()
+        check_values(other, 14)
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, approval)
+        negotiate = choice(demand.action_sab_matrix_review_supplier())
+        self.assertEqual(negotiate.line_ids.supplier_product_id, other)
+        negotiate.line_ids.selected_unit_purchase_price = 12.5
+        negotiate.action_apply_without_order()
+        check_values(other, 12.5)
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, approval)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_order()
+
+        result = demand.action_sab_review_order_costs()
+        self.assertEqual(result['res_model'], 'sab.purchase.cost.review')
+        demand.env[result['res_model']].browse(result['res_id']).action_order()
+        purchase = req.odoo_purchase_order_id
+        self.assertEqual((purchase.partner_id, purchase.state), (other.supplier_id.partner_id, 'draft'))
+        self.assertEqual((purchase.order_line.product_id, purchase.order_line.product_qty,
+                          purchase.order_line.price_unit), (product, 2, 12.5))
+        self.assertFalse((package.purchase_requirement_ids - req).odoo_purchase_line_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            demand.action_sab_matrix_review_supplier()
+        sale.product_id.product_tmpl_id.sudo().with_company(order.company_id).property_account_income_id = self._ntg_invoice_accounts(order)
+        invoice = self.env['account.move'].sudo().browse(revision.sudo().action_sab_prepare_ntg_invoice_draft()['res_id'])
+        invoice.action_sab_book_ntg_separate()
+        self.assertEqual((invoice.state, invoice.amount_untaxed), ('posted', net))
+        self.assertEqual((invoice.invoice_line_ids.sale_line_ids, invoice.invoice_line_ids.quantity,
+                          invoice.invoice_line_ids.price_unit), (sale, 2, vk))
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, approval)
+
+        import logging
+        logging.getLogger(__name__).info(
+            'SAB-P NTG OK | EK 17 -> 16 -> 14 -> 12.50 | VK %.2f x 2 | invoice %.2f | %s',
+            vk, invoice.amount_untaxed, invoice.state)
+
+    def test_ntg_supplier_before_calculation_and_after_nonbilling(self):
+        order = self.order(names=('UV1',))
+        cabinet = self.cabinets(order)
+        package = self.package(order, cabinet)
+        package.action_release_for_purchase()
+        article = self.supplier_product(self.replacement)
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                     'article_id': article.id, 'quantity': 2, 'price_unit': 17,
+                     'reason': 'SYN offener technischer Zusatzbedarf'})
+        extra.action_add()
+        req = extra.result_requirement_id
+        source = req.bom_line_id
+        review = order.sab_purchase_ntg_open_review_id
+        def negotiate(ek):
+            action = req.action_sab_matrix_review_supplier()
+            wizard = self.env[action['res_model']].browse(action['res_id'])
+            wizard.line_ids.selected_unit_purchase_price = ek
+            wizard.action_apply_without_order()
+            self.assertEqual((source.unit_purchase_price, source.source_cabinet_line_id.unit_purchase_price,
+                              req.unit_purchase_price), (ek, ek, ek))
+        negotiate(15)
+        self.assertFalse(source.sab_ntg_purchase_basis or source.sab_purchase_ntg_calculation_ids)
+        review.sab_purchase_ntg_no_bill_reason = 'SYN interne Mehrkosten'
+        review.action_sab_purchase_ntg_no_bill()
+        original = deepcopy(review.sab_purchase_ntg_no_bill_snapshot)
+        negotiate(13)
+        self.assertTrue(review.sab_purchase_ntg_no_bill_current)
+        self.assertEqual(review.sab_purchase_ntg_no_bill_snapshot, original)
+        self.assertFalse(order.sab_purchase_ntg_pending_billing or review.invoice_ids)
+
+    def test_ntg_supplier_change_after_approved_quantity_increase(self):
+        order = self.order(names=('UV1',))
+        cabinet = self.cabinets(order)
+        source = cabinet.line_ids
+        grid = cabinet.action_sab_technical_grid()
+        saved = cabinet.action_sab_technical_save(grid['version'], [
+            dict(bom_id=cabinet.id, key=grid['rows'][0]['key'], line_id=source.id, qty=8)])
+        review = cabinet.action_sab_technical_review(saved['version'])
+        choice = dict(bom_id=cabinet.id, key=str(source.id), usage='project_quantity')
+        cabinet.action_sab_technical_release(saved['version'], cabinet.ids, False, review['review_ids'], [choice])
+        revision = order.sab_purchase_ntg_open_review_id
+        package = cabinet.sab_handover_package_id
+        package.action_release_for_purchase()
+        revision.sab_purchase_ntg_approval_reference = 'SYN Mehrmenge zum Vertragspreis'
+        revision.action_sab_purchase_ntg_approve_customer()
+        approval = deepcopy(revision.sab_purchase_ntg_approved_snapshot)
+        original = revision._sab_ntg_offer_data()['net']
+        req = package.purchase_requirement_ids.ensure_one()
+        article = self.supplier_product(self.product)
+        action = req.action_sab_matrix_review_supplier()
+        wizard = self.env[action['res_model']].browse(action['res_id'])
+        wizard.line_ids.write({'supplier_product_id': article.id, 'selected_unit_purchase_price': 7})
+        wizard.action_apply_without_order()
+        self.env.invalidate_all()
+        self.assertEqual((req.quantity, req.unit_purchase_price, source.unit_purchase_price), (8, 7, 7))
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, approval)
+        self.assertEqual(revision._sab_ntg_offer_data()['net'], original)
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')

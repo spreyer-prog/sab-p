@@ -616,3 +616,9 @@ Manuell veränderte Steuer- oder Bruttosummen und Abweichungen vom eindeutig geb
 ### 27.12.2026 – Objektnachlass und Abrechnungsabgleich (.413)
 
 Der Objektnachlass wird bei neuen/synchronisierten normalen Angebotsentwürfen auch in den nativen Kundenpositionen berücksichtigt. Vor der Abrechnung wird bei Objektnachlass/Fracht die festgeschriebene Angebotsnettosumme mit den Vertragspositionen abgeglichen. Nicht abgebildete Fracht oder Rundungsdifferenzen dürfen nicht zu einer falschen Rechnung führen. Die automatische Rechnung zum einzelnen Lieferschein mit Fracht bleibt bis zur eindeutigen Frachtzuordnung gesperrt. Alte Aufträge nicht automatisch umschreiben. [Paketnachweis](OFFER_HEADER_BILLING_19.0.5.178.413.md).
+
+### 27.12.2026 – Einkaufskonditionen bei Nachträgen (.414)
+
+Unter „Bestellung vorbereiten“ kann der Einkauf bei offenem Bedarf für denselben Artikel den Lieferanten oder EK ändern und mit „Übernehmen und Kosten prüfen“ speichern. Die aktuellen Konditionen gelten für beide Stücklisten und die Materialanforderung. Eine vorhandene Nachtragskalkulation behält ihre ursprüngliche Einkaufsbasis. Der Kunden-VK, der dokumentierte Auftrag und die Abrechnung bleiben unverändert. Der Dialog erlaubt keine Änderung von Artikel oder Menge und löst keine Bestellung aus.
+
+Für die Kundenbeauftragung im ursprünglichen Verkaufsauftrag „Beauftragung und Abrechnung“ öffnen und beim Nachtrag „Kaufmännisch prüfen“ wählen. Erst nach tatsächlicher Zustimmung des Kunden den Nachweis eintragen und „Kundenbeauftragung dokumentieren“ wählen. Der Versand allein belegt keine Beauftragung.

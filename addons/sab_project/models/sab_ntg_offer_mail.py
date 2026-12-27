@@ -131,7 +131,8 @@ class NtgOfferOrder(models.Model):
             self.sab_delivery_time_text, self.sab_payment_text, self.sab_reservations_text, self.sab_additional_terms_text,
             [(line.id, line.sequence, line.unit_total_minutes, line.sab_purchase_ntg_material_line_id.id,
               _offer_line_data(line)) for line in self.sab_calculation_line_ids.sorted('id')],
-            [(row.id, row.sab_material_removed, row.quantity, row.unit_purchase_price)
+            [(row.id, row.sab_material_removed, row.quantity,
+              (row.sab_ntg_purchase_basis or {}).get('unit_purchase_price', row.unit_purchase_price))
              for row in self.sab_purchase_ntg_source_ids.sorted('id')])
 
     def _sab_ntg_locked_offer(self):

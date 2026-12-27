@@ -46,9 +46,13 @@ def _approved_delta_row(source, line, components):
             or not (line.lv_position or '').startswith('NTG ')):
         raise ValidationError(_('Zusatzmaterial und Nachtragskalkulation stimmen nicht eindeutig überein.'))
     component_quantity = _same_material_component_quantity(components, product, source.unit, 'quantity_per_unit')
-    if any(component.unit_purchase_price != source.unit_purchase_price for component in components):
+    # Live demand and both BOMs agree on the current EK. Only the offer
+    # components and customer evidence reference the original calculation.
+    basis = getattr(source, 'sab_ntg_purchase_basis', False) or {}
+    calculated_ek = basis.get('unit_purchase_price', source.unit_purchase_price)
+    if any(component.unit_purchase_price != calculated_ek for component in components):
         raise ValidationError(_('Zusatzmaterial und Nachtragskalkulation stimmen nicht eindeutig überein.'))
-    numbers = (source.quantity, source.unit_purchase_price, line.quantity,
+    numbers = (source.quantity, calculated_ek, line.quantity,
                component_quantity, line.unit_recommended_net_price, line.recommended_net_price)
     if (not all(isfinite(n) and n > 0 for n in numbers)
             or not isclose(line.quantity * component_quantity, source.quantity, rel_tol=0, abs_tol=1e-8)
@@ -60,14 +64,14 @@ def _approved_delta_row(source, line, components):
             'cabinet_id': cabinet.id, 'cabinet_origin_id': cabinet.cabinet_line_id.id,
             'product_id': product.id, 'lv_position': line.lv_position, 'description': line.description,
             'quantity': line.quantity, 'material_quantity': source.quantity, 'material_unit': source.unit,
-            'unit_ek': source.unit_purchase_price, 'unit_vk': line.unit_recommended_net_price,
+            'unit_ek': calculated_ek, 'unit_vk': line.unit_recommended_net_price,
             'net': line.recommended_net_price, 'minutes_per_unit': line.unit_total_minutes}
     # Retain the exact old single-component snapshot format. New multi-component
     # approvals also record the individual immutable snapshot quantities.
     if (not isfinite(line.unit_material_purchase)
             or not isfinite(line.unit_auxiliary_purchase)
             or line.currency_id.round(line.unit_material_purchase) !=
-                line.currency_id.round(source.unit_purchase_price * component_quantity)
+                line.currency_id.round(calculated_ek * component_quantity)
             or line.unit_auxiliary_purchase):
         raise ValidationError(_('Der kalkulierte Material-EK stimmt nicht mit den Komponenten überein.'))
     if len(components) > 1:
