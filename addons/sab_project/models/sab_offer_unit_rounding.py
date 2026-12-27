@@ -112,11 +112,13 @@ class SaleOrderUnitRounding(models.Model):
             "sab_material_factor", "sab_aux_material_factor", "sab_hourly_rate",
             "sab_time_factor", "sab_difficulty_factor", "sab_packaging_factor",
             "sab_skonto_factor", "sab_margin_factor", "sab_rebate_factor",
-            "sab_additional_order_factor",
+            "sab_additional_order_factor", "sab_object_discount_percent",
         }
         if price_fields.intersection(vals) or changed_trade:
             orders = self.filtered(lambda order: (order.sab_price_rounding_version == "unit_v1"
                                     or "sab_additional_order_factor" in vals
+                                    or ("sab_object_discount_percent" in vals
+                                        and order.sab_project_id and not order.sab_purchase_ntg_review)
                                     or order._sab_has_special_pricing())
                                    and order.state in ("draft", "sent")
                                    and order.sab_offer_release_state != "released")

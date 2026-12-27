@@ -127,6 +127,11 @@ class SabOfferCalculationRuntime(models.Model):
                 elif line.line_type == "info": vals = {"display_type": "line_note", "name": line.description or "", "sequence": line.sequence}
                 if vals:
                     vals.update({"order_id": order.id, "sab_generated_from_calculation": True, "sab_calculation_source_line_id": line.id})
+                    # The calculation unit price precedes the quotation-level discount.
+                    # Never inherit the original header discount into a technical NTG review.
+                    if (not vals.get("display_type") and order.sab_project_id
+                            and not order.sab_purchase_ntg_review):
+                        vals["discount"] = order.sab_object_discount_percent or 0.0
                     if tax and not vals.get("display_type"): vals["tax_ids"] = [(6, 0, tax.ids)]
                     SaleLine.create(vals)
         return True

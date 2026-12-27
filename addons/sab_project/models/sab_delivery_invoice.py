@@ -55,6 +55,7 @@ class DeliveryInvoice(models.Model):
                 or order.sab_offer_release_state != 'released' or self.sab_cabinet_report_review_reason()
                 or _has_unlinked_customer_delivery(self.env, order)):
             raise ValidationError(_('Bitte einen eindeutig gebuchten Kundenlieferschein des freigegebenen Auftrags öffnen.'))
+        order._sab_check_offer_header_billing_total(by_delivery=True)
         jobs = self.move_ids.sab_dispatch_production_id
         if not jobs or len(jobs) != len(self.move_ids) or len(jobs.bom_id.cabinet_line_id) != len(jobs):
             raise ValidationError(_('Jede Lieferposition muss genau einem Verteiler zugeordnet sein.'))

@@ -906,3 +906,8 @@ Ein Sammeldownload direkt am Fertigungsauftrag für den vollständigen Schrankum
 ## 27.12.2026 – .401: Druckprofile in Original-Excel-Arbeitskopien
 
 Persönliche/Standard-Druckprofile übernehmen jetzt tatsächliche Blattgeometrie, Exemplare und explizite Skalierung; aufgelöste Druckernamen und Profilkonflikte im ZIP-Druckhinweis. Keine Makroausführung oder physische Druckauslösung. Ausgang .400: beide Actions grün, 571 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI erfolgreich. Kandidaten-CI, Original-Excel-/Treiber-/Enterprise-Abnahme offen. [Nachweis](ORIGINAL_PRINT_PROFILES_19.0.5.178.401.md).
+
+
+## 27.12.2026 – .413: Objektnachlass und Abrechnungsschutz
+
+Punkt 5/13: .412 Community 599 Tests ohne Fehler, alle drei Aggregationsproben und Materialmatrix-Community-GUI bestätigt. Neuer Kandidat übernimmt Kopfrabatt für neue normale Angebote und gleicht die Netto-Vertragsbasis an allen neuen Rechnungswegen ab. Frachtverteilung bei Teil-/Restlieferung, Rundungsausgleich, vollständige LV-/Schaltplan-GUI-Abnahme mit getrennten Mitarbeiterrollen und aktueller Enterprise-Build bleiben offen. Lokale 10+5 Fragmentprüfungen erfolgreich; neue native Fälle noch nicht ausgeführt. [Nachweis](OFFER_HEADER_BILLING_19.0.5.178.413.md).

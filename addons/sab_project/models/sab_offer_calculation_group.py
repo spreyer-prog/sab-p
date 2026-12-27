@@ -1,5 +1,36 @@
-from odoo import api, fields, models
+from math import isfinite
+
+from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
+
+
+def check_header_billing_total(orders, *, by_delivery=False):
+    """Reconcile the frozen SAB-P quotation with its actual native contract."""
+    for order in orders:
+        if (not order.sab_project_id or order.sab_purchase_ntg_review
+                or order.state not in ('sale', 'done')
+                or order.sab_offer_release_state != 'released'
+                or not order.sab_calculation_line_ids):
+            continue
+        discount = order.sab_object_discount_percent or 0.0
+        freight = order.sab_transport_cost or 0.0
+        if not discount and not freight:
+            continue
+        if not all(isfinite(value) for value in (discount, freight, order.sab_offer_net_total)):
+            raise ValidationError(_('Objektnachlass oder Fracht ist nicht eindeutig.'))
+        lines = order.order_line.filtered(lambda row: not row.display_type and not row.is_downpayment)
+        generated = lines.filtered(lambda row: row.sab_generated_from_calculation
+                                   and row.sab_calculation_source_line_id)
+        if discount and (not generated or any(not isfinite(row.discount) or
+                abs(row.discount - discount) > 1e-8 for row in generated)):
+            raise ValidationError(_('Abrechnung gesperrt: Objektnachlass wurde nicht in die Vertragspositionen übernommen.'))
+        if by_delivery and freight:
+            raise ValidationError(_('Abrechnung zum Lieferschein gesperrt: Fracht muss zuerst eindeutig zugeordnet werden.'))
+        values = lines.mapped('price_subtotal')
+        if (not all(isfinite(value) for value in values)
+                or order.currency_id.compare_amounts(sum(values), order.sab_offer_net_total)):
+            raise ValidationError(_('Abrechnung gesperrt: Netto-Angebotssumme und native Vertragspositionen stimmen nicht überein. Objektnachlass, Fracht und Rundung bitte prüfen.'))
+    return True
 
 
 class SabOfferCalculationGroup(models.Model):
@@ -56,6 +87,13 @@ class SaleOrder(models.Model):
             order.sab_offer_net_total = net_total
             order.sab_offer_vat_total = vat_total
             order.sab_offer_gross_total = net_total + vat_total
+
+    def _sab_check_offer_header_billing_total(self, *, by_delivery=False):
+        return check_header_billing_total(self, by_delivery=by_delivery)
+
+    def _create_invoices(self, *args, **kwargs):
+        self._sab_check_offer_header_billing_total()
+        return super()._create_invoices(*args, **kwargs)
 
 
 class SaleOrderCalculationWorkspaces(models.Model):

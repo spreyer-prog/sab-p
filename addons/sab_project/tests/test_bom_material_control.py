@@ -6110,7 +6110,14 @@ class TestMaterialControl(TransactionCase):
         """A cancelled, explicitly waived supplement must never reappear on the customer invoice."""
         self._check_cabinet_without_billable_ntg(no_bill=True)
 
-    def _check_cabinet_without_billable_ntg(self, *, no_bill):
+    def test_sab_cabinet_delivery_object_discount_to_picking_xrechnung(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, from_picking=True)
+
+    def test_sab_cabinet_delivery_unallocated_freight_blocks_invoice(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40, expect_block=True)
+
+    def _check_cabinet_without_billable_ntg(self, *, no_bill, object_discount=0,
+                                          freight=0, from_picking=False, expect_block=False):
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
@@ -6124,10 +6131,18 @@ class TestMaterialControl(TransactionCase):
             {'order_id': order.id, 'line_type': 'cabinet', 'description': 'UV1', 'sequence': 10},
             {'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': 20},
             {'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': 30}])
+        if object_discount or freight:
+            order.write({'sab_object_discount_percent': object_discount, 'sab_transport_cost': freight})
+            self.assertEqual(order.order_line.filtered(lambda row: not row.display_type).mapped('discount'),
+                             [object_discount])
         order.action_sab_release_offer()
         order.action_confirm()
         self.assertEqual(order.state, 'sale')
         contract = order.order_line.filtered(lambda row: not row.display_type)
+        if object_discount:
+            self.assertEqual(contract.mapped('discount'), [object_discount])
+            self.assertEqual(order.currency_id.compare_amounts(
+                order.amount_untaxed + freight, order.sab_offer_net_total), 0)
         income = self._ntg_invoice_accounts(order)
         contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
             'property_account_income_id': income.id})
@@ -6165,11 +6180,23 @@ class TestMaterialControl(TransactionCase):
         picking.action_sab_book_cabinets()
         self.assertEqual(picking.state, 'done')
         self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
+        if expect_block:
+            with self.assertRaisesRegex(ValidationError, 'Fracht'), self.env.cr.savepoint():
+                picking.action_sab_invoice_picking()
+            wizard = self.env['sale.advance.payment.inv'].with_context(
+                active_model='sale.order', active_ids=order.ids).create({'advance_payment_method': 'delivered'})
+            with self.assertRaisesRegex(ValidationError, 'Netto-Angebotssumme'), self.env.cr.savepoint():
+                wizard.create_invoices()
+            self.assertFalse(order.invoice_ids)
+            return
         if no_bill:
             self.assertEqual(order.sab_purchase_ntg_review_ids, review)
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 picking.action_sab_invoice_delivered_order()
             self.assertFalse((order | review).invoice_ids)
+            result = picking.action_sab_invoice_picking()
+        elif from_picking:
+            self.assertFalse(order.sab_purchase_ntg_review_ids)
             result = picking.action_sab_invoice_picking()
         else:
             self.assertFalse(order.sab_purchase_ntg_review_ids)
@@ -6182,12 +6209,15 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product').sale_line_ids,
                          contract)
         self.assertAlmostEqual(invoice.amount_untaxed, order.amount_untaxed, places=2)
+        if object_discount:
+            self.assertEqual(order.currency_id.compare_amounts(invoice.amount_untaxed, order.sab_offer_net_total), 0)
         invoice.action_post()
         self.assertEqual(invoice.state, 'posted')
         self.assertEqual(order.invoice_status, 'invoiced')
         assert_xrechnung(self, invoice)
-        if no_bill:
-            self.assertFalse(review.invoice_ids)
+        if no_bill or from_picking:
+            if no_bill:
+                self.assertFalse(review.invoice_ids)
             self.assertEqual(invoice.sab_invoice_cabinet_picking_id, picking)
             self.assertEqual(picking.action_sab_invoice_picking()['res_id'], invoice.id)
         else:

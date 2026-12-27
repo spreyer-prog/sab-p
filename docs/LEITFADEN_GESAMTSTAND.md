@@ -611,3 +611,8 @@ Für eine XRechnung das Kundenformat und die Daten von Aussteller und Empfänger
 Wenn ein Nachtrag intern übernommen wurde und kein weiterer abzurechnen ist, bleibt **Rechnung zum Lieferschein** verfügbar. Bei einer Schlussrechnung zählt der Liefertag der tatsächlich noch abzurechnenden Verteiler. An unterschiedlichen Tagen gelieferte Positionen desselben Rechnungsumfangs müssen einzeln geprüft werden. Der Kalender der Firma bestimmt den Liefertag. Eine abweichende persönliche Zeitzone ändert ihn nicht.
 
 Manuell veränderte Steuer- oder Bruttosummen und Abweichungen vom eindeutig gebuchten Liefertag blockieren die Buchung über die beiden geprüften Rechnungsaktionen. Die Rechnung zum Lieferschein prüft zusätzlich den genauen Positionstext. Ein geänderter Entwurf muss vor der Buchung berichtigt werden.
+
+
+### 27.12.2026 – Objektnachlass und Abrechnungsabgleich (.413)
+
+Der Objektnachlass wird bei neuen/synchronisierten normalen Angebotsentwürfen auch in den nativen Kundenpositionen berücksichtigt. Vor der Abrechnung wird bei Objektnachlass/Fracht die festgeschriebene Angebotsnettosumme mit den Vertragspositionen abgeglichen. Nicht abgebildete Fracht oder Rundungsdifferenzen dürfen nicht zu einer falschen Rechnung führen. Die automatische Rechnung zum einzelnen Lieferschein mit Fracht bleibt bis zur eindeutigen Frachtzuordnung gesperrt. Alte Aufträge nicht automatisch umschreiben. [Paketnachweis](OFFER_HEADER_BILLING_19.0.5.178.413.md).

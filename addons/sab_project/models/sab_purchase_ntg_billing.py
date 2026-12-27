@@ -612,6 +612,7 @@ class SaleAdvancePaymentPurchaseNtg(models.TransientModel):
         # The native percentage/fixed advance branch bypasses sale.order's
         # _create_invoices. Guard before it can create down-payment lines.
         sale_orders._sab_require_purchase_ntg_review_complete()
+        sale_orders._sab_check_offer_header_billing_total()
         if self.advance_payment_method in ('fixed', 'percentage') and any(
                 order.sab_project_id and order.sab_offer_release_state == 'released' for order in sale_orders):
             self._check_amount_is_positive()
@@ -663,6 +664,7 @@ class AccountMovePurchaseNtgBilling(models.Model):
                     orders._sab_lock_bom_order()
                     _acquire_billing_gates(self.env.cr, orders.ids)
                     self.env.invalidate_all(flush=False)
+                    invoice_orders._sab_check_offer_header_billing_total()
                     rows = orders.sab_purchase_ntg_review_ids.sab_purchase_ntg_source_ids | orders.sab_purchase_ntg_review_ids.sab_calculation_line_ids.sab_increase_material_id
                     _lock_ntg_source_rows(rows | rows.source_cabinet_line_id)
                     # Check the whole document, including advances which have no
