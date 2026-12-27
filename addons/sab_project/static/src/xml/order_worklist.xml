@@ -14,16 +14,35 @@
                 <button class="btn btn-sm btn-secondary ms-auto" t-on-click="() => this.refresh()"
                         t-att-disabled="state.loading or state.opening">Aktualisieren</button>
             </div>
+            <form class="d-flex align-items-center flex-wrap gap-2 mb-2" t-on-submit.prevent="applyWorklistFilters">
+                <label for="sab_worklist_query" class="visually-hidden">Arbeitsvorrat durchsuchen</label>
+                <input id="sab_worklist_query" type="search" class="form-control form-control-sm w-auto"
+                       placeholder="Projekt / MA-Nr. / Stückliste" maxlength="120" t-model="state.queryInput"/>
+                <label for="sab_worklist_sort" class="visually-hidden">Arbeitsvorrat sortieren</label>
+                <select id="sab_worklist_sort" class="form-select form-select-sm w-auto" t-model="state.sortInput">
+                    <option value="newest">Neueste Freigabe zuerst</option>
+                    <option value="oldest">Älteste Freigabe zuerst</option>
+                    <option value="reference">Nach MA-Nr.</option>
+                </select>
+                <button type="submit" class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.opening">Suchen</button>
+                <button type="button" class="btn btn-sm btn-link" t-on-click="resetWorklistFilters"
+                        t-att-disabled="state.loading or state.opening">Zurücksetzen</button>
+            </form>
             <div t-if="state.error" class="alert alert-warning mb-2" role="alert">
                 Arbeitsvorrat konnte nicht geladen werden. Bitte aktualisieren. Die Bestellliste bleibt nutzbar.
             </div>
             <div t-elif="state.loading and !state.rows.length" class="text-muted" role="status">Arbeitsvorrat wird geladen …</div>
-            <div t-elif="!state.rows.length" class="text-muted" role="status">Keine offenen freigegebenen Stücklisten.</div>
+            <div t-elif="!state.rows.length" class="text-muted" role="status">
+                <t t-if="state.query">Keine Treffer im offenen Arbeitsvorrat für diese Suche.</t>
+                <t t-else="">Keine offenen freigegebenen Stücklisten.</t>
+            </div>
             <div t-else="" class="table-responsive" style="max-height: 28vh; overflow-y: auto;">
                 <table class="table table-sm table-hover align-middle mb-0">
                     <thead>
                         <tr><th>Projekt</th><th>MA-Nr. / Gesamtstückliste</th><th>Freigabe</th>
-                            <th>Verteiler</th><th>Bearbeitungsstatus</th><th>Ungedeckte Positionen</th>
+                            <th>Verteiler</th><th>Materialpositionen</th><th>Kommissionierung</th>
+                            <th title="Bestehende Materialdeckung: reserviert oder kommissioniert; bei vollständigen Preisen wertgewichtet, sonst Positionsmittel">Material gedeckt</th>
+                            <th>Physisch fehlend</th><th>Bearbeitungsstatus</th><th>Ungedeckte Positionen</th>
                             <th>Zugehörige Bestellungen</th><th></th></tr>
                     </thead>
                     <tbody>
@@ -33,6 +52,10 @@
                             <td><strong t-esc="row.procurement_reference or '–'"/><div t-esc="row.name"/></td>
                             <td class="text-nowrap" t-esc="dateLabel(row.purchase_released_at)"/>
                             <td t-esc="row.source_cabinet_count"/>
+                            <td t-esc="row.material_lines === null ? 'Prüfen' : row.material_lines"/>
+                            <td t-esc="row.picking_user or '–'"/>
+                            <td class="text-nowrap" t-esc="percentLabel(row.available_percent)"/>
+                            <td class="text-nowrap" t-esc="percentLabel(row.missing_percent)"/>
                             <td t-esc="row.procurement_acknowledged ? 'In Bearbeitung' : 'Neu im Einkauf'"/>
                             <td>
                                 <button t-if="row.uncovered_lines > 0" class="btn btn-sm btn-link p-0"

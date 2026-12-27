@@ -227,6 +227,13 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         queue_row = next(row for row in order_queue.sab_procurement_worklist()["rows"] if row["id"] == package.id)
         self.assertEqual(queue_row["procurement_reference"], package.procurement_reference)
         self.assertEqual(queue_row["uncovered_lines"], 1)
+        self.assertEqual(queue_row["material_lines"], len(requirements))
+        self.assertEqual(queue_row["available_percent"], package.sab_material_available_percent)
+        self.assertEqual(queue_row["missing_percent"], package.sab_material_missing_percent)
+        for query in (package.procurement_reference, self.project.sab_project_reference):
+            filtered = order_queue.sab_procurement_worklist(query=query, sort="reference")
+            self.assertIn(package.id, [row["id"] for row in filtered["rows"]])
+        self.assertEqual(order_queue.sab_procurement_worklist(query="SAB-NO-MATCH-9768")["total"], 0)
         self.assertFalse(queue_row["procurement_acknowledged"])
         self.assertFalse(package.procurement_acknowledged_at)
         self.assertFalse(package.procurement_acknowledged_by_id)
@@ -283,7 +290,7 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             ])],
         })
         with self.assertRaises(AccessError):
-            order_queue.with_user(viewer).sab_procurement_worklist()
+            order_queue.with_user(viewer).sab_procurement_worklist(query=package.procurement_reference, sort="oldest")
         with self.assertRaises(AccessError):
             package.with_user(viewer).action_sab_open_uncovered_worklist()
         columns = ["sab_dashboard_project_reference", "sab_dashboard_project_name"]

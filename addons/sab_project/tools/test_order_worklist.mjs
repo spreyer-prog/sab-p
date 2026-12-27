@@ -60,3 +60,48 @@ test("native search tab state changes without touching the upper material queue"
     assert.equal(component.statusTabs.find(tab => tab.active).name, "all");
     assert.deepEqual(activeNames(component.env.searchModel), ["late"]);
 });
+
+function worklistFixture() {
+    const w = new scope.Worklist();
+    w.active = true; w.generation = 0;
+    w.props = { context: { allowed_company_ids: [1] } };
+    w.state = { query: "", sort: "newest", queryInput: "  MA-123  ",
+        sortInput: "oldest", offset: 20, rows: [{ id: 2 }], total: 40 };
+    w.calls = [];
+    w.orm = { call: async (...args) => {
+        w.calls.push(args);
+        return { rows: [{ id: 9 }], total: 1, offset: args[2][0] };
+    } };
+    return w;
+}
+test("upper search is server-side, resets pagination, and stays applied on refresh", async () => {
+    const w = worklistFixture();
+    await w.applyWorklistFilters();
+    assert.deepEqual(Array.from(w.calls[0][2]), [0, "MA-123", "oldest"]);
+    assert.equal(w.state.queryInput, "MA-123");
+    assert.equal(w.state.rows[0].id, 9);
+    await w.refresh(20, false);
+    assert.deepEqual(Array.from(w.calls[1][2]), [20, "MA-123", "oldest"]);
+    await w.resetWorklistFilters();
+    assert.deepEqual(Array.from(w.calls[2][2]), [0, "", "newest"]);
+});
+test("unknown availability is not displayed as zero", () => {
+    const w = worklistFixture();
+    assert.equal(w.percentLabel(null), "–");
+    assert.equal(w.percentLabel(false), "–");
+    assert.equal(w.percentLabel(0), "0 %");
+    assert.equal(w.percentLabel(65.8), "66 %");
+});
+test("old periodic worklist response cannot overwrite a new search", async () => {
+    const w = worklistFixture();
+    let release;
+    w.orm.call = (...args) => args[2][1] === "" ?
+        new Promise(resolve => { release = resolve; }) :
+        Promise.resolve({ rows: [{ id: 9 }], total: 1, offset: 0 });
+    const previous = w.refresh(20, false);
+    await w.applyWorklistFilters();
+    release({ rows: [{ id: 2 }], total: 40, offset: 20 });
+    await previous;
+    assert.equal(w.state.rows[0].id, 9);
+    assert.equal(w.state.offset, 0);
+});

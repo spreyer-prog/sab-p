@@ -28,7 +28,8 @@ export class SabProcurementWorklist extends Component {
         this.orm = useService("orm");
         this.action = useService("action");
         this.state = useState({ rows: [], total: 0, offset: 0, page_size: 20,
-            loading: true, error: false, opening: false, statusRevision: 0 });
+            loading: true, error: false, opening: false, statusRevision: 0,
+            query: "", sort: "newest", queryInput: "", sortInput: "newest" });
         useBus(this.env.searchModel, "update", () => { this.state.statusRevision++; });
         this.generation = 0;
         this.active = false;
@@ -52,8 +53,8 @@ export class SabProcurementWorklist extends Component {
         const generation = ++this.generation;
         if (foreground) this.state.loading = true;
         try {
-            const result = await this.orm.call("purchase.order", "sab_procurement_worklist", [offset],
-                { context: this.props.context });
+            const result = await this.orm.call("purchase.order", "sab_procurement_worklist",
+                [offset, this.state.query, this.state.sort], { context: this.props.context });
             if (this.active && generation === this.generation) {
                 Object.assign(this.state, result, { error: false });
             }
@@ -64,6 +65,24 @@ export class SabProcurementWorklist extends Component {
         } finally {
             if (this.active && generation === this.generation) this.state.loading = false;
         }
+    }
+
+    applyWorklistFilters() {
+        const query = this.state.queryInput.trim().slice(0, 120);
+        this.state.queryInput = query;
+        this.state.query = query;
+        this.state.sort = this.state.sortInput;
+        Object.assign(this.state, { rows: [], total: 0, offset: 0 });
+        return this.refresh(0);
+    }
+
+    resetWorklistFilters() {
+        Object.assign(this.state, { queryInput: "", sortInput: "newest" });
+        return this.applyWorklistFilters();
+    }
+
+    percentLabel(value) {
+        return typeof value === "number" && Number.isFinite(value) ? `${Math.round(value)} %` : "–";
     }
 
     get statusTabs() {

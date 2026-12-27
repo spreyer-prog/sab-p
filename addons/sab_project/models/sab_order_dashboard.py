@@ -15,6 +15,14 @@ def _dashboard_usage_key(usages):
     return "mixed" if project and stock else "project" if project else "stock"
 
 
+def _worklist_order(sort):
+    return {
+        'newest': 'purchase_released_at desc,id desc',
+        'oldest': 'purchase_released_at asc,id asc',
+        'reference': 'procurement_reference asc,id asc',
+    }.get(sort if isinstance(sort, str) else '', 'purchase_released_at desc,id desc')
+
+
 class PurchaseOrderDashboard(models.Model):
     _inherit = "purchase.order"
 
@@ -170,31 +178,55 @@ class PurchaseOrderDashboard(models.Model):
         self.check_access('read')
 
     @api.model
-    def sab_procurement_worklist(self, offset=0):
+    def sab_procurement_worklist(self, offset=0, query='', sort='newest'):
         """Independent, read-only work queue above the native order list."""
         self._sab_check_procurement_worklist_access()
         packages = self.env['sab.project.bom']
         domain = [('state', '=', 'released'), ('bom_scope', '=', 'procurement'),
                   ('purchase_release_state', '=', 'released'), ('sab_buy_done', '=', False),
                   ('order_id.company_id', 'in', self.env.companies.ids)]
+        query = query.strip()[:120] if isinstance(query, str) else ''
+        if query:
+            # Search only projects readable by this user. Do not let a package
+            # search reveal a private project's reference or name.
+            project_ids = []
+            try:
+                project_ids = self.env['project.project'].search([
+                    '|', ('sab_project_reference', 'ilike', query), ('name', 'ilike', query),
+                ]).ids
+            except AccessError:
+                pass
+            domain += ['|', '|', ('procurement_reference', 'ilike', query),
+                       ('name', 'ilike', query), ('project_id', 'in', project_ids)]
         page_size = 20
         total = packages.search_count(domain)
         offset = offset if type(offset) is int else 0
         offset = min(max(offset, 0), max(0, ((total - 1) // page_size) * page_size))
         rows = []
-        for package in packages.search(domain, order='purchase_released_at desc,id desc',
+        for package in packages.search(domain, order=_worklist_order(sort),
                                        offset=offset, limit=page_size):
             row = package.read(['name', 'procurement_reference', 'purchase_released_at',
                                 'sab_dashboard_project_reference', 'sab_dashboard_project_name',
                                 'source_cabinet_count', 'procurement_acknowledged',
                                 'sab_order_overview', 'sab_has_orders'])[0]
-            # Count material positions, not quantities in incompatible units.
-            # Use the same disposition rule as the existing worklist filter.
+            # Disposition and physical availability are separate: an ordered
+            # item may still be missing from the warehouse. Reuse the existing
+            # access-checked demand scope and established progress fields.
+            row.update(material_lines=None, available_percent=None, missing_percent=None,
+                       picking_user=None, uncovered_lines=None)
             try:
                 demands, uncovered = package._sab_worklist_uncovered()
-                row['uncovered_lines'] = len(uncovered) if demands else None
+                if demands:
+                    demands.check_access('read')
+                    row.update(material_lines=len(demands), uncovered_lines=len(uncovered))
+                    progress = package.read(['sab_material_available_percent',
+                                             'sab_material_missing_percent', 'picking_user_id'])[0]
+                    row.update(available_percent=progress['sab_material_available_percent'],
+                               missing_percent=progress['sab_material_missing_percent'],
+                               picking_user=progress['picking_user_id'][1] if progress['picking_user_id'] else None)
             except (AccessError, ValidationError):
-                row['uncovered_lines'] = None
+                # Never turn inaccessible evidence into a zero count/percentage.
+                pass
             # IDs and status come from the same access-checked relation as the
             # existing group navigation; never resolve names as record IDs.
             row['linked_orders'] = [
