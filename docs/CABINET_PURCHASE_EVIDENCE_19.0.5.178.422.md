@@ -1,0 +1,13 @@
+# Verteilerauswertung – nachgewiesener Bestell-EK statt Nullannahmen (.422)
+
+Ausgang `83ec89308433d4b30b22f48c380b25ce15fd2e4c`, Modul 19.0.5.178.421. Unabhängiges, ausschließlich lesendes Paket; die zwischenzeitliche Direktlieferungs-/Rechnungsvorschlagsentwicklung bleibt unverändert.
+
+Befund: Ohne Stückliste, ohne Bedarf, bei ausschließlich unbestätigten Bestellentwürfen oder nicht lesbarer Zuordnung zeigte die Auswertung bisher einen zahlenmäßigen Bestell-EK von 0. Auch die Projektsumme konnte diesen Wert als scheinbar nachgewiesenen Betrag enthalten. Ein fehlender Nachweis ist keine nachgewiesene Null.
+
+Korrektur: Bis zum ersten eindeutig nachgewiesenen Bestellanteil bleibt der Wert unbekannt. Ein bestätigter Bestellanteil verwendet weiterhin die bestehenden persistenten Allokations-, Mengen-, Währungs- und Netto-EK-Prüfungen. Vollständig lagergedeckter Bedarf ohne aktive Bestellbindung kann einen nachgewiesenen Bestell-EK von null ergeben, jedoch nur nach bestehender Materialquellenprüfung. Bei mehreren Verteilern bleibt die Summe der nachgewiesenen Beträge sichtbar; fehlende Werte werden mit Anzahl markiert. Bestehende Währungstrennung, Wareneingangsdetails, Entnahmewerte, Angebots-/Technikreferenzen und Buchungen unverändert.
+
+Prüfung: 6 isolierte lokale Summenfälle und 8 isolierte Methodenfälle mit synthetischen Testdoppeln (keine Stückliste/Bedarf, Entwurf, gültige und ungültige Lagerdeckung, bestätigte Bestellung, gemischter Stand und ungültiger EK) bestanden. Sechs persistente AST-Schnelltests und die vorhandene native Teilwareneingangsregression um die Entwurfsprüfung ergänzt. Native Kandidaten-CI und Odoo.sh-GUI noch nicht nachgewiesen.
+
+Aktueller Ausgang: Schnelltests 52144894212 success (2134 Python-Prüfungen laut Job 161242091703), Community 52144342848 des unmittelbaren Vorgängers `4015c3aba7bf11f04c5423e3cbfea271c17a5dee` success. GitHub-API verfügbar; direkter Git-Checkout und Odoo.sh-DNS fehlgeschlagen, isolierter Chromium nach 12 Sekunden ohne DOM beendet. Keine authentifizierte Odoo.sh-Sitzung, Build-ID/Logs oder lokale Odoo-Runtime. Hauptdokumente abgerufen und relevante Abschnitte ausgewertet, nicht sämtliche historischen Einzelverweise geprüft; externe Arbeitsstände nicht vollständig einsehbar. Keine vollständige Abnahme.
+
+Nächster konkreter Schritt: Direktlieferschein-Rechnung mit Teillieferung und eindeutiger Fracht-/Nachtragszuordnung, ohne bereits gebuchte Rechnungen umzuschreiben. Der neue .421-Rechnungsvorschlag verwendet bei fehlendem genehmigtem Nachtrag den bestehenden Ganzverteiler-Rechnungsweg, dessen Mengenschutz Teilmengen weiterhin abweist. Keine Änderung an main, kein Merge, kein Force-Push, keine Produktivdaten.

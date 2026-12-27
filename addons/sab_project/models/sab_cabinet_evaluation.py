@@ -81,11 +81,23 @@ def _documented_cabinet_hours(entries, cabinet_ids):
 
 
 def _cost_status(known, uncertain, incomplete, currency):
+    if known is None:
+        return _('Nicht erfasst (Zuordnung prüfen)') if uncertain else _('Noch kein bestätigter Bestell-EK nachgewiesen')
     if uncertain:
         return _('%s (bekannt; weitere Zuordnung prüfen)') % _money(known, currency)
     if incomplete:
         return _('%s (bisher bestellt)') % _money(known, currency)
     return _money(known, currency)
+
+
+def _ordered_purchase_total_text(rows, currency):
+    total, missing = _known_subtotal(row['ordered'] for row in rows)
+    label = _cost_status(total, any(row['uncertain'] for row in rows),
+                         any(row['incomplete'] for row in rows), currency)
+    if missing:
+        label += _(' (%(missing)s/%(count)s Verteiler ohne nachgewiesenen Bestell-EK)') % {
+            'missing': missing, 'count': len(rows)}
+    return label
 
 
 def _open_purchase_balance(ordered, received, unit_net):
@@ -153,7 +165,7 @@ class SaleOrderCabinetEvaluation(models.Model):
     def _sab_cabinet_ordered_ek(self, bom, receipt_rows=None):
         """Confirmed net purchase amounts only. Never count an entire grouped PO line per UV."""
         if not bom:
-            return 0.0, False, True
+            return None, False, True
         env = self.env
         reqs = env['sab.purchase.requirement'].sudo().search([
             ('source_cabinet_bom_id', '=', bom.id), ('bom_id.bom_scope', '=', 'procurement'),
@@ -167,7 +179,7 @@ class SaleOrderCabinetEvaluation(models.Model):
         uncertain = bool(reqs and (set(required.ids) != set(covered_ids.ids)
                                   or len(reqs) != len(covered_ids)))
         incomplete = not reqs
-        total = 0.0
+        total = None
         for requirement in reqs:
             if (requirement.order_id != bom.order_id or requirement.project_id != bom.project_id
                     or requirement.bom_line_id.source_cabinet_line_id not in required):
@@ -181,6 +193,16 @@ class SaleOrderCabinetEvaluation(models.Model):
                     uncertain = True
                 elif requirement.project_reserved_quantity + requirement.commissioned_quantity < requirement.quantity - 1e-6:
                     incomplete = True
+                else:
+                    # A fully covered requirement without an active purchase is a
+                    # known zero only after verifying the current material source.
+                    try:
+                        requirement._sab_check_bom_source()
+                    except (ValidationError, ValueError):
+                        uncertain = True
+                    else:
+                        if total is None:
+                            total = 0.0
                 continue
             line.check_access('read')
             line.order_id.check_access('read')
@@ -208,7 +230,10 @@ class SaleOrderCabinetEvaluation(models.Model):
                 amount = ordered * net
                 if not isfinite(amount) or amount < 0:
                     raise ValidationError(_('Ungültiger Bestell-EK.'))
-                total += amount
+                combined = amount if total is None else total + amount
+                if not isfinite(combined):
+                    raise ValidationError(_('Ungültige Summe der Bestell-EK.'))
+                total = combined
                 if max(ordered, requirement.project_reserved_quantity + requirement.commissioned_quantity) < requirement.quantity - 1e-6:
                     incomplete = True
             except (ValidationError, ValueError):
@@ -310,7 +335,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'mechanical': _sum_known([v / 60 for v in items.mapped('mechanical_time_minutes')]),
                        'wiring': _sum_known([v / 60 for v in items.mapped('wiring_time_minutes')]),
                        'testing': _sum_known([v / 60 for v in items.mapped('testing_time_minutes')]),
-                       'planned': _sum_known(items.mapped('total_hours')), 'ordered': 0.0,
+                       'planned': _sum_known(items.mapped('total_hours')), 'ordered': None,
                        'uncertain': False, 'incomplete': True, 'receipt_rows': [], 'actual': None, 'draft': None,
                        'issued': None, 'labor': None, 'state': _('Nicht begonnen'),
                        'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None}
@@ -319,7 +344,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     try:
                         row['ordered'], row['uncertain'], row['incomplete'] = self._sab_cabinet_ordered_ek(bom, row['receipt_rows'])
                     except (AccessError, ValidationError, ValueError):
-                        row['ordered'], row['uncertain'] = 0.0, True
+                        row['ordered'], row['uncertain'] = None, True
                         row['receipt_rows'] = []
                 if production:
                     row['state'] = dict(production._fields['state']._description_selection(env)).get(production.state, production.state)
@@ -413,11 +438,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                         return _currency_total_text(rows, currency_key, lambda members, currency:
                             _subtotal_text((row[key] for row in members), lambda value: _money(value, currency)))
 
-                    def ordered_total(members, currency):
-                        return _cost_status(_sum_known(row['ordered'] for row in members),
-                                            any(row['uncertain'] for row in members),
-                                            any(row['incomplete'] for row in members), currency)
-
                     def hours_total(key):
                         return _subtotal_text((row[key] for row in rows), hours)
 
@@ -429,7 +449,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                              for key in ('actual', 'planned_with_ntg')}
                     money_rows.append((_('Gesamt'), '%g' % sum(row['qty'] for row in rows),
                         money_total('material', 'currency'),
-                        _currency_total_text(rows, 'cost_currency', ordered_total),
+                        _currency_total_text(rows, 'cost_currency', _ordered_purchase_total_text),
                         money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
                         money_total('other_actual'), money_total('issued'), money_total('labor'),
                         money_total('finished_value'),

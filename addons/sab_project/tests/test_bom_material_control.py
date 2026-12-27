@@ -4334,7 +4334,9 @@ class TestMaterialControl(TransactionCase):
         from odoo import fields
         package, cabinets, original, purchase, _article = self._buyer_matrix_extra_fixture()
         order = package.order_id.sudo()
-        self.assertTrue(all(not row['receipt_rows'] for row in order._sab_cabinet_evaluation_rows(order)))
+        before = order._sab_cabinet_evaluation_rows(order)
+        self.assertEqual(len(before), 2)
+        self.assertTrue(all(not row['receipt_rows'] and row['ordered'] is None and row['incomplete'] for row in before))
         purchase.button_confirm()
         if purchase.state == 'to approve':
             purchase.button_approve()
