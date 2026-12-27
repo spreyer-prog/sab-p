@@ -117,20 +117,34 @@ class SaleOrderNtgDelivery(models.Model):
             return self._sab_checked_delivery_origin().action_sab_view_order_cabinet_documents()
         return super().action_sab_view_order_cabinet_documents()
 
+    def _sab_actual_delivery_day(self, cabinet_ids=None):
+        """Use only the cabinets billed now, never a promised date or a return."""
+        self.ensure_one()
+        if (not self.sab_project_id or self.sab_purchase_ntg_review or self.state not in ('sale', 'done')
+                or self.company_id != self.env.company):
+            return False
+        docs = self.env['stock.picking'].sudo().search([
+            ('sab_dispatch_order_id', '=', self.id), ('state', '!=', 'cancel')])
+        if not docs or docs.filtered('return_id') or _order_delivery_problem(self):
+            return False
+        if cabinet_ids is not None:
+            # Unknown references may not be silently omitted from the invoice date.
+            if not cabinet_ids or not all(cabinet_ids):
+                return False
+            moves = docs.move_ids.filtered(
+                lambda m: m.state == 'done' and m.sab_dispatch_production_id.bom_id.cabinet_line_id.id in cabinet_ids)
+            if set(moves.sab_dispatch_production_id.bom_id.cabinet_line_id.ids) != set(cabinet_ids):
+                return False
+            docs = moves.picking_id
+        dates = {doc._sab_booked_delivery_day() for doc in docs}
+        return dates.pop() if len(dates) == 1 else False
+
     def _prepare_invoice(self):
         values = super()._prepare_invoice()
-        if (self.sab_project_id and not self.sab_purchase_ntg_review and not values.get('delivery_date')
-                and self.state in ('sale', 'done') and self.company_id == self.env.company):
-            # Native sale_stock cannot see SAB-P output moves. Only use a single,
-            # unambiguous actual delivery day, never a promised date or a return.
-            docs = self.env['stock.picking'].sudo().search([
-                ('sab_dispatch_order_id', '=', self.id), ('state', '!=', 'cancel')])
-            if (docs and not docs.filtered('return_id') and not _order_delivery_problem(self)
-                    and all(doc.date_done and doc.sab_dispatch_booked_at == doc.date_done for doc in docs)):
-                dates = {fields.Datetime.context_timestamp(self, doc.date_done).date()
-                         for doc in docs}
-                if len(dates) == 1:
-                    values['delivery_date'] = dates.pop()
+        if not values.get('delivery_date'):
+            day = self._sab_actual_delivery_day()
+            if day:
+                values['delivery_date'] = day
         return values
 
     def _sab_check_started_delivery_for_final(self):
@@ -149,6 +163,15 @@ class PickingNtgDelivery(models.Model):
     sab_ntg_can_invoice = fields.Boolean(compute='_compute_sab_ntg_delivery', groups=_BILLING_GROUPS)
     sab_ntg_delivery_notice = fields.Char(compute='_compute_sab_ntg_delivery', groups=_BILLING_GROUPS)
 
+    def _sab_booked_delivery_day(self):
+        """Use one business timezone even if the two operators have different preferences."""
+        self.ensure_one()
+        if (self.state != 'done' or self.return_id or not self.date_done
+                or self.date_done != self.sab_dispatch_booked_at):
+            return False
+        tz = self.company_id.sudo().resource_calendar_id.tz or self.company_id.partner_id.tz or 'UTC'
+        return fields.Datetime.context_timestamp(self.with_context(tz=tz), self.date_done).date()
+
     def _sab_ntg_full_delivery_problem(self):
         self.ensure_one()
         self.check_access('read')
@@ -161,6 +184,7 @@ class PickingNtgDelivery(models.Model):
     @api.depends('state', 'return_id', 'sab_dispatch_order_id',
                  'sab_dispatch_order_id.sab_purchase_ntg_review_ids',
                  'sab_dispatch_order_id.sab_purchase_ntg_open_count',
+                 'sab_dispatch_order_id.sab_purchase_ntg_documented_count',
                  'sab_dispatch_order_id.sab_purchase_ntg_stale_count')
     @api.depends_context('uid', 'company')
     def _compute_sab_ntg_delivery(self):
@@ -174,7 +198,7 @@ class PickingNtgDelivery(models.Model):
             reason = picking._sab_ntg_full_delivery_problem()
             if not reason and (order.sab_purchase_ntg_open_count or order.sab_purchase_ntg_stale_count):
                 reason = _('Bitte am Hauptauftrag unter „Beauftragung und Abrechnung“ die offenen Nachträge klären.')
-            picking.sab_ntg_can_invoice = not reason
+            picking.sab_ntg_can_invoice = not reason and order.sab_purchase_ntg_documented_count > 0
             picking.sab_ntg_delivery_notice = reason
 
     def action_sab_invoice_delivered_order(self):

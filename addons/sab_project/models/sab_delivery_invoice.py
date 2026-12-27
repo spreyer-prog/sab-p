@@ -14,6 +14,7 @@ from .sab_purchase_ntg_overview import _review_overview_status
 
 _SOURCE = 'sab_invoice_cabinet_picking_id'
 _CREATING = ContextVar('sab_create_cabinet_invoice', default=None)
+_POSTING = ContextVar('sab_post_cabinet_invoice', default=None)
 
 
 class ProductionSelection(models.Model):
@@ -128,16 +129,20 @@ class DeliveryInvoice(models.Model):
             if linked.state == 'posted' and posting is None:
                 return Move.browse(linked.id)
         expected = self.sudo()._sab_delivered_contract_lines(order.sudo(), linked)
+        delivery_day = self._sab_booked_delivery_day()
+        if not delivery_day:
+            raise ValidationError(_('Kein eindeutig gebuchtes Lieferdatum vorhanden.'))
         rows = self.env['sale.order.line'].browse(list(expected))
         rows.check_access('read')
+        prepared = {line.id: line._prepare_invoice_line(quantity=expected[line.id][1], sequence=n)
+                    for n, line in enumerate(rows, 1)}
         if not linked:
             values = order._prepare_invoice()
             values.update({
                 _SOURCE: self.id, 'transaction_ids': [Command.clear()], 'state': 'draft', 'auto_post': 'no',
                 'invoice_origin': '%s / %s' % (order.name, self.name),
-                'delivery_date': fields.Datetime.context_timestamp(self, self.date_done).date(),
-                'invoice_line_ids': [Command.create(line._prepare_invoice_line(
-                    quantity=expected[line.id][1], sequence=n)) for n, line in enumerate(rows, 1)],
+                'delivery_date': delivery_day,
+                'invoice_line_ids': [Command.create(dict(vals)) for vals in prepared.values()],
             })
             token = _CREATING.set((self.env.cr, self.env.uid, self.id))
             try:
@@ -151,11 +156,13 @@ class DeliveryInvoice(models.Model):
                 or linked.fiscal_position_id != order.fiscal_position_id or linked.invoice_payment_term_id != order.payment_term_id
                 or linked.auto_post != 'no' or linked.transaction_ids):
             raise ValidationError(_('Rechnungsentwurf und Lieferauftrag stimmen nicht überein.'))
+        if linked.delivery_date != delivery_day:
+            raise ValidationError(_('Das Lieferdatum der Rechnung weicht vom gebuchten Lieferschein ab.'))
         _validate_final_draft(linked.sudo(), expected)
         for row in linked.sudo().invoice_line_ids.filtered(lambda line: line.display_type == 'product'):
-            source = row.sale_line_ids.sab_calculation_source_line_id.parent_cabinet_id
-            if (source.description or '').strip() not in (row.name or ''):
-                raise ValidationError(_('Die Verteilerbezeichnung fehlt in einer Rechnungsposition.'))
+            cabinet = row.sale_line_ids.sab_calculation_source_line_id.parent_cabinet_id
+            if not (cabinet.description or '').strip() or row.name != prepared[row.sale_line_ids.id]['name']:
+                raise ValidationError(_('Die Verteilerbezeichnung oder der Positionstext weicht vom Auftrag ab.'))
         return Move.browse(linked.id)
 
     def action_sab_invoice_picking(self):
@@ -189,6 +196,13 @@ class CabinetInvoiceMove(models.Model):
     def write(self, vals):
         if _SOURCE in vals and any(row.sab_invoice_cabinet_picking_id.id != vals[_SOURCE] for row in self):
             raise ValidationError(_('Der Ursprungslieferschein ist unveränderlich.'))
+        if 'state' in vals:
+            linked = self.sudo().filtered(_SOURCE)
+            if linked and vals['state'] == 'posted' and (
+                    len(self) != 1 or _POSTING.get() != (self.env.cr, self.env.uid, self.id)):
+                raise ValidationError(_('Rechnung zum Lieferschein nur über die geprüfte Buchungsaktion buchen.'))
+            if vals['state'] != 'posted' and any(move.state == 'posted' for move in linked):
+                raise ValidationError(_('Gebuchte Rechnungen zum Lieferschein bitte über eine Berichtigung korrigieren.'))
         return super().write(vals)
 
     def _post(self, soft=True):
@@ -200,4 +214,8 @@ class CabinetInvoiceMove(models.Model):
         with self.env.cr.savepoint():
             self.check_access('write')
             self.sab_invoice_cabinet_picking_id._sab_prepare_delivery_invoice(posting=self)
-            return super()._post(soft=False)
+            token = _POSTING.set((self.env.cr, self.env.uid, self.id))
+            try:
+                return super()._post(soft=False)
+            finally:
+                _POSTING.reset(token)

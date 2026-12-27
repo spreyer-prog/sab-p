@@ -605,3 +605,9 @@ Unter **Technik → Fertigungsaufträge** den Filter **Fertig** wählen. Fertigp
 Auf dem gebuchten Lieferschein öffnet **Rechnung zum Lieferschein** den Entwurf für vollständig mit diesem Beleg ausgelieferte Verteiler. Erneutes Öffnen führt zur vorhandenen Rechnung. Teilmengen desselben Verteilers, Retouren, Abschläge, unklare Zuordnungen und Nachträge auf den ausgewählten Verteilern erfordern die Prüfung über den Auftrag. Bei vollständiger Auslieferung mit beauftragtem Nachtrag die **Schlussrechnung vorbereiten**. Bereits gebuchte Vertragspositionen bleiben abgezogen. Auftrag, Rechnung und Versand bleiben getrennte Schritte.
 
 Für eine XRechnung das Kundenformat und die Daten von Aussteller und Empfänger prüfen. Die Verteilerbezeichnung steht bei eindeutig zugeordneten Positionen im Rechnungstext. Die Suite übernimmt ein eindeutiges tatsächliches Lieferdatum. Mehrere verschiedene Liefertage vor der Abrechnung gesondert klären. Die [Prüfroutine für Angebot bis XRechnung](PRUEFUNG_ANGEBOT_XRECHNUNG_19.0.5.178.411.md) enthält die Testfälle und Grenzen.
+
+### 27.12.2026 – Liefertag und Rechnungsbeträge (.412)
+
+Wenn ein Nachtrag intern übernommen wurde und kein weiterer abzurechnen ist, bleibt **Rechnung zum Lieferschein** verfügbar. Bei einer Schlussrechnung zählt der Liefertag der tatsächlich noch abzurechnenden Verteiler. An unterschiedlichen Tagen gelieferte Positionen desselben Rechnungsumfangs müssen einzeln geprüft werden. Der Kalender der Firma bestimmt den Liefertag. Eine abweichende persönliche Zeitzone ändert ihn nicht.
+
+Manuell veränderte Steuer- oder Bruttosummen und Abweichungen vom eindeutig gebuchten Liefertag blockieren die Buchung über die beiden geprüften Rechnungsaktionen. Die Rechnung zum Lieferschein prüft zusätzlich den genauen Positionstext. Ein geänderter Entwurf muss vor der Buchung berichtigt werden.

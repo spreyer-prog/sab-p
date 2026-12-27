@@ -223,6 +223,16 @@ def _validate_final_draft(move, expected):
             or move.currency_id.compare_amounts(move.amount_total, 0) < 0):
         raise ValidationError(_('Schlussrechnung: Gesamtsumme oder negativer Restbetrag bitte prüfen.'))
 
+    # Odoo allows manual tax totals even with unchanged prices and tax IDs.
+    # Recalculate from the invoice lines with the company's own rounding policy.
+    base_lines, _tax_lines = move._get_rounded_base_and_tax_lines(round_from_tax_lines=False)
+    totals = move.env['account.tax']._get_tax_totals_summary(
+        base_lines=base_lines, currency=move.currency_id, company=move.company_id,
+        cash_rounding=move.invoice_cash_rounding_id)
+    if (move.currency_id.compare_amounts(move.amount_tax, totals['tax_amount_currency'])
+            or move.currency_id.compare_amounts(move.amount_total, totals['total_amount_currency'])):
+        raise ValidationError(_('Steuerbetrag oder Bruttosumme weicht von der Neuberechnung ab.'))
+
 
 def _ntg_history_net(origin, orders, moves):
     """Signed posted net of exact native documents, never a receivable balance."""
@@ -871,6 +881,14 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 commands.extend(Command.create(vals) for vals in vals_list)
             if not commands or origin.currency_id.compare_amounts(sum(x[2] for x in expected.values()), 0) < 0:
                 raise ValidationError(_('Schlussrechnung: Kein positiver oder ausgeglichener Restumfang.'))
+            # A settled cabinet on an earlier day is not part of this invoice.
+            ntg_cabinets = {line.id: entry.get('cabinet_origin_id') for line, entry in pairs}
+            cabinet_ids = {ntg_cabinets[line.id] if line.id in ntg_cabinets
+                           else line.sab_calculation_source_line_id.parent_cabinet_id.id
+                           for line, qty, net in expected.values() if not line.is_downpayment}
+            day = origin._sab_actual_delivery_day(cabinet_ids)
+            if day and existing and existing.delivery_date != day:
+                raise ValidationError(_('Das Lieferdatum der Schlussrechnung stimmt nicht mit der Auslieferung überein.'))
             if existing:
                 if (existing.move_type != 'out_invoice' or existing.company_id != self.company_id
                         or existing.currency_id != self.currency_id or existing.partner_id != self.partner_invoice_id
@@ -883,6 +901,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 return self._sab_ntg_final_draft_action(existing)
             generation = len(finals) + 1
             values = self._prepare_invoice()
+            if day:
+                values['delivery_date'] = day
             values.update({'transaction_ids': [Command.clear()], 'state': 'draft', 'auto_post': 'no',
                            'invoice_origin': '%s / NTG' % self.name, 'narration': False,
                            _FINAL_FIELD: self.id, _FINAL_GENERATION: generation, 'invoice_line_ids': commands})

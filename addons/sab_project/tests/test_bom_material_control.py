@@ -6010,7 +6010,12 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             stale.action_sab_release_and_prepare_delivery()
         self.assertFalse(stale.picking_id)
-        partial.action_sab_book_cabinets()
+        from odoo import fields
+        # The first shipment was booked two days before today's final shipment.
+        earlier = fields.Datetime.subtract(fields.Datetime.now(), days=2)
+        with patch.object(fields.Datetime, 'now', return_value=earlier):
+            partial.action_sab_book_cabinets()
+        self.assertEqual(partial.date_done, earlier)
         self.assertEqual(partial.state, 'done')
         self.assertEqual(stock(), {'UV1': 0, 'UV2': 1, 'UV3': 0})
         self.assertFalse(partial.sab_ntg_can_invoice)
@@ -6027,6 +6032,31 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(selected), 2)
         self.assertEqual(partial.action_sab_invoice_picking()['res_id'], first_bill.id)
         self.assertEqual(first_bill.sab_invoice_cabinet_picking_id, partial)
+        self.assertEqual(first_bill.delivery_date, partial._sab_booked_delivery_day())
+        self.assertEqual(first_bill.delivery_date, partial.with_context(tz='Pacific/Kiritimati')._sab_booked_delivery_day())
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first_bill.write({'state': 'posted'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first_bill.delivery_date = False
+            first_bill.action_post()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            row = first_bill.invoice_line_ids.filtered(lambda line: 'UV1' in line.name).ensure_one()
+            row.name = row.name.replace('UV1', 'UV10')
+            first_bill.action_post()
+
+        def reject_manual_tax_change(document, post):
+            with self.assertRaisesRegex(ValidationError, 'Steuerbetrag'), self.env.cr.savepoint():
+                old_amount = document.amount_tax
+                taxes = document.invoice_line_ids.tax_ids
+                totals = deepcopy(document.tax_totals)
+                totals['subtotals'][0]['tax_groups'][0]['tax_amount_currency'] += 1
+                document.write({'tax_totals': totals})
+                self.assertEqual(document.invoice_line_ids.tax_ids, taxes)
+                self.assertAlmostEqual(document.amount_tax, old_amount + 1, places=2)
+                post()
+            self.assertEqual(document.state, 'draft')
+
+        reject_manual_tax_change(first_bill, first_bill.action_post)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first_bill.invoice_line_ids[0].quantity += 1
             first_bill.action_post()
@@ -6057,6 +6087,12 @@ class TestMaterialControl(TransactionCase):
         final = self.env['account.move'].browse(last.action_sab_invoice_delivered_order()['res_id'])
         self.assertEqual((final.state, final.sab_purchase_ntg_final_origin_id), ('draft', order))
         self.assertEqual(final.invoice_line_ids.sale_line_ids, (contract - selected) | supplement)
+        self.assertNotEqual(first_bill.delivery_date, final.delivery_date)
+        self.assertEqual(final.delivery_date, last._sab_booked_delivery_day())
+        with self.assertRaisesRegex(ValidationError, 'Lieferdatum'), self.env.cr.savepoint():
+            final.delivery_date = first_bill.delivery_date
+            final.action_sab_book_ntg_final()
+        reject_manual_tax_change(final, final.action_sab_book_ntg_final)
         self.assertAlmostEqual(first_bill.amount_untaxed + final.amount_untaxed, expected_net, places=2)
         self.assertEqual(partial.action_sab_invoice_delivered_order()['res_id'], final.id)
         self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
@@ -6068,6 +6104,13 @@ class TestMaterialControl(TransactionCase):
 
     def test_sab_cabinet_delivery_without_ntg_to_standard_xrechnung(self):
         """A job with no technical supplement uses the normal Odoo sales invoice wizard."""
+        self._check_cabinet_without_billable_ntg(no_bill=False)
+
+    def test_sab_cabinet_delivery_after_ntg_no_bill_to_picking_xrechnung(self):
+        """A cancelled, explicitly waived supplement must never reappear on the customer invoice."""
+        self._check_cabinet_without_billable_ntg(no_bill=True)
+
+    def _check_cabinet_without_billable_ntg(self, *, no_bill):
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
@@ -6089,7 +6132,20 @@ class TestMaterialControl(TransactionCase):
         contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
             'property_account_income_id': income.id})
         cabinet = self.cabinets(order).ensure_one()
-        cabinet.action_release()
+        if no_bill:
+            package = self.package(order, cabinet)
+            package.action_release_for_purchase()
+            extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+            extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                         'article_id': self.supplier_product(self.replacement).id, 'quantity': 2,
+                         'price_unit': 17, 'reason': 'SYN zusätzlicher Bedarf UV1'})
+            extra.action_add()
+            review = order.sab_purchase_ntg_open_review_id.ensure_one()
+            review.write({'sab_purchase_ntg_no_bill_reason': 'SYN Mehrkosten werden intern getragen'})
+            review.action_sab_purchase_ntg_no_bill()
+            self.assertEqual((review.state, review.sab_purchase_ntg_overview_status), ('cancel', 'no_bill'))
+        else:
+            cabinet.action_release()
         job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
         for step in job.step_ids.sorted('sequence'):
             step.action_done()
@@ -6108,10 +6164,18 @@ class TestMaterialControl(TransactionCase):
         picking.action_sab_reserve_cabinets()
         picking.action_sab_book_cabinets()
         self.assertEqual(picking.state, 'done')
-        self.assertFalse(order.sab_purchase_ntg_review_ids or picking.sab_ntg_can_invoice or order.invoice_ids)
-        wizard = self.env['sale.advance.payment.inv'].with_context(
-            active_model='sale.order', active_ids=order.ids).create({'advance_payment_method': 'delivered'})
-        result = wizard.create_invoices()
+        self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
+        if no_bill:
+            self.assertEqual(order.sab_purchase_ntg_review_ids, review)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                picking.action_sab_invoice_delivered_order()
+            self.assertFalse((order | review).invoice_ids)
+            result = picking.action_sab_invoice_picking()
+        else:
+            self.assertFalse(order.sab_purchase_ntg_review_ids)
+            wizard = self.env['sale.advance.payment.inv'].with_context(
+                active_model='sale.order', active_ids=order.ids).create({'advance_payment_method': 'delivered'})
+            result = wizard.create_invoices()
         invoice = order.invoice_ids.ensure_one()
         self.assertEqual((result['res_id'], invoice.state, invoice.move_type), (invoice.id, 'draft', 'out_invoice'))
         self.assertFalse(invoice.sab_purchase_ntg_final_origin_id)
@@ -6122,6 +6186,11 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(invoice.state, 'posted')
         self.assertEqual(order.invoice_status, 'invoiced')
         assert_xrechnung(self, invoice)
-        with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            picking.action_sab_invoice_picking()
+        if no_bill:
+            self.assertFalse(review.invoice_ids)
+            self.assertEqual(invoice.sab_invoice_cabinet_picking_id, picking)
+            self.assertEqual(picking.action_sab_invoice_picking()['res_id'], invoice.id)
+        else:
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                picking.action_sab_invoice_picking()
         self.assertEqual(order.invoice_ids, invoice)
