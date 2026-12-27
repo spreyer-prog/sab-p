@@ -18,7 +18,15 @@
                     <field name="production_id" readonly="1" force_save="1"/>
                     <field name="quantity" readonly="1"/>
                     <field name="currency_id" invisible="1"/>
-                    <field name="category_id" options="{'no_create': True}" required="confirmed and costs_confirmed"/>
+                    <field name="category_missing" invisible="1"/>
+                    <field name="category_id" options="{'no_quick_create': True, 'no_open': True}"
+                           placeholder="FIFO oder Durchschnittskosten" required="confirmed and costs_confirmed"/>
+                    <div class="alert alert-warning" role="status" colspan="2" invisible="not category_missing">
+                        Keine geeignete Fertigproduktkategorie in der aktiven Firma gefunden.
+                        Mit Produktverwaltungsrechten im Feld „Fertigproduktkategorie“ einen Namen eingeben und
+                        „Erstellen und bearbeiten“ wählen. Vor dem Speichern die freigegebene Kostenmethode
+                        (FIFO oder Durchschnittskosten) und die Lagerbewertung prüfen.
+                    </div>
                     <field name="direct_known" invisible="1" force_save="1"/>
                     <field name="cost_status" readonly="1" force_save="1"/>
                     <button name="action_refresh_costs" type="object" string="Gebuchte Kosten aktualisieren" class="btn-secondary"/>
@@ -32,7 +40,7 @@
                 </group>
                 <div class="alert alert-info" role="status">Die Fertigproduktmenge wird aus dem Fertigungsauftrag übernommen. Bereits kommissioniertes Material wird nicht erneut entnommen. Gebuchte native Materialentnahmen und bestätigte Lohnkosten werden automatisch übernommen. Zusätzlich belegtes, darin nicht enthaltenes Hilfsmaterial und weitere zulässige Herstellkosten separat erfassen. Auch keine Zusatzkosten müssen ausdrücklich begründet bestätigt werden. Keine geschätzten oder doppelt erfassten Kosten.</div>
                 <footer>
-                    <button name="action_book" type="object" string="Fertigprodukt jetzt einlagern" class="btn-primary" invisible="not confirmed or not costs_confirmed or not direct_known or value &lt;= 0"/>
+                    <button name="action_book" type="object" string="Fertigprodukt jetzt einlagern" class="btn-primary" invisible="not category_id or not confirmed or not costs_confirmed or not direct_known or value &lt;= 0"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

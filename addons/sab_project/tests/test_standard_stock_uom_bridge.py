@@ -1312,6 +1312,10 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         output = self.env[action["res_model"]].with_context(**action["context"])
         defaults = output.default_get(["production_id", "direct_value", "direct_known", "cost_status"])
         self.assertTrue(defaults["direct_known"], defaults["cost_status"])
+        self.assertTrue(output._sab_has_output_category())
+        eligible = self.env["product.category"].search(output._fields["category_id"].domain)
+        self.assertIn(category, eligible)
+        self.assertFalse(eligible.filtered(lambda c: c.property_cost_method == "standard"))
         output.create(dict(defaults, category_id=category.id, confirmed=True, costs_confirmed=True,
                            reason="SYN Keine Zusatzkosten")).action_book()
         self.env.invalidate_all()

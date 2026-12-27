@@ -9,6 +9,7 @@ from psycopg2.errors import LockNotAvailable
 from .sab_production_dispatch import dispatch_quantity, dispatch_state, dispatch_scope, lock_dispatch_rows
 from .sab_cabinet_delivery import _cabinet_delivery_type_eligible
 
+_OUTPUT_CATEGORY_DOMAIN = [('property_cost_method', 'in', ['fifo', 'average'])]
 _OUTPUT = ContextVar('sab_finished_output_scope', default=None)
 _EVIDENCE = frozenset({'sab_finished_production_id', 'sab_finished_value',
                        'sab_finished_value_note', 'sab_finished_booked_by_id', 'sab_finished_cost_breakdown'})
@@ -344,7 +345,9 @@ class FinishedOutputWizard(models.TransientModel):
     production_id = fields.Many2one('sab.production.order', required=True, readonly=True, ondelete='cascade')
     quantity = fields.Float(related='production_id.sab_dispatch_ordered_quantity', readonly=True)
     currency_id = fields.Many2one(related='production_id.order_id.company_id.currency_id', readonly=True)
-    category_id = fields.Many2one('product.category', string='Fertigproduktkategorie')
+    category_id = fields.Many2one('product.category', string='Fertigproduktkategorie',
+                                  domain=_OUTPUT_CATEGORY_DOMAIN)
+    category_missing = fields.Boolean(compute='_compute_category_missing')
     direct_value = fields.Monetary(string='Gebuchtes Material und Lohn', readonly=True, currency_field='currency_id')
     direct_known = fields.Boolean(readonly=True)
     cost_status = fields.Char(string='Kostenprüfung', readonly=True)
@@ -354,6 +357,17 @@ class FinishedOutputWizard(models.TransientModel):
     reason = fields.Text(string='Nachweis / Begründung der zusätzlichen Kosten (auch bei null)')
     costs_confirmed = fields.Boolean(string='Zusatzkosten vollständig geprüft; keine bereits enthaltenen Kosten erneut angesetzt')
     confirmed = fields.Boolean(string='Fertigprodukte physisch fertig und noch nicht eingelagert')
+
+    @api.model
+    def _sab_has_output_category(self):
+        return bool(self.env['product.category'].search(_OUTPUT_CATEGORY_DOMAIN, limit=1))
+
+    @api.depends_context('uid', 'company')
+    @api.depends('category_id')
+    def _compute_category_missing(self):
+        available = self._sab_has_output_category()
+        for wizard in self:
+            wizard.category_missing = not available and not wizard.category_id
 
     @api.model
     def _sab_cost_preview(self, production):

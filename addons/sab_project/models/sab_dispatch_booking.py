@@ -64,6 +64,8 @@ class DispatchBooking(models.Model):
     def _compute_sab_dispatch_booking(self):
         warehouse = (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                      or self.env.user.has_group('sab_project.group_sab_warehouse'))
+        category_missing = (self.env.user.has_group('stock.group_stock_manager')
+                            and not self.env['sab.finished.output.wizard']._sab_has_output_category())
         for job in self:
             job.sab_booking_warehouse = warehouse
             job.sab_booking_material = job.sab_booking_time = job.sab_booking_output = False
@@ -74,6 +76,10 @@ class DispatchBooking(models.Model):
                 continue
             try:
                 job._sab_read_dispatch_bookings()
+                if category_missing and job.sab_booking_editable and job.sab_can_open_dispatch:
+                    job.sab_booking_output = _('Offen · Kategorie fehlt')
+                    job.sab_booking_note += '\n' + _(
+                        'Unter „Fertigprodukt einlagern“ eine Kategorie mit FIFO oder Durchschnittskosten einrichten.')
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                 job.sab_booking_material = _('Prüfen')
                 job.sab_booking_note = _('Buchungsnachweise oder Zugriffsrechte prüfen. Keine automatische Buchung.')

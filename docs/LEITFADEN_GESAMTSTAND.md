@@ -660,3 +660,7 @@ Unter „Projekte → Projekt öffnen → Auslieferungsfreigaben“ stehen je Fe
 - Sobald Material vollständig gebucht und bewertet ist, mindestens eine Ist-Zeit vorliegt und kein Zeitentwurf offen ist, kann die Lagerverwaltung mit Projektleitungsrechten über „Einlagern“ die Herstellkosten und die tatsächliche Fertigstellung prüfen. Erst die bestätigte Einlagerung erzeugt das zugehörige Fertigprodukt. Im Lieferscheindialog bei Bedarf „Verteiler neu laden“ wählen.
 
 Die physische Freigabe bleibt eine eigene Entscheidung. Sie erzeugt keine Entnahmen, Zeitbuchungen, Einlagerungen oder Lieferungen. Eine Nachbuchung über diese Ansicht ist nach Einlagerung oder bei vorhandenem aktivem Lieferbeleg gesperrt.
+
+### 27.12.2026 – Voraussetzung für die Einlagerung (.420)
+
+Fehlt in der aktuellen Firma eine sichtbare Produktkategorie mit FIFO oder Durchschnittskosten, sieht die Lagerverwaltung mit Projektleitungsrechten den Hinweis bereits in der Auslieferungsfreigabe. Der Einlagerungsdialog bietet nur diese Kostenmethoden zur Auswahl. Die Produktverwaltung kann im gleichen Feld über „Erstellen und bearbeiten“ eine neue Kategorie mit der betrieblich freigegebenen Bewertung anlegen. Bestehende Artikel und Kategorien bleiben unverändert.
