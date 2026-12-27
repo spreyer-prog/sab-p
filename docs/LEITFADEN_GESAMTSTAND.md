@@ -553,3 +553,9 @@ Im Dialog „Fertigprodukt einlagern“ werden belegte Materialentnahmen und geb
 ### Originalmappen als Sammeldownload (.400)
 
 Fertigung → Fertigungsauftrag → Originalmappen aller Schränke (ZIP). Zuerst vollständige Fertigungsdokumente vorbereiten. Für jede physische Instanz entsteht eine separate ZIP mit den fünf Originaldateien und Druckhinweisen; die Einzelausgabe bleibt verfügbar. Keine automatische Prüfungsfreigabe, kein Druck und keine Makroausführung.
+
+### Angebotszeilen in der SAB-P Kalkulation (.402)
+
+„Schaltschrank erstellen“ öffnet eine Kopfzeile mit LV-Position und Schaltschrankname. Die Spalte „Kalkulationsartikel“ enthält in den Positionen darunter die Artikelbezeichnung. Lange Namen brechen um. Zum Suchen auf den Artikel tippen. Mit dem Haken unter „NTG“ eine zulässige Position als Nachtrag markieren. „Wählen“ unter „LV / NTG“ öffnet die Positionsauswahl.
+
+Die Spalte „VK gesamt“ zeigt in jeder Zeile den zugehörigen Positions-, Bauteil- oder Schaltschrankwert. Der individuelle Kundentext bleibt gespeichert und im Angebotsdruck erhalten. Bei Bedarf rechts über die Spaltenauswahl „Angebotstext“ und „Bemerkung“ einblenden.

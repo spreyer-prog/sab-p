@@ -83,6 +83,14 @@ export async function openPositionDialog(component, automatic = false) {
 }
 
 export class SabPositionArticleField extends Many2OneField {
+    static template = "sab_project.PositionArticle";
+
+    get articleLabel() {
+        if (this.props.readonly || this.props.name !== "calculation_item_id") return "";
+        const item = this.props.record.data.calculation_item_id;
+        return (Array.isArray(item) ? item[1] : item?.display_name) || "";
+    }
+
     setup() {
         setupPicker(this);
     }
@@ -102,7 +110,7 @@ export class SabPositionArticleField extends Many2OneField {
             try {
                 await openPositionDialog(this, true);
             } catch (error) {
-                this.notification.add("LV-Auswahl konnte nicht geladen werden. Bitte ‚LV / NTG wählen‘ anklicken.",
+                this.notification.add("LV-Auswahl konnte nicht geladen werden. Bitte in „LV / NTG“ auf „Wählen“ tippen.",
                                       { type: "danger" });
                 // Keep the unresolved row, quantity, text and price preview.
                 // A read failure must never silently allocate a different code.
@@ -124,7 +132,7 @@ export class SabPositionPickerField extends Component {
             && !!(relationId(row.data.calculation_item_id) || relationId(row.data.odoo_product_id));
     }
     get label() {
-        return this.props.record.data[this.props.name] === "new_ntg" ? "Neue NTG" : "LV / NTG wählen";
+        return this.props.record.data[this.props.name] === "new_ntg" ? "Neu" : "Wählen";
     }
     get title() {
         return this.props.record.data[this.props.name] === "new_ntg"

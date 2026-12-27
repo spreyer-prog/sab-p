@@ -35,10 +35,11 @@
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='description']" position="attributes">
                 <attribute name="invisible">line_type in ('section_end', 'cabinet_end')</attribute>
-                <attribute name="string">Text / Schaltschrankname</attribute>
+                <attribute name="string">Angebotstext</attribute>
                 <attribute name="required">line_type == 'cabinet'</attribute>
                 <attribute name="readonly">line_type == 'cabinet' and sab_purchase_ntg_origin_line_id</attribute>
-                <attribute name="optional"/>
+                <!-- Only the separate item text is optional. Headings use the article slot. -->
+                <attribute name="optional">hide</attribute>
                 <attribute name="width">240px</attribute>
             </xpath>
             <xpath expr="//page[@name='sab_calculation']//field[@name='section_total']" position="after">

@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <templates xml:space="preserve">
+    <t t-name="sab_project.PositionArticle">
+        <!-- A single-line search input clips long labels. Show its wrapped value
+             in the same space when a different cell in this row is active. -->
+        <div t-if="props.name === 'calculation_item_id' and !props.readonly" t-att-class="{'o_sab_article_value': articleLabel}">
+            <span t-if="articleLabel" class="o_sab_article_label" aria-hidden="true" t-esc="articleLabel"/>
+            <Many2One t-props="m2oProps"/>
+        </div>
+        <Many2One t-else="" t-props="m2oProps"/>
+    </t>
     <t t-name="sab_project.PositionDialog">
         <Dialog title="'LV-/NTG-Position auswählen'" size="'lg'">
             <p class="fw-bold" t-esc="props.payload.article"/>
@@ -38,7 +47,7 @@
         </Dialog>
     </t>
     <t t-name="sab_project.PositionPickerField">
-        <button t-if="enabled" type="button" class="btn btn-link btn-sm p-0 text-nowrap" t-att-title="title" t-on-click.stop="open">
+        <button t-if="enabled" type="button" class="btn btn-link btn-sm p-0 text-nowrap" aria-label="LV / NTG wählen" t-att-title="title" t-on-click.stop="open">
             <i class="fa fa-list me-1"/><t t-esc="label"/>
         </button>
         <span t-else=""/>

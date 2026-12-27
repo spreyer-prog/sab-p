@@ -69,6 +69,72 @@ $sab-edit-accent: #005a68;
 }
 
 .o_field_widget[name="sab_calculation_line_ids"] .o_list_table {
+    th[data-name="is_ntg"], td[name="is_ntg"] {
+        padding-inline: 4px;
+        text-align: center;
+        vertical-align: middle;
+    }
+
+    th[data-name="is_ntg"] {
+        .o_list_header_label_spacer, .o_list_sortable_icon {
+            display: none;
+        }
+    }
+
+    td[name="is_ntg"] .form-check {
+        display: inline-flex;
+        justify-content: center;
+        margin: 0;
+        padding: 0;
+        .form-check-input {
+            margin: 0;
+        }
+    }
+
+    td[name="calculation_item_id"], td[name="description"] {
+        &, .o_field_widget, .o_many2one > .text-truncate, .o_field_many2one_extra > div,
+        .o-autocomplete--dropdown-item .dropdown-item {
+            white-space: normal !important;
+            text-overflow: clip;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    td[name="calculation_item_id"] {
+        font-weight: 500;
+        .o_field_widget {
+            display: block;
+            width: 100%;
+        }
+    }
+
+    .o_sab_article_value {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        > * {
+            grid-area: 1 / 1;
+            min-width: 0;
+        }
+        .o_sab_article_label {
+            pointer-events: none;
+            z-index: 1;
+            padding-inline-end: 3rem;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        &:focus-within .o_sab_article_label {
+            visibility: hidden;
+        }
+        &:not(:focus-within) {
+            .o-autocomplete--input, .o_field_many2one_extra {
+                opacity: 0;
+            }
+            .o_field_many2one_selection, .o_input_dropdown, .o-autocomplete, .o-autocomplete--input {
+                height: 100%;
+            }
+        }
+    }
+
     .o_sab_cabinet {
         font-weight: 600;
     }

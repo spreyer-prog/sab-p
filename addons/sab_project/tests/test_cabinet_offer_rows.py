@@ -158,8 +158,14 @@ class TestSabCabinetOfferRows(TransactionCase):
                             for modifier in ("column_invisible", "invisible", "readonly"))
             }
             self.assertEqual(editable, expected)
-        for name in ("lv_position", "description"):
+        for name in ("lv_position", "calculation_item_id", "is_ntg"):
             self.assertIsNone(field.xpath(f"list/field[@name='{name}']")[0].get("optional"))
+        description = field.xpath("list/field[@name='description']")[0]
+        self.assertEqual(description.get("optional"), "hide")
+        self.assertTrue(safe_eval(description.get("required"), dict(scope, line_type="cabinet")))
+        ntg = field.xpath("list/field[@name='is_ntg']")[0]
+        self.assertEqual(ntg.get("string"), "NTG")
+        self.assertEqual(ntg.get("width"), "36px")
         self.assertTrue(safe_eval(field.get("readonly"), {
             "state": "draft", "sab_offer_release_state": "released",
         }))

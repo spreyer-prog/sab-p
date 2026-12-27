@@ -114,9 +114,21 @@ def seed(env):
     for record, marker in ((order, HISTORY_ORDER_NOTE), (project, HISTORY_PROJECT_NOTE)):
         record.with_context(mail_notify_force_send=False).message_post(
             body=marker, message_type='comment', subtype_xmlid='mail.mt_note', partner_ids=[])
+    draft_project = env['project.project'].create({'name': 'SAB GUI draft', 'partner_id': partner.id,
+                                                  'user_id': engineer.id})
+    draft_item = env['sab.calculation.item'].create({
+        'name': 'Synthetischer Kalkulationsartikel mit besonders langer Bezeichnung für den Einbau in einen Schaltschrank mit zusätzlicher Befestigung',
+        'quotation_text': 'Individueller Angebotstext für die Druckausgabe', 'legacy_time_minutes': 10,
+    })
+    draft = env['sale.order'].create({'partner_id': partner.id, 'sab_project_id': draft_project.id,
+                                     'sab_calculation_source': 'schematic', 'user_id': engineer.id})
+    line.create({'order_id': draft.id, 'line_type': 'cabinet', 'description': 'UV Test',
+                 'lv_position': '01.02.03', 'sequence': 10})
+    line.create({'order_id': draft.id, 'calculation_item_id': draft_item.id, 'quantity': 1, 'sequence': 20})
+    line.create({'order_id': draft.id, 'line_type': 'cabinet_end', 'sequence': 30})
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
-        'approver_uid': approver.id,
+        'approver_uid': approver.id, 'quote_draft': draft.id,
         'technical_queue': env.ref('sab_project.action_sab_technical_queue').id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
         'addition': addition.id, 'addition_key': addition_key}), flush=True)
@@ -568,6 +580,42 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     print('LIVE_TECHNICAL_MATRIX_PASS: quantity, draft, cost review, explicit UV2 release, UV3 locked')
 
 
+def exercise_quote_layout(page, expect, draft_id):
+    """Check actual column sizes and editability on the disposable quotation."""
+    for width in (1366, 1024):
+        page.set_viewport_size({'width': width, 'height': 850})
+        page.goto(f'/odoo/sale.order/{draft_id}')
+        page.locator('a[name="sab_calculation"]').click()
+        table = page.locator('.o_field_widget[name="sab_calculation_line_ids"] table.o_list_table')
+        cabinet = table.locator('tr.o_sab_cabinet')
+        item = table.locator('tr.o_data_row').nth(1)
+        expect(cabinet).to_contain_text('UV Test')
+        cabinet.locator('td[name="lv_position"]').click()
+        expect(cabinet.locator('td[name="lv_position"] input')).to_have_value('01.02.03')
+        expect(cabinet.locator('td[name="description"] textarea.o_input:visible')).to_be_editable()
+        item.locator('td[name="quantity"]').click()
+        article = item.locator('td[name="calculation_item_id"]')
+        expect(article.locator('input').first).to_be_editable()
+        caption = article.locator('.o_sab_article_label')
+        expect(caption).to_be_visible()
+        expect(caption).to_contain_text('zusätzlicher Befestigung')
+        expect(item.locator('td[name="is_ntg"] input[type="checkbox"]')).to_be_enabled()
+        expect(table.locator('th[data-name="description"]:visible')).to_have_count(0)
+        expect(item.locator('td[name="description"]:visible')).to_have_count(0)
+        label = table.locator('th[data-name="is_ntg"] .text-truncate')
+        expect(label).to_have_text('NTG')
+        page.evaluate('document.fonts.ready')
+        assert label.evaluate('el => el.scrollWidth <= el.clientWidth && el.clientWidth > 0')
+        ntg_px = table.locator('th[data-name="is_ntg"]').evaluate('el => el.offsetWidth')
+        article_px = article.evaluate('el => el.offsetWidth')
+        print(f'LIVE_QUOTE_LAYOUT {width}px: NTG {ntg_px}px, article {article_px}px', flush=True)
+        assert 0 < ntg_px <= 54 and article_px >= 358
+        assert caption.evaluate('el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1')
+        article.locator('input').first.focus()
+        expect(caption).to_be_hidden()
+        expect(article.locator('input').first).to_be_focused()
+
+
 def run_browser(base, fixture_path, evidence):
     require_disposable()
     base = local_url(base)
@@ -863,6 +911,7 @@ def run_browser(base, fixture_path, evidence):
             from check_live_matrix_multi_add import exercise_multi_add
             exercise_multi_add(page, context, expect, evidence, fixture, package, read, ADDITION_NAME)
             exercise_technical_matrix(page, context, expect, evidence, fixture)
+            exercise_quote_layout(page, expect, fixture['quote_draft'])
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

@@ -12,6 +12,9 @@ const registry = { category(name) {
 } };
 export class ListRenderer {
     constructor(props = {}) { this.props = props; }
+    getActiveColumns() { return this.allColumns.filter(col => !col.hidden); }
+    getColumns() { return this.columns; }
+    focusCell(column) { return this.columns.findIndex(col => col.name === column.name); }
     getRowClass() { return "existing-row"; }
     getCellClass() { return "existing-cell"; }
     isCellReadonly(column) { return !!column.readonly; }
@@ -27,6 +30,54 @@ const field = (name, values = {}) => ({ type: "field", name, ...values });
 const row = (line_type, values = {}) => ({ data: { line_type }, ...values });
 let count = 0;
 function test(name, fn) { fn(); count++; console.log(`OK ${name}`); }
+
+function quote(showText = false, showProduct = true) {
+    const renderer = new Renderer();
+    renderer.allColumns = [
+        field("lv_position"), field("is_ntg"), field("calculation_item_id", { field: {} }),
+        field("odoo_product_id", { hidden: !showProduct }), field("quantity"),
+        field("description", { hidden: !showText }), field("recommended_net_price"),
+        field("section_total"), field("cabinet_total"),
+    ];
+    renderer.columns = renderer.getActiveColumns();
+    return renderer;
+}
+
+test("headings reuse article space with native text field, focus and totals", () => {
+    for (const showText of [false, true]) {
+        const renderer = quote(showText);
+        const headers = renderer.columns;
+        const article = headers.findIndex(col => col.name === "calculation_item_id");
+        assert.ok(headers[article].field.listViewWidth[0] >= 360);
+        for (const kind of ["cabinet", "section", "info"]) {
+            renderer.editedRecord = row(kind);
+            const cells = renderer.getColumns(renderer.editedRecord);
+            assert.equal(cells.length, headers.length);
+            assert.equal(cells.filter(c => c.name === "description").length, 1);
+            assert.equal(cells[article].name, "description");
+            if (kind === "cabinet") assert.equal(cells[article].attrs.placeholder, "Schaltschrankname");
+            assert.equal(renderer.focusCell(cells[article]), article);
+            assert.equal(renderer.columns, headers);
+            if (kind !== "info") assert.equal(cells.at(-1).name, kind + "_total");
+        }
+        const cells = renderer.getColumns(row("item"));
+        assert.equal(cells[article].name, "calculation_item_id");
+        assert.equal(cells.some(c => c.name === "description"), showText);
+        assert.equal(cells.at(-1).name, "recommended_net_price");
+    }
+});
+
+test("direct product remains visible when the product selector is hidden in LV", () => {
+    const renderer = quote(false, false);
+    const product = row("item");
+    Object.assign(product.data, { odoo_product_id: { id: 21 }, description: "Testprodukt" });
+    assert.equal(renderer.getColumns(product)[2].name, "description");
+    product.isInEdition = true;
+    const editor = renderer.getColumns(product)[2];
+    assert.equal(editor.name, "calculation_item_id");
+    assert.equal(editor.attrs.placeholder, "Testprodukt");
+    assert.equal(quote().getColumns(product)[3].name, "odoo_product_id");
+});
 
 test("cabinet exposes exactly its two inputs, including future optional columns", () => {
     const renderer = new Renderer();
