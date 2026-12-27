@@ -1610,6 +1610,9 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                     if not _cabinet_delivery_type_eligible(self.picking_type_id, self.order_id.company_id):
                         raise ValidationError(_('Das Auftragslager benötigt eine direkte einstufige Kundenauslieferung.'))
                     selected.write({'product_id': self.order_id.company_id._sab_direct_dispatch_product().id})
+                    # First use provisions the company item and writes wizard lines here,
+                    # after the initial flush. Persist both before invalidating ORM caches.
+                    env.flush_all()
                 productions, products = selected.production_id, selected.product_id
                 if len(productions) != len(selected):
                     raise ValidationError(_('Jeder Verteiler darf nur einmal gewählt werden.'))

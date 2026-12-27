@@ -1230,8 +1230,23 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
             self.assertFalse(self.sale_order.invoice_ids)
 
         check_untouched()
-        action = jobs.action_sab_direct_delivery()
+        company_item_before = self.env.company.sab_direct_dispatch_product_id
+        selection = jobs.action_sab_dispatch_document()
+        self.assertEqual(selection["res_model"], "sab.cabinet.delivery.wizard")
+        self.assertEqual(selection["views"][0][0],
+                         self.env.ref("sab_project.view_sab_direct_delivery_quantities_form").id)
+        wizard = self.env[selection["res_model"]].browse(selection["res_id"])
+        self.assertEqual(wizard.line_ids.production_id, jobs)
+        self.assertEqual(wizard.line_ids.mapped("quantity"), [1, 1])
+        self.assertFalse(wizard.picking_id)
+        self.assertEqual(self.env.company.sab_direct_dispatch_product_id, company_item_before)
+        self.assertFalse(self.env["stock.move"].search([
+            ("sab_dispatch_production_id", "in", jobs.ids)]))
+        check_untouched()
+        action = wizard.action_sab_create_direct_delivery_draft()
         self.assertEqual((action["res_model"], action["view_mode"]), ("stock.picking", "form"))
+        self.env.invalidate_all()
+        self.assertTrue(self.env.company.sab_direct_dispatch_product_id)
         picking = self.env["stock.picking"].browse(action["res_id"]).ensure_one()
         self.assertTrue(picking.sab_direct_dispatch)
         self.assertEqual(picking.sab_dispatch_order_id, self.sale_order)
