@@ -1,5 +1,6 @@
 """Isolated checks of the actual review methods, not an Odoo runtime."""
 import ast
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -7,6 +8,13 @@ import unittest
 
 class ValidationError(Exception):
     pass
+
+
+class ReviewEnvironment(dict):
+    def __init__(self, plan):
+        super().__init__({'sab.production.order': SimpleNamespace(_sab_plan_cabinet_jobs=plan)})
+        self.context = {}
+        self.cr = SimpleNamespace(savepoint=nullcontext)
 
 
 def fingerprint(rows):
@@ -59,19 +67,28 @@ class ReviewRefreshTests(unittest.TestCase):
         self.calls = []
         self.known = True
         self.review = load_review()()
-        self.review.env = SimpleNamespace(context={})
+        self.review.env = ReviewEnvironment(self.plan)
         self.review.bom_id = SimpleNamespace(
             purchase_release_state='not_released',
-            sab_cabinet_first=True,
+            sab_cabinet_first=True, bom_scope='cabinet', state='draft',
             invalidate_recordset=lambda names: self.assertEqual(names, ['purchase_release_state']),
             _sab_material_rows=lambda: self.rows,
             _sab_material_baseline_rows=lambda: (self.known, self.baseline),
             _sab_lock_technical_boms=lambda: self.calls.append('lock'),
-            action_release=lambda: self.calls.append('technical'),
+            action_release=self.approve,
             action_release_for_purchase=lambda: self.calls.append('purchase'))
         self.review.release_kind = 'technical'
         self.review.acknowledge_unknown = False
         self.review.expected_fingerprint = fingerprint(self.rows)
+
+    def approve(self):
+        self.calls.append('technical')
+        self.review.bom_id.state = 'released'
+
+    def plan(self, cabinet):
+        self.assertIs(cabinet, self.review.bom_id)
+        self.assertEqual(cabinet.state, 'released')
+        self.calls.append('plan')
 
     def test_browser_refreshes_all_amounts_and_flags_together(self):
         spec = {'current_ek': {}}
@@ -114,7 +131,7 @@ class ReviewRefreshTests(unittest.TestCase):
         self.assertEqual(self.calls, ['lock'])
         self.review.acknowledge_unknown = True
         self.review.action_confirm()
-        self.assertEqual(self.calls, ['lock', 'lock', 'technical'])
+        self.assertEqual(self.calls, ['lock', 'lock', 'technical', 'plan'])
 
     def test_missing_baseline_uses_live_known_flag(self):
         self.known = False
@@ -129,7 +146,16 @@ class ReviewRefreshTests(unittest.TestCase):
         self.review.comparison_known = False
         self.review.action_confirm()
         self.assertEqual(self.review.checked, 'technical')
-        self.assertEqual(self.calls, ['lock', 'technical'])
+        self.assertEqual(self.calls, ['lock', 'technical', 'plan'])
+
+    def test_only_new_cabinet_release_plans_production(self):
+        for scope, state in [('procurement', 'draft'), ('cabinet', 'released')]:
+            with self.subTest(scope=scope, state=state):
+                self.calls.clear()
+                self.review.bom_id.bom_scope = scope
+                self.review.bom_id.state = state
+                self.review.action_confirm()
+                self.assertEqual(self.calls, ['lock', 'technical'])
 
     def test_purchase_uses_same_guard_without_technical_release(self):
         self.review.zero_price_count = 0
