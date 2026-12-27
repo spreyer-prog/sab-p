@@ -261,12 +261,16 @@
                             <field name="sab_purchase_ntg_no_bill_by_id" optional="show"/>
                         </list>
                     </field>
+                    <field name="sab_ntg_empty_draft" invisible="1"/>
+                    <div class="alert alert-warning" role="alert" invisible="not sab_ntg_empty_draft">
+                        Alle zusätzlichen Positionen sind entfallen. Bitte den leeren Nachtragsentwurf vor der Abrechnung prüfen und stornieren.
+                    </div>
                     <field name="sab_purchase_ntg_source_ids" readonly="1" nolabel="1" invisible="not sab_purchase_ntg_review">
-                        <list create="0" edit="0" delete="0">
+                        <list create="0" edit="0" delete="0" decoration-muted="sab_material_removed">
                             <field name="sab_cabinet_label"/><field name="odoo_product_id"/><field name="quantity"/><field name="unit"/><field name="unit_purchase_price"/><field name="note"/>
                             <field name="sab_purchase_ntg_selected_line_id"/>
                             <field name="sab_purchase_ntg_selected_total" invisible="not sab_purchase_ntg_selected_line_id"/>
-                            <button name="action_sab_find_purchase_ntg_calculation_items" type="object" string="Kalkulationsartikel suchen" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id"/>
+                            <button name="action_sab_open_ntg_catalogue" type="object" string="Kalkulationsartikel suchen" groups="sales_team.group_sale_salesman,base.group_system" invisible="parent.state != 'draft' or parent.sab_purchase_ntg_approved_at or sab_purchase_ntg_selected_line_id or sab_material_removed or optional or sab_extra_material_usage != 'ntg'"/>
                             <field name="sab_material_removed" column_invisible="1"/>
                             <field name="optional" column_invisible="1"/>
                             <field name="sab_extra_material_usage" column_invisible="1"/>
@@ -341,6 +345,39 @@
             </xpath>
         </field>
     </record>
+    <record id="sab_ntg_catalogue_search" model="ir.ui.view">
+        <field name="priority" eval="95"/>
+        <field name="name">sab.ntg.catalogue.search</field>
+        <field name="model">sab.calculation.item</field>
+        <field name="arch" type="xml">
+            <search string="Kalkulationsdatenbank">
+                <field name="sab_ntg_lookup" operator="ilike"/>
+                <field name="calculation_number"/>
+                <field name="name"/>
+                <field name="quotation_text"/>
+                <filter name="active_items" string="Status aktiv" domain="[('status', '=', 'active')]"/>
+            </search>
+        </field>
+    </record>
+    <record id="sab_ntg_catalogue_list" model="ir.ui.view">
+        <field name="priority" eval="95"/>
+        <field name="name">sab.ntg.catalogue.list</field>
+        <field name="model">sab.calculation.item</field>
+        <field name="arch" type="xml">
+            <list string="Kalkulationsdatenbank" create="0" edit="0" delete="0" import="0">
+                <header>
+                    <button name="action_sab_ntg_exact_matches" string="Nur verknüpfte Artikel" type="object" display="always"/>
+                </header>
+                <field name="calculation_number" string="Kalk.-Nr."/>
+                <field name="name"/>
+                <field name="quotation_text" optional="show"/>
+                <field name="total_time_minutes" string="Minuten"/>
+                <field name="status"/>
+                <button name="action_sab_ntg_choose_item" type="object" class="btn-primary" string="Auswählen"
+                        help="Passende Artikel direkt prüfen. Sonst Angebotstext und Zeit als Vorlage bearbeiten."/>
+            </list>
+        </field>
+    </record>
     <record id="sab_purchase_ntg_candidate_list" model="ir.ui.view">
         <field name="name">sab.purchase.ntg.candidate.list</field>
         <field name="model">sab.calculation.item.line</field>
@@ -364,26 +401,38 @@
         <field name="model">sab.purchase.ntg.manual</field>
         <field name="arch" type="xml">
             <form string="Manuelle Nachtragskalkulation">
-                <div class="alert alert-info" role="alert">Ein neuer Kalkulationsartikel wird ausdrücklich angelegt und als NTG in den zugeordneten Verteiler des internen Angebotsentwurfs übernommen. Die manuell eingegebene Gesamtzeit ersetzt die Standard-Produktzeiten. Keine zusätzliche Bestellung, kein Versand und keine Abrechnung.</div>
+                <div class="alert alert-info" role="alert">Beim Übernehmen entsteht ein neuer Kalkulationsartikel. Der Nachtrag wird direkt in den unten genannten Verteiler des Entwurfs eingefügt. Die eingegebene Zeit ersetzt die Standardzeiten des Produkts.</div>
                 <group>
                     <field name="source_id" invisible="1"/>
-                    <field name="cabinet_id" readonly="1"/>
-                    <field name="product_id" readonly="1"/>
-                    <field name="quantity" readonly="1"/>
-                    <field name="unit" readonly="1"/>
-                    <field name="unit_ek" string="Tatsächlicher Netto-EK je Einheit" readonly="1"/>
-                    <field name="description"/>
-                    <field name="work_minutes"/>
-                    <field name="confirm_time"/>
+                    <field name="review_id" string="Angebotsentwurf" options="{'no_open': True}"/>
+                    <field name="cabinet_id" string="Verteiler" options="{'no_open': True}"/>
+                    <field name="product_id" options="{'no_open': True}"/>
+                    <label for="quantity"/>
+                    <div class="o_row">
+                        <field name="quantity" class="oe_inline"/>
+                        <field name="unit" class="oe_inline"/>
+                    </div>
+                    <field name="unit_ek" string="Netto-EK je Einheit"/>
+                    <field name="template_id" invisible="not template_id" options="{'no_open': True}"/>
+                    <div class="alert alert-warning mb-1" role="alert" colspan="2" invisible="not template_id">
+                        Text und Gesamtzeit der Vorlage sind Vorschläge je Materialeinheit. Bitte die Minuten prüfen.
+                        Produkt, Menge und EK stammen aus dem Einkauf. Die Vorlage bleibt unverändert.
+                    </div>
+                    <field name="description" string="Angebotstext"/>
+                    <field name="work_minutes" placeholder="Arbeitszeit in Minuten"/>
+                    <field name="confirm_time" invisible="work_minutes != 0"/>
                 </group>
-                <group string="Aktuelle NTG-Preisvorschau">
-                    <field name="preview_ready" invisible="1"/>
-                    <field name="preview_status"/>
+                <field name="preview_ready" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="preview_ready">
+                    <field name="preview_status" class="text-wrap"/>
+                </div>
+                <group string="Nachtrag im Verteiler" invisible="not preview_ready">
+                    <field name="preview_total_minutes"/>
                     <field name="preview_unit_vk"/>
                     <field name="preview_total_vk"/>
                 </group>
                 <footer>
-                    <button name="action_apply" type="object" string="Neuen Kalkulationsartikel erstellen und übernehmen" class="btn-primary" invisible="not preview_ready"/>
+                    <button name="action_apply" type="object" string="In Kalkulation übernehmen" class="btn-primary"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>

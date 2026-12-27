@@ -30,6 +30,13 @@
                     t-att-disabled="state.busy || !state.reason.trim() || !state.acknowledge">Kosten freigeben</button>
         </header>
         <section class="sab_tm_scroll p-3">
+            <div t-if="review.draft_orders &amp;&amp; review.draft_orders.length" class="alert alert-info py-2" role="status">
+                Die Kostenfreigabe aktualisiert die betroffenen Positionen in
+                <strong t-esc="review.draft_orders.join(', ')"/>. Die Bestellung bleibt im Entwurf.
+            </div>
+            <div t-if="review.empty_ntg_review" class="alert alert-warning py-2" role="alert">
+                Die letzte Nachtragsposition entfällt. Der Vertrieb muss den leeren Nachtragsentwurf vor der Abrechnung prüfen und stornieren.
+            </div>
             <div class="sab_tm_costs">
                 <strong class="me-auto">Gesamtstückliste ohne optionale Positionen</strong>
                 <span>Bisher <b t-esc="money(review.previous)"/></span>

@@ -987,6 +987,10 @@ class TestMaterialControl(TransactionCase):
         found = self.env['sab.calculation.item.line'].search(action['domain']).mapped('calculation_item_id')
         self.assertIn(self.item, found)
         self.assertIn(other, found)
+        catalogue = additions.bom_line_id[:1].action_sab_open_ntg_catalogue()
+        exact = other.with_context(**catalogue['context']).action_sab_ntg_choose_item()
+        self.assertEqual(self.env[exact['res_model']].search(exact['domain']), other.product_line_ids)
+        self.assertFalse(additions.bom_line_id.sab_purchase_ntg_calculation_ids)
         self.assertEqual(set(revision.sab_calculation_line_ids.sab_purchase_ntg_origin_line_id.ids),
                          set(order.sab_calculation_line_ids.ids))
         before_purchase_ids = purchase.order_line.ids
@@ -2286,7 +2290,30 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(manual.unit_ek, 19)
         label = 'SYN neuer manueller NTG-Kalkulationsartikel'
         Item = self.env['sab.calculation.item']
-        manual.write({'description': label, 'work_minutes': 18.5})
+        catalogue = source.action_sab_open_ntg_catalogue()
+        self.assertEqual(catalogue['res_model'], Item._name)
+        self.assertEqual(catalogue['target'], 'new')
+        template = Item.create({'name': 'SYN Zeit-Vorlage', 'quotation_text': 'SYN Angebotstext',
+                                'search_term_20': 'SYN-Abweichend', 'additional_time_minutes': 18.5,
+                                'product_line_ids': [Command.create({'product_id': self.product.id,
+                                                                      'quantity': 1, 'unit': 'pcs'})]})
+        for term in ('syn-ABWEICHEND', template.calculation_number, 'SYN Angebotstext'):
+            self.assertIn(template, Item.search(catalogue['domain'] + [('sab_ntg_lookup', 'ilike', term)]))
+        choose = template.with_context(**catalogue['context']).action_sab_ntg_choose_item()
+        auto = Wizard.browse(choose['res_id'])
+        self.assertEqual(choose['res_model'], Wizard._name)
+        self.assertEqual(auto.template_id, template)
+        self.assertEqual(auto.work_minutes, 18.5)
+        self.assertEqual(auto.description, template.quotation_text)
+        self.assertEqual(auto.cabinet_id, cabinets)
+        self.assertEqual(auto.product_id, self.replacement.odoo_product_id)
+        self.assertEqual(auto.unit_ek, 19)
+        self.assertEqual(auto.review_id, revision)
+        self.assertEqual(auto.preview_total_minutes, 37)
+        self.assertFalse(source.sab_purchase_ntg_calculation_ids)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            template.with_user(purchaser).with_context(**catalogue['context']).action_sab_ntg_choose_item()
+        manual.write({'description': label, 'work_minutes': 0})
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             manual.write({'source_snapshot': []})
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -2296,6 +2323,14 @@ class TestMaterialControl(TransactionCase):
         before_requirement_ids = package.purchase_requirement_ids.ids
         before_ek = package.sab_material_current_ek
         manual.confirm_time = True
+        self.assertTrue(manual.preview_ready)
+        from odoo.tests import Form
+        with Form(manual, view='sab_project.view_sab_purchase_ntg_manual_form') as form:
+            form.work_minutes = 18.5
+            self.assertTrue(form.preview_ready, form.preview_status)
+            self.assertEqual(form.preview_total_minutes, 37)
+        self.assertFalse(manual.confirm_time)
+        self.assertEqual(manual.preview_total_minutes, 37)
         self.assertEqual(manual.preview_status, 'Berechnet')
         self.assertTrue(manual.preview_ready)
         first_preview = manual.preview_unit_vk
@@ -2335,7 +2370,12 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(source.sab_purchase_ntg_calculation_ids)
         self.assertEqual(revision.sab_calculation_line_ids.ids, before_calc_ids)
         self.assertFalse(manual.result_line_id)
+        # Use the free catalogue choice for the final transfer, after checking the plain wizard.
+        manual = auto
+        manual.description = label
         self.assertEqual(manual.action_apply()['res_id'], revision.id)
+        self.assertEqual(template.quotation_text, 'SYN Angebotstext')
+        self.assertEqual(template.product_line_ids.product_id, self.product)
         line = source.sab_purchase_ntg_selected_line_id
         currency = revision.currency_id
         self.assertEqual(preview_unit, '%.*f %s' % (currency.decimal_places, currency.round(line.unit_recommended_net_price), currency.name))
@@ -3664,6 +3704,8 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(order.invoice_ids)
 
     def test_buyer_matrix_rejects_stale_or_locked_allocations(self):
+        from odoo import fields
+
         order = self.order()
         cabinets = self.cabinets(order)
         first, second = cabinets
@@ -3689,12 +3731,161 @@ class TestMaterialControl(TransactionCase):
         req = package.purchase_requirement_ids.filtered(lambda r: r.bom_line_id == line)
         req.action_create_purchase_orders()
         self.assertTrue(req.odoo_purchase_line_id)
+        draft = package.action_sab_buyer_grid()
+        self.assertTrue(draft['rows'][0]['cells'][str(first.id)][0]['editable'])
+        pending = package.action_sab_buyer_review(draft['version'], first.id, [change])
+        # Isolate the dispatch guard from the native order state. No message is sent.
+        req.odoo_purchase_order_id._sab_dispatch_write({
+            'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            package.action_sab_buyer_apply(draft['version'], first.id, [change], pending['token'],
+                                           'SYN nach Versand', True)
         locked = package.action_sab_buyer_grid()
         self.assertFalse(locked['rows'][0]['cells'][str(first.id)][0]['editable'])
         with self.assertRaises(ValidationError):
             package.action_sab_buyer_review(locked['version'], first.id, [change])
         self.assertEqual((req.odoo_purchase_line_id.product_qty, line.quantity, other.quantity), (9, 9, 6))
         self.assertEqual(len(package.sab_material_change_ids), 1)
+
+    def test_buyer_matrix_updates_grouped_draft_until_manual_order(self):
+        buyer = self._matrix_buyer()
+        order = self.order()
+        cabinets = self.cabinets(order)
+        first, second = cabinets
+        article = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': article.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        reqs = package.purchase_requirement_ids
+        unchanged = reqs.filtered(lambda r: r.source_cabinet_bom_id == first)
+        target = reqs - unchanged
+        reqs.action_create_standard_purchase_orders()
+        purchase = reqs.odoo_purchase_order_id.ensure_one()
+        reference = purchase.name
+        self.assertEqual(purchase.order_line.product_qty, 12)
+        self.assertTrue(purchase.order_line.sab_material_allocation_grouped)
+        restrict_sales_access(self, buyer, order)
+        matrix = package.with_user(buyer)
+        grid = matrix.action_sab_buyer_grid()
+        row, = grid['rows']
+        self.assertTrue(row['cells'][str(second.id)][0]['editable'])
+        change = dict(key=row['key'], bom_id=second.id, line_id=target.bom_line_id.id, qty=9, price=10)
+        review = matrix.action_sab_buyer_review(grid['version'], second.id, [change])
+        self.assertEqual((review['previous'], review['current']), (120, 150))
+        self.assertEqual(purchase.order_line.product_qty, 12)
+        updated = matrix.action_sab_buyer_apply(grid['version'], second.id, [change], review['token'],
+                                              'SYN UV2 mehr Material', True)
+        self.assertEqual(reqs.odoo_purchase_order_id, purchase)
+        self.assertEqual(reqs.odoo_purchase_line_id, purchase.order_line)
+        self.assertEqual((purchase.order_line.product_qty, purchase.order_line.price_unit), (15, 10))
+        self.assertTrue(purchase.order_line._sab_check_persisted_material_allocations())
+        self.assertEqual({a.requirement_id.id: a.quantity for a in purchase.order_line._sab_allocation_rows()},
+                         {unchanged.id: 6, target.id: 9})
+        self.assertEqual((first.line_ids.quantity, second.line_ids.quantity), (6, 9))
+        self.assertEqual((unchanged.quantity_to_order, target.quantity_to_order), (6, 9))
+
+        # Different project prices can no longer share one supplier line.
+        price = dict(change, price=11)
+        review = matrix.action_sab_buyer_review(updated['version'], second.id, [price])
+        priced = matrix.action_sab_buyer_apply(updated['version'], second.id, [price], review['token'],
+                                             'SYN anderer EK für UV2', True)
+        self.assertEqual(review['draft_orders'], [reference])
+        self.assertEqual((purchase.name, purchase.state), (reference, 'draft'))
+        self.assertEqual(reqs.odoo_purchase_order_id, purchase)
+        self.assertEqual(len(purchase.order_line), 2)
+        self.assertTrue(purchase.order_line._sab_check_persisted_material_allocations())
+        for req, qty, ek in ((unchanged, 6, 10), (target, 9, 11)):
+            line = req.odoo_purchase_line_id
+            self.assertEqual((line.product_qty, line.price_unit), (qty, ek))
+            self.assertEqual(line._sab_material_requirements(), req)
+            self.assertEqual((req.quantity, req.unit_purchase_price), (qty, ek))
+        self.assertEqual((first.line_ids.unit_purchase_price, second.line_ids.unit_purchase_price), (10, 11))
+        self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek,
+                          package.sab_material_current_ek), (120, 120, 159))
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or purchase.sab_order_mail_id)
+
+        pending = matrix.action_sab_buyer_review(priced['version'], second.id, [change])
+        choice = purchase.action_sab_choose_order()
+        self.env[choice['res_model']].browse(choice['res_id']).action_manual()
+        self.assertEqual(purchase.state, 'purchase')
+        self.assertFalse(purchase.sab_order_mail_id or purchase.sab_order_sent_at)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            matrix.action_sab_buyer_apply(priced['version'], second.id, [change], pending['token'],
+                                          'SYN nach Freigabe', True)
+        locked = matrix.action_sab_buyer_grid()
+        self.assertFalse(any(c['editable'] for cells in locked['rows'][0]['cells'].values() for c in cells))
+        self.assertEqual(target.odoo_purchase_line_id.price_unit, 11)
+
+    def test_buyer_matrix_edits_draft_ntg_until_calculated(self):
+        order = self.order()
+        cabinets = self.cabinets(order)
+        cabinet = cabinets[1]
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        article = self.supplier_product(self.replacement)
+        hit, = [a for a in package.action_sab_buyer_search(article.supplier_article_number)
+                if a['article_id'] == article.id]
+        extra = dict(bom_id=cabinet.id, key=hit['key'], line_id=0, article_id=article.id,
+                     qty=1, price=17, usage='project_ntg')
+        grid = package.action_sab_buyer_grid()
+        review = package.action_sab_buyer_review(grid['version'], cabinet.id, [extra])
+        package.action_sab_buyer_apply(grid['version'], cabinet.id, [extra], review['token'],
+                                      'SYN Nachtrag UV2', True)
+        ntg = package.purchase_requirement_ids - original
+        ntg.action_create_standard_purchase_orders()
+        purchase = ntg.odoo_purchase_order_id
+        source = ntg.bom_line_id
+        revision = order.sab_purchase_ntg_open_review_id
+        self.assertEqual(revision.sab_purchase_ntg_source_ids, source)
+        self.assertFalse(source.sab_purchase_ntg_selected_line_id)
+        buyer = self._matrix_buyer()
+        restrict_sales_access(self, buyer, order)
+        matrix = package.with_user(buyer)
+        draft = matrix.action_sab_buyer_grid()
+
+        def editable(current):
+            row, = [r for r in current['rows'] if r['key'] == hit['key']]
+            return row['cells'][str(cabinet.id)][0]['editable']
+
+        self.assertTrue(editable(draft))
+        change = dict(bom_id=cabinet.id, key=hit['key'], line_id=source.id, qty=3, price=17)
+        # Dropping the last pending supplement must warn purchasing and sales,
+        # without cancelling either of their documents behind the user's back.
+        with self.env.cr.savepoint() as scope:
+            drop = dict(change, qty=0)
+            removal = matrix.action_sab_buyer_review(draft['version'], cabinet.id, [drop])
+            self.assertTrue(removal['empty_ntg_review'])
+            matrix.action_sab_buyer_apply(draft['version'], cabinet.id, [drop], removal['token'],
+                                          'SYN Nachtrag entfällt', True)
+            self.assertTrue(revision.sab_ntg_empty_draft)
+            self.assertTrue(source.sab_material_removed and source.source_cabinet_line_id.sab_material_removed)
+            self.assertEqual((revision.state, purchase.state), ('draft', 'draft'))
+            self.assertFalse(purchase.order_line)
+            scope.rollback()
+        self.assertFalse(revision.sab_ntg_empty_draft)
+        cost = matrix.action_sab_buyer_review(draft['version'], cabinet.id, [change])
+        matrix.action_sab_buyer_apply(draft['version'], cabinet.id, [change], cost['token'],
+                                      'SYN Menge für den Nachtrag korrigiert', True)
+        self.assertEqual(ntg.odoo_purchase_order_id, purchase)
+        self.assertEqual((ntg.quantity, source.quantity, source.source_cabinet_line_id.quantity,
+                          purchase.order_line.product_qty), (3, 3, 3, 3))
+        self.assertEqual(order.sab_purchase_ntg_open_review_id, revision)
+        self.assertEqual(revision.sab_purchase_ntg_source_ids, source)
+        candidate = self.env['sab.calculation.item'].create({
+            'name': 'SYN NTG UV2', 'quotation_text': 'SYN NTG UV2',
+            'product_line_ids': [Command.create({'product_id': self.replacement.id, 'quantity': 1, 'unit': 'pcs'})]})
+        candidate.product_line_ids.with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        selected = source.sab_purchase_ntg_selected_line_id
+        self.assertEqual((selected.quantity, selected.unit_material_purchase), (3, 17))
+        self.assertEqual(selected.parent_cabinet_id.sab_purchase_ntg_origin_line_id, cabinet.cabinet_line_id)
+        locked = matrix.action_sab_buyer_grid()
+        self.assertFalse(editable(locked))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            matrix.action_sab_buyer_review(locked['version'], cabinet.id, [dict(change, qty=4)])
+        self.assertEqual((selected.quantity, ntg.quantity, purchase.order_line.product_qty), (3, 3, 3))
+        self.assertEqual(purchase.state, 'draft')
+        self.assertFalse(purchase.picking_ids or purchase.invoice_ids or purchase.sab_order_mail_id)
 
     def test_purchaser_package_form_excludes_unreadable_production_count(self):
         # The real buyer GUI on .159 failed in web_read before the matrix

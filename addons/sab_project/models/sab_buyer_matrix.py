@@ -5,11 +5,14 @@ from math import isfinite
 from odoo import Command, _, fields, models
 from odoo.exceptions import ValidationError
 
-from .sab_bom_material_control import _purchaser
+from .sab_bom_material_control import _REVIEWED_NTG, _purchaser
 from .sab_material_logic import fingerprint, material_key
 from .sab_material_matrix import matrix_data
 from .sab_material_matrix_costs import _amount
-from .sab_native_stock_extra import _check_extra_article, _ledger_unit
+from .sab_free_stock_aggregation import _SPECIAL, order_has_booking_history
+from .sab_minimum_stock_native_ordering import apply_native_shared_topup
+from .sab_native_stock_extra import _check_extra_article, _check_purchase_ntg_review, _ledger_unit
+from .sab_purchase_line_assignment_guard import _lock_requirement_identities
 from .sab_technical_matrix import _number
 from .sab_technical_matrix_diff import cabinet_review, validate_edits
 
@@ -17,6 +20,119 @@ from .sab_technical_matrix_diff import cabinet_review, validate_edits
 def _total(rows):
     value = _amount(rows, False)
     return float(value) if value is not None else None
+
+
+def _editable_ntg(line):
+    """Only unpriced extras still belonging to the open internal revision."""
+    if line.sab_extra_material_usage != "ntg" and not line.sab_purchase_ntg_revision_id:
+        return True
+    # Inspect the commercial status without granting sales access to purchasing.
+    source = line.sudo()
+    origin = source.bom_id.order_id
+    review = source.sab_purchase_ntg_revision_id
+    if (source.sab_extra_material_usage != "ntg" or not review or not review.sab_purchase_ntg_review
+            or source.source_cabinet_line_id.sab_extra_material_usage != "ntg"
+            or origin.sab_purchase_ntg_open_review_id != review or review.sab_purchase_ntg_no_bill_at
+            or source.sab_purchase_ntg_calculation_ids):
+        return False
+    try:
+        _check_purchase_ntg_review(origin, review)
+    except ValidationError:
+        return False
+    return True
+
+
+def _draft_open(order, company):
+    return bool(order.state == "draft" and order.sab_is_suite_order and order.company_id == company
+                and not (order.sab_order_sent_at or order.sab_order_dispatch_state
+                         or order.sab_order_mail_id or order.sab_order_digest or order.date_approve
+                         or order.sab_supplier_confirmation_state != "none"
+                         or order.sab_supplier_confirmation_number or order.sab_supplier_confirmation_date
+                         or order.sab_supplier_confirmation_file or order_has_booking_history(order)))
+
+
+def _draft_terms(line):
+    """Preserve native commercial conditions, not volatile line or approval IDs."""
+    vals = dict(order_id=line.order_id.id, sequence=line.sequence, product_id=line.product_id.id,
+                product_uom_id=line.product_uom_id.id, name=line.name, date_planned=line.date_planned,
+                price_unit=line.price_unit, discount=line.discount)
+    for name in ("tax_ids", "taxes_id"):
+        if name in line._fields:
+            vals[name] = [Command.set(line[name].ids)]
+    for name in ("product_description_variants", "propagate_cancel"):
+        if name in line._fields:
+            vals[name] = line[name]
+    return vals
+
+
+def _draft_editable(line):
+    # Reject non-standard procurements that cannot safely be rebuilt.
+    return bool(line.sab_material_allocation_tracked and line.sab_purchase_requirement_id
+                and not line.display_type and line.product_uom_id == line.product_id.uom_id
+                and not any(line[name] for name in _SPECIAL if name in line._fields)
+                and not (line.sab_supplier_confirmed_quantity or line.sab_supplier_confirmed_price
+                         or line.sab_supplier_zero_quantity_confirmed or line.sab_supplier_zero_price_confirmed
+                         or line.sab_supplier_confirmed_delivery_date))
+
+
+def _create_draft_shares(model, terms, values):
+    if not values:
+        return model
+    created = model.create(values)
+    created.flush_recordset()
+    for row, vals in zip(created, values, strict=True):
+        if _draft_terms(row) != {key: vals[key] for key in terms} or row.product_qty != vals["product_qty"]:
+            raise ValidationError(_("Die Bestellkonditionen haben sich geändert. Bitte den Entwurf prüfen."))
+    return created
+
+
+def _restore_drafts(drafts, edits, env):
+    """Rebuild only affected native lines on the same locked, unsent order.
+
+    Work from allocation identities. Untouched project shares and any free-stock
+    share retain their exact quantities, including manual adjustments. Leave new
+    supplier needs to the existing preparation action, never create or send a PO.
+    """
+    if not drafts:
+        return
+    Line = env["purchase.order.line"].with_context({}, lang=env.lang, allowed_company_ids=[env.company.id])
+    recalc = env["sab.purchase.requirement"]
+    grouped = []
+    for order, terms, shares in drafts:
+        fixed, revised = [], []
+        for req, stock_id, qty, old_qty, old_price in shares:
+            vals = dict(terms, product_qty=qty)
+            if req:
+                vals["sab_purchase_requirement_id"] = req.id
+                if req.bom_line_id.id in edits:
+                    if req.state == "cancel":
+                        continue
+                    if req.unit_purchase_price != old_price:
+                        if terms["discount"]:
+                            raise ValidationError(_("Bitte zuerst den zusätzlichen Rabatt im Bestellentwurf klären."))
+                        vals["price_unit"] = req.unit_purchase_price
+                    if req.quantity != old_qty:
+                        if req.quantity_to_order > 0:
+                            recalc |= req
+                            revised.append((req, vals))
+                        continue
+            else:
+                vals["sab_free_stock_article_id"] = stock_id
+            fixed.append(vals)
+        # The shared minimum-stock calculation must already see all fixed
+        # stock and project commitments or it could add the same top-up twice.
+        grouped.append((order, terms, _create_draft_shares(Line, terms, fixed), revised))
+    route = apply_native_shared_topup(recalc) if recalc else False
+    for order, terms, fixed, revised in grouped:
+        if route and revised and (order.picking_type_id.id != route or order.dest_address_id):
+            raise ValidationError(_("Der Lagerweg passt nicht zur Mindestbestandsauffüllung."))
+        values = [dict(vals, product_qty=req.quantity_to_order) for req, vals in revised if req.quantity_to_order]
+        created = fixed | _create_draft_shares(Line, terms, values)
+        if len(created) > 1:
+            order._sab_consolidate_material_lines(only_line_ids=created.ids)
+    for order in Line.env["purchase.order"].browse(sorted({order.id for order, *_ in drafts})):
+        order.invalidate_recordset(["order_line"])
+        order._sab_check_bound_purchase_sources()
 
 
 class BuyerMatrix(models.Model):
@@ -70,8 +186,13 @@ class BuyerMatrix(models.Model):
             raise ValidationError(_("Material ohne eindeutigen Verteiler. Bitte unter Details prüfen."))
         sources = self.line_ids.source_cabinet_line_id
         sources.check_access("read")
+        # A newly prepared or edited draft also invalidates a previously opened grid.
+        links = self.purchase_requirement_ids.sudo().odoo_purchase_line_id.sorted("id")
+        purchases = [(line.id, line.order_id.id, line.order_id.state, line.order_id.sab_order_dispatch_state,
+                      line.order_id.sab_purchase_membership_revision, line.sab_purchase_line_revision,
+                      line.write_date, line.product_qty, line.price_unit, line.discount) for line in links]
         version = fingerprint([dict(id=self.id, user=self.env.uid, company=self.env.company.id,
-                                    revision=self.sab_material_revision, cabinets=cabinets.ids,
+                                    revision=self.sab_material_revision, cabinets=cabinets.ids, purchases=purchases,
                                     rows=rows, sources=[s._sab_material_row() for s in sources.sorted("id")])])
         return cabinets, rows, version
 
@@ -87,15 +208,67 @@ class BuyerMatrix(models.Model):
         moved = self.env["stock.move"].sudo().search([
             ("sab_purchase_requirement_id", "in", reqs.ids), ("state", "!=", "cancel")
         ]).sab_purchase_requirement_id
+        orders = reqs.odoo_purchase_line_id.order_id
+        drafts = orders.filtered(lambda order: _draft_open(order, self.env.company))
         protected = (moved | reqs.filtered(lambda r: r.state not in ("open", "cancel")
-                     or r.purchase_order_line_id or r.odoo_purchase_line_id or r.sab_commission_batch_id
+                     or r.purchase_order_line_id or r.stock_movement_id or r.sab_commission_batch_id
+                     or (r.odoo_purchase_line_id and (r.state != "open" or r.odoo_purchase_line_id.order_id not in drafts
+                         or not _draft_editable(r.odoo_purchase_line_id)))
                      or any(m.movement_type not in ("reserve", "release") for m in r.stock_movement_ids)))
         locked = set(protected.bom_line_id.ids)
         for line in lines:
             if (line.id in locked or line.source_cabinet_bom_id.id in held or not line.source_cabinet_line_id
-                    or line.sab_extra_material_usage == "ntg" or line.sab_purchase_ntg_revision_id):
+                    or not _editable_ntg(line)):
                 blocked.add((line.source_cabinet_bom_id.id, material_key(line._sab_material_row())))
         return held, blocked
+
+    def _sab_buyer_draft_plan(self, lines, lock):
+        """Check each reciprocal link before touching an existing order."""
+        reqs = self.env["sab.purchase.requirement"].sudo().search([
+            ("bom_line_id", "in", lines.ids)]).with_env(self.env)
+        reqs.check_access("write")
+        if lock:
+            _lock_requirement_identities(reqs)
+        linked = reqs.filtered("odoo_purchase_line_id")
+        drafts = linked.odoo_purchase_line_id
+        self._sab_check_changeable_material(lines - linked.bom_line_id)
+        if not drafts:
+            return drafts, []
+        orders = drafts.order_id
+        orders.check_access("write")
+        drafts.check_access("unlink")
+        orders._sab_check_purchase_action_user()
+        if lock:
+            orders._sab_lock_membership_heads()
+            orders.invalidate_recordset()
+            orders.order_line._sab_lock_membership_change()
+            orders.order_line.invalidate_recordset()
+        if any(not _draft_open(order.sudo(), self.env.company) for order in orders):
+            raise ValidationError(_("Nur unversendete Bestellentwürfe ohne Folgebelege sind änderbar."))
+        drafts._sab_check_current_material_identity()
+        related = drafts._sab_material_requirements()
+        related.check_access("write")
+        if lock:
+            _lock_requirement_identities(related)
+        if (linked - related or any(r.bom_line_id.bom_id != r.bom_id or r.state != "open"
+                or r.purchase_order_line_id or r.sab_commission_batch_id or r.stock_movement_id
+                or r.bom_line_id.sab_material_removed or r.quantity != r.bom_line_id.quantity
+                or r.unit_purchase_price != r.bom_line_id.unit_purchase_price
+                or r.supplier_product_id != r.bom_line_id.supplier_product_id
+                or any(m.movement_type not in ("reserve", "release") for m in r.sudo().stock_movement_ids)
+                for r in related)):
+            raise ValidationError(_("Die Bestellzuordnungen sind nicht mehr offen oder nicht eindeutig."))
+        orders._sab_check_bound_purchase_sources()
+        plan = []
+        for line in drafts.sorted("id"):
+            if not _draft_editable(line):
+                raise ValidationError(_("Diese Bestellposition hat zusätzliche Buchungs- oder Lieferbedingungen."))
+            shares = []
+            for part in line._sab_allocation_rows().sorted("id"):
+                req = part.requirement_id.with_env(self.env)
+                shares.append((req, part.stock_article_id.id, part.quantity, req.quantity, req.unit_purchase_price))
+            plan.append((line.order_id, _draft_terms(line), shares))
+        return drafts, plan
 
     def _sab_buyer_articles(self, domain, limit=None):
         """Only offer articles eligible for the native project-demand wizard."""
@@ -168,6 +341,10 @@ class BuyerMatrix(models.Model):
                 suppliers[key].add(line.supplier_product_id.supplier_id.name or "")
             cells[key][str(cid)].append(dict(id=line.id, qty=line.quantity, price=line.unit_purchase_price,
                 editable=writable, label=" · ".join(filter(None, (row.get("lv"), row.get("bmk"))))))
+        # An empty cabinet can receive its first article. An already priced
+        # supplement is still read-only, even if its draft allows additions.
+        present = {row["cabinet_id"] for row in current if not row["removed"]}
+        editable.update(set(cabinets.ids) - present - held)
         # A product with multiple valid suppliers requires explicit selection.
         candidates = defaultdict(list)
         product_ids = {row["odoo_product_id"] for row in current if not row["removed"] and row["odoo_product_id"]}
@@ -265,13 +442,14 @@ class BuyerMatrix(models.Model):
             groups[edit["key"]][lid] = (qty, price)
         if not additions and (not groups or not any(not row["removed"] for row in proposed.values())):
             raise ValidationError(_("Bitte Material ändern. Mindestens eine Position muss im Verteiler verbleiben."))
+        held, blocked = self._sab_buyer_locked_lines(cabinets)
+        affected = self.env["sab.project.bom.line"]
         for key in groups:
             lines = self._sab_matrix_group_for_key(key).line_ids.filtered(lambda l: l.source_cabinet_bom_id == cabinet)
-            if (not set(groups[key]).issubset(lines.ids) or any(
-                    not l.source_cabinet_line_id or l.sab_purchase_ntg_revision_id
-                    or l.sab_extra_material_usage == "ntg" for l in lines)):
-                raise ValidationError(_("Diese Materialzuordnung ist geschützt."))
-            self._sab_check_changeable_material(lines)
+            if (cabinet.id in held or (cabinet.id, key) in blocked or not set(groups[key]).issubset(lines.ids)):
+                raise ValidationError(_("Diese Materialzuordnung ist geschützt. Prüfen Sie Bestellung, Buchungen und Nachtragskalkulation."))
+            affected |= lines
+        draft_lines, drafts = self._sab_buyer_draft_plan(affected, lock)
         extra_rows = [row for row, _, _label in additions]
         after = list(proposed.values()) + extra_rows
         review = cabinet_review(cabinet.id, cabinet.cabinet_line_id.description or cabinet.name, before, after, numbers)
@@ -283,9 +461,21 @@ class BuyerMatrix(models.Model):
         technical_known, technical = self._sab_material_technical_rows()
         data = dict(cabinet=review, previous=_total(rows), current=_total(reviewed),
                     offer=_total(baseline) if known else None, technical=_total(technical) if technical_known else None)
+        data["draft_orders"] = draft_lines.order_id.sorted("id").mapped("name")
+        # A buyer may retire uncalculated material, but never cancel a sales
+        # draft. Warn before the last active source is retired. A replacement
+        # added in this save joins the same open review before removals.
+        removed = affected.sudo().filtered(lambda line: proposed[line.id]["removed"])
+        data["empty_ntg_review"] = not any(usage == "project_ntg" for _, usage, _ in additions) and any(
+            not any(not row.sab_material_removed for row in revision.sab_purchase_ntg_source_ids - removed)
+            for revision in removed.sab_purchase_ntg_revision_id)
+        purchase = [(order.id, order.write_date, terms,
+                     [(r.id, stock_id, qty, old_qty, old_price, r.quantity_to_order, r.quantity_to_order_manual,
+                       r.include_minimum_stock_replenishment) for r, stock_id, qty, old_qty, old_price in shares])
+                    for order, terms, shares in drafts]
         data["token"] = fingerprint([dict(id=cabinet_id, version=current, changes=changes, preview=data,
-                                          articles=list(articles.values()))])
-        return data, groups, additions
+                                          drafts=purchase, articles=list(articles.values()))])
+        return data, groups, additions, draft_lines, drafts
 
     def action_sab_buyer_review(self, version, cabinet_id, changes):
         return self._sab_buyer_plan(version, cabinet_id, changes)[0]
@@ -294,7 +484,7 @@ class BuyerMatrix(models.Model):
         if confirmed is not True or not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
             raise ValidationError(_("Bitte Änderungsgrund eintragen und die Änderungen bestätigen."))
         with self.env.cr.savepoint():
-            review, groups, additions = self._sab_buyer_plan(version, cabinet_id, changes, lock=True)
+            review, groups, additions, draft_lines, drafts = self._sab_buyer_plan(version, cabinet_id, changes, lock=True)
             if review["token"] != token:
                 raise ValidationError(_("Die Mengen oder Kosten haben sich geändert. Bitte erneut prüfen."))
             # Add first so a replacement may remove the last former material.
@@ -305,6 +495,10 @@ class BuyerMatrix(models.Model):
                                   article_id=row["supplier_product_id"], package_usage=usage,
                                   quantity=row["quantity"], price_unit=row["unit_purchase_price"],
                                   reason=reason.strip())).action_add()
+            # Normal ORM unlink clears all inverse demand links and invalidates
+            # old approval scopes. A failed edit or rebuild rolls back everything.
+            if draft_lines:
+                draft_lines.unlink()
             Editor = self.env["sab.bom.material.edit"].with_context({}, lang=self.env.lang,
                 allowed_company_ids=[self.env.company.id])
             for key, edits in groups.items():
@@ -315,5 +509,16 @@ class BuyerMatrix(models.Model):
                 commands = [Command.update(selected[lid], dict(quantity=qty, unit_purchase_price=price)
                             if qty else dict(remove=True)) for lid, (qty, price) in edits.items()]
                 wizard.write({"line_ids": commands, "confirm_allocation": True})
-                wizard.action_apply()
+                allowed = {}
+                for line in group.line_ids.filtered(lambda l: l.id in edits and l.sab_extra_material_usage == "ntg"):
+                    if not _editable_ntg(line):
+                        raise ValidationError(_("Dieser Nachtrag wurde bereits bearbeitet. Bitte die Matrix neu öffnen."))
+                    qty, price = edits[line.id]
+                    allowed[line.id] = allowed[line.source_cabinet_line_id.id] = (qty, price, not qty)
+                scope = _REVIEWED_NTG.set((self.env.cr, self.env.uid, allowed))
+                try:
+                    wizard.action_apply()
+                finally:
+                    _REVIEWED_NTG.reset(scope)
+            _restore_drafts(drafts, {lid for edits in groups.values() for lid in edits}, self.env)
             return self.action_sab_buyer_grid()

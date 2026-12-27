@@ -502,4 +502,5 @@ class PurchaseNtgCandidateSelection(models.Model):
     @staticmethod
     def _sab_ntg_open_review(revision):
         return {'type': 'ir.actions.act_window', 'name': _('Technischer Nachtragsentwurf'),
-                'res_model': 'sale.order', 'res_id': revision.id, 'view_mode': 'form', 'target': 'current'}
+                'res_model': 'sale.order', 'res_id': revision.id, 'view_mode': 'form',
+                'views': [(False, 'form')], 'target': 'current'}

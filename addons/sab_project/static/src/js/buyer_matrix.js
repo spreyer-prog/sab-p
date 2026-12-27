@@ -253,9 +253,13 @@ export class BuyerMatrix extends TechnicalMatrix {
         }
         this.state.busy = true;
         try {
+            const drafts = this.state.review.draft_orders || [];
             this.setGrid(await this.rpc("apply", this.version, this.state.correction.id,
                 Object.values(this.state.edits), this.state.review.token, this.state.reason, true));
-            this.notification.add(_t("Kosten freigegeben. Einzelstückliste und Gesamtstückliste sind aktualisiert."), { type: "success" });
+            const message = drafts.length
+                ? _t("Kosten freigegeben. Stücklisten und Bestellentwürfe aktualisiert (%s). Kein Versand.", drafts.join(", "))
+                : _t("Kosten freigegeben. Einzelstückliste und Gesamtstückliste sind aktualisiert.");
+            this.notification.add(message, { type: "success" });
         } finally {
             this.state.busy = false;
         }

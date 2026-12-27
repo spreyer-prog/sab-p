@@ -402,7 +402,7 @@ class _CommercialDifference(Exception):
 class PurchaseOrderSabMaterialGrouping(models.Model):
     _inherit = 'purchase.order'
 
-    def _sab_consolidate_material_lines(self, *, new_draft=False, only_line_id=None):
+    def _sab_consolidate_material_lines(self, *, new_draft=False, only_line_id=None, only_line_ids=None):
         from .sab_free_stock_aggregation import (
             order_has_booking_history, order_commercial_totals, same_commercial_totals,
         )
@@ -424,6 +424,11 @@ class PurchaseOrderSabMaterialGrouping(models.Model):
         lines.invalidate_recordset()
         if order_has_booking_history(self):
             return False
+        if only_line_ids is not None:
+            # A correction must never recombine unrelated commercial lines.
+            lines = lines.filtered(lambda row: row.id in only_line_ids)
+            if set(lines.ids) != set(only_line_ids):
+                raise ValidationError(_(_ERROR))
         # The add-article action may group only the compatible set containing
         # its newly created stock row, never unrelated existing draft groups.
         if only_line_id is not None:

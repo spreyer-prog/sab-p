@@ -17,6 +17,7 @@ from .sab_project_bom import SabProjectBomLine
 from .sab_material_logic import aggregate, comparison, fingerprint, totals, validate_change
 
 _SERVICE = ContextVar('sab_material_control_service', default=False)
+_REVIEWED_NTG = ContextVar('sab_material_reviewed_ntg', default=None)
 _PROTECTED = {'sab_material_baseline', 'sab_material_baseline_known',
               'sab_material_recheck', 'sab_material_release_ek', 'sab_material_release_known',
               'sab_material_release_rows', 'sab_material_release_rows_known',
@@ -579,8 +580,16 @@ class MaterialBomLine(models.Model):
         """Only called after role, allocation, history and concurrency validation."""
         if not _SERVICE.get():
             raise AccessError(_('Kein freigegebener Materialänderungsvorgang.'))
-        if self.filtered(lambda line: line.sab_extra_material_usage == 'ntg'):
-            raise ValidationError(_('Nachtragsmaterial muss vor einer Mengen-/Artikeländerung mit dem Nachtragsentwurf abgestimmt werden.'))
+        for line in self.filtered(lambda l: l.sab_extra_material_usage == 'ntg'):
+            # No client context can authorize this. The locked buyer matrix
+            # binds both physical and procurement rows to the reviewed values.
+            scope = _REVIEWED_NTG.get()
+            immutable = ('product_id', 'odoo_product_id', 'unit', 'optional', 'supplier_product_id', 'note')
+            expected = (values.get('quantity'), values.get('unit_purchase_price'), values.get('sab_material_removed'))
+            if (not scope or scope[0] is not self.env.cr or scope[1] != self.env.uid
+                    or scope[2].get(line.id) != expected
+                    or any(values.get(k) != getattr(line[k], 'id', line[k]) for k in immutable)):
+                raise ValidationError(_('Nachtragsmaterial muss vor einer Mengen-/Artikeländerung mit dem Nachtragsentwurf abgestimmt werden.'))
         allowed = {'product_id', 'odoo_product_id', 'quantity', 'unit', 'optional',
                    'unit_purchase_price', 'supplier_product_id', 'note', 'sab_material_removed'}
         if set(values) - allowed:

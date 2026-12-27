@@ -3,9 +3,10 @@ from math import isfinite
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
-from odoo.fields import Command
+from odoo.fields import Command, Domain
 
 from .sab_native_stock_extra import _check_purchase_ntg_review
+from .sab_purchase_ntg_scope import review_has_active_material
 from .sab_purchase_ntg_calculation import _exact_ntg_quantity, _assert_ntg_transferred_price
 
 
@@ -30,8 +31,10 @@ def _manual_values(description, minutes, confirmed):
     description = (description or '').strip()
     if not description:
         raise ValidationError(_('Bitte einen Angebotstext für den neuen Kalkulationsartikel eingeben.'))
-    if not confirmed or not isfinite(minutes) or minutes < 0:
-        raise ValidationError(_('Bitte die nichtnegative Arbeitszeit je Materialeinheit ausdrücklich bestätigen.'))
+    if not isfinite(minutes) or minutes < 0:
+        raise ValidationError(_('Bitte eine gültige Arbeitszeit ab 0 Minuten eingeben.'))
+    if minutes == 0 and not confirmed:
+        raise ValidationError(_('Bitte Minuten je Einheit eingeben oder „Ohne Arbeitszeit kalkulieren“ auswählen.'))
     return description, minutes
 
 
@@ -117,17 +120,104 @@ def _manual_source_review(source):
     return origin, review
 
 
+class PurchaseNtgEmptyDraft(models.Model):
+    _inherit = 'sale.order'
+
+    sab_ntg_empty_draft = fields.Boolean(compute='_compute_ntg_empty_draft', compute_sudo=False)
+
+    @api.depends('state', 'sab_purchase_ntg_review', 'sab_purchase_ntg_source_ids.sab_material_removed',
+                 'sab_purchase_ntg_source_ids.source_cabinet_line_id.sab_material_removed')
+    def _compute_ntg_empty_draft(self):
+        for review in self:
+            review.sab_ntg_empty_draft = bool(review.sab_purchase_ntg_review and review.state == 'draft'
+                and review.sab_purchase_ntg_source_ids and not review_has_active_material(review))
+
+
 class PurchaseNtgManualSource(models.Model):
     _inherit = 'sab.project.bom.line'
 
-    def action_sab_manual_purchase_ntg(self):
+    def _sab_ntg_unpriced_source(self):
         self.ensure_one()
         _manual_source_review(self)
         if self.sab_purchase_ntg_calculation_ids:
             raise ValidationError(_('Für dieses Zusatzmaterial ist bereits eine Nachtragsposition vorhanden.'))
-        wizard = self.env['sab.purchase.ntg.manual'].create({'source_id': self.id})
+
+    def action_sab_open_ntg_catalogue(self):
+        self._sab_ntg_unpriced_source()
+        return {'type': 'ir.actions.act_window', 'name': _('Kalkulationsdatenbank · %s') % self.sab_cabinet_label,
+                'res_model': 'sab.calculation.item', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.sab_ntg_catalogue_list').id, 'list')],
+                'search_view_id': (self.env.ref('sab_project.sab_ntg_catalogue_search').id, 'search'),
+                'domain': [('active', '=', True)], 'target': 'new',
+                'context': {'sab_ntg_source_id': self.id}}
+
+    def action_sab_manual_purchase_ntg(self):
+        return self._sab_open_ntg_manual()
+
+    def _sab_open_ntg_manual(self, template=None):
+        self._sab_ntg_unpriced_source()
+        vals = {'source_id': self.id, 'work_minutes': 0.0, 'confirm_time': False}
+        if template:
+            template.check_access('read')
+            vals.update(template_id=template.id, description=template.quotation_text or template.name,
+                        work_minutes=template.total_time_minutes)
+        wizard = self.env['sab.purchase.ntg.manual'].create(vals)
         return {'type': 'ir.actions.act_window', 'name': _('Manuelle Nachtragskalkulation'),
-                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form', 'target': 'new'}
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
+                'views': [(False, 'form')], 'target': 'new'}
+
+
+class PurchaseNtgCatalogue(models.Model):
+    _inherit = 'sab.calculation.item'
+
+    sab_ntg_lookup = fields.Char(string='Artikel, Nummer oder Suchbegriff',
+        compute='_compute_ntg_lookup', search='_search_ntg_lookup')
+
+    @api.depends('name')
+    def _compute_ntg_lookup(self):
+        for item in self:
+            item.sab_ntg_lookup = item.name
+
+    def _search_ntg_lookup(self, operator, value):
+        if operator not in ('ilike', 'like', '=ilike', '=like') or not isinstance(value, str):
+            return NotImplemented
+        return Domain.OR(Domain(key, operator, value) for key in (
+            'calculation_number', 'name', 'quotation_text', 'standard_odoo_product_id.default_code',
+            'product_line_ids.odoo_product_id.default_code', 'product_line_ids.product_id.odoo_product_id.default_code',
+            *('search_term_%02d' % n for n in range(1, 21))))
+
+    def _sab_catalogue_source(self):
+        source_id = self.env.context.get('sab_ntg_source_id')
+        if type(source_id) is not int or source_id <= 0:
+            raise ValidationError(_('Bitte die Kalkulationsdatenbank aus der Nachtragsposition öffnen.'))
+        source = self.env['sab.project.bom.line'].browse(source_id).exists()
+        if not source:
+            raise ValidationError(_('Das Zusatzmaterial existiert nicht mehr.'))
+        source._sab_ntg_unpriced_source()
+        return source
+
+    def action_sab_ntg_exact_matches(self):
+        source = self._sab_catalogue_source()
+        action = source.action_sab_find_purchase_ntg_calculation_items()
+        if not self.env[action['res_model']].search_count(action['domain'], limit=1):
+            raise ValidationError(_('Kein Artikel ist mit diesem Produkt verknüpft. Bitte einen Kalkulationsartikel als Vorlage auswählen.'))
+        return action
+
+    def action_sab_ntg_choose_item(self):
+        self.ensure_one()
+        self.check_access('read')
+        source = self._sab_catalogue_source()
+        if not self.active:
+            raise ValidationError(_('Der Kalkulationsartikel ist archiviert.'))
+        # Only the existing exact-material path may reuse a live catalogue item's
+        # component links. For all other items prepare an editable time/text copy.
+        exact = source.action_sab_find_purchase_ntg_calculation_items()
+        candidate = self.env[exact['res_model']].search(
+            exact['domain'] + [('calculation_item_id', '=', self.id)], limit=1)
+        if candidate and candidate.sab_purchase_ntg_preview_total_vk:
+            exact['domain'] = [('id', '=', candidate.id)]
+            return exact
+        return source._sab_open_ntg_manual(template=self)
 
 
 class PurchaseNtgManual(models.TransientModel):
@@ -135,22 +225,30 @@ class PurchaseNtgManual(models.TransientModel):
     _description = 'Manuelle Einkaufs-Nachtragskalkulation'
 
     source_id = fields.Many2one('sab.project.bom.line', required=True, readonly=True, ondelete='cascade')
+    template_id = fields.Many2one('sab.calculation.item', string='Vorlage', readonly=True, ondelete='set null')
     source_snapshot = fields.Json(readonly=True, copy=False)
     pricing_snapshot = fields.Json(readonly=True, copy=False)
+    review_id = fields.Many2one(related='source_id.sab_purchase_ntg_revision_id', readonly=True)
     cabinet_id = fields.Many2one(related='source_id.source_cabinet_bom_id', readonly=True)
     product_id = fields.Many2one('product.product', compute='_compute_product_id', readonly=True)
     quantity = fields.Float(related='source_id.quantity', readonly=True)
     unit = fields.Selection(related='source_id.unit', readonly=True)
     unit_ek = fields.Float(related='source_id.unit_purchase_price', readonly=True)
     description = fields.Char(string='Angebotstext / neuer Kalkulationsartikel', required=True)
-    work_minutes = fields.Float(string='Gesamte Arbeitszeit je Materialeinheit (min)', default=0.0)
-    confirm_time = fields.Boolean(string='Arbeitszeit bewusst festgelegt (auch 0 Minuten)', default=False)
+    work_minutes = fields.Float(string='Minuten je Einheit', default=0.0)
+    confirm_time = fields.Boolean(string='Ohne Arbeitszeit kalkulieren', default=False)
     result_line_id = fields.Many2one('sab.offer.calculation.line', readonly=True, copy=False, ondelete='set null')
 
     preview_ready = fields.Boolean(compute='_compute_manual_preview', compute_sudo=False)
     preview_status = fields.Char(string='Preisvorschau', compute='_compute_manual_preview', compute_sudo=False)
+    preview_total_minutes = fields.Float(string='Minuten gesamt', compute='_compute_manual_preview', compute_sudo=False)
     preview_unit_vk = fields.Char(string='NTG-VK netto je Einheit', compute='_compute_manual_preview', compute_sudo=False)
     preview_total_vk = fields.Char(string='NTG-VK netto gesamt', compute='_compute_manual_preview', compute_sudo=False)
+
+    @api.onchange('work_minutes')
+    def _onchange_manual_work_minutes(self):
+        if self.work_minutes:
+            self.confirm_time = False
 
     @api.depends('source_id', 'source_snapshot', 'pricing_snapshot', 'description', 'work_minutes',
                  'confirm_time', 'result_line_id', 'source_id.quantity', 'source_id.unit_purchase_price',
@@ -166,13 +264,14 @@ class PurchaseNtgManual(models.TransientModel):
     def _compute_manual_preview(self):
         for wizard in self:
             wizard.preview_ready = False
-            wizard.preview_status = _('Arbeitszeit bestätigen')
+            wizard.preview_status = _('Kein Zusatzmaterial ausgewählt.')
+            wizard.preview_total_minutes = False
             wizard.preview_unit_vk = False
             wizard.preview_total_vk = False
             if wizard.result_line_id:
                 wizard.preview_status = _('Bereits übernommen')
                 continue
-            if not wizard.confirm_time or not wizard.source_id:
+            if not wizard.source_id:
                 continue
             wizard.preview_status = _('Prüfen')
             try:
@@ -185,9 +284,10 @@ class PurchaseNtgManual(models.TransientModel):
                 if wizard.source_snapshot != _manual_snapshot(source):
                     raise ValidationError(_('Der Materialstand wurde geändert. Bitte den Dialog erneut öffnen.'))
                 _manual_check_pricing_snapshot(wizard, review)
-                _ek, _qty, unit_vk, total_vk = _manual_preview_values(
+                _ek, quantity, unit_vk, total_vk = _manual_preview_values(
                     self.env['sab.offer.calculation.line'], review, source, minutes)
                 currency = review.currency_id
+                wizard.preview_total_minutes = quantity * minutes
                 wizard.preview_unit_vk = '%.*f %s' % (currency.decimal_places, currency.round(unit_vk), currency.name)
                 wizard.preview_total_vk = '%.*f %s' % (currency.decimal_places, currency.round(total_vk), currency.name)
                 wizard.preview_status = _('Berechnet')
@@ -224,10 +324,12 @@ class PurchaseNtgManual(models.TransientModel):
         return super().create(prepared)
 
     def write(self, vals):
-        if {'source_id', 'source_snapshot', 'pricing_snapshot', 'result_line_id'}.intersection(vals):
+        if {'source_id', 'template_id', 'source_snapshot', 'pricing_snapshot', 'result_line_id'}.intersection(vals):
             raise AccessError(_('Nachtragsquelle und Ergebnis sind festgeschrieben.'))
         if self.filtered('result_line_id'):
             raise ValidationError(_('Diese Nachtragskalkulation wurde bereits übernommen.'))
+        if 'work_minutes' in vals and (vals['work_minutes'] or 'confirm_time' not in vals):
+            vals = dict(vals, confirm_time=False)
         return super().write(vals)
 
     def action_apply(self):
@@ -249,8 +351,7 @@ class PurchaseNtgManual(models.TransientModel):
             existing = source.sab_purchase_ntg_calculation_ids
             if existing:
                 if existing == self.result_line_id and existing.order_id == review:
-                    return {'type': 'ir.actions.act_window', 'res_model': 'sale.order',
-                            'res_id': review.id, 'view_mode': 'form', 'target': 'current'}
+                    return self.env['sab.calculation.item.line']._sab_ntg_open_review(review)
                 raise ValidationError(_('Für dieses Zusatzmaterial ist bereits eine Nachtragsposition vorhanden.'))
             if self.result_line_id:
                 raise ValidationError(_('Das Ergebnis ist nicht mehr eindeutig zugeordnet.'))
@@ -259,7 +360,11 @@ class PurchaseNtgManual(models.TransientModel):
             preview = _manual_preview_values(self.env['sab.offer.calculation.line'], review, source, minutes)
             # Deliberately create a new ordinary master item only on this explicit
             # action; do not mutate a shared article or bypass its normal ACL.
-            item = self.env['sab.calculation.item'].create(_manual_item_values(source, description, minutes))
+            values = _manual_item_values(source, description, minutes)
+            if self.template_id:
+                self.template_id.check_access('read')
+                values['notes'] += '\n' + _('Vorlage für Text und Zeit: %s') % self.template_id.calculation_number
+            item = self.env['sab.calculation.item'].create(values)
             candidate = item.product_line_ids.ensure_one()
             action = candidate.with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
             line = source.sab_purchase_ntg_selected_line_id

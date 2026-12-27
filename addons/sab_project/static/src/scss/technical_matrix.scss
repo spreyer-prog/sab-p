@@ -96,6 +96,18 @@
             max-width: 150px;
             text-align: center;
             overflow-wrap: anywhere;
+            // Keep short cabinet names beside the lock, including on iPad Safari.
+            .sab_hold_to_unlock {
+                min-width: 82px;
+                max-width: 137px;
+                white-space: normal;
+                overflow-wrap: normal;
+                > span:last-child {
+                    min-width: 4ch;
+                    overflow-wrap: break-word;
+                    text-align: left;
+                }
+            }
             small {
                 display: block;
                 font-weight: 400;
