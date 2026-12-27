@@ -1875,11 +1875,11 @@ class TestCabinetFirstBom(TransactionCase):
     def test_production_wallboard_selection(self):
         from odoo.exceptions import AccessError
 
-        def board(login, role):
+        def board(login, *roles):
             user = self.env['res.users'].with_context(no_reset_password=True).create({
                 'name': 'SYN ' + login, 'login': login + '@example.invalid',
                 'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
-                'group_ids': [Command.set([self.env.ref('base.group_user').id, self.env.ref(role).id])],
+                'group_ids': [Command.set([self.env.ref(role).id for role in ('base.group_user', *roles)])],
             })
             return self.env['sab.production.order'].with_user(user)
 
@@ -1941,18 +1941,34 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(job.state, 'done')
         self.assertFalse(job.sab_dispatch_approved_at)
         self.assertIn(first, keys(display))
-        # Project leadership alone does not grant read access to sale.order.
-        # The real dispatch operation also requires access to the underlying contract.
+        # Completion and dispatch approval are separate decisions. Reproduce
+        # both users' permissions independently of any default local sales ACL.
+        # Only the synthetic dispatcher has the additional inventory role.
+        approver = board('syn-wall-approval', 'project.group_project_manager', 'stock.group_stock_user')
+        self.env['ir.rule'].create({
+            'name': 'SYN Production lead without sales order access',
+            'model_id': self.env.ref('sale.model_sale_order').id,
+            'domain_force': f"[('id', '=', 0)] if user.id == {lead.env.uid} else []",
+        })
+        with self.assertRaises(AccessError):
+            order.with_user(lead.env.user).check_access('read')
+        order.with_user(approver.env.user).check_access('read')
+        self.env.invalidate_all()
+        open_job = [('id', '=', job.id), ('sab_dispatch_state', '!=', 'released')]
+        self.assertEqual(lead.search(open_job).ids, job.ids)
+        self.assertEqual(lead.browse(job.id).sab_dispatch_state, 'blocked')
+        self.assertEqual(approver.browse(job.id).sab_dispatch_state, 'ready')
         with self.assertRaises(AccessError), self.env.cr.savepoint():
-            job.with_user(lead.env.user).action_sab_release_for_dispatch()
+            lead.browse(job.id).action_sab_release_for_dispatch()
         self.assertFalse(job.sab_dispatch_approved_at)
         self.assertIn(first, keys(display))
-        # Add the existing inventory role only to this synthetic test user.
-        self.env.ref('stock.group_stock_user').write({
-            'user_ids': [Command.link(lead.env.uid)],
-        })
-        self.env.invalidate_all()
-        job.with_user(lead.env.user).action_sab_release_for_dispatch()
+        approver.browse(job.id).action_sab_release_for_dispatch()
+        self.assertEqual(job.sab_dispatch_approved_by_id.id, approver.env.uid)
+        self.assertFalse(lead.search(open_job))
+        self.assertFalse(approver.search(open_job))
+        self.assertEqual(lead.browse(job.id).sab_dispatch_state, 'released')
+        with self.assertRaises(AccessError):
+            order.with_user(lead.env.user).check_access('read')
         self.assertEqual(keys(display), {second})
         self.assertEqual(keys(lead), {second})
         self.assertNotIn(str(first), lead.sab_wallboard_snapshot()['controls'])

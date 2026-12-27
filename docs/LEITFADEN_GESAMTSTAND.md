@@ -631,7 +631,9 @@ Bei neuen Kopien und Revisionen erzeugt die SAB-P-Kalkulation ihre Verkaufszeile
 
 Beim Kalkulationsartikel werden Montagezeit, Zusatzzeit und Gesamtzeit in Minuten angezeigt. Die Zusatzzeit wird addiert. Eine Zeitkorrektur im einzelnen Nachtragsentwurf ändert weder den Artikelstamm noch den ursprünglichen Auftrag. Bei einer Mehrmenge gilt der bereits vereinbarte Stückpreis der zugehörigen Ausgangsposition.
 
-### 27.12.2026 – Fertigungsliste und Auslieferungsfreigabe (.416)
+### 27.12.2026 – Fertigungsliste und Auslieferungsfreigabe (.416 und .417)
+
+Zum Bestätigen der Auslieferungsfreigabe braucht die Projektleitung auch Leserechte für den zugehörigen Kundenauftrag. Wer nur den Fertigungsstand melden darf, kann die Freigabe nicht selbst erteilen. Nach der Freigabe entfällt der Verteiler auch für diese Person in der offenen Fertigung. Die Zugriffsrechte auf Verkaufsdaten bleiben unverändert.
 
 Unter „Technik → Fertigungsaufträge“ ist „Offene Fertigung“ voreingestellt. Solange die Auslieferungsfreigabe aussteht, bleibt auch ein fertiger Verteiler sichtbar. Mit bestätigter Freigabe entfällt er in der aktiven Liste und beim nächsten Aktualisieren im Fertigungsmonitor. Die übrigen Verteiler desselben Auftrags behalten ihren eigenen Stand. Eine ungültige frühere Freigabe erfordert eine neue Prüfung.
 

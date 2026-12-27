@@ -151,10 +151,25 @@ class SabProductionOrder(models.Model):
                  "order_id.state", "order_id.company_id", "order_id.sab_project_id",
                  "order_id.sab_purchase_ntg_review", "project_id.company_id",
                  "sab_dispatch_approved_at", "sab_dispatch_approved_by_id", "sab_dispatch_approved_scope")
-    @api.depends_context("company")
+    @api.depends_context("company", "uid")
     def _compute_sab_dispatch_state(self):
+        # A production lead may see the job without access to sales. In that
+        # case expose only whether its existing approval is still valid, just
+        # like the wallboard. Never grant approval or expose the source order.
+        readable = self._filtered_access("read")
+        allowed = set(readable.ids)
+        orders = set(readable.order_id._filtered_access("read").ids)
+        company = self.env.company
         for production in self:
-            production.sab_dispatch_state = dispatch_state(production)
+            status = "blocked"
+            if production.id in allowed:
+                if production.order_id.id in orders:
+                    status = dispatch_state(production)
+                elif production.sab_dispatch_approved_at:
+                    evidence = production.with_context({}, allowed_company_ids=company.ids).sudo()
+                    if evidence.order_id.company_id == company and dispatch_state(evidence) == "released":
+                        status = "released"
+            production.sab_dispatch_state = status
 
     @api.model
     def _search_sab_dispatch_state(self, operator, value):
@@ -171,8 +186,9 @@ class SabProductionOrder(models.Model):
         positive = states - wanted if inverse else wanted
         if not positive:
             return [] if inverse else [("id", "in", [])]
-        domain = [("state", "=", "done"), ("finished_at", "!=", False),
-                  ("order_id.company_id", "=", self.env.company.id)]
+        # Filter readable jobs first. A join on sale.order would silently
+        # omit approvals when record rules deny reading that order.
+        domain = [("state", "=", "done"), ("finished_at", "!=", False)]
         if "ready" not in positive:
             domain.append(("sab_dispatch_approved_at", "!=", False))
         elif positive == {"ready"}:
