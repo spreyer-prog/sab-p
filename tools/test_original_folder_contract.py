@@ -57,5 +57,38 @@ class OriginalFolderContract(unittest.TestCase):
                 module.package_cabinets(count, entries)
 
 
+    def test_original_print_profile_geometry_and_instructions(self):
+        ns = module.NS
+        root = ET.Element(ns + 'worksheet')
+        props = ET.SubElement(root, ns + 'sheetPr')
+        ET.SubElement(props, ns + 'pageSetUpPr', fitToPage='1')
+        ET.SubElement(root, ns + 'sheetData')
+        setup = ET.SubElement(root, ns + 'pageSetup', {'fitToWidth': '1',
+            'fitToHeight': '1', module.RID: 'rId1', 'paperSize': '9'})
+        profile = dict(paper_kind='custom', orientation='portrait', width_mm=38.,
+                       height_mm=190., margin_top_mm=2., margin_bottom_mm=3.,
+                       margin_left_mm=1., margin_right_mm=1., scale_percent=90.,
+                       copies=2, printer_name='SYN DYMO')
+        self.assertTrue(module.apply_original_print_profile(root, profile))
+        self.assertEqual((setup.get('paperWidth'), setup.get('paperHeight'),
+                          setup.get('copies'), setup.get('scale')), ('38mm', '190mm', '2', '90'))
+        self.assertNotIn(module.RID, setup.attrib)
+        self.assertNotIn('fitToWidth', setup.attrib)
+        self.assertEqual(root.find('.//' + ns + 'pageSetUpPr').get('fitToPage'), '0')
+        self.assertAlmostEqual(float(root.find(ns + 'pageMargins').get('top')), 2/25.4)
+        instructions = module.original_print_instructions({'Ordner': profile,
+            'Endprüfung': {'problem': 'Unterschiedliche Profile'}}, 3)
+        self.assertIn('Ordner: SYN DYMO, 38 × 190 mm, 2 Exemplar(e), 90 %', instructions)
+        self.assertIn('Unterschiedliche Profile', instructions)
+        self.assertIn('Materialliste: 3', instructions)
+        for override in ({'scale_percent': 9}, {'scale_percent': 90.5}, {'width_mm': float('nan')},
+                         {'margin_left_mm': 38}, {'copies': True}, {'printer_name': 'x\ny'},
+                         {'paper_kind': 'a4'}, {'problem': 'conflict'}):
+            before = ET.tostring(root)
+            with self.subTest(override=override):
+                self.assertFalse(module.apply_original_print_profile(root, dict(profile, **override)))
+                self.assertEqual(ET.tostring(root), before)
+
+
 if __name__ == "__main__":
     unittest.main()

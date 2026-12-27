@@ -902,3 +902,7 @@ Pos. 1/2: Gebuchte Material-/Lohnkosten direkt im Einlagerungsdialog übernehmen
 ## 27.12.2026 – .400: Originalmappen aller physischen Schränke
 
 Ein Sammeldownload direkt am Fertigungsauftrag für den vollständigen Schrankumfang; separate Originalmappe je physischem Schrank, vorhandener Einzel-Export wiederverwendet. Kein implizites Erzeugen, keine Freigabe, kein Druck. Ausgang .399 native CI erfolgreich (570 Tests). Neue ZIP-Helferprüfungen erfolgreich, native Kandidaten-CI und tatsächliche Originalvorlagen/Excel-Makros/Drucker/Enterprise-Abnahme offen. [Nachweis](ORIGINAL_FOLDER_BATCH_19.0.5.178.400.md).
+
+## 27.12.2026 – .401: Druckprofile in Original-Excel-Arbeitskopien
+
+Persönliche/Standard-Druckprofile übernehmen jetzt tatsächliche Blattgeometrie, Exemplare und explizite Skalierung; aufgelöste Druckernamen und Profilkonflikte im ZIP-Druckhinweis. Keine Makroausführung oder physische Druckauslösung. Ausgang .400: beide Actions grün, 571 native Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI erfolgreich. Kandidaten-CI, Original-Excel-/Treiber-/Enterprise-Abnahme offen. [Nachweis](ORIGINAL_PRINT_PROFILES_19.0.5.178.401.md).

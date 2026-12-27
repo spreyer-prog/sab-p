@@ -82,6 +82,34 @@ class ProductionDocument(models.Model):
             raise UserError('Fertigungsmappe: Seriennummer und Typenschild stimmen nicht überein.')
         return self.sab_cabinet_serial
 
+    def _sab_original_print_profiles(self):
+        """Use the current user's own effective native printing profiles."""
+        self.ensure_one()
+        self.check_access('read')
+        Profile = self.env['sab.production.print.profile']
+        keys = ('paper_kind', 'orientation', 'width_mm', 'height_mm',
+                'margin_top_mm', 'margin_bottom_mm', 'margin_left_mm', 'margin_right_mm',
+                'scale_percent', 'copies')
+
+        def snapshot(kind):
+            profile = Profile.effective_profile(kind)
+            if not profile:
+                return None
+            profile.check_access('read')
+            return dict({key: profile[key] for key in keys},
+                        printer_name=profile.resolved_printer_name())
+
+        profiles = {title: snapshot(kind) for title, kind in (
+            ('Versand', 'shipping_sheet'), ('Ordner', 'folder_label'),
+            ('Typenschild', 'nameplate'), ('Beipack', 'add_pack'),
+            ('Infoschild', 'info_sheet'), ('Kommissionierung', 'commissioning'))}
+        production, final = snapshot('production_test'), snapshot('final_inspection')
+        if production and final and production != final:
+            profiles['Endprüfung'] = {'problem': 'Fertigungsprüfung und Endkontrolle haben unterschiedliche Druckprofile.'}
+        else:
+            profiles['Endprüfung'] = final or production
+        return profiles
+
     def _sab_original_export(self):
         self.ensure_one()
         self.check_access('read')
@@ -148,7 +176,8 @@ class ProductionDocument(models.Model):
         values = (self.project_reference, self.project_name, self.cabinet_instance_label or self.cabinet_name,
                   self.customer_name, self.responsible_name,
                   self.delivery_date.strftime('%d.%m.%Y') if self.delivery_date else False)
-        return package(base64.b64decode(data), values, checks, plate, self._sab_original_material())
+        return package(base64.b64decode(data), values, checks, plate, self._sab_original_material(),
+                       profiles=self._sab_original_print_profiles())
 
 
 

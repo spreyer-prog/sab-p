@@ -551,3 +551,35 @@ class TestSabProductionPrintSelection(TransactionCase):
                 self.assertAlmostEqual(w, width, delta=1.5)
                 self.assertAlmostEqual(h, height, delta=1.5)
                 _logger.info("SAB_NATIVE_PDF_PASS: %s 1 page %.2f x %.2f mm (%s bytes)", kind, w, h, len(pdf))
+
+
+    def test_original_excel_uses_current_user_print_profiles(self):
+        from ..models.sab_original_excel import original_print_profile, original_print_instructions
+        self.production.action_prepare_production_documents()
+        document = self.production.document_ids[:1]
+        Profile = self.env['sab.production.print.profile']
+
+        def personal(kind, values):
+            profile = Profile.with_context(active_test=False).search([
+                ('user_id', '=', self.env.user.id), ('document_type', '=', kind)], limit=1)
+            if profile:
+                profile.write(dict(values, active=True))
+            else:
+                profile = Profile.create(dict(values, active=True, user_id=self.env.user.id,
+                                              document_type=kind))
+            return profile
+
+        personal('folder_label', dict(paper_kind='custom', orientation='portrait',
+            width_mm=38, height_mm=190, printer_name='SYN eigener Ordnerdrucker',
+            copies=3, scale_percent=90, margin_top_mm=2, margin_bottom_mm=0,
+            margin_left_mm=0, margin_right_mm=0))
+        personal('production_test', dict(printer_name='SYN Fertigungsprüfung'))
+        personal('final_inspection', dict(printer_name='SYN Endkontrolle'))
+        profiles = document._sab_original_print_profiles()
+        profile = original_print_profile(profiles['Ordner'])
+        self.assertEqual(profile['printer_name'], 'SYN eigener Ordnerdrucker')
+        self.assertEqual((profile['width_mm'], profile['height_mm'], profile['copies'],
+                          profile['scale_percent']), (38, 190, 3, 90))
+        self.assertIn('problem', profiles['Endprüfung'])
+        self.assertIn('SYN eigener Ordnerdrucker', original_print_instructions(profiles, 0))
+        self.assertIsNone(original_print_profile(profiles['Endprüfung']))

@@ -1,5 +1,6 @@
 """Private company templates. Preserve all unrelated OOXML parts, including VBA."""
 from hashlib import sha256
+from math import isfinite
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from lxml import etree as ET
@@ -112,7 +113,104 @@ def protocol_matches_print_identity(snapshot, identity, serial, expected_serial)
         for name in names))
 
 
-def workbook(raw, name, values, checks, plate, materials):
+def original_print_profile(profile):
+    """Normalize a readable profile without guessing unsupported Excel settings."""
+    if not isinstance(profile, dict) or profile.get('problem'):
+        return None
+    keys = ('width_mm', 'height_mm', 'margin_top_mm', 'margin_bottom_mm',
+            'margin_left_mm', 'margin_right_mm', 'scale_percent')
+    if any(type(profile.get(key)) not in (int, float) or not isfinite(profile[key]) for key in keys):
+        return None
+    orientation = profile.get('orientation')
+    paper = profile.get('paper_kind')
+    if orientation not in ('portrait', 'landscape') or paper not in ('a4', 'custom'):
+        return None
+    short, long = sorted((profile['width_mm'], profile['height_mm']))
+    width, height = (long, short) if orientation == 'landscape' else (short, long)
+    if short <= 0 or (paper == 'a4' and (short, long) != (210, 297)):
+        return None
+    margins = [profile[key] for key in keys[2:6]]
+    scale, copies = profile['scale_percent'], profile.get('copies')
+    printer = profile.get('printer_name')
+    if (any(value < 0 for value in margins) or margins[0] + margins[1] >= height
+            or margins[2] + margins[3] >= width or not 10 <= scale <= 200 or scale != int(scale)
+            or type(copies) is not int or not 1 <= copies <= 20
+            or not isinstance(printer, str) or not printer.strip() or len(printer.splitlines()) != 1):
+        return None
+    return dict(profile, width_mm=width, height_mm=height, scale_percent=int(scale),
+                printer_name=printer.strip())
+
+
+def apply_original_print_profile(root, raw_profile):
+    """Apply geometry to the exported worksheet, never alter its print area or VBA."""
+    profile = original_print_profile(raw_profile)
+    if profile is None:
+        return False
+    setup = root.find(NS+'pageSetup')
+    if setup is None:
+        raise ValueError('Originalblatt ohne Seiteneinrichtung')
+    setup.attrib.pop(RID, None)  # workstation-specific cached driver settings
+    for key in ('paperSize', 'paperWidth', 'paperHeight', 'paperUnits'):
+        setup.attrib.pop(key, None)
+    setup.attrib.update({'orientation': profile['orientation'], 'copies': str(profile['copies']),
+                         'usePrinterDefaults': '0'})
+    if profile['paper_kind'] == 'a4':
+        setup.set('paperSize', '9')
+    else:
+        setup.attrib.update({'paperWidth': f"{profile['width_mm']:g}mm",
+                             'paperHeight': f"{profile['height_mm']:g}mm"})
+    margins = root.find(NS+'pageMargins')
+    if margins is None:
+        margins = ET.Element(NS+'pageMargins', header='0', footer='0')
+        root.insert(root.index(setup), margins)
+    for key in ('top', 'bottom', 'left', 'right'):
+        margins.set(key, format(profile['margin_'+key+'_mm'] / 25.4, '.12g'))
+    # The originals use one-page fit on labels. Preserve their existing fit
+    # at the standard 100% setting; non-default explicit scale overrides it.
+    if profile['scale_percent'] != 100:
+        props = root.find(NS+'sheetPr')
+        if props is None:
+            props = ET.Element(NS+'sheetPr')
+            root.insert(0, props)
+        fit = props.find(NS+'pageSetUpPr')
+        if fit is None:
+            fit = ET.SubElement(props, NS+'pageSetUpPr')
+        fit.set('fitToPage', '0')
+        for key in ('fitToWidth', 'fitToHeight'):
+            setup.attrib.pop(key, None)
+        setup.set('scale', str(profile['scale_percent']))
+    return True
+
+
+def original_print_instructions(profiles, material_count):
+    rows = ['VlFertigungsordner.xlsx – Druckeinstellungen je Originalblatt']
+    for title, (w, h, device) in MEDIA.items():
+        raw = profiles.get(title)
+        profile = original_print_profile(raw)
+        if profile is None:
+            problem = (raw.get('problem') if isinstance(raw, dict) else None)
+            rows.append(f'{title}: {device}, {w} × {h} mm – Originalstandard; '
+                        + (problem or 'kein gültiges Excel-Druckprofil; Drucker prüfen'))
+            continue
+        scale = ('Original-Skalierung / Seitenanpassung' if profile['scale_percent'] == 100
+                 else str(profile['scale_percent']) + ' %')
+        rows.append(f"{title}: {profile['printer_name']}, {profile['width_mm']:g} × "
+                    f"{profile['height_mm']:g} mm, {profile['copies']} Exemplar(e), {scale}; "
+                    f"Ränder oben/unten/links/rechts: {profile['margin_top_mm']:g}/"
+                    f"{profile['margin_bottom_mm']:g}/{profile['margin_left_mm']:g}/"
+                    f"{profile['margin_right_mm']:g} mm")
+    rows.extend(['Drucker je Blatt in Excel wählen. Etikettenformat und Exemplare im Treiber prüfen.',
+                 'Die gültigen Profile sind in der Arbeitskopie als Seiteneinstellungen hinterlegt.',
+                 'Druckername ist eine Zuordnungshilfe, keine automatische Druckerwahl oder Druckauslösung.',
+                 'Endprüfung enthält Fertigungsprüfung und Endkontrolle auf einem Originalblatt.',
+                 'Bei unterschiedlichen Profilen die getrennten nativen PDF-Blätter verwenden.',
+                 'Arbeitskopie. Freigaben nur im Prüfprozess. Messprotokoll bei Bedarf.',
+                 'VBA der Originaldateien bleibt erhalten; keine automatische Makroausführung.',
+                 f'Materialliste: {material_count} zugeordnete Bestellpositionen.'])
+    return '\n'.join(rows) + '\n'
+
+
+def workbook(raw, name, values, checks, plate, materials, profiles=None):
     buf = BytesIO()
     with ZipFile(BytesIO(raw)) as src, ZipFile(buf, 'w', ZIP_DEFLATED) as out:
         book = ET.fromstring(src.read('xl/workbook.xml'))
@@ -162,6 +260,7 @@ def workbook(raw, name, values, checks, plate, materials):
                         if fit is None:
                             fit = ET.SubElement(props, NS+'pageSetUpPr')
                         fit.set('fitToPage','1')
+                    apply_original_print_profile(root, (profiles or {}).get(title))
             elif i == 1 and name.endswith('.xlsm'):
                 fields = original_cover_fields(values, plate)
             elif title == '(Verteiler)':
@@ -179,16 +278,12 @@ def workbook(raw, name, values, checks, plate, materials):
     return buf.getvalue()
 
 
-def package(data, values, checks, plate, materials):
+def package(data, values, checks, plate, materials, profiles=None):
     output = BytesIO()
     with ZipFile(output, 'w', ZIP_DEFLATED) as out:
         for name, raw in templates(data):
-            out.writestr(name, workbook(raw, name, values, checks, plate, materials))
-        out.writestr('Druckhinweise.txt', '\n'.join(
-            f'{title}: {device}, {w} × {h} mm' for title,(w,h,device) in MEDIA.items()
-        ) + '\nDrucker je Blatt in Excel wählen. Etikettenformat im Treiber prüfen.\n'
-            'Arbeitskopie. Freigaben nur im Prüfprozess. Messprotokoll bei Bedarf.\n'
-            f'Materialliste: {len(materials)} zugeordnete Bestellpositionen.\n')
+            out.writestr(name, workbook(raw, name, values, checks, plate, materials, profiles))
+        out.writestr('Druckhinweise.txt', original_print_instructions(profiles or {}, len(materials)))
     return output.getvalue()
 
 
