@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.BomOverviewRow" t-inherit="web.ListRenderer.RecordRow" t-inherit-mode="primary">
+        <xpath expr="//td[@t-att-name='column.name']/t[@t-if='!isInvisible']" position="before">
+            <t t-if="!isInvisible and column.name === 'name' and (record.data.sab_overview_children || []).length">
+                <button type="button" class="btn btn-link px-1 py-1 text-start o_sab_bom_toggle"
+                        t-att-aria-expanded="expandedBoms[record.resId] ? 'true' : 'false'"
+                        t-on-click.stop="() => this.toggleBom(record.resId)">
+                    <i class="fa fa-fw" t-att-class="expandedBoms[record.resId] ? 'fa-chevron-down' : 'fa-chevron-right'" aria-hidden="true"/>
+                    Gesamtstückliste <span class="badge rounded-pill bg-secondary ms-1" t-esc="record.data.sab_overview_children.length"/>
+                </button>
+            </t>
+        </xpath>
+        <xpath expr="//td[@t-att-name='column.name']/t[@t-if='!isInvisible']" position="attributes">
+            <attribute name="t-if">!isInvisible and !(column.name === 'name' and (record.data.sab_overview_children || []).length)</attribute>
+        </xpath>
+        <xpath expr="//tr[hasclass('o_data_row')]" position="after">
+            <t t-if="expandedBoms[record.resId]">
+                <tr t-foreach="record.data.sab_overview_children || []" t-as="child" t-key="child.id" class="o_sab_bom_child">
+                    <td t-att-colspan="nbCols" class="p-0">
+                        <button type="button" class="btn btn-link w-100 d-flex gap-3 justify-content-start align-items-center ps-5 py-2 text-start"
+                                t-on-click.stop="() => this.openCabinet(child)">
+                            <i class="fa fa-level-up fa-rotate-90 text-muted" aria-hidden="true"/>
+                            <span class="text-wrap text-break" t-esc="child.name"/>
+                            <small class="ms-auto text-muted" t-esc="child.status"/>
+                            <i class="fa fa-angle-right me-3" aria-hidden="true"/>
+                        </button>
+                    </td>
+                </tr>
+            </t>
+        </xpath>
+    </t>
+</templates>

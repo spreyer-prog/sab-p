@@ -606,6 +606,24 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(self.product.exists().odoo_product_id, product)
         self.assertTrue(product.exists().active)
 
+    def test_compact_technical_queue_groups_only_selected_cabinets(self):
+        order = self.order(names=('UV1', 'UV2', 'UV3', 'UV4'))
+        cabinets = self.cabinets(order)
+        cabinets[:3].action_release()
+        first = self.package(order, cabinets[:2])
+        second = self.package(order, cabinets[2:3])
+        queue = self.env.ref('sab_project.action_sab_technical_queue')
+        self.assertTrue(literal_eval(queue.context)['search_default_overview'])
+        self.assertTrue(order.action_view_sab_boms()['context']['search_default_overview'])
+        self.assertFalse(cabinets.action_sab_technical_lists()['context'].get('search_default_overview'))
+        arch = etree.fromstring(queue.search_view_id.arch.encode())
+        domain = literal_eval(arch.xpath("//filter[@name='overview']/@domain")[0])
+        visible = self.env['sab.project.bom'].search([('order_id', '=', order.id), *domain])
+        self.assertEqual(set(visible.ids), {first.id, second.id, cabinets[3].id})
+        self.assertEqual([c['id'] for c in first.sab_overview_children], cabinets[:2].ids)
+        self.assertEqual([c['id'] for c in second.sab_overview_children], cabinets[2:3].ids)
+        self.assertFalse(cabinets[3].sab_overview_children)
+
     def test_technical_views_show_only_live_quantities_and_keep_purchase_costs(self):
         order = self.order()
         boms = self.cabinets(order)

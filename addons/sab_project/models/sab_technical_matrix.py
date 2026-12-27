@@ -61,6 +61,37 @@ class TechnicalMatrix(models.Model):
     sab_technical_summary = fields.Html(
         string='Materialmatrix', compute='_compute_technical_summary', compute_sudo=False, sanitize=True)
 
+    sab_overview_children = fields.Json(
+        string='Einzelstücklisten', compute='_compute_sab_overview_children', compute_sudo=False)
+
+    @api.depends_context('uid', 'company', 'lang')
+    @api.depends('bom_scope', 'order_id', 'project_id', 'source_cabinet_bom_ids',
+                 'order_id.sab_bom_ids.name', 'order_id.sab_bom_ids.state',
+                 'order_id.sab_bom_ids.sab_engineering_status', 'order_id.sab_bom_ids.sab_cabinet_first')
+    def _compute_sab_overview_children(self):
+        # Resolve membership before pagination and never infer it from project names.
+        packages = self.filtered(lambda bom: bom.bom_scope == 'procurement')
+        totals = self.filtered(lambda bom: bom.bom_scope == 'total')
+        for bom in self:
+            bom.sab_overview_children = []
+        if not packages and not totals:
+            return
+        domain = [('id', 'in', packages.source_cabinet_bom_ids.ids)]
+        if totals:
+            domain = ['|', *domain, '&', ('order_id', 'in', totals.order_id.ids), ('sab_cabinet_first', '=', False)]
+        cabinets = self.search([('bom_scope', '=', 'cabinet'), ('state', '!=', 'cancel'), *domain], order='id')
+        labels = dict(self._fields['sab_engineering_status']._description_selection(self.env))
+        by_order = defaultdict(list)
+        for cabinet in cabinets:
+            by_order[cabinet.order_id.id, cabinet.project_id.id].append(cabinet)
+        for bom in packages | totals:
+            members = set(bom.source_cabinet_bom_ids.ids)
+            bom.sab_overview_children = [
+                {'id': child.id, 'name': child.name, 'status': labels.get(child.sab_engineering_status, '')}
+                for child in by_order[bom.order_id.id, bom.project_id.id]
+                if (child.id in members if bom.bom_scope == 'procurement' else not child.sab_cabinet_first)
+            ]
+
     @api.model
     def _sab_technical_views(self):
         return [(self.env.ref('sab_project.view_sab_technical_queue').id, 'list'),

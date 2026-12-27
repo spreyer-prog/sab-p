@@ -15,7 +15,8 @@ history_policy = run_path(str(path.with_name('sab_purchase_ntg_decision_history.
 context['effective_no_bill_snapshot'] = history_policy['effective_no_bill_snapshot']
 # Execute the actual candidate constants and helpers, not an Odoo runtime.
 constants = [n for n in parsed.body if isinstance(n, ast.Assign)
-             and all(isinstance(t, ast.Name) and t.id in ('_NO_BILL_REASON', '_NO_BILL_FIELDS', '_SOURCE_FIELDS', '_SOURCE_VALUES', '_SOURCE_DEPENDS', '_DECISION_DEPENDS') for t in n.targets)]
+             and all(isinstance(t, ast.Name) and t.id in ('_NO_BILL_REASON', '_NO_BILL_FIELDS', '_SOURCE_FIELDS',
+                 '_SOURCE_VALUES', '_SOURCE_DEPENDS', '_QUANTITY_DEPENDS', '_DECISION_DEPENDS') for t in n.targets)]
 functions = [n for n in parsed.body if isinstance(n, ast.FunctionDef)
              and n.name in ('_purchase_ntg_source_snapshot', '_no_bill_current', '_pending_purchase_ntg', '_lock_ntg_source_rows')]
 exec(compile(ast.Module(body=constants + functions, type_ignores=[]), str(path), 'exec'), context)
@@ -36,7 +37,8 @@ class NoBillDecision(unittest.TestCase):
             **{key: getattr(self.row, key) for key in ('sab_material_removed', 'sab_extra_material_usage',
                 'optional', 'odoo_product_id', 'product_id', 'quantity', 'unit', 'unit_purchase_price')})
         self.review = NS(sab_purchase_ntg_review=True, state='cancel', sab_revision_of_id=origin,
-                         sab_purchase_ntg_source_ids=[self.row], sab_purchase_ntg_no_bill_reason='SYN',
+                         sab_purchase_ntg_source_ids=[self.row], sab_calculation_line_ids=[],
+                         sab_purchase_ntg_no_bill_reason='SYN',
                          sab_purchase_ntg_no_bill_at='2026-12-13 06:00:00', sab_purchase_ntg_no_bill_by_id=NS(id=1),
                          sab_purchase_ntg_no_bill_snapshot=False, sab_purchase_ntg_no_bill_reassessments=False)
         self.order = NS(sab_purchase_ntg_review_ids=[self.review])

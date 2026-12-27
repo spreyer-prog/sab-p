@@ -137,7 +137,8 @@ class AtomicPostingTest(unittest.TestCase):
         self.env = Environment()
 
     def move(self, id, *, project=True, review=True, kind='out_refund', future=False):
-        reviews = Records([NS(sab_purchase_ntg_review=True, sab_purchase_ntg_source_ids=Records())] if review else [])
+        reviews = Records([NS(sab_purchase_ntg_review=True, sab_purchase_ntg_source_ids=Records(),
+                              sab_calculation_line_ids=Records())] if review else [])
         order = NS(id=id, sab_project_id=project, sab_purchase_ntg_review_ids=reviews,
                    sab_purchase_ntg_review=False)
         line = NS(order_id=Records([order], self.env))

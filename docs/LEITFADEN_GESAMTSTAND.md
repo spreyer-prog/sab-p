@@ -573,3 +573,7 @@ Ergänztes Projektmaterial auch bei interner Kostenübernahme beschaffen. Verfü
 Projektleitung, Administratoren und Mitglieder von „SAB-P Fertigungsleitung – Monitor verwalten“ können Projekt oder Verteiler markieren und nach Rückfrage „Ausblenden“ wählen. Die Projektauswahl umfasst auch die übrigen Seiten der aktuellen Ansicht. Die Auswahl gilt für die aktive Firma. Zurückholen über „Ausgeblendet“ → Auswahl → „Einblenden“. Projekt, Stückliste, Bestand und Fertigungsstatus bleiben dabei erhalten.
 
 „Fertig melden“ erscheint einzeln an eindeutig zugeordneten, bearbeitbaren Fertigungsaufträgen. Dafür zuerst die Mehrfachauswahl aufheben. Die regulären Prüfungen des Fertigungsauftrags gelten weiter. Bis zur Auslieferung bleibt der Verteiler im Monitor sichtbar, sofern ihn die Leitung nicht ausblendet. Die reine Monitorrolle hat nur Leserechte.
+
+### Stücklistenübersicht (.404)
+
+„Technik → Stücklistenübersicht“ und „Stücklisten öffnen“ im aktuellen Einzelstücklistenablauf starten mit dem Filter „Kompakt“. Die Zahl neben „Gesamtstückliste“ gibt die Anzahl der enthaltenen Verteiler an. Mit dem Pfeil aufklappen, die gewünschte Einzelstückliste antippen oder mit demselben Pfeil wieder schließen. Über die MA-Nummer die Gesamtstückliste öffnen. Noch nicht zusammengefasste Verteiler bleiben direkt sichtbar. Für die flache Liste den Filter „Kompakt“ entfernen.

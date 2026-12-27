@@ -41,7 +41,9 @@ class SaleOrderSabBomNavigation(models.Model):
             "view_mode": "list,form",
             "views": boms._sab_technical_views() if self.sab_bom_cabinet_first else [(False, "list"), (False, "form")],
             "domain": [("id", "in", boms.ids)],
-            "context": {"create": False},
+            "context": {"create": False, "search_default_overview": 1} if self.sab_bom_cabinet_first else {"create": False},
+            "search_view_id": (self.env.ref("sab_project.view_sab_technical_queue_search").id, "search")
+                              if self.sab_bom_cabinet_first else False,
             "target": "current",
         }
 

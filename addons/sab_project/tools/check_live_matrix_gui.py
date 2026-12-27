@@ -130,6 +130,7 @@ def seed(env):
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
         'approver_uid': approver.id, 'quote_draft': draft.id,
         'technical_queue': env.ref('sab_project.action_sab_technical_queue').id,
+        'wallboard': env.ref('sab_project.action_sab_production_wallboard').id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
         'addition': addition.id, 'addition_key': addition_key}), flush=True)
 
@@ -174,8 +175,26 @@ def approve_handover(browser, base, fixture, buyer_request, package_id, expect, 
         page.goto(f'/odoo/action-{fixture["technical_queue"]}')
         reference_cell = page.locator('td[name="procurement_reference"]').filter(
             has_text=re.compile(r'^\s*' + re.escape(reference) + r'\s*$'))
-        package_row = page.locator('tr.o_data_row').filter(has=reference_cell)
+        package_row = page.locator('tr.o_data_row:not(.o_sab_bom_child)').filter(has=reference_cell)
         expect(package_row).to_have_count(1, timeout=30000)
+        expect(page.locator('.o_searchview_facet').filter(has_text='Kompakt')).to_be_visible()
+        # Scope the check to the freshly created package. Other packages may
+        # exist in the queue, but only UV3 was selected for this handover.
+        toggle = package_row.locator('button.o_sab_bom_toggle')
+        child = package_row.locator("xpath=following-sibling::tr[1][contains(@class, 'o_sab_bom_child')]")
+        expect(toggle).to_have_attribute('aria-expanded', 'false')
+        expect(child).to_have_count(0)
+        toggle.click()
+        expect(toggle).to_have_attribute('aria-expanded', 'true')
+        expect(child).to_be_visible()
+        expect(child).to_contain_text('UV3')
+        expect(child).not_to_contain_text('UV1')
+        expect(child).not_to_contain_text('UV2')
+        page.screenshot(path=str(evidence / 'matrix-gui-bom-overview.png'), full_page=True)
+        toggle.click()
+        expect(toggle).to_have_attribute('aria-expanded', 'false')
+        expect(child).to_have_count(0)
+        print('LIVE_MATRIX_GUI_BOM_OVERVIEW_PASS: Kompakt, UV3 expanded and collapsed')
         reference_cell.click()
         summary = page.locator('.o_field_widget[name="sab_technical_summary"]')
         expect(summary.locator('.sab_technical_summary')).to_be_visible()
@@ -606,6 +625,28 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     print('LIVE_TECHNICAL_MATRIX_PASS: quantity, draft, cost review, explicit UV2 release, UV3 locked')
 
 
+def exercise_wallboard(page, expect, action_id):
+    """The disposable order has three cabinets before technical release."""
+    page.goto(f'/odoo/action-{action_id}')
+    board = page.locator('.o_sab_production_wallboard')
+    rows = board.locator('tbody tr').filter(has_text='SAB GUI matrix project')
+    expect(rows).to_have_count(3, timeout=30000)
+    rows.first.locator('input[aria-label^="Projekt "]').click()
+    expect(rows.locator('input[aria-label^="Verteiler "]:checked')).to_have_count(3)
+    board.get_by_role('button', name='Auswahl aufheben').click()
+    for hide, label in ((True, 'Ausblenden'), (False, 'Einblenden')):
+        if not hide:
+            board.get_by_role('button', name='Ausgeblendet', exact=True).click()
+            expect(rows).to_have_count(1)
+        rows.locator('input[aria-label="Verteiler UV2"]').click()
+        board.get_by_role('button', name=label + ' (1)', exact=True).click()
+        page.locator('.modal:visible').get_by_role('button', name=label, exact=True).click()
+        expect(rows).to_have_count(2 if hide else 0)
+    board.get_by_role('button', name='Angezeigt', exact=True).click()
+    expect(rows).to_have_count(3)
+    print('LIVE_WALLBOARD_PASS: project selection, UV2 hidden and restored')
+
+
 def exercise_quote_layout(page, expect, draft_id):
     """Check actual column sizes and editability on the disposable quotation."""
     for width in (1366, 1024):
@@ -684,6 +725,7 @@ def run_browser(base, fixture_path, evidence):
                 'db': 'sab_ci', 'login': LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
             assert session['uid'] == fixture['uid']
             rows = fixture['rows']
+            exercise_wallboard(page, expect, fixture['wallboard'])
             from check_live_form_history import exercise_form_history
             page.goto(f'/odoo/project.project/{fixture["project"]}')
             exercise_form_history(page, expect, evidence, HISTORY_PROJECT_NOTE, 'project')
