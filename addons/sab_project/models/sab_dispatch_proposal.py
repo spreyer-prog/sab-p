@@ -5,6 +5,8 @@ from collections import defaultdict
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_delivery_invoice import _exact_delivery_share
+from .sab_production_dispatch import dispatch_quantity
 from .sab_ntg_delivery import _order_delivery_problem
 from .sab_ntg_offer_mail import _digest
 from .sab_purchase_ntg_approval import _customer_approval_snapshot
@@ -24,6 +26,16 @@ def _dispatch_invoice_scope(approved_cabinets, delivered_cabinets, delivery_prob
     if delivery_problem or has_cabinet_invoice:
         return False, False
     return True, False
+
+
+def _direct_proposal_share(original, approved, shipped, offer_net, currency):
+    """Use exactly the same frozen line shares as the delivery invoice."""
+    if not 0 < shipped <= approved:
+        raise ValidationError(_('Ungültige Lieferstückzahl im Rechnungsvorschlag.'))
+    shares = [_exact_delivery_share(line.product_uom_qty, line.price_subtotal, approved, shipped,
+                                    line.product_uom_id.rounding, currency.rounding)[1]
+              for line in original]
+    return currency.round(sum(shares)), currency.round(offer_net * shipped / approved)
 
 
 def _sent_revision(review):
@@ -152,6 +164,16 @@ class DispatchProposalPicking(models.Model):
             notes.append(_('Dieser Lieferschein enthält keine beauftragten Nachträge. '
                            'Nur diese Verteiler abrechnen; übrige Nachträge bleiben der Schlussrechnung vorbehalten.'))
         scope = headers if final else delivered
+        delivered_counts = {}
+        for move in self.sudo().move_ids:
+            job = move.sab_dispatch_production_id
+            header = job.bom_id.cabinet_line_id
+            approved = dispatch_quantity(header.quantity)
+            shipped = dispatch_quantity(move.quantity)
+            if (not approved or not shipped or shipped > approved
+                    or job.sab_dispatch_approved_quantity != approved):
+                raise ValidationError(_('Lieferstückzahl und freigegebener Verteiler stimmen nicht überein.'))
+            delivered_counts[header.id] = (approved, shipped)
         source = origin
         if latest:
             (day, channel, _scope), source = latest
@@ -180,12 +202,21 @@ class DispatchProposalPicking(models.Model):
             original = rows.filtered(lambda line: line.sab_calculation_source_line_id.parent_cabinet_id == header)
             basis = currency.round(sum(original.mapped('price_subtotal')))
             delta = currency.round(additions[header.id])
-            net = currency.round(basis + delta)
             offer = (revision.sab_calculation_line_ids.filtered(
                 lambda line: line.sab_purchase_ntg_origin_line_id == header) if latest else header)
             if len(offer) != 1 or not original:
                 raise ValidationError(_('Angebotsstand und Verteiler sind nicht eindeutig verknüpft.'))
             price = currency.round(offer.cabinet_total * (1 - revision.sab_object_discount_percent / 100))
+            if not final:
+                approved, shipped = delivered_counts[header.id]
+                if shipped != approved:
+                    if delta:
+                        raise ValidationError(_('Teilmenge mit Nachtrag bitte über die geprüfte Nachtragsabrechnung klären.'))
+                    basis, price = _direct_proposal_share(original, approved, shipped, price, currency)
+                    evidence.append(('partial', header.id, approved, shipped))
+                    notes.append(_('%(uv)s · Teillieferung %(shipped)s von %(approved)s Stück.',
+                                   uv=header.description, shipped=shipped, approved=approved))
+            net = currency.round(basis + delta)
             if currency.compare_amounts(price, net):
                 warnings.append(_('%s · Differenz Angebot zu Auftrag %s.') % (header.description, currency.format(price - net)))
             notes.append(_('%(uv)s · %(ref)s · Angebot %(price)s · Auftrag %(basis)s + beauftragte Nachträge %(delta)s = %(net)s',

@@ -132,8 +132,10 @@ class DeliveryInvoice(models.Model):
                 if reserved or remaining or delivered != qty or active.picking_id != self:
                     raise ValidationError(_('Geteilte Stückzahlen, Rücknahmen oder unklare Lieferungen bitte am Auftrag prüfen.'))
             else:
-                if (self.sab_direct_dispatch or active.origin_returned_move_id
-                        or active.picking_id.return_id or len(active.picking_id) != len(active)):
+                if (active.origin_returned_move_id or active.picking_id.return_id
+                        or len(active.picking_id) != len(active) or len(active.product_id) != 1
+                        or any(bool(p.sab_direct_dispatch) != bool(self.sab_direct_dispatch)
+                               for p in active.picking_id)):
                     raise ValidationError(_('Geteilte Stückzahlen, Rücknahmen oder unklare Lieferungen bitte am Auftrag prüfen.'))
                 done = {m.picking_id.id: dispatch_quantity(m.quantity)
                         for m in active if m.state == 'done'}

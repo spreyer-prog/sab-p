@@ -6352,6 +6352,9 @@ class TestMaterialControl(TransactionCase):
     def test_sab_cabinet_split_stock_delivery_to_two_invoices(self):
         self._check_cabinet_without_billable_ntg(no_bill=False, from_picking=True, split=True)
 
+    def test_sab_cabinet_split_direct_delivery_to_two_invoices(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, from_picking=True, direct=True, split=True)
+
     def _check_cabinet_without_billable_ntg(self, *, no_bill, object_discount=0,
                                           freight=0, from_picking=False, expect_block=False, direct=False,
                                           split=False):
@@ -6410,7 +6413,9 @@ class TestMaterialControl(TransactionCase):
         job.action_mark_done()
         if direct:
             job.action_sab_release_for_dispatch()
-            picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+            action = (job.action_sab_direct_delivery({job.id: 1}) if split
+                      else job.action_sab_dispatch_document())
+            picking = self.env['stock.picking'].browse(action['res_id'])
             with self.assertRaisesRegex(ValidationError, 'Rechnungsvorschlag'), self.env.cr.savepoint():
                 unlinked = order._create_invoices()
                 unlinked.action_post()
@@ -6433,23 +6438,39 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(picking.state, 'done')
         self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
         if split:
-            first = self.env['account.move'].browse(picking.action_sab_invoice_picking()['res_id'])
+            def prepare_split_invoice(document):
+                if not direct:
+                    return document.action_sab_invoice_picking()
+                proposal = self.env['sab.dispatch.proposal'].browse(
+                    document.action_sab_dispatch_proposal()['res_id'])
+                self.assertFalse(proposal.blocked, proposal.blocked)
+                self.assertFalse(proposal.final)
+                self.assertAlmostEqual(proposal.contract_net * 2, order.amount_untaxed, places=2)
+                proposal.write({'confirmed': True, 'reason': 'SYN Teillieferung und Versand geprüft'})
+                return proposal.action_prepare()
+
+            first = self.env['account.move'].browse(prepare_split_invoice(picking)['res_id'])
             self.assertEqual(first.invoice_line_ids.sale_line_ids, contract)
             self.assertEqual(first.invoice_line_ids.quantity, 2)
             self.assertAlmostEqual(first.amount_untaxed * 2, order.amount_untaxed, places=2)
-            self.assertEqual(picking.action_sab_invoice_picking()['res_id'], first.id)
-            action = order.action_sab_create_order_cabinet_delivery()
-            delivery = self.env[action['res_model']].browse(action['res_id'])
-            delivery.picking_type_id = order.warehouse_id.out_type_id
-            self.assertEqual(delivery.line_ids.available_quantity, 1)
-            delivery.line_ids.write({'quantity': 1, 'product_id': product.id})
-            second_picking = self.env['stock.picking'].browse(delivery.action_sab_release_and_prepare_delivery()['res_id'])
-            second_picking.action_sab_reserve_cabinets()
-            second_picking.action_sab_book_cabinets()
+            self.assertEqual(prepare_split_invoice(picking)['res_id'], first.id)
+            if direct:
+                second_picking = self.env['stock.picking'].browse(
+                    job.action_sab_direct_delivery({job.id: 1})['res_id'])
+                second_picking.action_sab_confirm_direct_delivery()
+            else:
+                action = order.action_sab_create_order_cabinet_delivery()
+                delivery = self.env[action['res_model']].browse(action['res_id'])
+                delivery.picking_type_id = order.warehouse_id.out_type_id
+                self.assertEqual(delivery.line_ids.available_quantity, 1)
+                delivery.line_ids.write({'quantity': 1, 'product_id': product.id})
+                second_picking = self.env['stock.picking'].browse(delivery.action_sab_release_and_prepare_delivery()['res_id'])
+                second_picking.action_sab_reserve_cabinets()
+                second_picking.action_sab_book_cabinets()
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
-                second_picking.action_sab_invoice_picking()
+                prepare_split_invoice(second_picking)
             first.action_post()
-            second = self.env['account.move'].browse(second_picking.action_sab_invoice_picking()['res_id'])
+            second = self.env['account.move'].browse(prepare_split_invoice(second_picking)['res_id'])
             self.assertNotEqual(first, second)
             self.assertEqual(second.invoice_line_ids.sale_line_ids, contract)
             self.assertEqual(second.invoice_line_ids.quantity, 2)
@@ -6459,8 +6480,13 @@ class TestMaterialControl(TransactionCase):
                 second.action_post()
             second.action_post()
             self.assertEqual((first.state, second.state, order.invoice_status), ('posted', 'posted', 'invoiced'))
-            self.assertEqual(second_picking.action_sab_invoice_picking()['res_id'], second.id)
+            self.assertEqual(prepare_split_invoice(second_picking)['res_id'], second.id)
             self.assertEqual(order.invoice_ids, first | second)
+            if direct:
+                self.assertTrue(picking.sab_direct_dispatch and second_picking.sab_direct_dispatch)
+                self.assertFalse(job._sab_finished_output_move())
+                assert_xrechnung(self, first)
+                assert_xrechnung(self, second)
             return
         if expect_block:
             with self.assertRaisesRegex(ValidationError, 'Fracht'), self.env.cr.savepoint():

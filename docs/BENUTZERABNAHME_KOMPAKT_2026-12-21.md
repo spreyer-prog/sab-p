@@ -923,3 +923,7 @@ Punkt 5/13: Rechnungsvorschlag erlaubt eine Einzelrechnung für vollständig üb
 
 ### 27.12.2026 – .424: Geteilte Verteilerstücke (Kandidat)
 Punkt 5/13: Bei zwei verifizierten Lagerauslieferungen desselben Verteilers exakt teilbare Vertragsmengen und Nettowerte je Lieferschein fakturieren; frühere Rechnungen und Liefernachweise strikt abgleichen, kein Öffnen für Rücknahmen, Fracht, zugeordnete NTG oder unteilbare Beträge. .423 nativ 614 Tests und alle drei Aggregationsproben erfolgreich. Lokale Anteilsprüfung 12/12, native Kandidatenabnahme/Enterprise-GUI offen. [Nachweis](CABINET_SPLIT_DELIVERY_INVOICE_19.0.5.178.424.md).
+
+
+### 27.12.2026 – .425: Direktlieferung mit anteiligem Rechnungsvorschlag (Kandidat)
+Punkt 5/13: Bereits explizit geteilte Direktlieferungen nutzen die exakten Vertragsanteile je Stück; Vorschlag zeigt Lieferstückzahl und anteiligen Netto-Vertragswert. Vorherige Rechnungen, Vorschlagsprüfung und Lieferscheinbindung bleiben verbindlich. .424 nativ 615 Tests ohne Fehler, alle Aggregationsproben und Community-Matrix-GUI PASS. 9 isolierte Anteilsprüfungen erfolgreich; neue native Regression, aktuelle Enterprise-/GUI-Abnahme und separate sichtbare Mengenauswahl offen. Zugeordnete NTG/Fracht bleiben Klärfälle. [Nachweis](DIRECT_SPLIT_DELIVERY_INVOICE_19.0.5.178.425.md).
