@@ -915,3 +915,7 @@ Punkt 5/13: .412 Community 599 Tests ohne Fehler, alle drei Aggregationsproben u
 
 ### 27.12.2026 – Verteilerauswertung .422 (Kandidat)
 Bestell-EK ohne bestätigten Nachweis nicht als 0 ausweisen; Projektsumme zeigt belegte Beträge und fehlende Verteiler getrennt. Bestehende Wareneingangs- und Kostenquellen unverändert. 14 isolierte lokale Fälle bestanden, native Kandidaten-CI/Enterprise-GUI offen. [Nachweis](CABINET_PURCHASE_EVIDENCE_19.0.5.178.422.md).
+
+
+### 27.12.2026 – .423: Direktlieferschein mit unbeeinflusstem Teilumfang (Kandidat)
+Punkt 5/13: Rechnungsvorschlag erlaubt eine Einzelrechnung für vollständig übergebene Verteiler ohne zugeordneten genehmigten NTG, während andere Verteiler noch offen sind. Bestehende Einzelrechnungsentwürfe bleiben bei späterer Restlieferung ihrem Lieferschein zugeordnet. Schlussrechnung weiterhin für den vollständigen Auftrag und offene genehmigte NTG; alle bestehenden Buchungsprüfungen bleiben. 9 isolierte lokale Auswahlprüfungen bestanden; native Regression ergänzt, Kandidaten-CI und Enterprise-GUI offen. [Nachweis](DIRECT_DELIVERY_PARTIAL_NTG_19.0.5.178.423.md).

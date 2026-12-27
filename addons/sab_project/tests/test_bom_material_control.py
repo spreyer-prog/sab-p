@@ -1412,11 +1412,11 @@ class TestMaterialControl(TransactionCase):
         order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
         return income
 
-    def _single_dispatch_supplement(self):
+    def _single_dispatch_supplement(self, names=('UV1',)):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
-        order = self.order(names=('UV1',))
-        cabinet = self.cabinets(order)
+        order = self.order(names=names)
+        cabinet = self.cabinets(order).filtered(lambda bom: bom.cabinet_line_id.description == names[-1]).ensure_one()
         package = self.package(order, cabinet)
         package.action_release_for_purchase()
         extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
@@ -1481,6 +1481,66 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(invoice.amount_untaxed, checked.contract_net, places=2)
         invoice.action_sab_book_ntg_final()
         self.assertEqual(invoice.state, 'posted')
+
+    def test_direct_delivery_unaffected_cabinet_before_ntg_final(self):
+        order, cabinet, review, source = self._single_dispatch_supplement(names=('UV1', 'UV2'))
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag UV2'})
+        review.action_sab_purchase_ntg_approve_customer()
+        contract = order.order_line.filtered(lambda row: not row.display_type)
+        supplement = review.order_line.filtered(
+            lambda row: row.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id)
+        income = self._ntg_invoice_accounts(order)
+        (contract | supplement).product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        unaffected = self.cabinets(order).filtered(lambda bom: bom != cabinet).ensure_one()
+        if unaffected.state != 'released':
+            unaffected.action_release()
+
+        def dispatch(bom):
+            job = self.env['sab.production.order'].browse(bom.action_create_production_order()['res_id'])
+            for step in job.step_ids.sorted('sequence'):
+                step.action_done()
+            job.action_mark_done()
+            job.action_sab_release_for_dispatch()
+            picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+            picking.action_sab_confirm_direct_delivery()
+            return picking
+
+        def proposal(picking):
+            return self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
+
+        first = dispatch(unaffected)
+        draft = proposal(first)
+        self.assertFalse(draft.final)
+        self.assertFalse(draft.blocked, draft.blocked)
+        selected = contract.filtered(
+            lambda row: row.sab_calculation_source_line_id.parent_cabinet_id == unaffected.cabinet_line_id)
+        self.assertAlmostEqual(draft.contract_net, sum(selected.mapped('price_subtotal')), places=2)
+        draft.write({'confirmed': True, 'reason': 'SYN Versandstand UV1 geprüft'})
+        first_invoice = self.env['account.move'].browse(draft.action_prepare()['res_id'])
+        self.assertEqual(first_invoice.invoice_line_ids.sale_line_ids, selected)
+        self.assertEqual(draft.action_prepare()['res_id'], first_invoice.id)
+
+        last = dispatch(cabinet)
+        # Completion of the other cabinet must not reinterpret the existing partial draft.
+        again = proposal(first)
+        self.assertFalse(again.final)
+        self.assertFalse(again.blocked, again.blocked)
+        again.write({'confirmed': True, 'reason': 'SYN Teillieferung erneut geprüft'})
+        self.assertEqual(again.action_prepare()['res_id'], first_invoice.id)
+        first_invoice.action_post()
+        self.assertEqual(first_invoice.state, 'posted')
+
+        final = proposal(last)
+        self.assertTrue(final.final)
+        self.assertFalse(final.blocked, final.blocked)
+        final.write({'confirmed': True, 'reason': 'SYN Beauftragung UV2 geprüft'})
+        final_invoice = self.env['account.move'].browse(final.action_prepare()['res_id'])
+        self.assertEqual(final_invoice.invoice_line_ids.sale_line_ids, (contract - selected) | supplement)
+        final_invoice.action_sab_book_ntg_final()
+        self.assertEqual(final_invoice.state, 'posted')
+        self.assertAlmostEqual(first_invoice.amount_untaxed + final_invoice.amount_untaxed,
+                               order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
 
     def test_native_purchase_ntg_final_from_booked_delivery(self):
         order, cabinet, review, source = self._single_dispatch_supplement()

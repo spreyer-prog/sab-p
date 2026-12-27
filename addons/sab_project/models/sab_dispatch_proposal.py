@@ -15,6 +15,17 @@ from .sab_purchase_ntg_overview import _review_overview_status
 _PROOF = 'sab_dispatch_proposal_proof'
 
 
+def _dispatch_invoice_scope(approved_cabinets, delivered_cabinets, delivery_problem, has_cabinet_invoice):
+    """Keep unaffected partial invoices separate from the documented NTG final invoice."""
+    if not approved_cabinets:
+        return False, False
+    if not set(delivered_cabinets).isdisjoint(approved_cabinets):
+        return True, delivery_problem
+    if delivery_problem or has_cabinet_invoice:
+        return False, False
+    return True, False
+
+
 def _sent_revision(review):
     """Only evidence for this exact PDF scope, never an outgoing or test message."""
     log = review.sab_ntg_external_log or []
@@ -131,11 +142,15 @@ class DispatchProposalPicking(models.Model):
                                    uv=cabinet.description, pos=row['lv_position'], net=currency.format(row['net'])))
                 evidence.append(pending)
 
-        final = bool(seen)
-        if final:
-            problem = _order_delivery_problem(order)
-            if problem:
-                blockers.append(problem)
+        problem = _order_delivery_problem(order) if seen else False
+        has_cabinet_invoice = bool(self.env['account.move'].sudo().search_count([
+            ('sab_invoice_cabinet_picking_id', '=', self.id), ('state', '!=', 'cancel')], limit=1))
+        final, blocker = _dispatch_invoice_scope(additions, delivered.ids, problem, has_cabinet_invoice)
+        if blocker:
+            blockers.append(blocker)
+        if seen and not final:
+            notes.append(_('Dieser Lieferschein enthält keine beauftragten Nachträge. '
+                           'Nur diese Verteiler abrechnen; übrige Nachträge bleiben der Schlussrechnung vorbehalten.'))
         scope = headers if final else delivered
         source = origin
         if latest:
