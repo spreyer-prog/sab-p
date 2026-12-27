@@ -56,7 +56,11 @@
                             <td t-esc="row.picking_user or '–'"/>
                             <td class="text-nowrap" t-esc="percentLabel(row.available_percent)"/>
                             <td class="text-nowrap" t-esc="percentLabel(row.missing_percent)"/>
-                            <td t-esc="row.procurement_acknowledged ? 'In Bearbeitung' : 'Neu im Einkauf'"/>
+                            <td><span t-esc="row.procurement_acknowledged ? 'In Bearbeitung' : 'Neu im Einkauf'"/>
+                                <button t-if="row.scope_issue_count &gt; 0" type="button" class="btn btn-sm btn-link text-danger p-0 d-block"
+                                        t-att-disabled="state.opening" t-on-click="() => this.openAction(row.id, 'action_sab_review_worklist_scope')">Stückliste / Bedarf: <t t-esc="row.scope_issue_count"/> prüfen</button>
+                                <span t-elif="row.scope_issue_count === null" class="d-block text-warning">Abgleich nicht nachgewiesen</span>
+                            </td>
                             <td>
                                 <button t-if="row.uncovered_lines > 0" class="btn btn-sm btn-link p-0"
                                         title="Tatsächlich ungedeckte Pflichtpositionen öffnen"

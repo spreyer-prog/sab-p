@@ -183,8 +183,9 @@ class PurchaseOrderDashboard(models.Model):
         self._sab_check_procurement_worklist_access()
         packages = self.env['sab.project.bom']
         domain = [('state', '=', 'released'), ('bom_scope', '=', 'procurement'),
-                  ('purchase_release_state', '=', 'released'), ('sab_buy_done', '=', False),
-                  ('order_id.company_id', 'in', self.env.companies.ids)]
+                  ('purchase_release_state', '=', 'released'),
+                  ('order_id.company_id', 'in', self.env.companies.ids),
+                  '|', ('sab_buy_done', '=', False), ('sab_buy_scope_issue_count', '>', 0)]
         query = query.strip()[:120] if isinstance(query, str) else ''
         if query:
             # Search only projects readable by this user. Do not let a package
@@ -213,17 +214,20 @@ class PurchaseOrderDashboard(models.Model):
             # item may still be missing from the warehouse. Reuse the existing
             # access-checked demand scope and established progress fields.
             row.update(material_lines=None, available_percent=None, missing_percent=None,
-                       picking_user=None, uncovered_lines=None)
+                       picking_user=None, uncovered_lines=None, scope_issue_count=None)
             try:
                 demands, uncovered = package._sab_worklist_uncovered()
+                scope_issues = package._sab_worklist_scope_issue_ids()
+                row['scope_issue_count'] = len(scope_issues)
                 if demands:
                     demands.check_access('read')
                     row.update(material_lines=len(demands), uncovered_lines=len(uncovered))
                     progress = package.read(['sab_material_available_percent',
                                              'sab_material_missing_percent', 'picking_user_id'])[0]
-                    row.update(available_percent=progress['sab_material_available_percent'],
-                               missing_percent=progress['sab_material_missing_percent'],
-                               picking_user=progress['picking_user_id'][1] if progress['picking_user_id'] else None)
+                    row['picking_user'] = progress['picking_user_id'][1] if progress['picking_user_id'] else None
+                    if not scope_issues:
+                        row.update(available_percent=progress['sab_material_available_percent'],
+                                   missing_percent=progress['sab_material_missing_percent'])
             except (AccessError, ValidationError):
                 # Never turn inaccessible evidence into a zero count/percentage.
                 pass

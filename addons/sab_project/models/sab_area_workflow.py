@@ -1,10 +1,29 @@
 """One handover boundary for planning, procurement, and goods receipt."""
+from math import isfinite
+
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_odoo_purchase_project_status import (
     _readable_native_purchase_order, _verified_native_requirement_quantities,
 )
+
+
+def _worklist_scope_issue_ids(expected, actual):
+    """One active purchasing requirement must cover each active mandatory BOM line."""
+    source = dict(expected)
+    demand = {}
+    for line_id, quantity in actual:
+        demand.setdefault(line_id, []).append(quantity)
+    issues = set(source) ^ set(demand)
+    for line_id in set(source) & set(demand):
+        quantity = source[line_id]
+        amounts = demand[line_id]
+        if (len(amounts) != 1 or not isfinite(quantity) or quantity <= 0
+                or not isfinite(amounts[0]) or amounts[0] <= 0
+                or abs(quantity - amounts[0]) > 0.000500001):
+            issues.add(line_id)
+    return issues
 
 
 class MaterialHandover(models.Model):
@@ -18,6 +37,9 @@ class MaterialHandover(models.Model):
     sab_handed_over = fields.Boolean(
         string='An Einkauf übergeben', compute='_compute_sab_handed_over',
         store=True, index=True, copy=False)
+    sab_buy_scope_issue_count = fields.Integer(
+        string='Stücklisten-/Bedarfsabweichungen',
+        compute='_compute_sab_buy_scope_issue_count', store=True, copy=False)
     sab_buy_done = fields.Boolean(
         string='Einkaufsbedarf gedeckt', compute='_compute_sab_buy_done', store=True, copy=False)
     sab_order_overview = fields.Char(
@@ -36,7 +58,7 @@ class MaterialHandover(models.Model):
 
     @api.model
     def _sab_guard_area_fields(self, vals):
-        if {'sab_handed_over', 'sab_source_package_ids', 'sab_buy_done'} & vals.keys():
+        if {'sab_handed_over', 'sab_source_package_ids', 'sab_buy_done', 'sab_buy_scope_issue_count'} & vals.keys():
             raise AccessError(_('Der Übergabestand wird aus den freigegebenen Stücklisten ermittelt.'))
 
     @api.depends('bom_scope', 'state', 'purchase_release_state',
@@ -48,6 +70,27 @@ class MaterialHandover(models.Model):
             bom.sab_handed_over = any(
                 p.state == 'released' and p.bom_scope in ('total', 'procurement')
                 and p.purchase_release_state == 'released' for p in sources)
+
+    def _sab_worklist_scope_issue_ids(self):
+        self.ensure_one()
+        if (self.bom_scope != 'procurement' or self.state != 'released'
+                or self.purchase_release_state != 'released'):
+            return set()
+        self.line_ids.check_access('read')
+        self.purchase_requirement_ids.check_access('read')
+        source = self.line_ids.filtered(lambda line: not line.optional and not line.sab_material_removed)
+        demands = self.purchase_requirement_ids.filtered(lambda req: not req.optional and req.state != 'cancel')
+        return _worklist_scope_issue_ids(
+            [(line.id, line.quantity) for line in source],
+            [(req.bom_line_id.id, req.quantity) for req in demands])
+
+    @api.depends('bom_scope', 'state', 'purchase_release_state', 'line_ids.quantity',
+                 'line_ids.optional', 'line_ids.sab_material_removed',
+                 'purchase_requirement_ids.bom_line_id', 'purchase_requirement_ids.quantity',
+                 'purchase_requirement_ids.optional', 'purchase_requirement_ids.state')
+    def _compute_sab_buy_scope_issue_count(self):
+        for bom in self:
+            bom.sab_buy_scope_issue_count = len(bom._sab_worklist_scope_issue_ids())
 
     @staticmethod
     def _sab_demand_covered(req):
@@ -67,7 +110,7 @@ class MaterialHandover(models.Model):
         return (req.purchase_order_id.state in ('sent', 'partial')
                 and req.purchase_order_line_id.quantity_remaining + 1e-9 >= req.shortage_quantity)
 
-    @api.depends('sab_handed_over', 'purchase_requirement_ids.state',
+    @api.depends('sab_handed_over', 'sab_buy_scope_issue_count', 'purchase_requirement_ids.state',
                  'purchase_requirement_ids.quantity', 'purchase_requirement_ids.optional',
                  'purchase_requirement_ids.stock_movement_ids.quantity',
                  'purchase_requirement_ids.stock_movement_ids.movement_type',
@@ -81,7 +124,7 @@ class MaterialHandover(models.Model):
     def _compute_sab_buy_done(self):
         for bom in self:
             demands = bom.purchase_requirement_ids.filtered(lambda r: not r.optional and r.state != 'cancel')
-            bom.sab_buy_done = bool(bom.sab_handed_over and demands and all(
+            bom.sab_buy_done = bool(bom.sab_handed_over and not bom.sab_buy_scope_issue_count and demands and all(
                 self._sab_demand_covered(r) for r in demands))
 
     def _sab_visible_orders(self):
@@ -143,6 +186,21 @@ class MaterialHandover(models.Model):
         action['context'].pop('search_default_open', None)
         action['name'] = _('Ungedeckter Einkaufsbedarf – %s') % self.procurement_reference
         return action
+
+    def action_sab_review_worklist_scope(self):
+        self.ensure_one()
+        self.env['purchase.order']._sab_check_procurement_worklist_access()
+        self.check_access('read')
+        if (self.bom_scope != 'procurement' or self.state != 'released'
+                or self.purchase_release_state != 'released'
+                or self._sab_purchase_workflow_order().company_id not in self.env.companies):
+            raise ValidationError(_('Bitte eine freigegebene Gesamtstückliste auswählen.'))
+        if not self._sab_worklist_scope_issue_ids():
+            raise ValidationError(_('Die Stücklistenzuordnung ist inzwischen vollständig. Bitte aktualisieren.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Stückliste / Einkaufsbedarf prüfen'),
+                'res_model': 'sab.project.bom', 'view_mode': 'form', 'res_id': self.id,
+                'views': [(self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')],
+                'target': 'current', 'context': {'create': False, 'edit': False, 'delete': False}}
 
 
 class ReceiptAfterDispatch(models.Model):

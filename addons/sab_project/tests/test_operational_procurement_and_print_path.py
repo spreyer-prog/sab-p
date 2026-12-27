@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from lxml import etree
 
 from odoo.fields import Command
@@ -230,6 +232,31 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         self.assertEqual(queue_row["material_lines"], len(requirements))
         self.assertEqual(queue_row["available_percent"], package.sab_material_available_percent)
         self.assertEqual(queue_row["missing_percent"], package.sab_material_missing_percent)
+        self.assertEqual(queue_row["scope_issue_count"], 0)
+        self.assertEqual(package.sab_buy_scope_issue_count, 0)
+        # Reproduce inconsistent imported source evidence using ONLY the
+        # fresh synthetic, unbooked requirement. Roll back the entire probe.
+        probe = requirements[0]
+        self.assertFalse(probe.stock_movement_ids or probe.odoo_purchase_line_id)
+        with self.assertRaisesRegex(RuntimeError, "rollback synthetic scope probe"), self.env.cr.savepoint():
+            self.env.flush_all()
+            self.env.cr.execute("UPDATE sab_purchase_requirement SET quantity=%s WHERE id=%s",
+                                (probe.quantity + 1.0, probe.id))
+            probe.invalidate_recordset(["quantity"])
+            probe.modified(["quantity"])
+            self.env.flush_all()
+            self.assertEqual(package.sab_buy_scope_issue_count, 1)
+            with patch.object(type(package), "_sab_demand_covered", return_value=True):
+                package._compute_sab_buy_done()
+                self.assertFalse(package.sab_buy_done)
+            issue_row = next(row for row in order_queue.sab_procurement_worklist(
+                query=package.procurement_reference)["rows"] if row["id"] == package.id)
+            self.assertEqual(issue_row["scope_issue_count"], 1)
+            self.assertIsNone(issue_row["available_percent"])
+            self.assertIsNone(issue_row["missing_percent"])
+            self.assertEqual(package.action_sab_review_worklist_scope()["res_id"], package.id)
+            raise RuntimeError("rollback synthetic scope probe")
+        self.assertEqual(package.sab_buy_scope_issue_count, 0)
         for query in (package.procurement_reference, self.project.sab_project_reference):
             filtered = order_queue.sab_procurement_worklist(query=query, sort="reference")
             self.assertIn(package.id, [row["id"] for row in filtered["rows"]])
@@ -293,6 +320,8 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             order_queue.with_user(viewer).sab_procurement_worklist(query=package.procurement_reference, sort="oldest")
         with self.assertRaises(AccessError):
             package.with_user(viewer).action_sab_open_uncovered_worklist()
+        with self.assertRaises(AccessError):
+            package.with_user(viewer).action_sab_review_worklist_scope()
         columns = ["sab_dashboard_project_reference", "sab_dashboard_project_name"]
         self.project.write({"privacy_visibility": "employees"})
         visible = package.with_user(viewer).read(columns)[0]
