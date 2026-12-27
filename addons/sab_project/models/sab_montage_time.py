@@ -82,6 +82,12 @@ class SabCalculationItemMontageTime(models.Model):
             if not math.isfinite(item.legacy_time_minutes) or item.legacy_time_minutes < 0:
                 raise ValidationError("Die Montagezeit muss eine endliche Zahl ab null sein.")
 
+    @api.constrains("additional_time_minutes")
+    def _check_additional_minutes(self):
+        for item in self:
+            if not math.isfinite(item.additional_time_minutes) or item.additional_time_minutes < 0:
+                raise ValidationError("Die Zusatzzeit muss eine endliche Zahl ab null sein.")
+
     def _sync_auto_montage_time(self):
         """Idempotent: update one managed row; never remove unrelated material rows."""
         if not self:

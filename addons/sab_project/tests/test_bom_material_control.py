@@ -6413,3 +6413,67 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, approval)
         self.assertEqual(revision._sab_ntg_offer_data()['net'], original)
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+
+    def test_sab_revision_does_not_duplicate_native_sales_lines(self):
+        """Base quotation, ordinary revision, then one technical addition for UV4."""
+        import logging
+        from .material_xrechnung import prepare_xrechnung
+
+        prepare_xrechnung(self, self.partner)
+        first = self.order(names=('UV1', 'UV4'))
+        second = self.env['sale.order'].browse(first.action_create_sab_revision()['res_id'])
+        second.action_sab_release_offer()
+        second.write({'state': 'sale'})
+        cabinets = self.cabinets(second)
+        package = self.package(second, cabinets)
+        package.action_release_for_purchase()
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinets[-1].id,
+                     'article_id': self.supplier_product(self.replacement).id, 'quantity': 2,
+                     'price_unit': 17, 'reason': 'SYN Zusatzbedarf UV4'})
+        extra.action_add()
+        source = extra.result_requirement_id.bom_line_id
+        third = second.sab_purchase_ntg_open_review_id
+        manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN NTG Kopierprüfung', 'work_minutes': 15})
+        manual.action_apply()
+        delta = source.sab_purchase_ntg_selected_line_id.recommended_net_price
+        revisions = (first, second, third)
+        for index, order in enumerate(revisions, 1):
+            priced = order.order_line.filtered(lambda line: not line.display_type)
+            unmarked = priced.filtered(lambda line: not line.sab_generated_from_calculation)
+            logging.getLogger(__name__).info(
+                'SYN Revision %d: native_net=%.2f native_gross=%.2f SAB_net=%.2f SAB_gross=%.2f '
+                'priced=%d unmarked=%d unmarked_net=%.2f NTG_net=%.2f',
+                index, order.amount_untaxed, order.amount_total, order.sab_offer_net_total,
+                order.sab_offer_gross_total, len(priced), len(unmarked),
+                sum(unmarked.mapped('price_subtotal')), delta if order == third else 0)
+        self.assertGreater(delta, 0)
+        self.assertAlmostEqual(third._sab_ntg_offer_data()['net'], delta, places=2)
+        for order, expected in zip(revisions, (2, 2, 3)):
+            priced = order.order_line.filtered(lambda line: not line.display_type)
+            items = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'item')
+            self.assertEqual(len(items), expected)
+            self.assertEqual(len(priced), expected)
+            self.assertTrue(all(order.order_line.mapped('sab_generated_from_calculation')))
+            self.assertEqual(set(priced.sab_calculation_source_line_id.ids), set(items.ids))
+            self.assertAlmostEqual(order.amount_untaxed, order.sab_offer_net_total, places=2)
+            self.assertAlmostEqual(order.amount_total, order.sab_offer_gross_total, delta=0.011)
+        self.assertEqual(first.amount_total, second.amount_total)
+        self.assertAlmostEqual(third.amount_untaxed - second.amount_untaxed, delta, places=2)
+
+    def test_sab_revision_preserves_manual_sales_line(self):
+        order = self.env['sale.order'].create({'partner_id': self.partner.id,
+            'sab_project_id': self.project.id, 'sab_calculation_source': 'schematic'})
+        self.env['sab.offer.calculation.line'].create({
+            'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3})
+        self.env['sale.order.line'].create({'order_id': order.id,
+            'product_id': self.product.odoo_product_id.id, 'product_uom_qty': 1,
+            'price_unit': 47, 'name': 'SYN manuell'})
+        revision = self.env['sale.order'].browse(order.action_create_sab_revision()['res_id'])
+        manual = revision.order_line.filtered(lambda line: not line.sab_generated_from_calculation)
+        self.assertEqual(len(manual), 1)
+        self.assertEqual((manual.name, manual.price_unit, manual.product_uom_qty), ('SYN manuell', 47, 1))
+        generated = revision.order_line - manual
+        self.assertEqual(len(generated), 1)
+        self.assertEqual(generated.sab_calculation_source_line_id, revision.sab_calculation_line_ids)

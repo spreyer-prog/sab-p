@@ -2,9 +2,11 @@
 from contextvars import ContextVar
 from math import isclose, isfinite
 
+from markupsafe import Markup
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_bom_material_comparison import _money, _table
 from .sab_purchase_ntg_billing import (_acquire_billing_gates, _lock_ntg_source_rows,
                                       _purchase_ntg_source_snapshot)
 from .sab_native_stock_extra import _check_purchase_ntg_review
@@ -131,6 +133,86 @@ def _require_customer_approval_proposal(review, reference, snapshot):
     return snapshot
 
 
+def _commercial_rows(entries, origin, currency):
+    """Render only contractual quantities and prices, with no links to the procurement data."""
+    cabinets = {line.id: line.description for line in origin.sab_calculation_line_ids
+                if line.line_type == 'cabinet'}
+
+    def quantity(value):
+        return format(value, ',.3f').rstrip('0').rstrip('.').replace(',', '_').replace('.', ',').replace('_', '.')
+
+    rows = []
+    for entry in entries:
+        increase = entry.get('kind') == 'quantity'
+        before = entry['base_quantity'] if increase else 0
+        added = entry['quantity']
+        label = Markup('<strong>%s</strong><br/>%s') % (entry['lv_position'], entry['description'] or '')
+        minutes = entry.get('minutes_per_unit')
+        if minutes is not None and minutes > 480:
+            label += Markup('<br/><strong class="text-danger">%s</strong>') % origin.env._(
+                'Mehr als acht Stunden je Einheit (%s Minuten). Zeitansatz prüfen.', quantity(minutes))
+        rows.append((cabinets.get(entry['cabinet_origin_id']) or origin.env._('Verteiler prüfen'), label,
+                     quantity(before), quantity(before + added), '+' + quantity(added),
+                     _money(entry['unit_vk'], currency), _money(entry['net'], currency)))
+    return _table([origin.env._('Verteiler'), origin.env._('Position und Bezeichnung'), origin.env._('Bisher'), origin.env._('Neu'),
+                   origin.env._('Differenz'), origin.env._('VK je Einheit'), origin.env._('Mehrpreis netto')], rows)
+
+
+def _commercial_summary(review, origin):
+    """The preview and approval use identical entries. Approved evidence is never repriced."""
+    currency = review.currency_id
+    approved = bool(review.sab_purchase_ntg_approved_at)
+    waived = review.sab_purchase_ntg_no_bill_current
+    if review.sab_purchase_ntg_no_bill_at and not waived:
+        return origin.env._('Kein Gesamtbetrag. Bitte die geänderten Positionen vor einer neuen Entscheidung prüfen.')
+    heading = Markup('<h4>%s · %s</h4>') % (origin.env._('Zusätzlich netto'), _money(0, currency)) if waived else Markup('')
+    if approved:
+        snapshot = review.sab_purchase_ntg_approved_snapshot
+    else:
+        try:
+            snapshot = _customer_approval_snapshot(review, origin)
+        except ValidationError:
+            # A missing calculation may coexist with fully priced increases.
+            # Show those increases explicitly, but never present a partial total.
+            message = (origin.env._('Nicht alle Zusatzpositionen wurden kalkuliert.') if waived else
+                       origin.env._('Kein Gesamtbetrag. Bitte im Reiter „Technische Nachträge“ die Kalkulation und die Zuordnung aller Zusatzpositionen prüfen.'))
+            notice = heading + Markup('<p class="text-warning">%s</p>') % message
+            try:
+                increases = review._sab_quantity_entries()
+            except ValidationError:
+                return notice + Markup('<p>%s</p>') % origin.env._('Bitte auch die Mehrmengen im Angebot prüfen.')
+            if increases:
+                notice += Markup('<strong>%s</strong>') % origin.env._('Nur die geprüften Mehrmengen')
+                notice += _commercial_rows(increases, origin, currency)
+            return notice
+    if (not isinstance(snapshot, dict) or snapshot.get('origin_id') != origin.id
+            or snapshot.get('currency_id') != currency.id or not snapshot.get('lines')):
+        return origin.env._('Kein Gesamtbetrag. Bitte die dokumentierten Nachtragspositionen prüfen.')
+    entries = snapshot['lines']
+    total = currency.round(sum(entry['net'] for entry in entries))
+    if approved and currency.compare_amounts(total, review.sab_purchase_ntg_approved_net):
+        return origin.env._('Kein Gesamtbetrag. Die Positionen weichen vom dokumentierten Gesamtwert ab.')
+    if waived:
+        heading += Markup('<p>%s</p>') % origin.env._('Die folgenden kalkulierten Mehrpreise werden nicht berechnet.')
+    else:
+        heading = Markup('<h4>%s · %s</h4>') % (origin.env._('Zusätzlich netto'), _money(total, currency))
+    if (currency.compare_amounts(review.amount_untaxed, review.sab_offer_net_total)
+            and any(not line.display_type and not line.is_downpayment and not line.sab_generated_from_calculation
+                    for line in review.order_line)):
+        heading += Markup('<p class="text-danger">%s</p>') % origin.env._(
+            'Vor Versand oder Abrechnung prüfen. Die Verkaufszeilen ergeben netto %(actual)s, '
+            'die SAB-P-Kalkulation ergibt %(expected)s. Möglicherweise wurden Positionen doppelt übernommen.',
+            actual=_money(review.amount_untaxed, currency), expected=_money(review.sab_offer_net_total, currency))
+    if approved and review.sab_purchase_ntg_overview_status != 'documented':
+        heading += Markup('<p class="text-warning">%s</p>') % origin.env._(
+            'Angezeigt wird der dokumentierte Stand. Die aktuellen Positionen weichen davon ab.')
+    extra = currency.round(sum(entry['net'] for entry in entries if entry.get('kind') != 'quantity'))
+    increase = currency.round(sum(entry['net'] for entry in entries if entry.get('kind') == 'quantity'))
+    heading += Markup('<p>%s <strong>%s</strong> · %s <strong>%s</strong></p>') % (
+        origin.env._('Neue Nachtragspositionen'), _money(extra, currency), origin.env._('Mehrmengen'), _money(increase, currency))
+    return heading + _commercial_rows(entries, origin, currency)
+
+
 class SaleOrderPurchaseNtgApproval(models.Model):
     _inherit = 'sale.order'
 
@@ -143,6 +225,34 @@ class SaleOrderPurchaseNtgApproval(models.Model):
     sab_purchase_ntg_approved_by_id = fields.Many2one('res.users', string='Dokumentiert durch', readonly=True, copy=False, ondelete='restrict')
     sab_purchase_ntg_approved_snapshot = fields.Json(string='Dokumentierter Nachtragsumfang', readonly=True, copy=False)
     sab_purchase_ntg_approved_net = fields.Monetary(string='Dokumentierter NTG netto', currency_field='currency_id', readonly=True, copy=False)
+    sab_purchase_ntg_commercial_html = fields.Html(
+        string='Zusätzlicher Auftragswert', compute='_compute_sab_purchase_ntg_commercial_html',
+        compute_sudo=False, sanitize=True, groups='sales_team.group_sale_manager,account.group_account_invoice,base.group_system')
+
+    @api.depends('sab_purchase_ntg_review', 'sab_revision_of_id', 'company_id', 'currency_id',
+                 'sab_purchase_ntg_overview_status', 'sab_purchase_ntg_approved_at',
+                 'sab_purchase_ntg_approved_snapshot', 'sab_purchase_ntg_approved_net',
+                 'sab_purchase_ntg_no_bill_at', 'sab_purchase_ntg_no_bill_current',
+                 'sab_revision_of_id.sab_calculation_line_ids.description',
+                 'amount_untaxed', 'sab_offer_net_total', 'order_line.sab_generated_from_calculation',
+                 'sab_calculation_line_ids.unit_total_minutes', 'sab_calculation_line_ids.recommended_net_price',
+                 'sab_purchase_ntg_source_ids.sab_purchase_ntg_calculation_ids')
+    @api.depends_context('uid', 'company', 'lang')
+    def _compute_sab_purchase_ntg_commercial_html(self):
+        for record in self:
+            record.sab_purchase_ntg_commercial_html = False
+            if not record.sab_purchase_ntg_review:
+                continue
+            review = record._origin
+            origin = review.sab_revision_of_id
+            if (not review or not origin or review.company_id != self.env.company
+                    or not review.has_access('read') or not origin.has_access('read')
+                    or origin.company_id != review.company_id or origin.sab_project_id != review.sab_project_id):
+                record.sab_purchase_ntg_commercial_html = _('Kein Gesamtbetrag. Bitte den Hauptauftrag und den Zugriff prüfen.')
+                continue
+            # The same sales permissions as the commercial action are required.
+            # Only the read-only approval projection needs the underlying BOM records.
+            record.sab_purchase_ntg_commercial_html = _commercial_summary(review.sudo(), origin.sudo())
 
     @api.model_create_multi
     def create(self, vals_list):

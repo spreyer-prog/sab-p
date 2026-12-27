@@ -425,6 +425,14 @@ class SaleOrder(models.Model):
                     )
         return super().write(vals)
 
+    def _get_copiable_order_lines(self):
+        lines = super()._get_copiable_order_lines()
+        if not self.sab_project_id or not self.sab_calculation_line_ids:
+            return lines
+        # Copied SAB-P calculation rows regenerate their own linked sale lines.
+        # Let Odoo copy only independent lines, preserving its down-payment filter.
+        return lines.filtered(lambda row: not row.sab_generated_from_calculation)
+
     def copy_data(self, default=None):
         result = super().copy_data(default)
         for values in result:

@@ -37,6 +37,19 @@ class TestSabMontageTime(TransactionCase):
             })],
         })
 
+    def test_article_extra_minutes_do_not_reprice_existing_quote(self):
+        item = self._item(5)
+        item.additional_time_minutes = 56565
+        self.assertEqual(item.total_time_minutes, 56570)
+        original = self._quote(item).sab_calculation_line_ids
+        vk = original.unit_recommended_net_price
+        self.assertEqual(original.unit_total_minutes, 56570)
+        item.additional_time_minutes = 0
+        self.assertEqual(self._quote(item).sab_calculation_line_ids.unit_total_minutes, 5)
+        self.assertEqual((original.unit_total_minutes, original.unit_recommended_net_price), (56570, vk))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            item.additional_time_minutes = -1
+
     def test_zero_minutes_adds_no_time_product(self):
         item = self._item(0)
         self.assertFalse(item.product_line_ids.filtered("is_auto_montage_time"))

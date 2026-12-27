@@ -401,6 +401,7 @@ class TestCabinetFirstBom(TransactionCase):
 
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             revision._sab_ntg_offer_data()
+        self.assertIn('Kein Gesamtbetrag', revision.sab_purchase_ntg_commercial_html)
         manual = self.env['sab.purchase.ntg.manual'].browse(extra.action_sab_manual_purchase_ntg()['res_id'])
         manual.write({'description': 'SYN zusätzliches Material', 'work_minutes': 10})
         manual.action_apply()
@@ -408,6 +409,19 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(len(data['line_ids']), 1)
         self.assertIn(increased.id, data['increases'])
         self.assertEqual(data['net'], revision.currency_id.round(unit_price + extra.sab_purchase_ntg_selected_line_id.recommended_net_price))
+
+        from ..models.sab_bom_material_comparison import _money
+        preview = revision.sab_purchase_ntg_commercial_html
+        for expected in ('UV1', 'Mehrmenge 1', 'SYN zusätzliches Material', 'Zusätzlich netto',
+                         _money(data['net'], revision.currency_id), _money(unit_price, revision.currency_id)):
+            self.assertIn(expected, preview)
+        self.assertNotIn('doppelt übernommen', preview)
+        self.assertAlmostEqual(revision.amount_untaxed, order.amount_untaxed + data['net'], places=2)
+        package.action_release_for_purchase()
+        revision.sab_purchase_ntg_approval_reference = 'SYN zusätzliche Position und Mehrmenge'
+        revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_approved_net, data['net'])
+        self.assertEqual(revision.sab_purchase_ntg_commercial_html, preview)
 
     def test_quantity_revision_offers_contract_price_and_checks_only_excess(self):
         from ..models.sab_purchase_ntg_invoice_draft import _approved_sale_rows

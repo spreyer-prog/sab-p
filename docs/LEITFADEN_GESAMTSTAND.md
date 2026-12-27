@@ -622,3 +622,11 @@ Der Objektnachlass wird bei neuen/synchronisierten normalen Angebotsentwürfen a
 Unter „Bestellung vorbereiten“ kann der Einkauf bei offenem Bedarf für denselben Artikel den Lieferanten oder EK ändern und mit „Übernehmen und Kosten prüfen“ speichern. Die aktuellen Konditionen gelten für beide Stücklisten und die Materialanforderung. Eine vorhandene Nachtragskalkulation behält ihre ursprüngliche Einkaufsbasis. Der Kunden-VK, der dokumentierte Auftrag und die Abrechnung bleiben unverändert. Der Dialog erlaubt keine Änderung von Artikel oder Menge und löst keine Bestellung aus.
 
 Für die Kundenbeauftragung im ursprünglichen Verkaufsauftrag „Beauftragung und Abrechnung“ öffnen und beim Nachtrag „Kaufmännisch prüfen“ wählen. Erst nach tatsächlicher Zustimmung des Kunden den Nachweis eintragen und „Kundenbeauftragung dokumentieren“ wählen. Der Versand allein belegt keine Beauftragung.
+
+### 27.12.2026 – Angebotskopie, vollständige Nachtragsprüfung und Zeitansatz (.415)
+
+Bei neuen Kopien und Revisionen erzeugt die SAB-P-Kalkulation ihre Verkaufszeilen genau einmal. Manuell erfasste Verkaufszeilen bleiben erhalten. Bei einem älteren Nachtrag mit ungeklärten zusätzlichen Verkaufszeilen und abweichender Nettosumme erscheint ein Prüfhinweis. Vorhandene Angebote und dokumentierte Kundenbeauftragungen werden nicht verändert.
+
+„Kaufmännisch prüfen“ zeigt neue Positionen und Mehrmengen mit bisheriger und neuer Menge, Differenz, Stück-VK, Mehrpreis und gemeinsamem Nettowert. Nach der Entscheidung sieht man den festgeschriebenen Umfang. Zeiten über acht Stunden je Einheit sind hervorgehoben.
+
+Beim Kalkulationsartikel werden Montagezeit, Zusatzzeit und Gesamtzeit in Minuten angezeigt. Die Zusatzzeit wird addiert. Eine Zeitkorrektur im einzelnen Nachtragsentwurf ändert weder den Artikelstamm noch den ursprünglichen Auftrag. Bei einer Mehrmenge gilt der bereits vereinbarte Stückpreis der zugehörigen Ausgangsposition.
