@@ -30,6 +30,13 @@
                         class="btn-primary"
                         invisible="state != 'open'"
                         groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <field name="sab_worklist_can_review_nonprocurement" column_invisible="1"/>
+                <button name="action_sab_review_nonprocurement"
+                        type="object"
+                        string="Materialentfall prüfen"
+                        icon="fa-minus-circle"
+                        invisible="not sab_worklist_can_review_nonprocurement"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
                 <field name="project_id"/>
                 <field name="sequence" string="Pos." optional="show"/>
                 <field name="manufacturer_name" string="Hersteller" optional="show"/>
@@ -81,7 +88,15 @@
         <field name="model">sab.purchase.requirement</field>
         <field name="arch" type="xml">
             <form string="SAB-P Einkaufsbedarf" create="0" delete="0">
+                <header>
+                    <button name="action_sab_review_nonprocurement"
+                            type="object"
+                            string="Materialentfall / Nichtbeschaffung prüfen"
+                            invisible="not sab_worklist_can_review_nonprocurement"
+                            groups="sab_project.group_sab_purchasing,base.group_system"/>
+                </header>
                 <sheet>
+                    <field name="sab_worklist_can_review_nonprocurement" invisible="1"/>
                     <group string="Projekt und Produkt" col="4">
                         <field name="name" readonly="1"/>
                         <field name="project_id" readonly="1"/>

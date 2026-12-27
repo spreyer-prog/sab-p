@@ -270,3 +270,74 @@ class ReceiptLineAfterDispatch(models.Model):
         self.check_access('read')
         self.order_id._sab_check_receipt_access()
         return super().action_sab_open_receipt_from_overview()
+
+
+class RequirementNonprocurementReview(models.Model):
+    _inherit = 'sab.purchase.requirement'
+
+    sab_worklist_can_review_nonprocurement = fields.Boolean(
+        string='Materialentfall prüfen', compute='_compute_sab_worklist_can_review_nonprocurement')
+
+    @api.depends('state', 'optional', 'odoo_purchase_line_id', 'purchase_order_line_id',
+                 'bom_id.sab_cabinet_first', 'bom_id.bom_scope', 'bom_id.state',
+                 'bom_id.purchase_release_state', 'bom_line_id.sab_material_removed',
+                 'bom_line_id.sab_extra_material_usage', 'bom_line_id.sab_purchase_ntg_revision_id',
+                 'bom_line_id.source_cabinet_line_id', 'bom_line_id.source_cabinet_bom_id')
+    def _compute_sab_worklist_can_review_nonprocurement(self):
+        for req in self:
+            package, line = req.bom_id, req.bom_line_id
+            req.sab_worklist_can_review_nonprocurement = bool(
+                req.state == 'open' and not req.optional
+                and not (req.odoo_purchase_line_id or req.purchase_order_line_id)
+                and package.sab_cabinet_first and package.bom_scope == 'procurement'
+                and package.state == 'released' and package.purchase_release_state == 'released'
+                and line.source_cabinet_line_id and line.source_cabinet_bom_id
+                and not (line.sab_material_removed or line.sab_purchase_ntg_revision_id
+                         or line.sab_extra_material_usage == 'ntg'))
+
+    def action_sab_review_nonprocurement(self):
+        """Prepare an actual, reasoned material revision; never waive a live demand."""
+        from .sab_bom_material_control import _purchaser
+        self.ensure_one()
+        _purchaser(self.env)
+        self.check_access('write')
+        self._sab_check_bom_source()
+        package, line = self.bom_id, self.bom_line_id
+        package.check_access('write')
+        self._compute_sab_worklist_can_review_nonprocurement()
+        if (not self.sab_worklist_can_review_nonprocurement
+                or package._sab_purchase_workflow_order().company_id not in self.env.companies):
+            raise ValidationError(_('Nur offene, noch nicht bestellte Pflichtpositionen einer freigegebenen Einkaufsstückliste können hier geprüft werden.'))
+        if line.id in package._sab_worklist_scope_issue_ids():
+            raise ValidationError(_('Stücklisten- und Bedarfsabweichung zuerst klären.'))
+        cabinet = line.source_cabinet_bom_id
+        if (cabinet not in package.source_cabinet_bom_ids
+                or line.source_cabinet_line_id.bom_id != cabinet
+                or cabinet.state != 'released'):
+            raise ValidationError(_('Die verbindliche Verteilerzuordnung ist nicht eindeutig.'))
+        groups = self.env['sab.bom.material.group'].search([
+            ('bom_id', '=', package.id), ('active', '=', True), ('line_ids', 'in', [line.id]),
+        ], limit=2)
+        if len(groups) != 1:
+            raise ValidationError(_('Keine eindeutige aktive Artikelgruppe. Bitte Stückliste prüfen.'))
+        groups.check_access('read')
+        scoped = groups.line_ids.filtered(lambda row: row.source_cabinet_bom_id == cabinet)
+        if line not in scoped or any(not row.source_cabinet_line_id
+                                    or row.sab_purchase_ntg_revision_id
+                                    or row.sab_extra_material_usage == 'ntg' for row in scoped):
+            raise ValidationError(_('Die Materialgruppe enthält geschützte oder ungeklärte Zuordnungen.'))
+        package._sab_check_changeable_material(scoped)
+        with self.env.cr.savepoint():
+            wizard = self.env['sab.bom.material.edit'].with_context(
+                {}, lang=self.env.lang, allowed_company_ids=self.env.companies.ids).create({
+                'group_id': groups.id, 'scope_cabinet_id': cabinet.id,
+            })
+            selected = wizard.line_ids.filtered(lambda edit: edit.package_line_id == line)
+            if len(selected) != 1:
+                raise ValidationError(_('Die gewählte Stücklistenposition fehlt im Änderungsdialog.'))
+            selected.write({'remove': True})
+            wizard.write({'reason': False, 'confirm_allocation': False})
+        return {'type': 'ir.actions.act_window', 'name': _('Materialentfall / Nichtbeschaffung prüfen'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.sab_material_edit_form').id, 'form')],
+                'target': 'new'}

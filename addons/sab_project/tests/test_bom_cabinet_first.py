@@ -516,6 +516,62 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(row.odoo_product_id, self.replacement.odoo_product_id)
         self.assertEqual(row.unit_purchase_price, 17)
 
+    def test_worklist_nonprocurement_opens_exact_reasoned_revision(self):
+        from odoo.exceptions import AccessError
+        order = self.order()
+        boms = self.cabinets(order)
+        original = boms[0].line_ids
+        other = boms[1].line_ids
+        keep = self.env['sab.project.bom.line'].create({
+            'bom_id': boms[0].id, 'odoo_product_id': self.replacement.odoo_product_id.id,
+            'quantity': 2, 'unit': 'pcs', 'unit_purchase_price': 17,
+        })
+        boms.action_release()
+        package = self.package(order, boms)
+        package.action_release_for_purchase()
+        req = package.purchase_requirement_ids.filtered(
+            lambda row: row.bom_line_id.source_cabinet_line_id == original)
+        self.assertEqual(len(req), 1)
+        self.assertTrue(req.sab_worklist_can_review_nonprocurement)
+        baseline = (package.sab_material_baseline, package.sab_material_release_rows)
+        before = (original.quantity, other.quantity, keep.quantity, package.sab_material_revision)
+        action = req.action_sab_review_nonprocurement()
+        editor = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(action['views'], [(self.env.ref('sab_project.sab_material_edit_form').id, 'form')])
+        self.assertEqual(editor.scope_cabinet_id, boms[0])
+        self.assertEqual(editor.line_ids.filtered('remove').package_line_id, req.bom_line_id)
+        self.assertFalse(editor.confirm_allocation)
+        self.assertFalse(editor.reason)
+        self.assertEqual((original.quantity, other.quantity, keep.quantity, package.sab_material_revision), before)
+        self.assertEqual(req.state, 'open')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            editor.action_apply()
+        viewer = self.env['res.users'].create({
+            'name': 'Synthetic nonprocurement warehouse',
+            'login': 'nonprocurement-warehouse@example.invalid',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('sab_project.group_sab_warehouse').id])],
+        })
+        with self.assertRaises(AccessError):
+            req.with_user(viewer).action_sab_review_nonprocurement()
+        reason = 'Synthetische Prüfung: Material entfällt technisch'
+        editor.write({'reason': reason, 'confirm_allocation': True})
+        editor.action_apply()
+        self.assertTrue(original.sab_material_removed)
+        self.assertTrue(req.bom_line_id.sab_material_removed)
+        self.assertEqual(req.state, 'cancel')
+        self.assertFalse(other.sab_material_removed)
+        self.assertEqual(other.quantity, before[1])
+        self.assertEqual(keep.quantity, before[2])
+        self.assertEqual((package.sab_material_baseline, package.sab_material_release_rows), baseline)
+        self.assertFalse(package._sab_worklist_scope_issue_ids())
+        self.assertTrue(self.env['sab.bom.material.change'].search([
+            ('bom_id', '=', package.id), ('reason', '=', reason)], limit=1))
+        self.assertNotIn(req, package._sab_worklist_uncovered()[1])
+        self.assertFalse(req.sab_worklist_can_review_nonprocurement)
+        with self.assertRaises(ValidationError):
+            req.action_sab_review_nonprocurement()
+
     def test_individual_release_marks_ready_but_does_not_release_other_cabinets(self):
         order = self.order(); boms = self.cabinets(order)
         boms[0].action_release()
