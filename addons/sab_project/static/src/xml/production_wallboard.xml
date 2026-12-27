@@ -4,7 +4,7 @@
         <div class="h-100 overflow-auto p-3 p-lg-4 bg-body o_sab_production_wallboard">
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
                 <div><h1 class="display-6 fw-bold mb-1">Fertigungsmonitor</h1>
-                    <div class="fs-5 text-muted"><t t-esc="state.company"/> · Projekt-Liefertermine bis <t t-esc="dateLabel(state.until)"/> (inkl. Rückstände und ohne Termin)</div>
+                    <div class="fs-5 text-muted"><t t-esc="state.company"/> · Liefertermine der Verteiler bis <t t-esc="dateLabel(state.until)"/> (inkl. Rückstände und ohne Termin)</div>
                 </div>
                 <div class="text-end"><button class="btn btn-outline-primary btn-lg" t-on-click="refresh" t-att-disabled="blocked">Jetzt aktualisieren</button>
                     <div class="mt-1">Stand: <t t-esc="state.updated || '–'"/> · Aktualisierung jede Minute</div>

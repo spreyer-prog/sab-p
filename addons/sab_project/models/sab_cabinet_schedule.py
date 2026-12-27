@@ -1,5 +1,6 @@
 """One scheduling source per real cabinet. An NTG revision follows its source order."""
 from odoo import api, fields, models, _
+from odoo.exceptions import ValidationError
 
 
 PLANNERS = "project.group_project_manager"
@@ -20,6 +21,18 @@ class ProductionOrder(models.Model):
     def _compute_sab_schedule_origin(self):
         for job in self:
             job.sab_schedule_origin = _origin_for_date(job.sab_cabinet_delivery_date, job.delivery_date)
+
+    def action_sab_fix_project_date(self):
+        """A date editor does not write when the customer accepts the suggested day."""
+        self.ensure_one()
+        self.check_access("write")
+        self._sab_lock_dispatch_step_parent()
+        self.invalidate_recordset(["delivery_date", "sab_cabinet_delivery_date"])
+        if (self.sab_cabinet_delivery_date or not self.delivery_date
+                or self.env.context.get("sab_shown_date") != fields.Date.to_string(self.delivery_date)):
+            raise ValidationError(_("Der Liefertermin ist nicht mehr aktuell. Bitte die Liste neu öffnen."))
+        # Use the same authorization and dispatch checks as a typed date.
+        return self.write({"sab_cabinet_delivery_date": self.delivery_date})
 
 
 class CabinetSchedule(models.Model):
@@ -111,10 +124,13 @@ class ProjectSchedule(models.Model):
     sab_schedule_cabinet_ids = fields.Many2many(
         "sab.offer.calculation.line", string="Verteiler und Liefertermine", groups=PLANNERS,
         compute="_compute_sab_project_schedule")
+    sab_schedule_has_jobs = fields.Boolean(string="Fertigungsaufträge vorhanden", groups=PLANNERS,
+                                           compute="_compute_sab_project_schedule")
 
     @api.depends_context("uid", "company")
     @api.depends("company_id", "sab_sale_order_ids.state", "sab_sale_order_ids.company_id",
-                 "sab_sale_order_ids.sab_purchase_ntg_review", "sab_sale_order_ids.sab_calculation_line_ids.line_type")
+                 "sab_sale_order_ids.sab_purchase_ntg_review", "sab_sale_order_ids.sab_calculation_line_ids.line_type",
+                 "sab_sale_order_ids.sab_calculation_line_ids.sab_schedule_job_id")
     def _compute_sab_project_schedule(self):
         for project in self:
             # Show only awarded scopes once contracted. Earlier drafts and
@@ -124,5 +140,6 @@ class ProjectSchedule(models.Model):
                 and not order.sab_purchase_ntg_review)
             confirmed = orders.filtered(lambda order: order.state in ("sale", "done"))
             scope = confirmed or orders.sorted(key=lambda order: order._origin.id or 0, reverse=True)[:1]
-            project.sab_schedule_cabinet_ids = scope.sab_calculation_line_ids.filtered(
-                lambda line: line.line_type == "cabinet")
+            cabinets = scope.sab_calculation_line_ids.filtered(lambda line: line.line_type == "cabinet")
+            project.sab_schedule_cabinet_ids = cabinets
+            project.sab_schedule_has_jobs = bool(cabinets.sab_schedule_job_id)

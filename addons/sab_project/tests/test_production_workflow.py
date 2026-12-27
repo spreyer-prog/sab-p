@@ -46,6 +46,7 @@ class TestSabProductionWorkflow(TransactionCase):
         order.write({"state": "sale"})
         order.action_generate_sab_cabinet_boms()
         cabinets = order.sab_matrix_cabinet_ids
+        self.assertFalse(self.project.with_user(manager).sab_schedule_has_jobs)
         cabinets.action_release()
         order.action_sab_plan_missing_production()
         first, second = cabinets.production_order_ids.sorted("id")
@@ -56,6 +57,7 @@ class TestSabProductionWorkflow(TransactionCase):
             self.assertEqual(offer.sab_has_split_delivery, first_date != second_date)
             self.assertEqual(len(offer.sab_schedule_cabinet_ids), 2)
             project_view = self.project.with_user(manager)
+            self.assertTrue(project_view.sab_schedule_has_jobs)
             self.assertEqual(project_view.sab_schedule_cabinet_ids, offer.sab_schedule_cabinet_ids)
             jobs = self.env["sab.production.order"].with_user(manager).search(
                 project_view.action_sab_cabinet_dates()["domain"])
@@ -75,6 +77,13 @@ class TestSabProductionWorkflow(TransactionCase):
         check_dates(original, original, original)
         self.assertFalse(first.sab_cabinet_delivery_date or second.sab_cabinet_delivery_date)
         self.assertTrue(first.with_user(manager).sab_can_edit_delivery_date)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.with_user(manager).with_context(sab_shown_date=early.isoformat()).action_sab_fix_project_date()
+        first.with_user(manager).with_context(sab_shown_date=original.isoformat()).action_sab_fix_project_date()
+        self.assertEqual(first.sab_cabinet_delivery_date, original)
+        self.project.sab_delivery_date = revised
+        check_dates(revised, original, revised)
+        self.project.sab_delivery_date = original
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             first.with_user(employee).write({"delivery_date": early})
         first.with_user(manager).write({"delivery_date": early})

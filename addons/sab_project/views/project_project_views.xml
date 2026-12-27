@@ -46,8 +46,9 @@
                                 <field name="sab_customer_order_reference"/>
                                 <field name="sab_request_date"/>
                                 <field name="sab_delivery_date" string="Voraussichtlicher Liefertermin"/>
+                                <field name="sab_schedule_has_jobs" groups="project.group_project_manager" invisible="1"/>
                                 <button type="object" name="action_sab_cabinet_dates" string="Liefertermine je Verteiler"
-                                        class="btn-link" groups="project.group_project_manager" invisible="not id"/>
+                                        class="btn-link" groups="project.group_project_manager" invisible="not id or not sab_schedule_has_jobs"/>
                                 <field name="sab_calendar_week" readonly="1"/>
                             </group>
                             <group string="Kunde und Planung">
@@ -80,8 +81,11 @@
                     <page string="Liefertermine" name="sab_project_cabinet_delivery_schedule"
                           groups="project.group_project_manager">
                         <button name="action_sab_cabinet_dates" type="object" string="Liefertermine bearbeiten"
-                                groups="project.group_project_manager" class="btn-primary mb-2" invisible="not id"/>
+                                groups="project.group_project_manager" class="btn-primary mb-2" invisible="not id or not sab_schedule_has_jobs"/>
                         <div class="text-muted" invisible="sab_schedule_cabinet_ids">Noch keine Verteiler im Projekt.</div>
+                        <div class="text-muted mb-2" invisible="not sab_schedule_cabinet_ids or sab_schedule_has_jobs">
+                            Sobald nach der technischen Freigabe ein Fertigungsauftrag vorliegt, kannst du hier den Kundentermin festlegen.
+                        </div>
                         <field name="sab_schedule_cabinet_ids" readonly="1" nolabel="1">
                             <list create="0" edit="0" delete="0" default_order="order_id,sequence,id">
                                 <field name="sequence" column_invisible="True"/>
