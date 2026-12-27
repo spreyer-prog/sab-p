@@ -20,7 +20,8 @@ def load_methods():
     tree = ast.parse((ROOT / 'sab_native_stock_extra.py').read_text(encoding='utf-8'))
     methods = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                and node.name in ('_check_extra_order_material_identity', '_check_extra_usage',
-                                 '_check_project_extra_target', '_extra_delivery_at')]
+                                 '_check_project_extra_target', '_extra_delivery_at',
+                                 '_consolidate_added_free_stock_line')]
     methods += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
                 and cls.name == 'SabNativeStockExtra' for node in cls.body
                 if isinstance(node, ast.FunctionDef) and node.name in (
@@ -50,6 +51,12 @@ class Lines(list):
             raise ValidationError('Artikel des Materialbedarfs')
 
 
+class AllocationRows(list):
+    @property
+    def stock_article_id(self):
+        return self[0].stock_article_id if len(self) == 1 else False
+
+
 class Order:
     def __init__(self):
         self.id = 1
@@ -65,6 +72,7 @@ class Order:
         self.corrupt_after_add = False
         self.absorb_invalid = False
         self.locked = False
+        self.native_group_attempts = []
 
     def check_access(self, mode):
         pass
@@ -93,11 +101,21 @@ class Order:
         self.creations += 1
         line = NS(id=10 + self.creations, order_id=self,
                   valid=True, bound=True, sab_material_allocation_tracked=self.new_tracked,
-                  date_planned=vals['date_planned'])
+                  date_planned=vals['date_planned'], env=NS())
+        rows = AllocationRows([NS(stock_article_id=vals['sab_free_stock_article_id'])]
+                              if self.new_tracked and vals.get('sab_free_stock_article_id') else [])
+        line._sab_allocation_rows = lambda: rows
         self.order_line.append(line)
         if self.corrupt_after_add:
             self.order_line[0].valid = False
         return line
+
+    def _sab_consolidate_material_lines(self, *, only_line_id):
+        # The real wizard must try mixed grouping only for an explicit timestamp.
+        # This isolated provenance fixture has no compatible native group.
+        assert self.locked
+        self.native_group_attempts.append(only_line_id)
+        return False
 
     def consolidate(self, line, *, same_timestamp=False):
         self.consolidate_exact_time = same_timestamp
@@ -206,6 +224,8 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
                                      explicit or datetime(2026, 12, 25, 8))
                     if usage == 'stock':
                         self.assertEqual(wizard.order_id.consolidate_exact_time, bool(explicit))
+                    self.assertEqual(wizard.order_id.native_group_attempts,
+                                     [wizard.result_line_id] if usage == 'stock' and explicit else [])
 
     def test_invalid_absorbed_stock_row_rejected_before_creation(self):
         wizard = self.setup_wizard('stock', valid=False)
@@ -242,6 +262,16 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
                     wizard.action_add()
                 self.assertFalse(wizard.completed or wizard.result_line_id)
                 self.assertEqual(len(wizard.order_id.order_line), 1)
+
+    def test_explicit_delivery_rejects_missing_allocation_before_grouping(self):
+        wizard = self.setup_wizard('stock')
+        wizard.requested_delivery_at = datetime(2026, 12, 31, 14, 30)
+        wizard.order_id.new_tracked = False
+        with self.assertRaisesRegex(ValidationError, 'persistierte Lagerzuordnung'):
+            wizard.action_add()
+        self.assertEqual(wizard.order_id.native_group_attempts, [])
+        self.assertFalse(wizard.completed or wizard.result_line_id)
+        self.assertEqual(len(wizard.order_id.order_line), 1)
 
     def test_postcheck_rolls_back_all_mutations(self):
         for usage in ('stock', 'project_internal', 'project_ntg'):
