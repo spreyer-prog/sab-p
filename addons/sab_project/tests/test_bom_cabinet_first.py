@@ -1941,6 +1941,17 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(job.state, 'done')
         self.assertFalse(job.sab_dispatch_approved_at)
         self.assertIn(first, keys(display))
+        # Project leadership alone does not grant read access to sale.order.
+        # The real dispatch operation also requires access to the underlying contract.
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            job.with_user(lead.env.user).action_sab_release_for_dispatch()
+        self.assertFalse(job.sab_dispatch_approved_at)
+        self.assertIn(first, keys(display))
+        # Add the existing inventory role only to this synthetic test user.
+        self.env.ref('stock.group_stock_user').write({
+            'user_ids': [Command.link(lead.env.uid)],
+        })
+        self.env.invalidate_all()
         job.with_user(lead.env.user).action_sab_release_for_dispatch()
         self.assertEqual(keys(display), {second})
         self.assertEqual(keys(lead), {second})
