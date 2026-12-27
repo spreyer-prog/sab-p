@@ -650,3 +650,13 @@ In der offenen Revision unter „Technische Nachträge“ Material und Angebotst
 Der Versandstatus und die Kundenentscheidung sind getrennt. „Im Postausgang“ bedeutet, dass Odoo den Versand eingeplant hat. „Status aktualisieren“ prüft den Stand. Der Testversand führt ausschließlich zur Testadresse. Bei Versand außerhalb von Odoo lässt sich der tatsächliche Versand mit Datum und Nachweis zum geprüften Angebotsstand erfassen. Das versendet keine E-Mail. Ein laufender Versand kann nicht manuell als erledigt markiert werden.
 
 „Kaufmännisch prüfen“ öffnet die aktuelle Revision direkt aus der Kopfzeile, dem technischen Reiter oder aus der Angebotszeile am Hauptauftrag. Prüfen ist auch vor dem Versand möglich. Die Vertriebsleitung dokumentiert erst nach tatsächlicher Zustimmung den Nachweis der Kundenbeauftragung und bestätigt den geprüften Mehrpreis. Die Rechnungsrolle darf prüfen. Der Hauptauftrag bleibt der einzige Verkaufsauftrag.
+
+### 27.12.2026 – Auslieferungsfreigaben und Nachbuchungen (.419)
+
+Unter „Projekte → Projekt öffnen → Auslieferungsfreigaben“ stehen je Fertigungsauftrag die technische Freigabe und die Buchungen für Entnahmen, Ist-Zeit und Einlagerung nebeneinander. Auch bereits freigegebene Verteiler bleiben hier erreichbar. Die Zeile öffnet den Auftrag mit den Einzelheiten. Aus dem Lieferscheindialog führt „Arbeitsstand“ zur gleichen Prüfung.
+
+- „Material nachholen“ zeigt für diesen Verteiler den offenen Bedarf, Reservierungen und mögliche Fehlmengen. „Kommissionierliste vorbereiten“ übernimmt freie Positionen oder öffnet die vorhandene Einzelliste. Sammellisten gesondert im Lager bearbeiten. Liste drucken, Ist-Mengen prüfen und Entnahmen buchen. Restmengen bleiben offen. Fremde Reservierungen bleiben unangetastet.
+- „Zeit nachtragen“ zeigt vorhandene Zeiten und erledigte Schritte ohne eigene Zeitbuchung. Einen vorhandenen Entwurf prüfen oder für eine neue Buchung den erledigten Schritt, den ausführenden Mitarbeiter, den tatsächlichen Arbeitstag und die Ist-Stunden angeben. Bereits gemeinsam erfasste Stunden nicht doppelt buchen. Nach Bestätigung „Zeit buchen“ wählen.
+- Sobald Material vollständig gebucht und bewertet ist, mindestens eine Ist-Zeit vorliegt und kein Zeitentwurf offen ist, kann die Lagerverwaltung mit Projektleitungsrechten über „Einlagern“ die Herstellkosten und die tatsächliche Fertigstellung prüfen. Erst die bestätigte Einlagerung erzeugt das zugehörige Fertigprodukt. Im Lieferscheindialog bei Bedarf „Verteiler neu laden“ wählen.
+
+Die physische Freigabe bleibt eine eigene Entscheidung. Sie erzeugt keine Entnahmen, Zeitbuchungen, Einlagerungen oder Lieferungen. Eine Nachbuchung über diese Ansicht ist nach Einlagerung oder bei vorhandenem aktivem Lieferbeleg gesperrt.

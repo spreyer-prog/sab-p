@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_dispatch_material_form" model="ir.ui.view">
+        <field name="name">sab.production.order.dispatch.material</field>
+        <field name="model">sab.production.order</field>
+        <field name="priority">999</field>
+        <field name="arch" type="xml">
+            <form string="Material für diesen Verteiler" create="0" edit="0" delete="0" duplicate="0">
+                <group groups="project.group_project_manager">
+                    <field name="name" readonly="1"/>
+                    <field name="sab_dispatch_cabinet_name" readonly="1"/>
+                    <field name="sab_dispatch_can_prepare_batch" invisible="1"/>
+                </group>
+                <field name="sab_dispatch_material_html" widget="html" readonly="1" nolabel="1"
+                       class="w-100" groups="project.group_project_manager"/>
+                <footer>
+                    <button name="action_sab_dispatch_prepare_batch" type="object" class="btn-primary"
+                            groups="project.group_project_manager" invisible="not sab_dispatch_can_prepare_batch"
+                            string="Kommissionierliste vorbereiten"/>
+                    <button string="Schließen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

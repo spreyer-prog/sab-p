@@ -117,3 +117,4 @@ access_sab_ntg_external_system,Externer Angebotsversand System,model_sab_ntg_off
 access_sab_purchase_ntg_offer_mail_sales,Nachtragsangebot versenden Vertrieb,model_sab_purchase_ntg_offer_mail,sales_team.group_sale_salesman,1,1,1,1
 access_sab_purchase_ntg_offer_mail_system,Nachtragsangebot versenden System,model_sab_purchase_ntg_offer_mail,base.group_system,1,1,1,1
 access_sab_wallboard_visibility_internal,sab.production.wallboard.visibility internal only,model_sab_production_wallboard_visibility,base.group_system,0,0,0,0
+access_sab_dispatch_time_wizard_manager,sab.dispatch.time.wizard manager,model_sab_dispatch_time_wizard,project.group_project_manager,1,1,1,1

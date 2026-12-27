@@ -132,9 +132,9 @@ class ProductionCostReview(models.Model):
                     or abs(quantity - requirement.commissioned_quantity) > 0.000500001
                     or (requirement.state == 'cancel' and quantity > 0)):
                 review = True
-        open_count = sum(
-            row.bom_id.state != 'released' or row.bom_id.purchase_release_state != 'released'
-            or quantities[row.id] + 0.000500001 < row.quantity for row in required)
+        pending_ids = [row.id for row in required
+            if row.bom_id.state != 'released' or row.bom_id.purchase_release_state != 'released'
+            or quantities[row.id] + 0.000500001 < row.quantity]
         if any(not isfinite(row.quantity) or row.quantity <= 0 for row in required):
             review = True
         confirmed = entries.filtered(lambda entry: entry.state == 'confirmed')
@@ -142,7 +142,8 @@ class ProductionCostReview(models.Model):
         hours = _sum_nonnegative(confirmed.mapped('hours'))
         ledger = _sum_nonnegative(issues.mapped('total_value')) if done and not review else None
         native = _sum_nonnegative(done.mapped('value')) if native_valued and not review else None
-        return {'required': len(required), 'open': open_count, 'moves': len(done),
+        return {'required': len(required), 'open': len(pending_ids), 'pending_ids': pending_ids,
+                'moves': len(done),
                 'confirmed': len(confirmed), 'draft': len(entries - confirmed), 'hours': hours,
                 'labor': labor, 'ledger': ledger, 'native': native, 'review': review,
                 'coverage': coverage_rows}

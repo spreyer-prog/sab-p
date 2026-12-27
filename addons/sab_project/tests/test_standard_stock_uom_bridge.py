@@ -1197,6 +1197,137 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
                                        self.env.ref("sab_project.group_sab_warehouse").id])],
         })
 
+    def test_dispatch_bookings_finish_two_cabinets_independently(self):
+        """One shared material, one released job. No cross-cabinet or implicit postings."""
+        from odoo.exceptions import AccessError
+        self.env.ref("stock.group_stock_manager").write({"user_ids": [Command.link(self.env.uid)]})
+        package, reqs, _product, _order, cabinets = self._two_cabinet_receipt()
+        Production = self.env["sab.production.order"]
+        jobs = Production
+        for cabinet in cabinets:
+            job = Production.browse(cabinet.action_create_production_order()["res_id"])
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                job.action_sab_dispatch_time()
+            job.step_ids[0].action_done()
+            job.step_ids[1:].action_skip()
+            job.action_mark_done()
+            jobs |= job
+        first, second = jobs
+        first.action_sab_release_for_dispatch()
+        self.assertEqual(jobs.mapped("sab_dispatch_state"), ["released", "ready"])
+        approval = first.sab_dispatch_approved_at
+        self.assertEqual(first.project_id.action_view_sab_dispatch_releases()["views"][0][0],
+                         self.env.ref("sab_project.view_sab_dispatch_booking_list").id)
+        first_req = reqs.filtered(lambda r: r.source_cabinet_bom_id == first.bom_id)
+        other_req = reqs - first_req
+        picker = self._warehouse_picker()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            first.with_user(picker).action_sab_dispatch_time()
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            first.with_user(picker).action_sab_dispatch_prepare_batch()
+        for job in jobs:
+            self.assertTrue(job.sab_booking_needs_material, job.sab_booking_note)
+            self.assertTrue(job.sab_booking_needs_time)
+            self.assertFalse(job.sab_booking_can_store)
+            self.assertEqual(job.action_sab_dispatch_material()["res_id"], job.id)
+            self.assertTrue(job.sab_dispatch_can_prepare_batch, job.sab_dispatch_material_html)
+        self.assertFalse(reqs.sab_commission_batch_id)
+        Batch = self.env["sab.commission.batch"]
+        mixed = Batch.browse(reqs.action_sab_prepare_commission_batch()["res_id"])
+        self.assertIn(mixed.name, first.sab_dispatch_material_html)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_dispatch_prepare_batch()
+        mixed.action_cancel()
+        batch = Batch.browse(first.action_sab_dispatch_prepare_batch()["res_id"])
+        self.assertEqual(first.action_sab_dispatch_prepare_batch()["res_id"], batch.id)
+        self.assertEqual(batch.line_ids.requirement_id, first_req)
+        self.assertFalse(other_req.sab_commission_batch_id)
+        batch.action_print()
+        batch.line_ids.write({"actual_qty": 1})
+        batch.action_book()
+        self.env.invalidate_all()
+        self.assertTrue(first.sab_booking_needs_material)
+        self.assertEqual(first_req.commissioned_quantity, 1)
+        self.assertFalse(other_req.commissioned_quantity)
+        rest = Batch.browse(first.action_sab_dispatch_prepare_batch()["res_id"])
+        self.assertEqual(rest.line_ids.pending_qty, first_req.quantity - 1)
+        rest.action_print()
+        rest.action_book()
+        self.env.invalidate_all()
+        self.assertFalse(first.sab_booking_needs_material, first.sab_booking_note)
+        self.assertTrue(first.sab_booking_needs_time)
+        self.assertFalse(first.sab_booking_can_store)
+        self.assertTrue(second.sab_booking_needs_material)
+        self.assertEqual(other_req.project_reserved_quantity, other_req.quantity)
+
+        def open_time(job):
+            action = job.action_sab_dispatch_time()
+            self.assertEqual(action["target"], "new")
+            return self.env[action["res_model"]].browse(action["res_id"])
+
+        Entry = self.env["sab.time.entry"]
+        new = open_time(first)
+        stale = open_time(first)
+        self.assertFalse(new.hours or new.entry_ids)
+        values = {"user_id": self.procurement_user.id, "work_date": fields.Date.today(), "hours": 1.25}
+        for step in (second.step_ids[0], first.step_ids[1]):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                new.write(dict(values, step_id=step.id, confirmed=True))
+                new.action_book()
+        new.write(dict(values, step_id=first.step_ids[0].id))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            new.action_book()
+        new.confirmed = True
+        new.action_book()
+        new.action_book()
+        self.assertEqual(new.result_entry_id.production_order_id, first)
+        self.assertEqual(new.result_entry_id.state, "confirmed")
+        self.assertEqual(Entry.search([("production_order_id", "=", first.id)]), new.result_entry_id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.write(dict(values, step_id=first.step_ids[0].id, confirmed=True))
+            stale.action_book()
+        draft = Entry.create(dict(values, production_step_id=second.step_ids[0].id))
+        self.env.invalidate_all()
+        self.assertTrue(first.sab_booking_can_store, first.sab_booking_note)
+        self.assertTrue(second.sab_booking_needs_time)
+        self.assertIn("Entwurf", second.sab_booking_time)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            wrong = open_time(first)
+            wrong.write({"draft_id": draft.id, "confirmed": True})
+            wrong.action_book()
+        existing = open_time(second)
+        existing.write({"draft_id": draft.id, "confirmed": True})
+        existing.action_book()
+        self.assertEqual(existing.result_entry_id, draft)
+        self.assertEqual(Entry.search([("production_order_id", "=", second.id)]), draft)
+        self.assertEqual(draft.state, "confirmed")
+        self.assertFalse(second._sab_finished_output_move())
+        self.assertEqual(first.sab_dispatch_approved_at, approval)
+        self.assertEqual(jobs.mapped("sab_dispatch_state"), ["released", "ready"])
+        self.assertFalse(package.purchase_requirement_ids.filtered(lambda r: r == other_req).commissioned_quantity)
+        before_storage = open_time(first)
+        category = self.env["product.category"].create({
+            "name": "SYN Auslieferung", "property_cost_method": "average", "property_valuation": "periodic"})
+        action = first.action_sab_open_finished_output()
+        output = self.env[action["res_model"]].with_context(**action["context"])
+        defaults = output.default_get(["production_id", "direct_value", "direct_known", "cost_status"])
+        self.assertTrue(defaults["direct_known"], defaults["cost_status"])
+        output.create(dict(defaults, category_id=category.id, confirmed=True, costs_confirmed=True,
+                           reason="SYN Keine Zusatzkosten")).action_book()
+        self.env.invalidate_all()
+        self.assertEqual(first.sab_booking_output, "Eingelagert")
+        self.assertFalse(first.sab_booking_editable or first.sab_booking_can_store)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            before_storage.write(dict(values, step_id=first.step_ids[0].id, confirmed=True))
+            before_storage.action_book()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            first.action_sab_dispatch_prepare_batch()
+        delivery = first.action_sab_prepare_cabinet_delivery()
+        self.assertEqual(self.env[delivery["res_model"]].browse(delivery["res_id"]).line_ids.product_id,
+                         first._sab_finished_output_move().product_id)
+        self.assertFalse(second.sab_booking_can_store)
+        self.assertFalse(other_req.commissioned_quantity)
+
     def test_commission_batch_prints_then_books_per_project(self):
         package, requirements, product, order, cabinets = self._two_cabinet_receipt()
         other_project = self.env["project.project"].create({

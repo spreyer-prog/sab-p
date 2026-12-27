@@ -72,3 +72,6 @@ from .models import sab_release_production
 from .models import sab_offer_quantity_change
 from .models import sab_delivery_invoice
 from .models import sab_xrechnung_customer
+from .models import sab_dispatch_booking
+from .models import sab_dispatch_material
+from .models import sab_dispatch_time

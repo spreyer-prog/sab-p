@@ -10,6 +10,7 @@ class ProjectProject(models.Model):
     def action_sab_cabinet_dates(self):
         action = self.action_view_sab_dispatch_releases()
         action["name"] = _("Liefertermine je Verteiler")
+        action["views"][0] = (self.env.ref("sab_project.view_sab_production_order_list").id, "list")
         action["domain"].append(("state", "!=", "cancel"))
         return action
 
@@ -20,7 +21,7 @@ class ProjectProject(models.Model):
         self.check_access("read")
         return {"type": "ir.actions.act_window", "name": _("Auslieferungsfreigaben"),
                 "res_model": "sab.production.order", "view_mode": "list,form",
-                "views": [(self.env.ref("sab_project.view_sab_production_order_list").id, "list"),
+                "views": [(self.env.ref("sab_project.view_sab_dispatch_booking_list").id, "list"),
                           (self.env.ref("sab_project.view_sab_production_order_form").id, "form")],
                 "domain": [("project_id", "=", self.id), ("bom_id.bom_scope", "=", "cabinet"),
                            ("order_id.sab_project_id", "=", self.id),

@@ -1262,6 +1262,10 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 production.sab_dispatch_ordered_quantity, release_state,
                 production.state == 'done' and bool(production.finished_at),
                 reserved, delivered, available, review, history_review, len(products))
+            if (available and not review and not history_review
+                    and not self._eligible_finished_products(production)):
+                display['delivery_status'] = (_('Freigegeben · Fertigprodukt fehlt') if release_state == 'released'
+                                              else _('Freigabe und Fertigprodukt offen'))
             result.append(Command.create({'production_id': production.id,
                 'cabinet_line_id': production.bom_id.cabinet_line_id.id,
                 'cabinet_name': production.sab_dispatch_cabinet_name,
@@ -1707,7 +1711,7 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
             if line.wizard_id and line.available_quantity > 0 and not line.review:
                 candidates = line.wizard_id._eligible_finished_products(line.production_id)
                 if not candidates:
-                    hint = _('Kein zulässiges Fertigprodukt. Im Fertigungsauftrag „Fertigprodukt einlagern“ oder die Produktzuordnung prüfen. Danach Verteiler neu laden.')
+                    hint = _('Kein zulässiges Fertigprodukt. Über „Arbeitsstand“ offene Buchungen und Produktzuordnung prüfen. Danach Verteiler neu laden.')
                 elif line.product_id and line.product_id not in candidates:
                     hint = _('Das gewählte Fertigprodukt ist nicht mehr zulässig. Bitte neu auswählen.')
             line.eligible_product_ids = candidates
