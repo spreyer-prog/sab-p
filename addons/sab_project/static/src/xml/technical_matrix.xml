@@ -90,6 +90,10 @@
                 <footer t-if="editable" class="sab_tm_add">
                     <div class="sab_tm_results" t-if="state.query.trim()">
                         <div t-if="state.searching" class="p-2 text-muted">Artikelsuche …</div>
+                        <div t-elif="state.searchError" class="p-2 text-muted" role="status">
+                            Artikelsuche fehlgeschlagen. Bitte erneut versuchen.
+                            <button type="button" class="btn btn-link" t-on-click="() => this.search(state.query)">Erneut suchen</button>
+                        </div>
                         <div t-elif="!state.matches.length" class="p-2 text-muted">
                             Kein passender Artikel gefunden.
                             <small t-if="purchasing" class="d-block">Im Einkauf erscheinen lagerfähige Produkte mit gültigem Lieferantenartikel. Bitte Lieferant und Artikelzuordnung prüfen.</small>
@@ -103,7 +107,7 @@
                         </button>
                     </div>
                     <label class="m-0 fw-bold" for="sab_tm_search"><i class="fa fa-plus me-1"/>Zeile hinzufügen</label>
-                    <input type="search" class="form-control" id="sab_tm_search"
+                    <input type="search" class="form-control" id="sab_tm_search" t-ref="searchInput"
                            placeholder="Artikel oder Artikelnummer suchen …" autocomplete="off"
                            t-att-value="state.query" t-on-input="(ev) => this.search(ev.target.value)"
                            t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>

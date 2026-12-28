@@ -937,3 +937,6 @@ Punkt 5/13: .426 Community-Integration rot (616 Tests, 5 Errors bei Direktliefer
 
 ### 28.12.2026 – .428: Direktlieferung aus Projekt-/Auftragsübersicht (Kandidat)
 Punkt 5: .427 Community 616 Tests ohne Fehler, alle Aggregationsproben/Matrix-GUI erfolgreich. Allgemeine Lieferscheinmaske bietet den Direkt-Mengenassistenten ohne Fertigproduktwahl direkt an. Frischer auftragsgebundener Dialog mit Nullvorbelegung, nur freigegebene offene Verteiler ohne Lagerweg; bestehende Entwurfserstellung und separate Übergabebuchung. 7 isolierte Prüfungen einschließlich XML bestanden, native Sammellieferungsregression erweitert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](PROJECT_DIRECT_DELIVERY_ENTRY_19.0.5.178.428.md).
+
+### 28.12.2026 – .429: Technische Matrix-Folgesuche (Kandidat)
+Punkt 7: .428 Schnelltests grün, 616 native Odoo-Tests ohne Fehler und alle drei Bestellaggregationsproben PASS, Gesamt-Community-Job rot wegen Playwright-Timeout bei Folgesuche nach Katalog D. Suchrequest-Identität, unmittelbares Input-Leeren, Fokus und sichtbarer Fehler/Wiederholung korrigiert; vier lokale isolierte Prüfungen (Ausgang 0/4, Kandidat 4/4). Ursache des konkreten GUI-Timeouts noch nicht bewiesen; bestehende GUI-Prüfung unverändert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](TECHNICAL_MATRIX_SEARCH_RACE_19.0.5.178.429.md).

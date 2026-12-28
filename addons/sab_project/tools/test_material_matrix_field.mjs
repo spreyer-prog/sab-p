@@ -590,3 +590,72 @@ test("purchasing reuses the technical grid and submits one reviewed cabinet with
     assert.equal(matrix.editable, false);
     assert.equal(matrix.dirty, false);
 });
+
+
+// The real technical/buyer search implementation uses a debounce and asynchronous
+// RPC. Same text does not mean the same request; a previous response can arrive late.
+const technicalSource = readFileSync(new URL("../static/src/js/technical_matrix.js", import.meta.url), "utf8")
+    .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+function technicalSearchFixture() {
+    const tasks = [], requests = [];
+    const scope = {
+        Component: class {}, HoldToUnlock: class {}, _t: x => x,
+        registry: { category: () => ({ add: () => {} }) },
+        setTimeout: fn => (tasks.push(fn), tasks.length),
+        clearTimeout: () => {},
+    };
+    vm.runInNewContext(technicalSource + "\nthis.Matrix = TechnicalMatrix;", scope);
+    const widget = new scope.Matrix();
+    Object.assign(widget, {
+        state: { query: "", matches: [], searching: false, focusKey: "previous", searchError: false },
+        searchInput: { el: { value: "old" } },
+        rpc(method, query) {
+            assert.equal(method, "search");
+            return new Promise((resolve, reject) => requests.push({ query, resolve, reject }));
+        },
+    });
+    return { widget, tasks, requests };
+}
+
+test("technical search ignores earlier identical-query results after a new search", async () => {
+    const {widget, tasks, requests} = technicalSearchFixture();
+    widget.search("A"); const first = tasks.shift()();
+    widget.search("B"); const middle = tasks.shift()();
+    widget.search("A"); const last = tasks.shift()();
+    requests[2].resolve(["new A"]); await last;
+    requests[0].resolve(["old A"]); await first;
+    requests[1].resolve(["B"]); await middle;
+    assert.deepEqual([...widget.state.matches], ["new A"]);
+});
+
+test("old response cannot turn off the current search indicator", async () => {
+    const {widget, tasks, requests} = technicalSearchFixture();
+    widget.search("A"); const first = tasks.shift()();
+    widget.search("A"); const last = tasks.shift()();
+    requests[0].resolve(["old"]); await first;
+    assert.equal(widget.state.searching, true);
+    assert.deepEqual([...widget.state.matches], []);
+    requests[1].resolve(["new"]); await last;
+    assert.deepEqual([...widget.state.matches], ["new"]);
+    assert.equal(widget.state.searching, false);
+});
+
+test("clearing search resets input immediately and a new search cancels row focus", () => {
+    const {widget} = technicalSearchFixture();
+    widget.search("");
+    assert.equal(widget.searchInput.el.value, "");
+    widget.search("D");
+    assert.equal(widget.state.focusKey, null);
+});
+
+test("failed search has explicit retry state, not a false empty catalog", async () => {
+    const {widget, tasks, requests} = technicalSearchFixture();
+    widget.search("D"); const failed = tasks.shift()();
+    requests[0].reject(new Error("synthetic")); await failed;
+    assert.equal(widget.state.searchError, true);
+    assert.equal(widget.state.searching, false);
+    widget.search("D"); const retry = tasks.shift()();
+    requests[1].resolve(["D"]); await retry;
+    assert.equal(widget.state.searchError, false);
+    assert.deepEqual([...widget.state.matches], ["D"]);
+});

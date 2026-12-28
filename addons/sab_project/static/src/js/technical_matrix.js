@@ -163,9 +163,10 @@ export class TechnicalMatrix extends Component {
             this.props.updateActionState?.({ sab_boms: this.ids.join(",") });
         }
         this.grid = useRef("grid");
+        this.searchInput = useRef("searchInput");
         this.state = useState({
             columns: [], rows: [], edits: {}, busy: false, orderName: "",
-            query: "", matches: [], searching: false, focusKey: null,
+            query: "", matches: [], searching: false, searchError: false, focusKey: null,
             review: null, selected: [], acknowledge: false, pending: [],
             correction: null, choices: [], choiceKey: null,
         });
@@ -180,7 +181,7 @@ export class TechnicalMatrix extends Component {
             },
         });
         useEffect(() => {
-            if (this.state.focusKey && this.grid.el) {
+            if (!this.state.query && this.state.focusKey && this.grid.el) {
                 const row = Array.from(this.grid.el.rows).find((tr) =>
                     tr.dataset.rowKey === this.state.focusKey);
                 const input = row?.querySelector("summary, input:not(:disabled)");
@@ -189,7 +190,10 @@ export class TechnicalMatrix extends Component {
                 this.state.focusKey = null;
             }
         }, () => [this.state.focusKey]);
-        onWillDestroy(() => clearTimeout(this.timer));
+        onWillDestroy(() => {
+            this.searchGeneration = (this.searchGeneration || 0) + 1;
+            clearTimeout(this.timer);
+        });
         onWillStart(async () => {
             if (this.ids.length) {
                 this.setGrid(await this.rpc("grid"));
@@ -271,21 +275,33 @@ export class TechnicalMatrix extends Component {
 
     search(text) {
         clearTimeout(this.timer);
+        const generation = this.searchGeneration = (this.searchGeneration || 0) + 1;
         this.state.query = text;
         this.state.matches = [];
+        this.state.searchError = false;
         const query = text.trim();
         this.state.searching = Boolean(query);
         if (!query) {
+            // A new keystroke must not race a deferred OWL input-value patch.
+            if (!text && this.searchInput?.el) {
+                this.searchInput.el.value = "";
+            }
             return;
         }
+        // A pending row-focus effect must not interrupt the next article search.
+        this.state.focusKey = null;
         this.timer = setTimeout(async () => {
             try {
                 const rows = await this.rpc("search", query);
-                if (text === this.state.query) {
+                if (generation === this.searchGeneration) {
                     this.state.matches = rows;
                 }
+            } catch (error) {
+                if (generation === this.searchGeneration) {
+                    this.state.searchError = true;
+                }
             } finally {
-                if (text === this.state.query) {
+                if (generation === this.searchGeneration) {
                     this.state.searching = false;
                 }
             }
