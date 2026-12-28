@@ -421,7 +421,8 @@ class ProductionFinishedOutput(models.Model):
                         raise ValidationError(_('Native Einlagerung oder Bewertung entspricht nicht dem bestätigten Umfang.'))
                 finally:
                     _OUTPUT.reset(token)
-                self.invalidate_recordset(['sab_finished_output_move_id', 'sab_finished_output_status'])
+                self.invalidate_recordset(['sab_finished_output_move_id', 'sab_finished_output_status',
+                                           'sab_stored_cost_status', 'sab_can_record_stored_costs'])
                 return move
         except LockNotAvailable as exc:
             raise ValidationError(_('Fertigungsauftrag wird gleichzeitig bearbeitet. Bitte neu öffnen.')) from exc

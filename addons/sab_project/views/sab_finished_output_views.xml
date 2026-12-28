@@ -102,10 +102,11 @@
         <field name="name">sab.direct.cost.evidence.wizard.form</field>
         <field name="model">sab.direct.cost.evidence.wizard</field>
         <field name="arch" type="xml">
-            <form string="Zusatzkosten der Direktlieferung belegen">
+            <form string="Zusatzkosten des Fertigprodukts belegen">
                 <group>
                     <field name="production_id" readonly="1" force_save="1" options="{'no_open': True}"/>
                     <field name="currency_id" invisible="1"/>
+                    <field name="stored" readonly="1" force_save="1"/>
                     <field name="expected_revision" readonly="1" force_save="1"/>
                     <field name="auxiliary"/>
                     <field name="other"/>
@@ -129,6 +130,9 @@
                 <field name="sab_can_record_direct_costs" invisible="1" groups="project.group_project_manager"/>
                 <field name="sab_direct_cost_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_direct_cost_status"/>
                 <button name="action_sab_open_direct_costs" type="object" string="Zusatzkosten der Direktlieferung belegen / korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_record_direct_costs"/>
+                <field name="sab_can_record_stored_costs" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_stored_cost_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_stored_cost_status"/>
+                <button name="action_sab_open_stored_costs" type="object" string="Zusatzkosten nach Einlagerung korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_record_stored_costs"/>
             </xpath>
         </field>
     </record>

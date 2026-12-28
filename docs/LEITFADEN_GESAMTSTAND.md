@@ -685,3 +685,7 @@ Entwicklungsziel bleibt eine auf Odoo 19 Community installierbare SAB-P Suite mi
 Im Fertigungsauftrag nach gebuchter Direktlieferung unter Ist-Kosten „Zusatzkosten der Direktlieferung belegen / korrigieren“ wählen. Für den gesamten Verteiler den belegten zusätzlichen Netto-Hilfsmaterial-EK und weitere zulässige, noch nicht in Materialentnahmen oder Lohn enthaltene Herstellkosten eingeben. Belegreferenz und Begründung auch bei null angeben und den vollständigen Stand bestätigen. Ein späterer neuer Prüfstand ersetzt nur den aktuellen Vergleich; alle früheren Prüfstände bleiben sichtbar. Kein Lagerzugang und keine Finanzbuchung.
 
 „Verteiler auswerten“ zeigt die aktuellen nachgewiesenen Direktkosten und den belegten Gesamtwert inklusive Zusatzkosten getrennt vom historischen gebuchten Herstellwert. Bei fehlendem Nachweis bleibt der Gesamtwert ausdrücklich offen. Bei optionaler Einlagerung stammt der Zusatzkostenstand aus der damals bestätigten Kostenaufteilung; keine nachträgliche automatische Wertänderung.
+
+
+### 28.12.2026 – Zusatzkosten nach Einlagerung (.443)
+Im Fertigungsauftrag unter Ist-Kosten „Zusatzkosten nach Einlagerung korrigieren“ wählen. Ausgang sind die bei Einlagerung bestätigten separaten Zusatzkosten. Den gesamten aktuellen Zusatzkostenstand mit Belegreferenz und Begründung bestätigen; frühere Stände bleiben unverändert sichtbar. Die Verteilerauswertung zeigt den aktuellen belegten Gesamtwert und die Abweichung zum gebuchten Herstellwert. Keine nachträgliche Lager- oder Finanzbuchung. Unklare Altbelege zuerst gesondert klären.

@@ -378,8 +378,10 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             costs_confirmed=True, confirmed=True))
         Move = self.env['stock.move']
         move_count = Move.search_count([])
+        self.assertFalse(production.sab_can_record_stored_costs)
         output_wizard.action_book()
         output = production._sab_finished_output_move()
+        self.assertTrue(production.sab_can_record_stored_costs)
         self.assertEqual(output.state, 'done')
         self.assertEqual(output.quantity, cabinet_bom.cabinet_line_id.quantity)
         self.assertAlmostEqual(output.value, direct)
@@ -451,6 +453,46 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual((missing_late.hours, missing_late.hourly_cost, missing_late.cost_total), (1.0, 0.0, 0.0))
         self.assertAlmostEqual(output.value, direct)
         self.assertAlmostEqual(picking.move_ids.value, direct)
+
+        # Supplementary costs of the stored route can be corrected separately.
+        # Neither the original receipt nor the actual outgoing value is rewritten.
+        before_count = Move.search_count([])
+        with self.assertRaises(ValidationError):
+            production.action_sab_open_direct_costs()
+        with self.assertRaises(AccessError):
+            production.with_user(self.env.ref('base.public_user')).action_sab_open_stored_costs()
+        action = production.action_sab_open_stored_costs()
+        self.assertTrue(action['context']['default_stored'])
+        self.assertEqual(action['context']['default_expected_revision'], 0)
+        self.assertEqual(action['context']['default_auxiliary'], 0.0)
+        extra = self.env[action['res_model']].with_context(action['context']).create({
+            'auxiliary': 25.0, 'other': 5.0, 'reason': 'SYN Lagerzusatzbeleg 1', 'confirmed': True})
+        extra.action_book()
+        original = production._sab_direct_cost_latest(stored=True)
+        self.assertEqual(original.output_move_id, output)
+        self.assertFalse(original.delivery_move_id)
+        self.assertEqual((original.revision, original.auxiliary, original.other), (1, 25.0, 5.0))
+        with self.assertRaises(ValidationError):
+            extra.action_book()
+        action = production.action_sab_open_stored_costs()
+        self.assertEqual(action['context']['default_auxiliary'], 25.0)
+        correction = self.env[action['res_model']].with_context(action['context']).create({
+            'auxiliary': 15.0, 'other': 5.0, 'reason': 'SYN Lagerzusatzbeleg 2', 'confirmed': True})
+        correction.action_book()
+        latest = production._sab_direct_cost_latest(stored=True)
+        self.assertEqual(latest.previous_id, original)
+        self.assertEqual(original.auxiliary, 25.0)
+        self.assertIn('SYN Lagerzusatzbeleg 1', production.sab_stored_cost_status)
+        self.assertIn('SYN Lagerzusatzbeleg 2', production.sab_stored_cost_status)
+        rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+        own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+        self.assertAlmostEqual(own['finished_value'], direct)
+        self.assertAlmostEqual(own['current_total'], direct + 160.0)
+        self.assertAlmostEqual(own['total_delta'], 160.0)
+        self.assertAlmostEqual(output.value, direct)
+        self.assertAlmostEqual(picking.move_ids.value, direct)
+        self.assertEqual(Move.search_count([]), before_count)
+        self.assertFalse(production.order_id.invoice_ids)
 
         # The very same priced contract, native purchase, receipt, material issue,
         # time booking, finished-product receipt and customer delivery reaches
