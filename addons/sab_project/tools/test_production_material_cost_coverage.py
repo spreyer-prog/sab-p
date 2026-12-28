@@ -42,6 +42,24 @@ class Coverage(unittest.TestCase):
         self.assertEqual(compare([], []), [])
 
 
+class ConfirmedLaborEvidence(unittest.TestCase):
+    def test_booked_hours_do_not_imply_documented_cost(self):
+        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                    and n.name == '_confirmed_labor_cost')
+        ns = {'isfinite': isfinite}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), 'exec'), ns)
+        cost = ns['_confirmed_labor_cost']
+        for rows, expected in (
+                ([], 0), ([(2, 80, 160), (1, 80, 80)], 240),
+                ([(2, 80, 160), (1, 0, 0)], None),
+                ([(1, 80, 0)], None), ([(1, None, 80)], None),
+                ([(0, 80, 80)], None), ([(1, -1, 1)], None),
+                ([(1, 80, float('nan'))], None), ([(1, float('inf'), 80)], None),
+                ([(1, 1e308, 1e308), (1, 1e308, 1e308)], None)):
+            with self.subTest(rows=rows):
+                self.assertEqual(cost(rows), expected)
+
+
 class DirectCostEvidence(unittest.TestCase):
     def test_direct_cost_uses_native_not_double_counted_journal(self):
         source = SOURCE.with_name('sab_finished_output.py')

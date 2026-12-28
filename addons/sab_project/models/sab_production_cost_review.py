@@ -16,6 +16,19 @@ def _sum_nonnegative(values):
     return result
 
 
+def _confirmed_labor_cost(rows):
+    """Return a cost only when every booked hour has positive cost evidence."""
+    total = 0.0
+    for hours, rate, cost in rows:
+        if any(type(value) not in (int, float) or not isfinite(value) or value <= 0
+               for value in (hours, rate, cost)):
+            return None
+        total += cost
+        if not isfinite(total):
+            return None
+    return total
+
+
 def _material_coverage_differences(expected, disposed):
     """Compare mandatory cabinet material with the actual purchasing demand.
 
@@ -138,7 +151,8 @@ class ProductionCostReview(models.Model):
         if any(not isfinite(row.quantity) or row.quantity <= 0 for row in required):
             review = True
         confirmed = entries.filtered(lambda entry: entry.state == 'confirmed')
-        labor = _sum_nonnegative(confirmed.mapped('cost_total'))
+        labor = _confirmed_labor_cost((entry.hours, entry.hourly_cost, entry.cost_total)
+                                      for entry in confirmed)
         hours = _sum_nonnegative(confirmed.mapped('hours'))
         ledger = _sum_nonnegative(issues.mapped('total_value')) if done and not review else None
         native = _sum_nonnegative(done.mapped('value')) if native_valued and not review else None
@@ -164,7 +178,7 @@ class ProductionCostReview(models.Model):
                 status = _('Gebuchte Teilwerte; keine vollständige Herstellkostenfreigabe.')
                 if data['review']:
                     status = _('Prüfung erforderlich: Materialmengen oder Bewegungszuordnungen sind nicht eindeutig.')
-                elif data['coverage'] or not data['required'] or data['open'] or not data['confirmed'] or data['draft'] or data['native'] is None:
+                elif data['coverage'] or not data['required'] or data['open'] or not data['confirmed'] or data['draft'] or data['native'] is None or data['labor'] is None:
                     status = _('Noch nicht vollständig: Materialbereitstellung, native Bewertung oder Zeitbuchungen prüfen.')
                 rows = [status,
                         _('Materialbedarf: %(total)s Positionen, davon %(open)s noch nicht vollständig kommissioniert; %(moves)s gebuchte native Bewegungen.') % dict(total=data['required'], open=data['open'], moves=data['moves']),
@@ -172,6 +186,8 @@ class ProductionCostReview(models.Model):
                         _('Materialwert laut SAB-P-Lagerjournal (Vergleich, nicht zusätzlich): %s') % amount(data['ledger']),
                         _('Gebuchte Fertigungszeit: %(hours).2f h / %(count)s Buchungen; %(draft)s offene Zeitbuchungen.') % dict(hours=data['hours'], count=data['confirmed'], draft=data['draft']),
                         _('Lohnkosten laut gebuchten Zeiten: %s') % (amount(data['labor']) if data['confirmed'] else unknown)]
+                if data['confirmed'] and data['labor'] is None:
+                    rows.append(_('Lohnkosten nicht nachgewiesen: Mindestens eine gebuchte Zeit hat keinen positiven, gültigen Kostensatz oder Kostenbetrag. Stunden bleiben gebucht; Kostennachweis vor Einlagerung klären.'))
                 if data['coverage']:
                     rows.append(_('Stückliste / Einkaufsbedarf: %s Artikel-/Einheitengruppen weichen ab. Keine vollständige Materialdeckung nachgewiesen.') % len(data['coverage']))
                     for item in data['coverage'][:10]:
@@ -180,7 +196,7 @@ class ProductionCostReview(models.Model):
                         rows.append(_('Weitere Abweichungen: %s. Aktuelle Stückliste und Materialbereitstellung prüfen.') % (len(data['coverage']) - 10))
                 if data['native'] is not None and data['ledger'] is not None:
                     rows.append(_('Bewertungsdifferenz nativ minus SAB-P (nur Vergleich): %s') % amount(data['native'] - data['ledger']))
-                if data['native'] is not None and data['confirmed']:
+                if data['native'] is not None and data['confirmed'] and data['labor'] is not None:
                     rows.append(_('Gebuchte direkte Teilkosten (nativer Materialwert + Lohn): %s') % amount(data['native'] + data['labor']))
                 rows.append(_('Nicht enthalten: nicht zugeordnete Projektzeiten, weitere Herstellkosten und Gemeinkosten. Keine Einlagerung oder Finanzbuchung.'))
                 production.sab_production_cost_overview = '\n'.join(rows)

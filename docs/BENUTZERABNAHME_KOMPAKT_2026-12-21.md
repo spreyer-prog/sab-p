@@ -964,3 +964,7 @@ Benutzerpriorität 2: Die bestehende read-only Auswertung ist aus LV- und Schalt
 
 ### 28.12.2026 – .435: Herstellkostennachweis und Arbeitsartabweichungen (Kandidat)
 Benutzerprioritäten 1/2: Native Nullbewertung bei positivem SAB-P-Journal und fehlende Kostenbelege sperren die Einlagerung; kein Ersatzwert. Mechanik/Verdrahtung/Prüfung mit Soll/Ist-Abweichung in h/% und sonstigen bestätigten Stunden separat. Ausgang .434 Schnelltests und Community erfolgreich (628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Matrix-GUI PASS). 20 isolierte Helferprüfungen erfolgreich; realer Materialquellen-End-to-End-Test erweitert, Kandidaten-CI und Enterprise-GUI offen. Direkter Lieferweg ohne Schranklager bleibt unverändert. [Nachweis](FINISHED_COST_EVIDENCE_AND_TIME_VARIANCE_19.0.5.178.435.md).
+
+
+### 28.12.2026 – .436: Lohnkostennachweis bis zur Fertigproduktauslieferung (Kandidat)
+Benutzerprioritäten 1/2: .435 Schnelltests und Community erfolgreich (628 native Tests ohne Fehler, drei Aggregationsproben, Mindestbestand und Matrix-GUI PASS). Positive gebuchte Stunden ohne gültigen positiven Kostensatz/-betrag werden weiter als Stunden ausgewiesen, Lohnwert bleibt unbekannt und Einlagerung wird gesperrt. Keine historische Änderung, keine Ersatzkosten. 10 isolierte Fälle erfolgreich. Native Regression um Nullsatz-Gegenprobe und echte Auslieferungsbuchung des aus realen Material-/Zeitquellen eingelagerten Produkts erweitert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](FINISHED_LABOR_EVIDENCE_AND_DELIVERY_19.0.5.178.436.md).

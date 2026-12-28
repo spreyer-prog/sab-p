@@ -12,6 +12,7 @@ from .sab_odoo_purchase_project_status import (
 from .sab_receipt_cost import check_receipt_company_currency, project_purchase_net_cost
 from .sab_project_controlling import _contract_basis
 from .sab_finished_output import _read_reviewed_output_costs
+from .sab_production_cost_review import _confirmed_labor_cost
 
 
 def _sum_known(values):
@@ -371,7 +372,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                         confirmed = entries.filtered(lambda entry: entry.state == 'confirmed')
                         if confirmed:
                             row['actual'] = _sum_known(confirmed.mapped('hours'))
-                            row['labor'] = _sum_known(confirmed.mapped('cost_total'))
+                            row['labor'] = _confirmed_labor_cost((entry.hours, entry.hourly_cost, entry.cost_total)
+                                                                 for entry in confirmed)
                             for activity in ('mechanical', 'wiring', 'testing'):
                                 row['actual_' + activity] = _sum_known(confirmed.filtered(
                                     lambda entry: entry.activity_type == activity).mapped('hours'))
@@ -563,6 +565,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     gap_section,
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

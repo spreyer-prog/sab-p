@@ -270,6 +270,19 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         source, direct = production._sab_finished_output_material_source()
         self.assertEqual(source, commission_pickings.move_ids.location_dest_id)
         self.assertAlmostEqual(direct, before['native'] + 240.0)
+        # A confirmed zero-rate time entry still counts as hours, but must
+        # not silently understate the valuation. Roll back only this fixture.
+        from odoo.exceptions import ValidationError
+        with self.assertRaisesRegex(ValidationError, 'Lohnkosten nicht nachgewiesen'), self.env.cr.savepoint():
+            Entry.create(dict(base, state='confirmed', hours=1.0, hourly_cost=0.0))
+            missing = production._sab_production_cost_review()
+            self.assertEqual(missing['hours'], 4.0)
+            self.assertIsNone(missing['labor'])
+            rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+            own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+            self.assertEqual(own['actual'], 4.0)
+            self.assertIsNone(own['labor'])
+            production._sab_finished_output_material_source()
         Wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
         defaults = Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
         self.assertTrue(defaults['direct_known'])
@@ -298,6 +311,19 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         delivery = self.env['sab.cabinet.delivery.wizard'].browse(
             production.action_sab_prepare_cabinet_delivery()['res_id'])
         self.assertEqual(delivery.line_ids.product_id, output.product_id)
+        delivery.picking_type_id = warehouse.out_type_id
+        delivery.line_ids.quantity = output.quantity
+        picking = self.env['stock.picking'].browse(delivery.action_create_delivery_draft()['res_id'])
+        self.assertEqual(picking.move_ids.product_id, output.product_id)
+        self.assertEqual(picking.move_ids.sab_dispatch_production_id, production)
+        picking.action_sab_reserve_cabinets()
+        self.assertEqual(picking.state, 'assigned')
+        picking.action_sab_book_cabinets()
+        self.assertEqual(picking.state, 'done')
+        self.assertAlmostEqual(picking.move_ids.value, output.value)
+        self.assertEqual(output.product_id.with_context(location=warehouse.lot_stock_id.id).qty_available, 0.0)
+        self.assertEqual(requirement.commissioned_quantity, 6.0)
+        self.assertFalse(production.order_id.invoice_ids)
 
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (

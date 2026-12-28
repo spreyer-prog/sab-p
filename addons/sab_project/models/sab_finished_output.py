@@ -252,6 +252,8 @@ class ProductionFinishedOutput(models.Model):
             raise ValidationError(_('Material muss vollständig und eindeutig kommissioniert und nativ bewertet sein.'))
         if data['draft'] or not data['confirmed']:
             raise ValidationError(_('Vor Einlagerung die tatsächlichen Fertigungszeiten vollständig buchen.'))
+        if data['labor'] is None:
+            raise ValidationError(_('Lohnkosten nicht nachgewiesen: Gebuchte Zeiten ohne positiven gültigen Kostensatz oder Kostenbetrag vor Einlagerung klären.'))
         moves = self.env['stock.move'].sudo().search([
             ('sab_source_cabinet_bom_id', '=', self.bom_id.id),
             ('picking_id.sab_is_suite_commissioning', '=', True), ('state', '=', 'done'),
