@@ -6535,9 +6535,18 @@ class TestMaterialControl(TransactionCase):
                 self.assertAlmostEqual(charged.price_subtotal, freight, places=2)
                 self.assertEqual(freight_line.invoice_lines.move_id, second)
             self.assertAlmostEqual(first.amount_untaxed + second.amount_untaxed, order.amount_untaxed, places=2)
+            base_line = second.invoice_line_ids.filtered(
+                lambda row: row.sale_line_ids == base_contract).ensure_one()
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
-                second.invoice_line_ids.quantity += 1
+                base_line.quantity += 1
                 second.action_post()
+            self.assertEqual(base_line.quantity, 2)
+            if freight:
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    charged.quantity += 1
+                    second.action_post()
+                self.assertEqual(charged.quantity, 1)
+                self.assertAlmostEqual(charged.price_subtotal, freight, places=2)
             second.action_post()
             self.assertEqual((first.state, second.state, order.invoice_status), ('posted', 'posted', 'invoiced'))
             self.assertEqual(prepare_split_invoice(second_picking)['res_id'], second.id)

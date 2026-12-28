@@ -948,3 +948,7 @@ Punkt 5/13: .429 Schnelltests und Community erfolgreich, gesamte Matrix-GUI und 
 
 ### 28.12.2026 – .431: Einmalige Fracht auf letzter Lieferung (Kandidat)
 Punkt 5/13: .430 Schnelltests und Community erfolgreich (619 native Tests ohne Fehler, alle Aggregationsproben und Matrix-GUI PASS). Erste Teilrechnungen ohne Fracht; letzte tatsächlich gebuchte Lieferung bei vollständig geliefertem Auftrag übernimmt einmalig vereinbarte Vertragsfracht. Rücknahmen/unklare Historie und Fracht mit Nachträgen bleiben gesperrt. 11 isolierte Helferprüfungen erfolgreich, native Kandidatenabnahme/Enterprise-GUI offen. [Nachweis](FREIGHT_LAST_DELIVERY_19.0.5.178.431.md).
+
+
+### 28.12.2026 – .431: native Frachtregression korrigiert (Modul unverändert)
+Punkt 5/13: Ausgang e3ac602e906a6e98ceb44fba3b0d3436af0f8879, Schnelltests 52212692896 success, Community 52212692892 failure (621 Tests, 0 Failures, 2 Errors). Beide neuen Fracht-Teilrechnungsfälle erreichen die zweite Rechnung mit getrennten Vertrags-/Frachtpositionen und scheitern in der alten Singleton-Manipulation der Testmethode (nicht im Buchungscode). Negativprüfung auf eindeutige Vertragsposition beschränkt, zusätzlich separate Manipulationsprüfung der Frachtmenge und Rollback-Kontrolle. Produktcode/Modulversion unverändert. Zwei synthetische Auswahlproben und Syntax des geänderten Fragments lokal erfolgreich; erneute native CI und Enterprise-GUI offen. [Nachweis](FREIGHT_LAST_DELIVERY_CI_2026-12-28.md).
