@@ -151,8 +151,7 @@ class ProductionCostReview(models.Model):
         if any(not isfinite(row.quantity) or row.quantity <= 0 for row in required):
             review = True
         confirmed = entries.filtered(lambda entry: entry.state == 'confirmed')
-        labor = _confirmed_labor_cost((entry.hours, entry.hourly_cost, entry.cost_total)
-                                      for entry in confirmed)
+        labor = _confirmed_labor_cost(entry._sab_labor_cost_values() for entry in confirmed)
         hours = _sum_nonnegative(confirmed.mapped('hours'))
         ledger = _sum_nonnegative(issues.mapped('total_value')) if done and not review else None
         native = _sum_nonnegative(done.mapped('value')) if native_valued and not review else None

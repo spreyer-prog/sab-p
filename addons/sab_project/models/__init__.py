@@ -53,6 +53,7 @@ from . import sab_procurement_workspace_validation
 from . import project_procurement_detail
 from . import sab_project_document
 from . import sab_time_entry
+from . import sab_labor_evidence
 from . import sab_project_controlling
 from . import sab_employee_feedback
 from . import sab_customer_status

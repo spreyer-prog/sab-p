@@ -272,9 +272,9 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertAlmostEqual(direct, before['native'] + 240.0)
         # A confirmed zero-rate time entry still counts as hours, but must
         # not silently understate the valuation. Roll back only this fixture.
-        from odoo.exceptions import ValidationError
-        with self.assertRaisesRegex(ValidationError, 'Lohnkosten nicht nachgewiesen'), self.env.cr.savepoint():
-            Entry.create(dict(base, state='confirmed', hours=1.0, hourly_cost=0.0))
+        from odoo.exceptions import AccessError, ValidationError
+        with self.assertRaisesRegex(ValidationError, 'SYN rollback evidence'), self.env.cr.savepoint():
+            missing_entry = Entry.create(dict(base, state='confirmed', hours=1.0, hourly_cost=0.0))
             missing = production._sab_production_cost_review()
             self.assertEqual(missing['hours'], 4.0)
             self.assertIsNone(missing['labor'])
@@ -282,7 +282,30 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
             self.assertEqual(own['actual'], 4.0)
             self.assertIsNone(own['labor'])
-            production._sab_finished_output_material_source()
+            with self.assertRaisesRegex(ValidationError, 'Lohnkosten nicht nachgewiesen'):
+                production._sab_finished_output_material_source()
+            self.assertTrue(missing_entry.sab_can_record_labor_evidence)
+            with self.assertRaises(AccessError):
+                missing_entry.with_user(self.env.ref('base.public_user')).action_sab_open_labor_evidence()
+            action = missing_entry.action_sab_open_labor_evidence()
+            correction = self.env[action['res_model']].with_context(action['context']).create({
+                'rate': 75.0, 'reason': 'SYN belegter Satz', 'confirmed': True})
+            correction.action_book()
+            self.assertEqual((missing_entry.hours, missing_entry.hourly_cost, missing_entry.cost_total), (1.0, 0.0, 0.0))
+            self.assertFalse(missing_entry.sab_can_record_labor_evidence)
+            evidence = missing_entry._sab_labor_evidence()
+            self.assertEqual(evidence.reviewed_by_id, self.env.user)
+            self.assertEqual(evidence.amount, 75.0)
+            self.assertAlmostEqual(production._sab_finished_output_material_source()[1], direct + 75.0)
+            rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+            own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+            self.assertEqual(own['actual'], 4.0)
+            self.assertAlmostEqual(own['labor'], 315.0)
+            with self.assertRaises(ValidationError):
+                correction.action_book()
+            with self.assertRaises(AccessError):
+                evidence.write({'amount': 100.0})
+            raise ValidationError('SYN rollback evidence')
         Wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
         defaults = Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
         self.assertTrue(defaults['direct_known'])
@@ -348,6 +371,21 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertAlmostEqual(output.value, direct)
         self.assertAlmostEqual(picking.move_ids.value, direct)
         self.assertFalse(production.order_id.invoice_ids)
+
+        # A later missing cost may be documented, but never changes the
+        # original hours, finished receipt or delivery valuation.
+        missing_late = Entry.create(dict(base, state='confirmed', hours=1.0, hourly_cost=0.0))
+        self.assertEqual(production._sab_finished_cost_reconciliation()['status'], 'current_missing')
+        action = missing_late.action_sab_open_labor_evidence()
+        correction = self.env[action['res_model']].with_context(action['context']).create({
+            'rate': 60.0, 'reason': 'SYN späterer Kostennachweis', 'confirmed': True})
+        correction.action_book()
+        revised = production._sab_finished_cost_reconciliation()
+        self.assertEqual(revised['status'], 'changed')
+        self.assertAlmostEqual(revised['delta'], 140.0)
+        self.assertEqual((missing_late.hours, missing_late.hourly_cost, missing_late.cost_total), (1.0, 0.0, 0.0))
+        self.assertAlmostEqual(output.value, direct)
+        self.assertAlmostEqual(picking.move_ids.value, direct)
 
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (

@@ -60,6 +60,7 @@ access_sab_stock_movement_warehouse,sab.stock.movement warehouse,model_sab_stock
 access_sab_project_document_user,sab.project.document user,model_sab_project_document,base.group_user,1,1,1,1
 access_sab_time_entry_employee,sab.time.entry employee,model_sab_time_entry,sab_project.group_sab_employee,1,1,1,0
 access_sab_time_entry_manager,sab.time.entry manager,model_sab_time_entry,project.group_project_manager,1,1,1,1
+access_sab_labor_cost_evidence_wizard_manager,sab.labor.cost.evidence.wizard manager,model_sab_labor_cost_evidence_wizard,project.group_project_manager,1,1,1,1
 access_sab_project_controlling_user,sab.project.controlling user,model_sab_project_controlling,base.group_user,1,1,1,1
 access_sab_employee_feedback_employee,sab.employee.feedback employee,model_sab_employee_feedback,sab_project.group_sab_employee,1,1,1,0
 access_sab_employee_feedback_manager,sab.employee.feedback manager,model_sab_employee_feedback,project.group_project_manager,1,1,1,1

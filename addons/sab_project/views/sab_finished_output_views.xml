@@ -30,6 +30,7 @@
                     <field name="direct_known" invisible="1" force_save="1"/>
                     <field name="cost_status" readonly="1" force_save="1"/>
                     <button name="action_refresh_costs" type="object" string="Gebuchte Kosten aktualisieren" class="btn-secondary"/>
+                    <button name="action_sab_open_cost_times" type="object" string="Zeitbuchungen und Lohnkostennachweise prüfen" class="btn-secondary"/>
                     <field name="direct_value" invisible="not direct_known" force_save="1"/>
                     <field name="auxiliary_value"/>
                     <field name="other_value"/>

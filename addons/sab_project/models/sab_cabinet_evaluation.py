@@ -372,8 +372,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                         confirmed = entries.filtered(lambda entry: entry.state == 'confirmed')
                         if confirmed:
                             row['actual'] = _sum_known(confirmed.mapped('hours'))
-                            row['labor'] = _confirmed_labor_cost((entry.hours, entry.hourly_cost, entry.cost_total)
-                                                                 for entry in confirmed)
+                            row['labor'] = _confirmed_labor_cost(entry._sab_labor_cost_values() for entry in confirmed)
                             for activity in ('mechanical', 'wiring', 'testing'):
                                 row['actual_' + activity] = _sum_known(confirmed.filtered(
                                     lambda entry: entry.activity_type == activity).mapped('hours'))

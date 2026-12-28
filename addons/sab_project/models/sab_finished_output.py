@@ -483,6 +483,12 @@ class FinishedOutputWizard(models.TransientModel):
                 except (ValidationError, ValueError, TypeError, OverflowError):
                     pass
 
+    def action_sab_open_cost_times(self):
+        self.ensure_one()
+        self.check_access('read')
+        self.production_id._sab_check_finished_output_role()
+        return self.production_id.action_sab_view_dispatch_time_entries()
+
     def action_refresh_costs(self):
         self.ensure_one()
         self.check_access('write')

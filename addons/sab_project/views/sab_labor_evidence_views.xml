@@ -1,0 +1,46 @@
+<odoo>
+    <record id="view_sab_labor_cost_evidence_wizard" model="ir.ui.view">
+        <field name="name">sab.labor.cost.evidence.wizard.form</field>
+        <field name="model">sab.labor.cost.evidence.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Lohnkosten belegen">
+                <group>
+                    <field name="entry_id" options="{'no_open': True}"/>
+                    <field name="hours"/>
+                    <field name="rate"/>
+                    <field name="reason"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-info" role="status">Nur einen nachgewiesenen tatsächlichen Kostensatz für diese bereits gebuchte Zeit erfassen. Stunden und ursprünglicher Kostenbetrag bleiben unverändert. Der separate Nachweis zählt zur aktuellen Verteiler-/Herstellkostenprüfung. Bereits gebuchte Lager- und Finanzwerte werden nicht verändert.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Lohnkostennachweis verbindlich erfassen" class="btn-primary" invisible="not confirmed"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_production_time_labor_evidence" model="ir.ui.view">
+        <field name="name">sab.production.time.labor.evidence.list</field>
+        <field name="model">sab.time.entry</field>
+        <field name="inherit_id" ref="view_sab_production_time_readonly_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='cost_total']" position="after">
+                <field name="sab_can_record_labor_evidence" column_invisible="True" groups="project.group_project_manager"/>
+                <field name="sab_labor_evidence_status" groups="project.group_project_manager"/>
+                <button name="action_sab_open_labor_evidence" type="object" string="Lohnkosten belegen" groups="project.group_project_manager" invisible="not sab_can_record_labor_evidence"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_sab_time_form_labor_evidence" model="ir.ui.view">
+        <field name="name">sab.time.entry.labor.evidence.form</field>
+        <field name="model">sab.time.entry</field>
+        <field name="inherit_id" ref="view_sab_time_entry_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='cost_total']" position="after">
+                <field name="sab_can_record_labor_evidence" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_labor_evidence_status" groups="project.group_project_manager" invisible="not sab_labor_evidence_status"/>
+                <button name="action_sab_open_labor_evidence" type="object" string="Lohnkosten belegen" groups="project.group_project_manager" invisible="not sab_can_record_labor_evidence"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -972,3 +972,7 @@ Benutzerprioritäten 1/2: .435 Schnelltests und Community erfolgreich (628 nativ
 
 ### 28.12.2026 – .437: Direktkostenabgleich nach Einlagerung (Kandidat)
 Benutzerprioritäten 1/2: .436 Schnelltests und Community erfolgreich (628 native Tests ohne Fehler, alle drei Aggregationsproben, Mindestbestand und Community-Matrix-GUI PASS). Fertigungsauftrag und Verteilerauswertung vergleichen bestätigte Direktkosten des unveränderlichen Einlagerungsbelegs mit dem aktuellen vollständigen Material-/Lohnnachweis. Offene oder unklare Kosten bleiben nicht vergleichbar; Statuszählung im Gesamtprojekt. Keine Neubewertung oder historische Änderung. Lokale Helfer-/Modellpfade erfolgreich, erweiterte native Regression und Enterprise-GUI offen. [Nachweis](FINISHED_COST_RECONCILIATION_19.0.5.178.437.md).
+
+
+### 28.12.2026 – .438: fehlenden Lohnkostennachweis operativ ergänzen (Kandidat)
+Benutzerprioritäten 1/2: .437 Community 628 native Tests ohne Fehler, alle Aggregationsproben/Mindestbestand/Matrix-GUI erfolgreich. Projektleitung kann fehlenden Nullkostennachweis einer gebuchten Verteilerzeit aus der Zeitliste bzw. dem Einlagerungsdialog separat, einmalig und mit belegtem Satz, Referenz, Prüfer und Zeitpunkt ergänzen. Unveränderte Originalzeit und Lagerwerte. Aktuelle Verteilerauswertung und Einlagerungsprüfung berücksichtigen den separaten Nachweis; später nur Differenzanzeige, keine Finanzbuchung. Vier isolierte Prüfungen bestanden, native End-to-End-Regression erweitert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](LABOR_COST_EVIDENCE_19.0.5.178.438.md).
