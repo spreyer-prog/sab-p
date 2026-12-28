@@ -694,6 +694,56 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         with self.assertRaises(ValidationError):
             production.action_sab_open_finished_revaluation()
 
+        # Posted product lines and company closing accounts are different scopes.
+        from odoo.exceptions import AccessError
+        self.assertTrue(production.sab_can_open_finished_finance)
+        company = production.order_id.company_id
+        Account = self.env['account.account'].with_company(company)
+        valuation = Account.create({'name': 'SYN FIFO Bestandskonto', 'code': '9904471',
+            'account_type': 'asset_current', 'company_ids': [Command.set(company.ids)]})
+        variation = Account.create({'name': 'SYN FIFO Bestandsveränderung', 'code': '9904472',
+            'account_type': 'expense', 'company_ids': [Command.set(company.ids)]})
+        valuation.account_stock_variation_id = variation
+        category.with_company(company).property_stock_valuation_account_id = valuation
+        journal = self.env['account.journal'].with_company(company).create({
+            'name': 'SYN FIFO Finanzabgleich', 'code': 'SF447', 'type': 'general', 'company_id': company.id})
+
+        def evidence(product, *, post):
+            document = self.env['account.move'].with_company(company).create({
+                'move_type': 'entry', 'journal_id': journal.id, 'company_id': company.id,
+                'date': fields.Date.today(), 'line_ids': [
+                    Command.create({'name': 'SYN Bestand', 'account_id': valuation.id,
+                        'product_id': product.id, 'debit': 15.0, 'credit': 0.0}),
+                    Command.create({'name': 'SYN Gegenkonto', 'account_id': variation.id,
+                        'debit': 0.0, 'credit': 15.0})]})
+            if post:
+                document.action_post()
+            return document
+
+        posted = evidence(output.product_id, post=True)
+        other = evidence(self.product.odoo_product_id, post=True)
+        draft = evidence(output.product_id, post=False)
+        original_count = self.env['account.move'].search_count([])
+        exact = production.action_sab_view_finished_finance()
+        self.assertEqual(exact['res_model'], 'account.move.line')
+        self.assertEqual(exact['context']['allowed_company_ids'], company.ids)
+        self.assertFalse(exact['context']['create'])
+        exact_lines = self.env['account.move.line'].search(exact['domain'])
+        self.assertEqual(exact_lines & posted.line_ids, posted.line_ids.filtered(lambda line: line.product_id == output.product_id))
+        self.assertFalse(exact_lines & (other | draft).line_ids)
+        aggregate = production.action_sab_view_finished_accounts()
+        aggregate_lines = self.env['account.move.line'].search(aggregate['domain'])
+        self.assertTrue(posted.line_ids <= aggregate_lines)
+        self.assertTrue(other.line_ids <= aggregate_lines)
+        self.assertFalse(draft.line_ids & aggregate_lines)
+        self.assertEqual(self.env['account.move'].search_count([]), original_count)
+        self.assertEqual(production._sab_stored_value_distribution(),
+                         {'stock_qty': 0, 'delivered_qty': 2, 'stock_delta': 0.0, 'delivered_delta': 15.0})
+        with self.assertRaises(AccessError):
+            production.with_user(self.procurement_user).action_sab_view_finished_finance()
+        with self.assertRaises(AccessError):
+            production.with_user(self.procurement_user).action_sab_view_finished_accounts()
+
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (
             self._prepare_received_package()

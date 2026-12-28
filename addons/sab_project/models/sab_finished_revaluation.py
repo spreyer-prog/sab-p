@@ -127,6 +127,64 @@ class FinishedProductValue(models.Model):
 class ProductionFinishedRevaluation(models.Model):
     _inherit = 'sab.production.order'
 
+    sab_can_open_finished_finance = fields.Boolean(
+        compute='_compute_sab_can_open_finished_finance', groups='project.group_project_manager')
+
+    @api.depends_context('uid', 'company')
+    @api.depends('sab_can_manage_finished_output', 'sab_finished_output_move_id')
+    def _compute_sab_can_open_finished_finance(self):
+        for production in self:
+            production.sab_can_open_finished_finance = bool(
+                production.sab_can_manage_finished_output and production.sab_finished_output_move_id
+                and self.env.user.has_group('account.group_account_manager'))
+
+    def _sab_finished_finance_scope(self):
+        self.ensure_one()
+        if not self.env.user.has_group('account.group_account_manager'):
+            raise AccessError(_('Buchhaltungsleitung erforderlich.'))
+        order = self._sab_check_finished_output_role()
+        company = order.company_id
+        if company not in self.env.companies:
+            raise AccessError(_('Firma des Fertigprodukts nicht im aktiven Zugriff.'))
+        output, moves = self._sab_finished_value_history()
+        product = output.product_id.with_company(company)
+        linked = moves.filtered(lambda move: move == output or move.sab_dispatch_production_id == self)
+        documents = linked.mapped('account_move_id')
+        documents.check_access('read')
+        if any(document.company_id != company for document in documents):
+            raise ValidationError(_('Fremde Firma im Buchungsbeleg des Fertigprodukts.'))
+        return order, output, product, documents
+
+    def _sab_finished_finance_action(self, *, accounts=False):
+        order, output, product, documents = self._sab_finished_finance_scope()
+        company = order.company_id
+        lines = self.env['account.move.line'].with_context({}, allowed_company_ids=company.ids).with_company(company)
+        lines.check_access('read')
+        domain = [('company_id', '=', company.id), ('parent_state', '=', 'posted')]
+        if accounts:
+            resolved = product.product_tmpl_id.get_product_accounts()
+            valuation = resolved['stock_valuation']
+            variation = resolved['stock_variation'] or company.expense_account_id
+            if not valuation or not variation:
+                raise ValidationError(_('Bestandsbewertungs- und Bestandsveränderungskonto nicht vollständig konfiguriert.'))
+            relevant = valuation | variation | valuation.account_stock_expense_id | output.location_id.valuation_account_id
+            relevant.check_access('read')
+            domain.append(('account_id', 'in', relevant.ids))
+            title = _('Bestandskonten der Firma – nicht verteilerbezogene Abschlussbuchungen')
+        else:
+            domain += ['|', ('product_id', '=', product.id), ('move_id', 'in', documents.ids)]
+            title = _('Sichtbare gebuchte Finanzbelege des Fertigprodukts')
+        return {'type': 'ir.actions.act_window', 'name': title, 'res_model': 'account.move.line',
+                'view_mode': 'list', 'views': [(self.env.ref('sab_project.view_sab_finished_finance_line_list').id, 'list')],
+                'domain': domain, 'context': {'allowed_company_ids': company.ids, 'create': False,
+                                             'edit': False, 'delete': False}}
+
+    def action_sab_view_finished_finance(self):
+        return self._sab_finished_finance_action()
+
+    def action_sab_view_finished_accounts(self):
+        return self._sab_finished_finance_action(accounts=True)
+
     def _sab_finished_native_reviews(self, move):
         return self.env['product.value'].sudo().search([('move_id', '=', move.id)], order='date asc, id asc')
 
