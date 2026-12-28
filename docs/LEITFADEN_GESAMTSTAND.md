@@ -678,3 +678,10 @@ Für die direkte Auslieferung entfällt die Einlagerung aus den Abschnitten .419
 ### Späterer Betrieb mit Docker Desktop
 
 Entwicklungsziel bleibt eine auf Odoo 19 Community installierbare SAB-P Suite mit PostgreSQL. Die Integrationstests nutzen bereits Container für beide Komponenten. Für einen Desktop-Piloten eine getrennte leere Testdatenbank, dauerhafte Speicher für Datenbank und Odoo-Dateien, rein lokalen Zugriff sowie gesperrten externen Mailversand vorsehen. Vor einem Wechsel verwendete Enterprise-Funktionen und die Übernahme der benötigten Daten einzeln prüfen. Eine wiederhergestellte Sicherung inklusive Dateianhängen und ein vollständiger Test vom Angebot bis zur E-Rechnung gehören zur Abnahme.
+
+
+### 28.12.2026 – Zusatzkosten ohne Schranklager und aktueller Herstellkostenstand (.442)
+
+Im Fertigungsauftrag nach gebuchter Direktlieferung unter Ist-Kosten „Zusatzkosten der Direktlieferung belegen / korrigieren“ wählen. Für den gesamten Verteiler den belegten zusätzlichen Netto-Hilfsmaterial-EK und weitere zulässige, noch nicht in Materialentnahmen oder Lohn enthaltene Herstellkosten eingeben. Belegreferenz und Begründung auch bei null angeben und den vollständigen Stand bestätigen. Ein späterer neuer Prüfstand ersetzt nur den aktuellen Vergleich; alle früheren Prüfstände bleiben sichtbar. Kein Lagerzugang und keine Finanzbuchung.
+
+„Verteiler auswerten“ zeigt die aktuellen nachgewiesenen Direktkosten und den belegten Gesamtwert inklusive Zusatzkosten getrennt vom historischen gebuchten Herstellwert. Bei fehlendem Nachweis bleibt der Gesamtwert ausdrücklich offen. Bei optionaler Einlagerung stammt der Zusatzkostenstand aus der damals bestätigten Kostenaufteilung; keine nachträgliche automatische Wertänderung.

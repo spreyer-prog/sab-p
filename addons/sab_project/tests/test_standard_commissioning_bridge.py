@@ -321,6 +321,54 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             with self.assertRaises(AccessError):
                 evidence.write({'amount': 100.0})
             raise ValidationError('SYN rollback evidence')
+        # Direct route: document separately proven auxiliary costs without
+        # creating a finished output or changing any native valuation.
+        with self.assertRaisesRegex(ValidationError, 'SYN rollback direct extra cost'), self.env.cr.savepoint():
+            production.action_sab_release_for_dispatch()
+            direct_picking = self.env['stock.picking'].browse(production.action_sab_direct_delivery()['res_id'])
+            with self.assertRaises(ValidationError):
+                production.action_sab_open_direct_costs()
+            direct_picking.action_sab_confirm_direct_delivery()
+            self.assertEqual(direct_picking.state, 'done')
+            self.assertFalse(production._sab_finished_output_move())
+            self.assertTrue(production.sab_can_record_direct_costs)
+            Move = self.env['stock.move']
+            count = Move.search_count([])
+            value = direct_picking.move_ids.value
+            rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+            own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+            self.assertAlmostEqual(own['current_direct'], direct)
+            self.assertIsNone(own['current_total'])
+            with self.assertRaises(AccessError):
+                production.with_user(self.env.ref('base.public_user')).action_sab_open_direct_costs()
+            action = production.action_sab_open_direct_costs()
+            extra = self.env[action['res_model']].with_context(action['context']).create({
+                'auxiliary': 25.0, 'other': 5.0, 'reason': 'SYN Zusatzbeleg 1', 'confirmed': True})
+            extra.action_book()
+            original = production._sab_direct_cost_latest()
+            self.assertEqual((original.revision, original.auxiliary, original.other), (1, 25.0, 5.0))
+            self.assertEqual(original.delivery_move_id, direct_picking.move_ids)
+            with self.assertRaises(ValidationError):
+                extra.action_book()
+            with self.assertRaises(AccessError):
+                original.write({'auxiliary': 1.0})
+            rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+            own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+            self.assertAlmostEqual(own['current_total'], direct + 30.0)
+            action = production.action_sab_open_direct_costs()
+            correction = self.env[action['res_model']].with_context(action['context']).create({
+                'auxiliary': 30.0, 'other': 0.0, 'reason': 'SYN korrigierter Zusatzbeleg', 'confirmed': True})
+            correction.action_book()
+            latest = production._sab_direct_cost_latest()
+            self.assertEqual(latest.previous_id, original)
+            self.assertEqual((latest.revision, latest.auxiliary, latest.other), (2, 30.0, 0.0))
+            self.assertEqual(original.auxiliary, 25.0)
+            self.assertIn('SYN Zusatzbeleg 1', production.sab_direct_cost_status)
+            self.assertIn('SYN korrigierter Zusatzbeleg', production.sab_direct_cost_status)
+            self.assertEqual(Move.search_count([]), count)
+            self.assertEqual(direct_picking.move_ids.value, value)
+            self.assertFalse(production._sab_finished_output_move())
+            raise ValidationError('SYN rollback direct extra cost')
         Wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
         defaults = Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
         self.assertTrue(defaults['direct_known'])
@@ -383,6 +431,8 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
         self.assertEqual(own['cost_reconciliation'], changed)
         self.assertAlmostEqual(own['finished_value'], direct)
+        self.assertAlmostEqual(own['current_direct'], direct + 80.0)
+        self.assertAlmostEqual(own['current_total'], direct + 80.0)
         self.assertAlmostEqual(output.value, direct)
         self.assertAlmostEqual(picking.move_ids.value, direct)
         self.assertFalse(production.order_id.invoice_ids)

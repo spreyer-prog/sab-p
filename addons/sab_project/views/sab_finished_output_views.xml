@@ -89,4 +89,47 @@
             </xpath>
         </field>
     </record>
+    <record id="access_sab_direct_cost_evidence_wizard_manager" model="ir.model.access">
+        <field name="name">sab.direct.cost.evidence.wizard.manager</field>
+        <field name="model_id" ref="model_sab_direct_cost_evidence_wizard"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_direct_cost_evidence_wizard" model="ir.ui.view">
+        <field name="name">sab.direct.cost.evidence.wizard.form</field>
+        <field name="model">sab.direct.cost.evidence.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Zusatzkosten der Direktlieferung belegen">
+                <group>
+                    <field name="production_id" readonly="1" force_save="1" options="{'no_open': True}"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="expected_revision" readonly="1" force_save="1"/>
+                    <field name="auxiliary"/>
+                    <field name="other"/>
+                    <field name="reason"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-info" role="status">Gesamten aktuellen Zusatzkostenstand für den kompletten Verteiler erfassen, nicht nur den letzten Mehrbetrag. Auch null muss mit einem Nachweis ausdrücklich bestätigt werden. Bereits gebuchte Material- und Lohnkosten nicht erneut ansetzen. Frühere Nachweise bleiben unverändert. Keine Lager- oder Finanzbuchung.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Zusatzkostenstand dokumentieren" class="btn-primary" invisible="not confirmed"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_production_direct_cost_evidence" model="ir.ui.view">
+        <field name="name">sab.production.order.direct.cost.evidence.form</field>
+        <field name="model">sab.production.order</field>
+        <field name="inherit_id" ref="view_sab_production_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='sab_production_cost_overview']" position="after">
+                <field name="sab_can_record_direct_costs" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_direct_cost_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_direct_cost_status"/>
+                <button name="action_sab_open_direct_costs" type="object" string="Zusatzkosten der Direktlieferung belegen / korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_record_direct_costs"/>
+            </xpath>
+        </field>
+    </record>
 </odoo>
