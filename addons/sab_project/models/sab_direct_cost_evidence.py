@@ -266,8 +266,17 @@ class ProductionDirectCosts(models.Model):
         stock_value = native.remaining_value
         sent_value = sum(outgoing.mapped('value'))
         if (not isfinite(stock_value) or stock_value < 0 or not isfinite(sent_value)
-                or currency.compare_amounts(stock_value, currency.round(booked * (remaining / quantity)))
-                or currency.compare_amounts(stock_value + sent_value, booked)):
+                or currency.compare_amounts(stock_value, currency.round(booked * (remaining / quantity)))):
+            return None
+        from .sab_finished_revaluation import (_actual_value_distribution, _dispatch_value_snapshot,
+                                               _verified_dispatch_value)
+        if native.product_id.cost_method == 'fifo':
+            reviews = self._sab_finished_native_reviews(native).mapped('sab_finished_review')
+            sent_value = _verified_dispatch_value(quantity, booked, _dispatch_value_snapshot(outgoing),
+                                                   reviews, currency)
+            if sent_value is None:
+                return None
+        elif currency.compare_amounts(stock_value + sent_value, booked):
             return None
         _source, direct = self._sab_finished_output_material_source()
         evidence = self._sab_direct_cost_latest(stored=True)
@@ -276,7 +285,7 @@ class ProductionDirectCosts(models.Model):
         current = direct + auxiliary + other
         if not isfinite(current):
             return None
-        return _stored_cost_distribution(booked, currency.round(current), quantity, remaining, currency)
+        return _actual_value_distribution(currency.round(current), quantity, remaining, stock_value, sent_value, currency)
 
     def action_sab_view_finished_value_history(self):
         self.ensure_one()

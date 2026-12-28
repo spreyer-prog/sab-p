@@ -87,12 +87,13 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             }
         )
 
-    def _prepare_received_package(self, *, with_contract=False):
+    def _prepare_received_package(self, *, with_contract=False, cabinet_quantity=1):
         cabinet_heading = self.env["sab.offer.calculation.line"].create(
             {
                 "order_id": self.sale_order.id,
                 "line_type": "cabinet",
                 "description": "UV-KOM-01",
+                "quantity": cabinet_quantity,
                 "sequence": 10,
             }
         )
@@ -103,7 +104,7 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             calculation = self.env['sab.calculation.item'].create({
                 'name': 'SYN UV-KOM-01', 'quotation_text': 'SYN UV-KOM-01',
                 'product_line_ids': [Command.create({
-                    'product_id': self.product.id, 'quantity': 6, 'unit': 'pcs'})],
+                    'product_id': self.product.id, 'quantity': 6 / cabinet_quantity, 'unit': 'pcs'})],
             })
             Line = self.env['sab.offer.calculation.line']
             Line.create({'order_id': self.sale_order.id, 'calculation_item_id': calculation.id,
@@ -614,6 +615,84 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(requirement.commissioned_quantity, 6.0)
         self.assertAlmostEqual(output.value, direct)
         self.assertAlmostEqual(picking.move_ids.value, direct)
+
+    def test_fifo_partial_finished_value_correction_keeps_delivered_value(self):
+        from odoo.exceptions import ValidationError
+        for group in ('stock.group_stock_manager', 'account.group_account_manager'):
+            self.env.ref(group).write({'user_ids': [Command.link(self.env.user.id)]})
+        category = self.env['product.category'].create({
+            'name': 'SYN FIFO Teilversand', 'property_cost_method': 'fifo', 'property_valuation': 'periodic'})
+        self.product.odoo_product_id.product_tmpl_id.categ_id = category
+        cabinet, package, requirement, purchase = self._prepare_received_package(
+            with_contract=True, cabinet_quantity=2)
+        package.write({'picking_user_id': self.env.user.id})
+        package.action_complete_picking()
+        if cabinet.state != 'released':
+            cabinet.action_release()
+        production = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+        self.env['sab.time.entry'].create({
+            'project_id': self.project.id, 'production_step_id': production.step_ids[0].id,
+            'name': 'SYN FIFO Lohn', 'hours': 2.0, 'hourly_cost': 80.0, 'state': 'confirmed'})
+        production.step_ids.sorted('sequence')[0].action_done()
+        production.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+        production.action_sab_finish_and_open_output()
+        wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
+        defaults = wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
+        self.assertTrue(defaults['direct_known'])
+        direct = defaults['direct_value']
+        wizard.create(dict(defaults, category_id=category.id, reason='SYN FIFO Zusatzkosten null',
+                           costs_confirmed=True, confirmed=True)).action_book()
+        output = production._sab_finished_output_move()
+        self.assertEqual(output.quantity, 2)
+        production.action_sab_release_for_dispatch()
+        warehouse = purchase.picking_type_id.warehouse_id
+
+        def deliver_one():
+            delivery = self.env['sab.cabinet.delivery.wizard'].browse(
+                production.action_sab_prepare_cabinet_delivery()['res_id'])
+            delivery.picking_type_id = warehouse.out_type_id
+            delivery.line_ids.quantity = 1
+            picking = self.env['stock.picking'].browse(delivery.action_create_delivery_draft()['res_id'])
+            picking.action_sab_reserve_cabinets()
+            picking.action_sab_book_cabinets()
+            self.assertEqual(picking.state, 'done')
+            return picking.move_ids
+
+        first = deliver_one()
+        self.assertAlmostEqual(first.value, direct / 2)
+        action = production.action_sab_open_stored_costs()
+        self.env[action['res_model']].with_context(action['context']).create({
+            'auxiliary': 30.0, 'other': 0.0, 'reason': 'SYN Zusatzbeleg', 'confirmed': True}).action_book()
+        before = production._sab_stored_value_distribution()
+        self.assertEqual(before, {'stock_qty': 1, 'delivered_qty': 1,
+                                  'stock_delta': 15.0, 'delivered_delta': 15.0})
+        action = production.action_sab_open_finished_revaluation()
+        review = self.env[action['res_model']].with_context(action['context']).create({
+            'reason': 'SYN FIFO Teilkorrektur', 'confirmed': True})
+        self.assertEqual((review.stock_qty, review.stock_delta, review.delivered_delta), (1, 15.0, 15.0))
+        accounts = self.env['account.move'].search_count([])
+        moves = self.env['stock.move'].search_count([])
+        review.action_book()
+        self.assertAlmostEqual(output.value, direct + 30.0)
+        self.assertAlmostEqual(output.remaining_value, (direct + 30.0) / 2)
+        self.assertAlmostEqual(output.sab_finished_value, direct)
+        self.assertAlmostEqual(first.value, direct / 2)
+        self.assertEqual(self.env['account.move'].search_count([]), accounts)
+        self.assertEqual(self.env['stock.move'].search_count([]), moves)
+        self.assertEqual(production._sab_stored_value_distribution(),
+                         {'stock_qty': 1, 'delivered_qty': 1, 'stock_delta': 0.0, 'delivered_delta': 15.0})
+        with self.assertRaises(ValidationError):
+            review.action_book()
+        second = deliver_one()
+        self.assertAlmostEqual(second.value, (direct + 30.0) / 2)
+        self.assertAlmostEqual(first.value, direct / 2)
+        self.assertEqual(production._sab_stored_value_distribution(),
+                         {'stock_qty': 0, 'delivered_qty': 2, 'stock_delta': 0.0, 'delivered_delta': 15.0})
+        rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+        own = next(row for row in rows if row['name'] == cabinet.cabinet_line_id.description)
+        self.assertAlmostEqual(own['native_delta'], 15.0)
+        with self.assertRaises(ValidationError):
+            production.action_sab_open_finished_revaluation()
 
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (

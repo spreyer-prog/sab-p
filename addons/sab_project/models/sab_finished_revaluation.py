@@ -1,4 +1,4 @@
-"""Audited native valuation adjustments for an entirely undispatched finished output."""
+"""Audited native valuation adjustments for remaining finished output."""
 from contextvars import ContextVar
 from math import isfinite
 
@@ -33,6 +33,64 @@ def _verified_native_cost_chain(original, current, scope, move_id, rows, currenc
             return None
         expected = currency.round(review['target'])
     return expected if not currency.compare_amounts(expected, current) else None
+
+
+def _verified_dispatch_value(quantity, native_value, outgoing, reviews, currency):
+    """Prove historical FIFO outputs across explicit receipt-value corrections."""
+    if type(quantity) not in (int, float) or not isfinite(quantity) or quantity <= 0:
+        return None
+    if quantity != int(quantity) or not isfinite(native_value) or native_value <= 0:
+        return None
+    actual = {}
+    for row in outgoing:
+        if (type(row['id']) is not int or row['id'] <= 0 or row['id'] in actual
+                or not isfinite(row['quantity']) or row['quantity'] <= 0
+                or row['quantity'] != int(row['quantity'])
+                or not isfinite(row['value']) or row['value'] < 0):
+            return None
+        actual[row['id']] = row
+    if sum(row['quantity'] for row in actual.values()) > quantity:
+        return None
+    accounted = set()
+    for review in reviews:
+        snapshot = review.get('delivered_moves', [])
+        if not isinstance(snapshot, list) or not all(isinstance(row, dict) for row in snapshot):
+            return None
+        ids = set()
+        for row in snapshot:
+            move_id = row.get('id')
+            if type(move_id) is not int or move_id in ids or actual.get(move_id) != row:
+                return None
+            ids.add(move_id)
+            if move_id not in accounted and currency.compare_amounts(
+                    row['value'], review['previous'] * row['quantity'] / quantity):
+                return None
+        if not accounted <= ids:
+            return None
+        accounted = ids
+    for move_id, row in actual.items():
+        if move_id not in accounted and currency.compare_amounts(
+                row['value'], native_value * row['quantity'] / quantity):
+            return None
+    return currency.round(sum(row['value'] for row in outgoing))
+
+
+def _actual_value_distribution(current, quantity, remaining, stock_value, sent_value, currency):
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+           for value in (current, quantity, remaining, stock_value, sent_value)):
+        return None
+    if not quantity or quantity != int(quantity) or remaining != int(remaining) or remaining > quantity:
+        return None
+    target_stock = currency.round(current * remaining / quantity)
+    target_sent = currency.round(current - target_stock)
+    return {'stock_qty': int(remaining), 'delivered_qty': int(quantity - remaining),
+            'stock_delta': currency.round(target_stock - currency.round(stock_value)),
+            'delivered_delta': currency.round(target_sent - currency.round(sent_value))}
+
+
+def _dispatch_value_snapshot(moves):
+    return [dict(id=move.id, quantity=move.quantity, value=move.value)
+            for move in moves.sorted('id')]
 
 
 class FinishedProductValue(models.Model):
@@ -90,15 +148,20 @@ class ProductionFinishedRevaluation(models.Model):
         order, output, snapshot = self._sab_stored_cost_scope()
         native, moves = self._sab_finished_value_history()
         product = native.product_id.with_company(order.company_id)
+        active = (moves - native).filtered(lambda move: move.state != 'cancel')
+        linked = self.env['stock.move'].sudo().search([
+            ('sab_dispatch_production_id', '=', self.id), ('state', '!=', 'cancel')])
         if (native != output or product.valuation != 'periodic' or product.cost_method not in ('fifo', 'average')
                 or product.lot_valuated or output.account_move_id or order.invoice_ids
-                or self._sab_finished_output_has_delivery()
-                or (moves - native).filtered(lambda move: move.state != 'cancel')):
-            raise ValidationError(_('Nur vollständig eingelagert, ohne Liefer- oder Rechnungsbeleg und mit periodischer Bewertung korrigierbar. Sonstige Fälle gesondert klären.'))
+                or set(linked.ids) != set(active.ids)
+                or any(move.state != 'done' or not move.is_out or move.origin_returned_move_id
+                       or move.account_move_id for move in active)
+                or (active and product.cost_method != 'fifo')):
+            raise ValidationError(_('Nur eindeutiger Restbestand mit periodischer Bewertung korrigierbar. Bei Teilversand nur FIFO, ohne offene Lieferungen, Retouren, Rechnung oder Finanzbuchung.'))
         distribution = self._sab_stored_value_distribution()
         scope = dispatch_scope(self)
-        if (not distribution or distribution['stock_qty'] != scope['quantity'] or distribution['delivered_qty']):
-            raise ValidationError(_('Nativer Fertigproduktbestand oder Werthistorie nicht vollständig nachgewiesen.'))
+        if not distribution or distribution['stock_qty'] <= 0:
+            raise ValidationError(_('Kein eindeutig bewerteter Fertigprodukt-Restbestand.'))
         previous = self._sab_finished_native_value(native)
         evidence = self._sab_direct_cost_latest(stored=True)
         _source, direct = self._sab_finished_output_material_source()
@@ -108,10 +171,13 @@ class ProductionFinishedRevaluation(models.Model):
         target = currency.round(direct + auxiliary + other)
         if (not _positive_value(previous) or not _positive_value(target)
                 or not currency.compare_amounts(previous, target)
-                or currency.compare_amounts(target - previous, distribution['stock_delta'])):
-            raise ValidationError(_('Keine eindeutig nachgewiesene offene Wertabweichung.'))
+                or currency.is_zero(distribution['stock_delta'])):
+            raise ValidationError(_('Keine eindeutig nachgewiesene offene Lagerwertabweichung.'))
         return dict(scope=scope, move_id=native.id, previous=previous, target=target,
                     direct=currency.round(direct), auxiliary=auxiliary, other=other,
+                    stock_qty=distribution['stock_qty'], stock_delta=distribution['stock_delta'],
+                    delivered_delta=distribution['delivered_delta'],
+                    delivered_moves=_dispatch_value_snapshot(active),
                     cost_revision=evidence.revision if evidence else 0,
                     native_revision=len(self._sab_finished_native_reviews(native)))
 
@@ -122,7 +188,9 @@ class ProductionFinishedRevaluation(models.Model):
                 'res_model': 'sab.finished.revaluation.wizard', 'view_mode': 'form', 'target': 'new',
                 'views': [(self.env.ref('sab_project.view_sab_finished_revaluation_wizard').id, 'form')],
                 'context': {'default_production_id': self.id, 'default_plan': plan,
-                            'default_previous_value': plan['previous'], 'default_target_value': plan['target']}}
+                            'default_previous_value': plan['previous'], 'default_target_value': plan['target'],
+                            'default_stock_qty': plan['stock_qty'], 'default_stock_delta': plan['stock_delta'],
+                            'default_delivered_delta': plan['delivered_delta']}}
 
     def _sab_apply_finished_revaluation(self, expected, reason):
         self.ensure_one()
@@ -151,8 +219,12 @@ class ProductionFinishedRevaluation(models.Model):
                 self.env.invalidate_all()
                 currency = company.currency_id
                 distribution = self._sab_stored_value_distribution()
+                _native, all_moves = self._sab_finished_value_history()
+                active = (all_moves - move).filtered(lambda m: m.state != 'cancel')
                 if (self._sab_finished_native_value(move) != plan['target'] or not distribution
-                        or distribution['stock_qty'] != plan['scope']['quantity'] or distribution['delivered_qty']
+                        or distribution['stock_qty'] != plan['stock_qty']
+                        or _dispatch_value_snapshot(active) != plan['delivered_moves']
+                        or currency.compare_amounts(distribution['delivered_delta'], plan['delivered_delta'])
                         or not currency.is_zero(distribution['stock_delta'])):
                     raise ValidationError(_('Native Lagerbewertung stimmt nicht mit dem bestätigten Herstellwert überein. Korrektur abgebrochen.'))
                 self.invalidate_recordset(['sab_stored_cost_status', 'sab_can_record_stored_costs',
@@ -172,6 +244,9 @@ class FinishedRevaluationWizard(models.TransientModel):
     plan = fields.Json(required=True, readonly=True)
     previous_value = fields.Monetary(string='Aktueller nativer Herstellwert', currency_field='currency_id', readonly=True)
     target_value = fields.Monetary(string='Nachgewiesener neuer Herstellwert', currency_field='currency_id', readonly=True)
+    stock_qty = fields.Integer(string='Verbleibender Lagerbestand', readonly=True)
+    stock_delta = fields.Monetary(string='Tatsächliche Lagerwertkorrektur', currency_field='currency_id', readonly=True)
+    delivered_delta = fields.Monetary(string='Offene Abweichung ausgeliefert (keine Finanzbuchung)', currency_field='currency_id', readonly=True)
     reason = fields.Text(string='Belegreferenz und Begründung', required=True)
     confirmed = fields.Boolean(string='Kosten, Bestand und Belege geprüft; native Wertkorrektur ausdrücklich freigegeben')
 
@@ -179,7 +254,9 @@ class FinishedRevaluationWizard(models.TransientModel):
         self.ensure_one()
         self.check_access('write')
         if (not self.confirmed or not isinstance(self.plan, dict)
-                or self.previous_value != self.plan.get('previous') or self.target_value != self.plan.get('target')):
+                or self.previous_value != self.plan.get('previous') or self.target_value != self.plan.get('target')
+                or self.stock_qty != self.plan.get('stock_qty') or self.stock_delta != self.plan.get('stock_delta')
+                or self.delivered_delta != self.plan.get('delivered_delta')):
             raise ValidationError(_('Angezeigten Bewertungsstand und Wertkorrektur ausdrücklich bestätigen.'))
         self.production_id._sab_apply_finished_revaluation(self.plan, self.reason)
         return {'type': 'ir.actions.client', 'tag': 'reload'}

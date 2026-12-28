@@ -697,3 +697,7 @@ Im Fertigungsauftrag „Bestands- und Werthistorie“ wählen, um native Lagerbe
 
 ### 28.12.2026 – Native Wertkorrektur vor Auslieferung (.445, Kandidat)
 Fertigungsauftrag → Ist-Kosten → „Herstellwert im Lager korrigieren“. Nur vollständiger Bestand ohne Lieferung/Rechnung/verbundene Finanzbuchung mit periodischer FIFO-/AVCO-Bewertung; Projektleitung, Lagerverwaltung und Buchhaltungsleitung erforderlich. Nachgewiesene Kosten bestätigen; native Odoo-Wertkorrektur mit nachvollziehbarem Beleg, ursprünglichen SAB-P-Herstellwert und Menge erhalten. Aktuellen nativen Wert und Restabweichung in der Verteilerauswertung prüfen. Keine automatische Finanzbuchung; Abschluss und ausgelieferte/retournierte Sonderfälle gesondert klären. [Nachweis](FINISHED_NATIVE_REVALUATION_19.0.5.178.445.md).
+
+
+### 28.12.2026 – FIFO-Restbestandskorrektur nach Teilversand (.446, Kandidat)
+Fertigungsauftrag → Ist-Kosten → Herstellwert im Lager korrigieren. Bei periodischer FIFO-Bewertung auch nach eindeutigem Teilversand mit verbleibendem Bestand, ohne offene Lieferung, Rücknahme, Rechnung oder Finanzbuchung. Im Dialog werden die tatsächliche Wertkorrektur des Lagerbestandes und die weiterhin offene Differenz ausgelieferter Stück getrennt angezeigt. Historische Ausgangsbewegungen bleiben unverändert. Finanzbuchhaltung separat klären. [Nachweis](FINISHED_PARTIAL_FIFO_REVALUATION_19.0.5.178.446.md).

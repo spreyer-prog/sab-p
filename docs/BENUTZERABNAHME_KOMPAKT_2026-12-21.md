@@ -1004,3 +1004,7 @@ Prioritäten 1/2: .443 Community 628 native Tests ohne Fehler, alle Aggregations
 
 ### 28.12.2026 – .445: native Wertkorrektur für vollständig eingelagerten Verteiler (Kandidat)
 Prioritäten 1/2: .444 Community 628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-Matrix-GUI PASS. Neue ausdrücklich bestätigte native Wertkorrektur für vollständigen Lagerbestand vor Auslieferung, begrenzt auf periodische FIFO-/AVCO-Bewertung ohne Rechnungs-/Finanzbuchungsbeleg. Native Korrekturhistorie, ursprünglicher Herstellwert, aktuelle Bewertung und offene Wertabweichung getrennt; keine automatische Finanzbuchung. Elf isolierte Prüfungen und Syntaxfragmente erfolgreich, neue native Regression und Enterprise-Abnahme offen. [Nachweis](FINISHED_NATIVE_REVALUATION_19.0.5.178.445.md).
+
+
+### 28.12.2026 – .446: native Restbestandskorrektur nach FIFO-Teilversand (Kandidat)
+Prioritäten 1/2: .445 Community 628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-GUI PASS. Teilversand mit eindeutigem periodischem FIFO-Restbestand erhält eine geprüfte native Wertkorrektur, unveränderliche Nachweise der bereits gebuchten Ausgänge und getrennte offene Differenz für ausgelieferte Stück. Keine automatische Finanzbuchung. 13 isolierte Helferprüfungen erfolgreich, neue native Regression und Enterprise-Abnahme offen. [Nachweis](FINISHED_PARTIAL_FIFO_REVALUATION_19.0.5.178.446.md).

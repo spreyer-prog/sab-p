@@ -435,7 +435,14 @@ class SaleOrderCabinetEvaluation(models.Model):
                     row['current_total'] = _sum_known((row['current_direct'], row['auxiliary_actual'], row['other_actual']))
                     from .sab_direct_cost_evidence import _stored_cost_delta
                     row['total_delta'] = _stored_cost_delta(row['finished_value'], row['current_total'], order.company_id.currency_id)
-                    row['native_delta'] = _stored_cost_delta(row['native_finished_value'], row['current_total'], order.company_id.currency_id)
+                    if row['native_finished_value'] is not None:
+                        try:
+                            distribution = production._sab_stored_value_distribution()
+                            if distribution:
+                                row['native_delta'] = order.company_id.currency_id.round(
+                                    distribution['stock_delta'] + distribution['delivered_delta'])
+                        except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                            pass
                 rows.append(row)
         return rows
 
@@ -592,9 +599,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
-                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Aktueller nativer Herstellwert'),
+                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Nativer Einlagerungsbewegungswert gesamt'),
                             _('Aktuell nachgewiesene Direktkosten'), _('Aktuell belegte Herstellkosten (Direkt + Zusatz)'),
-                            _('Abweichung zum ursprünglichen Herstellwert'), _('Offene Abweichung zum nativen Herstellwert'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
+                            _('Abweichung zum ursprünglichen Herstellwert'), _('Offene Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
                     _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
                     _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
                             _('Einheit'), _('Bestellt'), _('Netto erhalten'), _('Offen'), _('Offener Bestellwert (Netto)'),

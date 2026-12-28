@@ -184,11 +184,14 @@
                     <field name="currency_id" invisible="1"/>
                     <field name="plan" invisible="1" force_save="1"/>
                     <field name="previous_value" readonly="1" force_save="1"/>
-                    <field name="target_value" readonly="1" force_save="1"/>
+                    <field name="target_value" string="Neuer Einlagerungsbewegungswert gesamt" readonly="1" force_save="1"/>
+                    <field name="stock_qty" readonly="1" force_save="1"/>
+                    <field name="stock_delta" readonly="1" force_save="1"/>
+                    <field name="delivered_delta" readonly="1" force_save="1"/>
                     <field name="reason"/>
                     <field name="confirmed"/>
                 </group>
-                <div class="alert alert-warning" role="status">Nur der vollständige, noch nicht ausgelieferte Fertigproduktbestand mit periodischer Bewertung wird über den nativen Odoo-Bewertungsnachweis korrigiert. Die ursprüngliche SAB-P Kostenbasis und die Lagermenge bleiben erhalten. Keine rückdatierte Buchung, keine automatische Finanzbuchung; Bestandsbewertung und Abschlussbuchung separat in der Buchhaltung prüfen.</div>
+                <div class="alert alert-warning" role="status">Bei periodischer Bewertung wird nur der eindeutig vorhandene Restbestand über den nativen Bewertungsnachweis korrigiert; nach Teilversand ausschließlich FIFO. Der Einlagerungsbewegungswert ist der Gesamtwert für alle Stück, die tatsächliche Bestandsänderung steht separat. Bereits ausgelieferte Bewegungswerte, die ursprüngliche SAB-P Kostenbasis und Mengen bleiben erhalten. Die offene Abweichung ausgelieferter Stück bleibt zur kaufmännischen Klärung; keine automatische Finanzbuchung.</div>
                 <footer>
                     <button name="action_book" type="object" string="Native Wertkorrektur bestätigen" class="btn-primary" invisible="not confirmed"/>
                     <button string="Abbrechen" special="cancel" class="btn-secondary"/>
