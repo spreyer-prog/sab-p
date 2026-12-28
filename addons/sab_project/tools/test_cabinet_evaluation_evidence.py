@@ -52,3 +52,20 @@ class CabinetEvaluationEvidence(unittest.TestCase):
         value = load()([self.row(float('inf'), True), self.row(60)], self.currency)
         self.assertIn('1/2 Verteiler', value)
         self.assertIn('60,00 EUR', value)
+
+class TimeVarianceEvidence(unittest.TestCase):
+    def test_only_complete_nonnegative_comparable_hours(self):
+        src = ast.parse((ROOT / 'models/sab_cabinet_evaluation.py').read_text(encoding='utf-8'))
+        node = next(n for n in src.body if isinstance(n, ast.FunctionDef) and n.name == '_time_variance')
+        ns = {'isfinite': isfinite}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'evaluation.py', 'exec'), ns)
+        variance = ns['_time_variance']
+        self.assertEqual(variance(2, 3), (1, 50))
+        self.assertEqual(variance(4, 3), (-1, -25))
+        self.assertEqual(variance(0, 1), (1, None))
+        self.assertEqual(variance(0, 0), (0, None))
+        self.assertEqual(variance(1, 0), (-1, -100))
+        for value in (None, -1, float('inf'), float('nan')):
+            self.assertEqual(variance(2, value), (None, None))
+            self.assertEqual(variance(value, 2), (None, None))
+        self.assertIsNone(variance(1e-300, 1e308)[1])

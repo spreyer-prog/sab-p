@@ -2922,6 +2922,9 @@ class TestCabinetFirstBom(TransactionCase):
             'name': 'SYN Mechanik', 'production_step_id': production.step_ids[0].id,
             'activity_type': 'mechanical', 'hours': 2.5, 'state': 'confirmed'})
         self.env['sab.time.entry'].create({
+            'name': 'SYN Sonstige Tätigkeit', 'production_step_id': production.step_ids[0].id,
+            'activity_type': 'documentation', 'hours': 0.75, 'state': 'confirmed'})
+        self.env['sab.time.entry'].create({
             'name': 'SYN Entwurf', 'production_step_id': production.step_ids[0].id,
             'activity_type': 'mechanical', 'hours': 1.0, 'state': 'draft'})
         action = order.action_sab_cabinet_evaluation()
@@ -2930,7 +2933,9 @@ class TestCabinetFirstBom(TransactionCase):
         rows = order._sab_cabinet_evaluation_rows(order)
         by_name = {row['name']: row for row in rows}
         self.assertEqual(set(by_name), {'UV1', 'UV2'})
-        self.assertEqual(by_name['UV1']['actual'], 2.5)
+        self.assertEqual(by_name['UV1']['actual'], 3.25)
+        self.assertEqual(by_name['UV1']['actual_other'], 0.75)
+        self.assertIsNone(by_name['UV2']['actual_other'])
         self.assertEqual(by_name['UV1']['actual_mechanical'], 2.5)
         self.assertEqual(by_name['UV1']['draft'], 1.0)
         self.assertIsNone(by_name['UV2']['actual'])
@@ -2945,9 +2950,13 @@ class TestCabinetFirstBom(TransactionCase):
         # Both tables have their own responsive wrapper. Locate time by its heading.
         time_total, = root.xpath('//table[thead/tr/th[6][normalize-space(.)="Ist gebucht"]]/tbody/tr[last()]')
         self.assertEqual(time_total.xpath('string(td[1])'), 'Gesamt')
-        self.assertIn('2.50 h', time_total.xpath('string(td[6])'))
+        self.assertIn('3.25 h', time_total.xpath('string(td[6])'))
         self.assertIn('1/2 Verteiler ohne Nachweis', time_total.xpath('string(td[6])'))
         self.assertEqual(time_total.xpath('string(td[7])'), 'Nicht erfasst')
+        self.assertIn('Abweichung', time_total.xpath('string(td[8])'))
+        self.assertIn('Nicht erfasst', time_total.xpath('string(td[8])'))
+        self.assertIn('0.75 h', time_total.xpath('string(td[11])'))
+        self.assertIn('Sonstige Ist-Zeiten', str(order.sab_cabinet_evaluation_html))
 
     def test_sab_cabinet_evaluation_discloses_flat_lv_without_assignment(self):
         self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})

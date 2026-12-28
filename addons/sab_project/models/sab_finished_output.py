@@ -32,6 +32,19 @@ def _validated_value(value, reason, currency, known_direct):
     return currency.round(value)
 
 
+def _output_direct_cost(native, ledger, labor, currency):
+    """Never turn missing or conflicting native valuation into zero manufacturing cost."""
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+           for value in (native, ledger, labor)):
+        raise ValidationError(_('Material- oder Lohnkostennachweis fehlt oder ist ungültig.'))
+    if currency.is_zero(native) and not currency.is_zero(ledger):
+        raise ValidationError(_('Native Materialbewertung ist null, obwohl das SAB-P-Lagerjournal einen Wert nachweist. Bewertung vor Einlagerung klären.'))
+    total = native + labor
+    if not isfinite(total):
+        raise ValidationError(_('Ungültige Summe der gebuchten Direktkosten.'))
+    return total
+
+
 def _reviewed_output_costs(direct, reviewed, auxiliary, other, currency):
     """Only add explicitly reviewed costs not already in native issues or time."""
     if any(type(value) not in (int, float) or not isfinite(value) or value < 0
@@ -248,7 +261,8 @@ class ProductionFinishedOutput(models.Model):
         if (len(moves) != data['moves'] or len(source) != 1 or source.usage != 'production'
                 or (source.company_id and source.company_id != self.order_id.company_id)):
             raise ValidationError(_('Eindeutiger Produktionslagerort der gebuchten Materialentnahmen fehlt.'))
-        return source, data['native'] + data['labor']
+        return source, _output_direct_cost(data['native'], data['ledger'], data['labor'],
+                                           self.order_id.company_id.currency_id)
 
     def _sab_book_finished_output(self, category, value, reason, *, reviewed_costs=None):
         self.ensure_one()

@@ -166,6 +166,12 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         return cabinet_bom, package, requirement, purchase_order
 
     def test_received_material_is_commissioned_through_odoo_stock(self):
+        # A real native valued input, not a mocked material source.
+        self.env.ref('stock.group_stock_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        category = self.env['product.category'].create({
+            'name': 'SYN Kommissionierung und Fertigprodukt',
+            'property_cost_method': 'average', 'property_valuation': 'periodic'})
+        self.product.odoo_product_id.product_tmpl_id.categ_id = category
         cabinet_bom, package, requirement, purchase_order = (
             self._prepare_received_package()
         )
@@ -252,6 +258,46 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertFalse(time_action['context']['create'])
         self.assertFalse(time_action['context']['edit'])
         self.assertIn('160', production.sab_production_cost_overview)
+
+        # Complete the very same synthetic purchase -> receipt -> commission
+        # -> time -> native finished output flow without replacing its resolver.
+        self.assertIsNotNone(before['native'])
+        self.assertGreater(before['native'], 0.0)
+        draft.action_confirm()
+        production.step_ids.sorted('sequence')[0].action_done()
+        production.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+        production.action_sab_finish_and_open_output()
+        source, direct = production._sab_finished_output_material_source()
+        self.assertEqual(source, commission_pickings.move_ids.location_dest_id)
+        self.assertAlmostEqual(direct, before['native'] + 240.0)
+        Wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
+        defaults = Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
+        self.assertTrue(defaults['direct_known'])
+        self.assertAlmostEqual(defaults['direct_value'], direct)
+        output_wizard = Wizard.create(dict(defaults, category_id=category.id,
+            reason='SYN keine weiteren nachgewiesenen Herstellkosten',
+            costs_confirmed=True, confirmed=True))
+        Move = self.env['stock.move']
+        move_count = Move.search_count([])
+        output_wizard.action_book()
+        output = production._sab_finished_output_move()
+        self.assertEqual(output.state, 'done')
+        self.assertEqual(output.quantity, cabinet_bom.cabinet_line_id.quantity)
+        self.assertAlmostEqual(output.value, direct)
+        self.assertEqual(output.location_id, source)
+        self.assertEqual(output.location_dest_id, warehouse.lot_stock_id)
+        self.assertEqual(Move.search_count([]), move_count + 1)
+        output_wizard.action_book()
+        self.assertEqual(production._sab_finished_output_move(), output)
+        self.assertEqual(Move.search_count([]), move_count + 1)
+        self.assertEqual(requirement.commissioned_quantity, 6.0)
+        self.assertEqual(commission_pickings.move_ids.state, 'done')
+        self.assertEqual(self.product.odoo_product_id.with_context(
+            location=warehouse.lot_stock_id.id).qty_available, 0.0)
+        production.action_sab_release_for_dispatch()
+        delivery = self.env['sab.cabinet.delivery.wizard'].browse(
+            production.action_sab_prepare_cabinet_delivery()['res_id'])
+        self.assertEqual(delivery.line_ids.product_id, output.product_id)
 
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (

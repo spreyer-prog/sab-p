@@ -1,6 +1,8 @@
 """Synthetic tests of actual cost-review source comparison, no database."""
 import ast
 import unittest
+from math import isfinite
+from types import SimpleNamespace
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / 'models/sab_production_cost_review.py'
@@ -38,6 +40,28 @@ class Coverage(unittest.TestCase):
 
     def test_empty(self):
         self.assertEqual(compare([], []), [])
+
+
+class DirectCostEvidence(unittest.TestCase):
+    def test_direct_cost_uses_native_not_double_counted_journal(self):
+        source = SOURCE.with_name('sab_finished_output.py')
+        ast_tree = ast.parse(source.read_text(encoding='utf-8'))
+        node = next(n for n in ast_tree.body if isinstance(n, ast.FunctionDef)
+                    and n.name == '_output_direct_cost')
+        class ValidationError(Exception):
+            pass
+        ns = {'isfinite': isfinite, 'ValidationError': ValidationError, '_': lambda v: v}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), ns)
+        direct = ns['_output_direct_cost']
+        currency = SimpleNamespace(is_zero=lambda value: abs(value) < 0.005)
+        self.assertEqual(direct(90, 90, 160, currency), 250)
+        self.assertEqual(direct(90, 95, 160, currency), 250)
+        self.assertEqual(direct(0, 0, 160, currency), 160)
+        for values in ((0, 90, 160), (None, 90, 160), (90, None, 160),
+                       (90, 90, None), (float('nan'), 90, 160), (90, 90, -1),
+                       (1e308, 90, 1e308)):
+            with self.subTest(values=values), self.assertRaises(ValidationError):
+                direct(*values, currency)
 
 
 if __name__ == '__main__':

@@ -80,6 +80,18 @@ def _documented_cabinet_hours(entries, cabinet_ids):
     return result
 
 
+def _time_variance(planned, actual):
+    """Compare only known nonnegative hours; no percentage from a zero plan."""
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+           for value in (planned, actual)):
+        return None, None
+    diff = actual - planned
+    if not isfinite(diff):
+        return None, None
+    percent = 100.0 * (diff / planned) if planned else None
+    return diff, percent if percent is not None and isfinite(percent) else None
+
+
 def _cost_status(known, uncertain, incomplete, currency):
     if known is None:
         return _('Nicht erfasst (Zuordnung prüfen)') if uncertain else _('Noch kein bestätigter Bestell-EK nachgewiesen')
@@ -338,7 +350,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'planned': _sum_known(items.mapped('total_hours')), 'ordered': None,
                        'uncertain': False, 'incomplete': True, 'receipt_rows': [], 'actual': None, 'draft': None,
                        'issued': None, 'labor': None, 'state': _('Nicht begonnen'),
-                       'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None}
+                       'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None,
+                       'actual_other': None}
                 row['planned_with_ntg'] = _sum_known((row['planned'], row['ntg_planned']))
                 if order.state in ('sale', 'done'):
                     try:
@@ -362,6 +375,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                             for activity in ('mechanical', 'wiring', 'testing'):
                                 row['actual_' + activity] = _sum_known(confirmed.filtered(
                                     lambda entry: entry.activity_type == activity).mapped('hours'))
+                            row['actual_other'] = _sum_known(confirmed.filtered(
+                                lambda entry: entry.activity_type not in ('mechanical', 'wiring', 'testing')).mapped('hours'))
                         row['draft'] = _sum_known((entries - confirmed).mapped('hours'))
                     except (AccessError, ValidationError, ValueError):
                         pass
@@ -437,17 +452,23 @@ class SaleOrderCabinetEvaluation(models.Model):
                 rows = order._sab_cabinet_evaluation_rows(scope)
                 def hours(value):
                     return _('Nicht erfasst') if value is None else '%.2f h' % value
-                def pair(row, key):
-                    return '%s / %s' % (hours(row[key]), hours(row['actual_' + key]))
-                def delta(row):
-                    if row['actual'] is None or row['planned_with_ntg'] is None:
+                def delta_values(planned, actual):
+                    diff, percent = _time_variance(planned, actual)
+                    if diff is None:
                         return _('Nicht erfasst')
-                    diff = row['actual'] - row['planned_with_ntg']
                     label = '%+.2f h' % diff
-                    if row['planned_with_ntg']:
-                        label += ' (%+.1f %%)' % (100 * diff / row['planned_with_ntg'])
+                    if percent is not None:
+                        label += ' (%+.1f %%)' % percent
+                    elif not planned:
+                        label += _(' (Soll 0; Prozent nicht definiert)')
                     return Markup('<span class="%s">%s</span>') % (
                         'text-danger' if diff > 0 else 'text-success' if diff < 0 else '', label)
+                def delta(row):
+                    return delta_values(row['planned_with_ntg'], row['actual'])
+                def pair(row, key):
+                    actual = row['actual_' + key]
+                    return Markup('%s / %s<br/><small>%s: %s</small>') % (
+                        hours(row[key]), hours(actual), _('Abweichung'), delta_values(row[key], actual))
                 money_rows, time_rows, receipt_rows = [], [], []
                 for row in rows:
                     currency = row['currency']
@@ -468,7 +489,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _money(detail['open_value'], cost_currency), detail['status']))
                     time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
                         hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
-                        hours(row['draft']), row['ntg_status'], row['ntg_reference']))
+                        hours(row['actual_other']), hours(row['draft']), row['ntg_status'], row['ntg_reference']))
                 if rows:
                     def money_total(key, currency_key='cost_currency'):
                         return _currency_total_text(rows, currency_key, lambda members, currency:
@@ -478,7 +499,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                         return _subtotal_text((row[key] for row in rows), hours)
 
                     def pair_total(key):
-                        return '%s / %s' % (hours_total(key), hours_total('actual_' + key))
+                        actual_key = 'actual_' + key
+                        return Markup('%s / %s<br/><small>%s: %s</small>') % (
+                            hours_total(key), hours_total(actual_key), _('Abweichung'),
+                            delta_values(_sum_known(row[key] for row in rows),
+                                         _sum_known(row[actual_key] for row in rows)))
 
                     # The complete comparison remains unknown if either side is incomplete.
                     total = {key: _sum_known(row[key] for row in rows)
@@ -495,7 +520,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     time_rows.append((_('Gesamt'), '', hours_total('planned'), hours_total('ntg_planned'),
                         hours_total('planned_with_ntg'), hours_total('actual'), delta(total),
                         pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
-                        hours_total('draft'), '', ''))
+                        hours_total('actual_other'), hours_total('draft'), '', ''))
                 project_entries = order.env['sab.time.entry'].sudo().search([
                     ('project_id', '=', order.sab_project_id.id), ('production_order_id', '=', False)]).with_env(order.env)
                 try:
@@ -533,10 +558,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Fertigungszeiten Soll / Ist'),
                     _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll Ursprung'), _('NTG genehmigt'),
                             _('Soll inkl. NTG'), _('Ist gebucht'), _('Abweichung inkl. NTG'),
-                            _('Mechanik Ursprung / Ist'), _('Verdrahtung Ursprung / Ist'),
-                            _('Prüfung Ursprung / Ist'), _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
+                            _('Mechanik Ursprung / Ist / Abw.'), _('Verdrahtung Ursprung / Ist / Abw.'),
+                            _('Prüfung Ursprung / Ist / Abw.'), _('Sonstige Ist-Zeiten (ohne Arbeitsart-Soll)'),
+                            _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     gap_section,
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')
