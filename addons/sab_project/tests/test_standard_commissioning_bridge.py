@@ -691,6 +691,13 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
         own = next(row for row in rows if row['name'] == cabinet.cabinet_line_id.description)
         self.assertAlmostEqual(own['native_delta'], 15.0)
+        self.assertEqual((own['stock_qty'], own['delivered_qty']), (0, 2))
+        self.assertEqual((own['stock_delta'], own['delivered_delta']), (0.0, 15.0))
+        self.assertEqual(own['finance_review'], 'Kaufmännische Prüfung offen')
+        navigation = production.order_id.action_sab_cabinet_evaluation_productions()
+        self.assertEqual(navigation['res_model'], 'sab.production.order')
+        self.assertIn(production, self.env['sab.production.order'].search(navigation['domain']))
+        self.assertFalse(navigation['context']['create'])
         with self.assertRaises(ValidationError):
             production.action_sab_open_finished_revaluation()
 
@@ -751,6 +758,10 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         stale = Review.create({'decision': 'correction_required', 'reason': 'SYN veraltet', 'confirmed': True})
         self.assertEqual(review.delivered_delta, 15.0)
         review.action_book()
+        own = next(row for row in production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+                   if row['name'] == cabinet.cabinet_line_id.description)
+        self.assertEqual(own['finance_review'], 'Korrektur in der Buchhaltung erforderlich')
+        self.assertEqual(own['delivered_delta'], 15.0)
         with self.assertRaises(ValidationError):
             stale.action_book()
         finance_action = production.action_sab_open_finished_finance_review()
@@ -769,6 +780,13 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(records[0].evidence['lines'][0]['id'], expense.id)
         self.assertEqual(records[0].decision, 'corrected')
         self.assertIn('Aktuelle dokumentierte Prüfentscheidung', production.sab_finished_finance_review_status)
+        own = next(row for row in production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+                   if row['name'] == cabinet.cabinet_line_id.description)
+        self.assertEqual(own['finance_review'], 'Korrektur bereits gebucht und geprüft')
+        self.assertEqual(own['delivered_delta'], 15.0)
+        html = str(production.order_id.sab_cabinet_evaluation_html)
+        self.assertIn('Fertigproduktbestand und kaufmännischer Prüfstand', html)
+        self.assertIn('Korrektur bereits gebucht und geprüft', html)
         with self.assertRaises(AccessError):
             records[0].write({'reason': 'SYN unzulässig'})
         with self.assertRaises(AccessError):

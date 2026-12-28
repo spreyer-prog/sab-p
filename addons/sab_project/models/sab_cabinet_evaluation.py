@@ -150,6 +150,24 @@ class SaleOrderCabinetEvaluation(models.Model):
                 'views': [(self.env.ref('sab_project.view_sab_cabinet_evaluation_form').id, 'form')],
                 'target': 'new', 'context': {'create': False, 'edit': False, 'delete': False}}
 
+    def action_sab_cabinet_evaluation_productions(self):
+        self.ensure_one()
+        orders, _notice = self._sab_cabinet_evaluation_orders()
+        boms = self.env['sab.project.bom'].sudo().search([
+            ('order_id', 'in', orders.ids), ('bom_scope', '=', 'cabinet'),
+        ]).with_env(self.env)
+        boms.check_access('read')
+        productions = self.env['sab.production.order'].sudo().search([
+            ('bom_id', 'in', boms.ids),
+        ]).with_env(self.env)
+        productions.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Fertigungsaufträge zum Kostenabgleich'),
+                'res_model': 'sab.production.order', 'view_mode': 'list,form',
+                'views': [(self.env.ref('sab_project.view_sab_production_order_list').id, 'list'),
+                          (self.env.ref('sab_project.view_sab_production_order_form').id, 'form')],
+                'domain': [('id', 'in', productions.ids)], 'target': 'current',
+                'context': {'create': False, 'delete': False}}
+
     def _sab_check_cabinet_evaluation(self):
         self.ensure_one()
         if not self.env.user.has_group('project.group_project_manager'):
@@ -343,6 +361,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'cost_currency': order.company_id.currency_id,
                        'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
                        'ntg_status': ntg_status, 'finished_value': None, 'native_finished_value': None, 'native_delta': None, 'auxiliary_actual': None, 'other_actual': None,
+                       'stock_qty': None, 'delivered_qty': None, 'stock_delta': None, 'delivered_delta': None,
+                       'finance_review': _('Kein nachgewiesener Einlagerungsbeleg'),
                        'current_direct': None, 'current_total': None, 'total_delta': None, 'extra_reference': _('Nicht nachgewiesen'),
                        'material': _sum_known(items.mapped('material_purchase_total')),
                        'auxiliary': _sum_known(items.mapped('auxiliary_purchase_total')),
@@ -439,8 +459,12 @@ class SaleOrderCabinetEvaluation(models.Model):
                         try:
                             distribution = production._sab_stored_value_distribution()
                             if distribution:
+                                row.update(distribution)
                                 row['native_delta'] = order.company_id.currency_id.round(
                                     distribution['stock_delta'] + distribution['delivered_delta'])
+                                row['finance_review'] = production._sab_finance_review_summary(distribution)
+                            else:
+                                row['finance_review'] = _('Bestands-/Lieferwert nicht eindeutig nachgewiesen')
                         except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                             pass
                 rows.append(row)
@@ -511,7 +535,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                     actual = row['actual_' + key]
                     return Markup('%s / %s<br/><small>%s: %s</small>') % (
                         hours(row[key]), hours(actual), _('Abweichung'), delta_values(row[key], actual))
-                money_rows, time_rows, receipt_rows = [], [], []
+                money_rows, time_rows, receipt_rows, finished_rows = [], [], [], []
+                def pieces(value):
+                    return _('Nicht erfasst') if value is None else '%g' % value
                 for row in rows:
                     currency = row['currency']
                     cost_currency = row['cost_currency']
@@ -527,6 +553,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                         row['extra_reference'],
                         _finished_cost_reconciliation_text(row['cost_reconciliation'], cost_currency),
                         _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'])))
+                    finished_rows.append((label, pieces(row['stock_qty']), pieces(row['delivered_qty']),
+                        _money(row['stock_delta'], cost_currency), _money(row['delivered_delta'], cost_currency),
+                        row['finance_review']))
                     for detail in row['receipt_rows']:
                         def qty(key):
                             return _('Nicht erfasst') if detail[key] is None else '%.9g' % detail[key]
@@ -568,6 +597,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _currency_total_text(rows, 'cost_currency', lambda members, currency:
                             _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
                                 currency, any(member['uncertain'] for member in members)))))
+                    finished_rows.append((_('Gesamt'),
+                        _subtotal_text((row['stock_qty'] for row in rows), pieces),
+                        _subtotal_text((row['delivered_qty'] for row in rows), pieces),
+                        money_total('stock_delta'), money_total('delivered_delta'),
+                        _('Prüfentscheidung je Verteiler; keine automatische Verrechnung')))
                     time_rows.append((_('Gesamt'), '', hours_total('planned'), hours_total('ntg_planned'),
                         hours_total('planned_with_ntg'), hours_total('actual'), delta(total),
                         pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
@@ -595,13 +629,17 @@ class SaleOrderCabinetEvaluation(models.Model):
                       'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
                     gap_table)
                 order.sab_cabinet_evaluation_html = Markup(
-                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p>') % (
+                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
                             _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Nativer Einlagerungsbewegungswert gesamt'),
                             _('Aktuell nachgewiesene Direktkosten'), _('Aktuell belegte Herstellkosten (Direkt + Zusatz)'),
-                            _('Abweichung zum ursprünglichen Herstellwert'), _('Offene Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
+                            _('Abweichung zum ursprünglichen Herstellwert'), _('Rechnerische Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
+                    _('Fertigproduktbestand und kaufmännischer Prüfstand'),
+                    _table([_('Auftrag / Verteiler'), _('Lagerstückzahl'), _('Ausgelieferte Stückzahl'),
+                            _('Lagerwertabweichung'), _('Rechnerische Lieferwertabweichung'),
+                            _('Kaufmännischer Prüfstand')], finished_rows),
                     _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
                     _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
                             _('Einheit'), _('Bestellt'), _('Netto erhalten'), _('Offen'), _('Offener Bestellwert (Netto)'),
@@ -615,6 +653,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     gap_section,
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen; keine Aussage über gebuchte Finanzkorrekturen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

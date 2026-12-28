@@ -399,6 +399,41 @@ class ProductionFinishedFinanceReview(models.Model):
                     native_reviews=self._sab_finished_native_reviews(output).ids,
                     delivered_moves=_dispatch_value_snapshot((moves - output).filtered(lambda move: move.state == 'done')))
 
+    def _sab_finance_review_is_current(self, latest, plan):
+        self.ensure_one()
+        if not latest or not plan or latest.plan != plan:
+            return False
+        try:
+            lines = self.env['account.move.line'].browse([row['id'] for row in latest.evidence['lines']]).exists()
+            return _finance_evidence_snapshot(lines, self.order_id.company_id) == latest.evidence['lines']
+        except (AccessError, ValidationError, ValueError, TypeError, KeyError, OverflowError):
+            return False
+
+    def _sab_finance_review_summary(self, distribution):
+        self.ensure_one()
+        currency = self.order_id.company_id.currency_id
+        if not distribution:
+            return _('Nicht nachgewiesen')
+        if not currency.is_zero(distribution['stock_delta']):
+            return _('Lagerwert zuerst abstimmen')
+        if not distribution['delivered_qty']:
+            return _('Noch nicht ausgeliefert')
+        if currency.is_zero(distribution['delivered_delta']):
+            return _('Keine rechnerische Lieferwertabweichung')
+        try:
+            plan = self._sab_finance_review_plan()
+            latest = self._sab_finance_review_records()[:1]
+            if not latest:
+                return _('Kaufmännische Prüfung offen')
+            if not self._sab_finance_review_is_current(latest, plan):
+                return _('Kosten-/Belegstand geändert – erneut prüfen')
+            labels = dict(latest._fields['decision']._description_selection(self.env))
+            return labels[latest.decision]
+        except AccessError:
+            return _('Kaufmännische Prüfung nur für berechtigte Leitung')
+        except (ValidationError, ValueError, TypeError, KeyError, OverflowError):
+            return _('Kaufmännische Prüfung: Klärfall')
+
     @api.depends_context('uid', 'company')
     @api.depends('sab_can_open_finished_finance', 'sab_stored_cost_status')
     def _compute_finished_finance_review(self):
@@ -420,13 +455,7 @@ class ProductionFinishedFinanceReview(models.Model):
                     if plan:
                         production.sab_finished_finance_review_status = _('Kaufmännische Prüfung der ausgelieferten Wertabweichung offen.')
                     continue
-                current = False
-                if plan and latest.plan == plan:
-                    try:
-                        lines = production.env['account.move.line'].browse([row['id'] for row in latest.evidence['lines']]).exists()
-                        current = _finance_evidence_snapshot(lines, production.order_id.company_id) == latest.evidence['lines']
-                    except (AccessError, ValidationError, ValueError, TypeError, KeyError):
-                        pass
+                current = production._sab_finance_review_is_current(latest, plan)
                 labels = dict(latest._fields['decision']._description_selection(production.env))
                 history = [_('Stand %(revision)s · %(decision)s · %(user)s · %(date)s · %(reason)s') % {
                     'revision': row.revision, 'decision': labels[row.decision], 'user': row.reviewed_by_id.display_name,
@@ -471,6 +500,7 @@ class ProductionFinishedFinanceReview(models.Model):
                     'reason': reason.strip(), 'reviewed_by_id': self.env.uid, 'reviewed_at': fields.Datetime.now(),
                 })
                 self.invalidate_recordset(['sab_finished_finance_review_status', 'sab_can_review_finished_finance'])
+                self.order_id.invalidate_recordset(['sab_cabinet_evaluation_html'])
                 return record
         except LockNotAvailable as exc:
             raise ValidationError(_('Fertigung wird gleichzeitig bearbeitet. Bitte neu öffnen.')) from exc
