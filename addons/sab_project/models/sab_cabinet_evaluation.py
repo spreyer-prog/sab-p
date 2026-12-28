@@ -342,7 +342,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'qty': cabinet.quantity, 'currency': order.currency_id,
                        'cost_currency': order.company_id.currency_id,
                        'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
-                       'ntg_status': ntg_status, 'finished_value': None, 'auxiliary_actual': None, 'other_actual': None,
+                       'ntg_status': ntg_status, 'finished_value': None, 'native_finished_value': None, 'native_delta': None, 'auxiliary_actual': None, 'other_actual': None,
                        'current_direct': None, 'current_total': None, 'total_delta': None, 'extra_reference': _('Nicht nachgewiesen'),
                        'material': _sum_known(items.mapped('material_purchase_total')),
                        'auxiliary': _sum_known(items.mapped('auxiliary_purchase_total')),
@@ -393,9 +393,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                         if (output and output.state == 'done' and output.company_id == order.company_id
                                 and output.sab_finished_booked_by_id
                                 and isfinite(output.sab_finished_value) and output.sab_finished_value > 0
-                                and not order.company_id.currency_id.compare_amounts(
-                                    output.value, output.sab_finished_value)):
+                                and production._sab_finished_native_value(output) is not None):
                             row['finished_value'] = output.sab_finished_value
+                            row['native_finished_value'] = production._sab_finished_native_value(output)
                             breakdown = _read_reviewed_output_costs(output.sab_finished_cost_breakdown,
                                 output.sab_finished_value, order.company_id.currency_id)
                             if breakdown:
@@ -426,7 +426,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                             if evidence:
                                 row['auxiliary_actual'] = evidence.auxiliary
                                 row['other_actual'] = evidence.other
-                                row['extra_reference'] = _('Einlagerung: korrigierter Stand %s (nicht gebucht)') % evidence.revision
+                                row['extra_reference'] = _('Einlagerung: korrigierter Zusatzkostennachweis Stand %s') % evidence.revision
                             else:
                                 row['extra_reference'] = _('Bei Einlagerung bestätigt')
                         except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
@@ -435,6 +435,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     row['current_total'] = _sum_known((row['current_direct'], row['auxiliary_actual'], row['other_actual']))
                     from .sab_direct_cost_evidence import _stored_cost_delta
                     row['total_delta'] = _stored_cost_delta(row['finished_value'], row['current_total'], order.company_id.currency_id)
+                    row['native_delta'] = _stored_cost_delta(row['native_finished_value'], row['current_total'], order.company_id.currency_id)
                 rows.append(row)
         return rows
 
@@ -513,9 +514,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _money(row['auxiliary'], currency), _money(row['auxiliary_actual'], cost_currency),
                         _money(row['other_actual'], cost_currency),
                         _money(row['issued'], cost_currency), _money(row['labor'], cost_currency),
-                        _money(row['finished_value'], cost_currency),
+                        _money(row['finished_value'], cost_currency), _money(row['native_finished_value'], cost_currency),
                         _money(row['current_direct'], cost_currency), _money(row['current_total'], cost_currency),
-                         _money(row['total_delta'], cost_currency),
+                         _money(row['total_delta'], cost_currency), _money(row['native_delta'], cost_currency),
                         row['extra_reference'],
                         _finished_cost_reconciliation_text(row['cost_reconciliation'], cost_currency),
                         _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'])))
@@ -555,7 +556,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _currency_total_text(rows, 'cost_currency', _ordered_purchase_total_text),
                         money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
                         money_total('other_actual'), money_total('issued'), money_total('labor'),
-                        money_total('finished_value'), money_total('current_direct'), money_total('current_total'), money_total('total_delta'), '',
+                        money_total('finished_value'), money_total('native_finished_value'), money_total('current_direct'), money_total('current_total'), money_total('total_delta'), money_total('native_delta'), '',
                         reconciliation_summary,
                         _currency_total_text(rows, 'cost_currency', lambda members, currency:
                             _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
@@ -591,9 +592,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
-                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert'),
+                            _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Aktueller nativer Herstellwert'),
                             _('Aktuell nachgewiesene Direktkosten'), _('Aktuell belegte Herstellkosten (Direkt + Zusatz)'),
-                            _('Abweichung zum gebuchten Herstellwert (nicht gebucht)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
+                            _('Abweichung zum ursprünglichen Herstellwert'), _('Offene Abweichung zum nativen Herstellwert'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
                     _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
                     _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
                             _('Einheit'), _('Bestellt'), _('Netto erhalten'), _('Offen'), _('Offener Bestellwert (Netto)'),
@@ -607,6 +608,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     gap_section,
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine Neubewertung, automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen; keine Aussage über gebuchte Finanzkorrekturen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

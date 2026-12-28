@@ -82,6 +82,7 @@ class ProductionDirectCosts(models.Model):
 
     sab_stored_cost_status = fields.Text(compute='_compute_sab_stored_cost_status', groups='project.group_project_manager')
     sab_can_record_stored_costs = fields.Boolean(compute='_compute_sab_stored_cost_status', groups='project.group_project_manager')
+    sab_can_revalue_finished_stock = fields.Boolean(compute='_compute_sab_stored_cost_status', groups='project.group_project_manager')
 
     def _sab_stored_cost_scope(self):
         self.ensure_one()
@@ -94,7 +95,7 @@ class ProductionDirectCosts(models.Model):
                 or move.quantity != dispatch_scope(self)['quantity']
                 or not move.sab_finished_booked_by_id or not isfinite(move.value)
                 or not isfinite(move.sab_finished_value) or move.sab_finished_value <= 0
-                or currency.compare_amounts(move.value, move.sab_finished_value)):
+                or self._sab_finished_native_value(move) is None):
             raise ValidationError(_('Eindeutiger gebuchter Einlagerungsnachweis erforderlich.'))
         snapshot = _read_reviewed_output_costs(move.sab_finished_cost_breakdown,
                                               move.sab_finished_value, currency)
@@ -176,6 +177,7 @@ class ProductionDirectCosts(models.Model):
         for production in self:
             production.sab_stored_cost_status = False
             production.sab_can_record_stored_costs = False
+            production.sab_can_revalue_finished_stock = False
             if (not production.id or production.state != 'done'
                     or not self.env.user.has_group('project.group_project_manager')
                     or not self.env.user.has_group('stock.group_stock_manager')):
@@ -188,6 +190,11 @@ class ProductionDirectCosts(models.Model):
                 lines = [_('Ursprünglicher Einlagerungsbeleg: Hilfsmaterial %(aux)s / weitere %(other)s / Herstellwert %(total)s') % {
                     'aux': currency.format(snapshot['auxiliary']), 'other': currency.format(snapshot['other']),
                     'total': currency.format(snapshot['total'])}]
+                lines.append(_('Aktueller nativer Einlagerungswert: %s') % currency.format(production._sab_finished_native_value(move)))
+                for adjustment in production._sab_finished_native_reviews(move):
+                    lines.append(_('Native Wertkorrektur: %(old)s → %(new)s · %(user)s · %(date)s · %(reason)s') % {
+                        'old': currency.format(adjustment.sab_finished_review['previous']), 'new': currency.format(adjustment.value),
+                        'user': adjustment.user_id.display_name, 'date': fields.Datetime.to_string(adjustment.date), 'reason': adjustment.description})
                 for evidence in records:
                     lines.append(_('Zusatzkosten (Stand %(revision)s): Hilfsmaterial %(aux)s / weitere %(other)s · %(user)s · %(date)s · %(reason)s') % {
                         'revision': evidence.revision, 'aux': currency.format(evidence.auxiliary),
@@ -203,7 +210,12 @@ class ProductionDirectCosts(models.Model):
                     lines.append(_('Rechnerische Wertabweichung: Lager %(stock_qty)s Stück: %(stock)s / ausgeliefert %(delivered_qty)s Stück: %(delivered)s') % {
                         'stock_qty': distribution['stock_qty'], 'stock': currency.format(distribution['stock_delta']),
                         'delivered_qty': distribution['delivered_qty'], 'delivered': currency.format(distribution['delivered_delta'])})
-                lines.append(_('Kostenklärung ohne Lager- oder Finanzbuchung.'))
+                lines.append(_('Zusatzkostennachweise allein sind keine Buchung. Native Wertkorrekturen und die Finanzbuchhaltung getrennt prüfen.'))
+                try:
+                    production._sab_finished_revaluation_plan()
+                    production.sab_can_revalue_finished_stock = True
+                except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                    pass
                 production.sab_stored_cost_status = '\n'.join(lines)
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                 continue
@@ -242,7 +254,9 @@ class ProductionDirectCosts(models.Model):
         remaining = native.remaining_qty
         physical = native.product_id.qty_available
         currency = order.company_id.currency_id
-        booked = snapshot['total']
+        booked = self._sab_finished_native_value(native)
+        if booked is None:
+            return None
         if (not isfinite(remaining) or not isfinite(physical) or remaining != physical
                 or remaining != quantity - delivered or not 0 <= remaining <= quantity):
             return None
@@ -331,7 +345,7 @@ class ProductionDirectCosts(models.Model):
                     'reviewed_by_id': self.env.uid, 'reviewed_at': fields.Datetime.now(),
                 })
                 self.invalidate_recordset(['sab_direct_cost_status', 'sab_can_record_direct_costs',
-                                           'sab_stored_cost_status', 'sab_can_record_stored_costs', 'sab_production_cost_overview'])
+                                           'sab_stored_cost_status', 'sab_can_record_stored_costs', 'sab_can_revalue_finished_stock', 'sab_production_cost_overview'])
                 order.invalidate_recordset(['sab_cabinet_evaluation_html'])
         except LockNotAvailable as exc:
             raise ValidationError(_('Fertigung wird gleichzeitig bearbeitet. Bitte neu öffnen.')) from exc

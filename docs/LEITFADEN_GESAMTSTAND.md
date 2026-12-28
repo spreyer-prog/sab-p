@@ -693,3 +693,7 @@ Im Fertigungsauftrag unter Ist-Kosten „Zusatzkosten nach Einlagerung korrigier
 
 ### 28.12.2026 – Fertigprodukt-Bestands- und Werthistorie (.444)
 Im Fertigungsauftrag „Bestands- und Werthistorie“ wählen, um native Lagerbewegungen des eingelagerten Fertigprodukts mit Bewegungswert, Restmenge und Restwert zu prüfen. Unter Ist-Kosten wird die belegte rechnerische Abweichung in eingelagerten und bereits ausgelieferten Anteil getrennt, wenn alle Mengen und Werte eindeutig übereinstimmen. Bei Rücknahmen, fehlenden Nachweisen oder nicht übereinstimmenden Bewegungen bleibt die Aufteilung ungeklärt. Keine finanzielle Buchung; keine historische Bewegung verändern.
+
+
+### 28.12.2026 – Native Wertkorrektur vor Auslieferung (.445, Kandidat)
+Fertigungsauftrag → Ist-Kosten → „Herstellwert im Lager korrigieren“. Nur vollständiger Bestand ohne Lieferung/Rechnung/verbundene Finanzbuchung mit periodischer FIFO-/AVCO-Bewertung; Projektleitung, Lagerverwaltung und Buchhaltungsleitung erforderlich. Nachgewiesene Kosten bestätigen; native Odoo-Wertkorrektur mit nachvollziehbarem Beleg, ursprünglichen SAB-P-Herstellwert und Menge erhalten. Aktuellen nativen Wert und Restabweichung in der Verteilerauswertung prüfen. Keine automatische Finanzbuchung; Abschluss und ausgelieferte/retournierte Sonderfälle gesondert klären. [Nachweis](FINISHED_NATIVE_REVALUATION_19.0.5.178.445.md).

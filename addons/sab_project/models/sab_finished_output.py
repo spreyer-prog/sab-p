@@ -321,7 +321,7 @@ class ProductionFinishedOutput(models.Model):
             if (len(move) != 1 or move.state != 'done' or move.company_id != order.company_id
                     or not move.sab_finished_booked_by_id or not isfinite(move.value)
                     or not isfinite(move.sab_finished_value) or move.sab_finished_value <= 0
-                    or currency.compare_amounts(move.value, move.sab_finished_value)):
+                    or self._sab_finished_native_value(move) is None):
                 return result
             snapshot = _read_reviewed_output_costs(move.sab_finished_cost_breakdown,
                                                    move.sab_finished_value, currency)

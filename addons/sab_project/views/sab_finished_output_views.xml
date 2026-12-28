@@ -160,7 +160,40 @@
                 <field name="sab_can_record_stored_costs" invisible="1" groups="project.group_project_manager"/>
                 <field name="sab_stored_cost_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_stored_cost_status"/>
                 <button name="action_sab_open_stored_costs" type="object" string="Zusatzkosten nach Einlagerung korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_record_stored_costs"/>
+                <field name="sab_can_revalue_finished_stock" invisible="1" groups="project.group_project_manager"/>
+                <button name="action_sab_open_finished_revaluation" type="object" string="Herstellwert im Lager korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_revalue_finished_stock"/>
             </xpath>
+        </field>
+    </record>
+    <record id="access_sab_finished_revaluation_wizard_manager" model="ir.model.access">
+        <field name="name">sab.finished.revaluation.wizard.manager</field>
+        <field name="model_id" ref="model_sab_finished_revaluation_wizard"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_finished_revaluation_wizard" model="ir.ui.view">
+        <field name="name">sab.finished.revaluation.wizard.form</field>
+        <field name="model">sab.finished.revaluation.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Herstellwert im Lager korrigieren">
+                <group>
+                    <field name="production_id" readonly="1" force_save="1"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="plan" invisible="1" force_save="1"/>
+                    <field name="previous_value" readonly="1" force_save="1"/>
+                    <field name="target_value" readonly="1" force_save="1"/>
+                    <field name="reason"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-warning" role="status">Nur der vollständige, noch nicht ausgelieferte Fertigproduktbestand mit periodischer Bewertung wird über den nativen Odoo-Bewertungsnachweis korrigiert. Die ursprüngliche SAB-P Kostenbasis und die Lagermenge bleiben erhalten. Keine rückdatierte Buchung, keine automatische Finanzbuchung; Bestandsbewertung und Abschlussbuchung separat in der Buchhaltung prüfen.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Native Wertkorrektur bestätigen" class="btn-primary" invisible="not confirmed"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
         </field>
     </record>
 </odoo>

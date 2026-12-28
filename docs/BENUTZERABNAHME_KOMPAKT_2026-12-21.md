@@ -1000,3 +1000,7 @@ Benutzerprioritäten 1/2: .442 Community 628 native Tests ohne Fehler, alle Aggr
 
 ### 28.12.2026 – .444: native Bestands- und Werthistorie mit aufgeteilter Kostenabweichung (Kandidat)
 Prioritäten 1/2: .443 Community 628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-GUI PASS. Neuer rollenbeschränkter direkter Einstieg in tatsächliche Fertigproduktbewegungen, native Restmengen/-werte und rechnerische Aufteilung der belegten Herstellwertabweichung auf Bestand und ausgelieferte Menge bei eindeutigem unverändertem Bewertungsstand. Unklare Historien und Retouren ohne automatische Zuordnung. Acht isolierte Rechenprüfungen, Python-/XML-Fragmente erfolgreich; native Kandidaten-CI, finanzielle Wertkorrektur und Enterprise-GUI offen. [Nachweis](FINISHED_VALUE_HISTORY_19.0.5.178.444.md).
+
+
+### 28.12.2026 – .445: native Wertkorrektur für vollständig eingelagerten Verteiler (Kandidat)
+Prioritäten 1/2: .444 Community 628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-Matrix-GUI PASS. Neue ausdrücklich bestätigte native Wertkorrektur für vollständigen Lagerbestand vor Auslieferung, begrenzt auf periodische FIFO-/AVCO-Bewertung ohne Rechnungs-/Finanzbuchungsbeleg. Native Korrekturhistorie, ursprünglicher Herstellwert, aktuelle Bewertung und offene Wertabweichung getrennt; keine automatische Finanzbuchung. Elf isolierte Prüfungen und Syntaxfragmente erfolgreich, neue native Regression und Enterprise-Abnahme offen. [Nachweis](FINISHED_NATIVE_REVALUATION_19.0.5.178.445.md).

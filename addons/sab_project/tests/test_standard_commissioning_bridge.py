@@ -397,6 +397,70 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertFalse(history['context']['edit'])
         with self.assertRaises(AccessError):
             production.with_user(self.env.ref('base.public_user')).action_sab_view_finished_value_history()
+        # Review and apply a native value-only correction while the entire
+        # unique finished output is still in stock. Roll back this fixture
+        # so the existing invoice and late-cost workflow remains unchanged.
+        with self.assertRaisesRegex(ValidationError, 'SYN rollback native revaluation'), self.env.cr.savepoint():
+            self.env.ref('account.group_account_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+            output.product_id.categ_id.with_company(output.company_id).property_valuation = 'periodic'
+            action = production.action_sab_open_stored_costs()
+            self.env[action['res_model']].with_context(action['context']).create({
+                'auxiliary': 25.0, 'other': 5.0, 'reason': 'SYN geprüfter Zusatzbeleg', 'confirmed': True}).action_book()
+            production.invalidate_recordset(['sab_can_revalue_finished_stock'])
+            self.assertTrue(production.sab_can_revalue_finished_stock)
+            with self.assertRaises(AccessError):
+                production.with_user(self.env.ref('base.public_user')).action_sab_open_finished_revaluation()
+            action = production.action_sab_open_finished_revaluation()
+            wizard = self.env[action['res_model']].with_context(action['context']).create({
+                'reason': 'SYN Bewertungskorrektur', 'confirmed': False})
+            self.assertAlmostEqual(wizard.previous_value, direct)
+            self.assertAlmostEqual(wizard.target_value, direct + 30.0)
+            with self.assertRaises(ValidationError):
+                wizard.action_book()
+            Value = self.env['product.value']
+            count = Move.search_count([])
+            account_count = self.env['account.move'].search_count([])
+            with self.assertRaises(AccessError):
+                Value.create({'move_id': output.id, 'value': direct + 999.0, 'description': 'SYN Umgehung'})
+            wizard.confirmed = True
+            wizard.action_book()
+            output.invalidate_recordset(['value', 'remaining_qty', 'remaining_value'])
+            self.assertAlmostEqual(output.value, direct + 30.0)
+            self.assertAlmostEqual(output.remaining_value, direct + 30.0)
+            self.assertAlmostEqual(output.sab_finished_value, direct)
+            self.assertEqual(output.remaining_qty, output.quantity)
+            self.assertEqual(Move.search_count([]), count)
+            self.assertEqual(self.env['account.move'].search_count([]), account_count)
+            review = Value.search([('move_id', '=', output.id)])
+            self.assertEqual(len(review), 1)
+            self.assertEqual(review.description, 'SYN Bewertungskorrektur')
+            self.assertEqual(review.user_id, self.env.user)
+            self.assertAlmostEqual(review.sab_finished_review['previous'], direct)
+            with self.assertRaises(AccessError):
+                review.write({'value': direct + 99.0})
+            with self.assertRaises(AccessError):
+                review.unlink()
+            with self.assertRaises(ValidationError):
+                wizard.action_book()
+            self.assertEqual(Value.search([('move_id', '=', output.id)]), review)
+            self.assertAlmostEqual(production._sab_stored_value_distribution()['stock_delta'], 0.0)
+            rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+            own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+            self.assertAlmostEqual(own['finished_value'], direct)
+            self.assertAlmostEqual(own['native_finished_value'], direct + 30.0)
+            self.assertAlmostEqual(own['native_delta'], 0.0)
+            production.action_sab_release_for_dispatch()
+            revised_delivery = self.env['sab.cabinet.delivery.wizard'].browse(
+                production.action_sab_prepare_cabinet_delivery()['res_id'])
+            revised_delivery.picking_type_id = warehouse.out_type_id
+            revised_delivery.line_ids.quantity = output.quantity
+            revised_picking = self.env['stock.picking'].browse(revised_delivery.action_create_delivery_draft()['res_id'])
+            revised_picking.action_sab_reserve_cabinets()
+            revised_picking.action_sab_book_cabinets()
+            self.assertAlmostEqual(revised_picking.move_ids.value, direct + 30.0)
+            with self.assertRaises(ValidationError):
+                production.action_sab_open_finished_revaluation()
+            raise ValidationError('SYN rollback native revaluation')
         self.assertEqual(output.location_id, source)
         self.assertEqual(output.location_dest_id, warehouse.lot_stock_id)
         self.assertEqual(Move.search_count([]), move_count + 1)
