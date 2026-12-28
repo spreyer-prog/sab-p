@@ -87,7 +87,7 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             }
         )
 
-    def _prepare_received_package(self):
+    def _prepare_received_package(self, *, with_contract=False):
         cabinet_heading = self.env["sab.offer.calculation.line"].create(
             {
                 "order_id": self.sale_order.id,
@@ -96,6 +96,21 @@ class TestSabStandardCommissioningBridge(TransactionCase):
                 "sequence": 10,
             }
         )
+        if with_contract:
+            # Release a real priced cabinet contract before the procurement fixture.
+            # No direct invoice-line creation and no fabricated delivery value.
+            self.product.write({'price_mode': 'fixed', 'fixed_purchase_price': 15.0})
+            calculation = self.env['sab.calculation.item'].create({
+                'name': 'SYN UV-KOM-01', 'quotation_text': 'SYN UV-KOM-01',
+                'product_line_ids': [Command.create({
+                    'product_id': self.product.id, 'quantity': 6, 'unit': 'pcs'})],
+            })
+            Line = self.env['sab.offer.calculation.line']
+            Line.create({'order_id': self.sale_order.id, 'calculation_item_id': calculation.id,
+                         'quantity': 1, 'sequence': 20})
+            Line.create({'order_id': self.sale_order.id, 'line_type': 'cabinet_end', 'sequence': 30})
+            self.sale_order.action_sab_release_offer()
+            self.assertGreater(self.sale_order.amount_untaxed, 0)
         line_values = {
             "sequence": 10,
             "product_id": self.product.id,
@@ -173,7 +188,7 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             'property_cost_method': 'average', 'property_valuation': 'periodic'})
         self.product.odoo_product_id.product_tmpl_id.categ_id = category
         cabinet_bom, package, requirement, purchase_order = (
-            self._prepare_received_package()
+            self._prepare_received_package(with_contract=True)
         )
         self.assertEqual(requirement.project_reserved_quantity, 6.0)
         self.assertEqual(requirement.commissioned_quantity, 0.0)
@@ -384,6 +399,48 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(revised['status'], 'changed')
         self.assertAlmostEqual(revised['delta'], 140.0)
         self.assertEqual((missing_late.hours, missing_late.hourly_cost, missing_late.cost_total), (1.0, 0.0, 0.0))
+        self.assertAlmostEqual(output.value, direct)
+        self.assertAlmostEqual(picking.move_ids.value, direct)
+
+        # The very same priced contract, native purchase, receipt, material issue,
+        # time booking, finished-product receipt and customer delivery reaches
+        # a native posted customer invoice. Never send it outside the test DB.
+        self.env.ref('account.group_account_invoice').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = production.order_id
+        company = order.company_id
+        Account = self.env['account.account'].sudo().with_company(company)
+        income = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'income')], limit=1)
+        if not income:
+            income = Account.create({'name': 'SYN Kommissionierung Erlöse', 'code': 'SBPK8401',
+                'account_type': 'income', 'company_ids': [Command.set(company.ids)]})
+        receivable = Account.search([('company_ids', 'in', company.ids),
+            ('account_type', '=', 'asset_receivable')], limit=1)
+        if not receivable:
+            receivable = Account.create({'name': 'SYN Kommissionierung Forderungen', 'code': 'SBPK1411',
+                'account_type': 'asset_receivable', 'reconcile': True,
+                'company_ids': [Command.set(company.ids)]})
+        Journal = self.env['account.journal'].sudo().with_company(company)
+        if not Journal.search([('company_id', '=', company.id), ('type', '=', 'sale')], limit=1):
+            Journal.create({'name': 'SYN Kommissionierung Rechnungen', 'code': 'SBPK',
+                'type': 'sale', 'company_id': company.id, 'default_account_id': income.id})
+        order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
+        contract = order.order_line.filtered(lambda row: not row.display_type)
+        self.assertTrue(contract)
+        contract.product_id.product_tmpl_id.sudo().with_company(company).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        self.assertFalse(order.invoice_ids)
+        bill = self.env['account.move'].browse(picking.action_sab_invoice_picking()['res_id'])
+        self.assertEqual(bill.state, 'draft')
+        self.assertEqual(bill.sab_invoice_cabinet_picking_id, picking)
+        self.assertEqual(bill.invoice_line_ids.sale_line_ids, contract)
+        self.assertAlmostEqual(bill.amount_untaxed, order.amount_untaxed, places=2)
+        self.assertEqual(bill.delivery_date, picking._sab_booked_delivery_day())
+        bill.action_post()
+        self.assertEqual(bill.state, 'posted')
+        self.assertEqual(picking.action_sab_invoice_picking()['res_id'], bill.id)
+        self.assertEqual(order.invoice_ids, bill)
+        self.assertEqual(picking.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
+        self.assertEqual(requirement.commissioned_quantity, 6.0)
         self.assertAlmostEqual(output.value, direct)
         self.assertAlmostEqual(picking.move_ids.value, direct)
 

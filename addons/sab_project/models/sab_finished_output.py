@@ -199,6 +199,8 @@ class ProductionFinishedOutput(models.Model):
 
     sab_can_manage_finished_output = fields.Boolean(compute='_compute_sab_finished_output',
         compute_sudo=False, groups='project.group_project_manager')
+    sab_can_open_finished_output = fields.Boolean(compute='_compute_sab_finished_output',
+        compute_sudo=False, groups='project.group_project_manager')
     sab_finished_output_move_id = fields.Many2one('stock.move', compute='_compute_sab_finished_output',
         string='Fertigprodukteinlagerung', compute_sudo=False, groups='project.group_project_manager')
     sab_finished_output_status = fields.Char(compute='_compute_sab_finished_output',
@@ -211,13 +213,19 @@ class ProductionFinishedOutput(models.Model):
         result.check_access('read')
         return result
 
+    def _sab_finished_output_has_delivery(self):
+        self.ensure_one()
+        return bool(self.env['stock.move'].sudo().search_count([
+            ('sab_dispatch_production_id', '=', self.id), ('state', '!=', 'cancel')], limit=1))
+
     @api.depends_context('uid', 'company')
-    @api.depends('state', 'bom_id', 'finished_at')
+    @api.depends('state', 'bom_id', 'finished_at', 'sab_dispatch_state')
     def _compute_sab_finished_output(self):
         for production in self:
             production.sab_can_manage_finished_output = bool(
                 self.env.user.has_group('project.group_project_manager')
                 and self.env.user.has_group('stock.group_stock_manager'))
+            production.sab_can_open_finished_output = False
             production.sab_finished_output_move_id = False
             production.sab_finished_output_status = False
             if (not production.id or production.bom_id.bom_scope != 'cabinet'
@@ -228,8 +236,12 @@ class ProductionFinishedOutput(models.Model):
                 production.sab_finished_output_move_id = move
                 if move:
                     production.sab_finished_output_status = _('Eingelagert') if move.state == 'done' else _('Buchung prüfen')
-                elif production.state == 'done':
-                    production.sab_finished_output_status = _('Einlagerung ausstehend')
+                elif production.state == 'done' and dispatch_state(production) in ('ready', 'released'):
+                    if production._sab_finished_output_has_delivery():
+                        production.sab_finished_output_status = _('Lieferbeleg vorhanden – keine nachträgliche Einlagerung')
+                    else:
+                        production.sab_finished_output_status = _('Noch nicht eingelagert – Direktlieferung oder Einlagerung möglich')
+                        production.sab_can_open_finished_output = production.sab_can_manage_finished_output
             except AccessError:
                 production.sab_finished_output_status = _('Einlagerungsnachweis nicht lesbar')
 
@@ -255,6 +267,8 @@ class ProductionFinishedOutput(models.Model):
             return self.action_sab_view_finished_output()
         if dispatch_state(self) not in ('ready', 'released'):
             raise ValidationError(_('Nur vollständig fertiggestellte Verteiler können eingelagert werden.'))
+        if self._sab_finished_output_has_delivery():
+            raise ValidationError(_('Es existieren bereits Lieferbelege. Keine nachträgliche Einlagerung ohne gesonderte Prüfung.'))
         return {'type': 'ir.actions.act_window', 'name': _('Fertigprodukt einlagern'),
                 'res_model': 'sab.finished.output.wizard', 'view_mode': 'form',
                 'views': [(self.env.ref('sab_project.view_sab_finished_output_wizard_form').id, 'form')],
@@ -353,8 +367,7 @@ class ProductionFinishedOutput(models.Model):
                         or self.bom_id.cabinet_line_id != cabinet or self.step_ids != steps
                         or dispatch_state(self) not in ('ready', 'released')):
                     raise ValidationError(_('Fertigungsumfang nicht mehr gültig.'))
-                if env['stock.move'].sudo().search_count([
-                        ('sab_dispatch_production_id', '=', self.id), ('state', '!=', 'cancel')]):
+                if self._sab_finished_output_has_delivery():
                     raise ValidationError(_('Es existieren bereits Lieferbelege. Keine nachträgliche Einlagerung ohne gesonderte Prüfung.'))
                 qty = dispatch_scope(self)['quantity']
                 source, known_direct = self._sab_finished_output_material_source()
@@ -453,6 +466,8 @@ class FinishedOutputWizard(models.TransientModel):
         try:
             if dispatch_state(production) not in ('ready', 'released'):
                 raise ValidationError(_('Fertigungsumfang noch nicht freigegeben.'))
+            if production._sab_finished_output_has_delivery():
+                raise ValidationError(_('Es existieren bereits Lieferbelege. Keine nachträgliche Einlagerung ohne gesonderte Prüfung.'))
             _source, direct = production._sab_finished_output_material_source()
             if not isfinite(direct) or direct < 0:
                 raise ValidationError(_('Ungültige gebuchte Direktkosten.'))

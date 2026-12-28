@@ -1432,6 +1432,7 @@ class TestMaterialControl(TransactionCase):
         return order, cabinet, review, source
 
     def test_direct_delivery_reconciles_sent_supplement(self):
+        self.env.ref('stock.group_stock_manager').write({'user_ids': [Command.link(self.env.user.id)]})
         order, cabinet, review, _source = self._single_dispatch_supplement()
         income = self._ntg_invoice_accounts(order)
         rows = (order | review).order_line.filtered(lambda row: not row.display_type)
@@ -1448,8 +1449,20 @@ class TestMaterialControl(TransactionCase):
             job.action_sab_dispatch_document()
         job.action_sab_release_for_dispatch()
         self.assertIn(('order_id', '=', order.id), review.action_sab_choose_dispatch()['domain'])
+        job.invalidate_recordset()
+        self.assertTrue(job.sab_can_open_finished_output)
+        action = job.action_sab_open_finished_output()
+        output_wizard = self.env[action['res_model']].with_context(action['context']).create({
+            'production_id': job.id})
         picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
         self.assertEqual(job.action_sab_dispatch_document()['res_id'], picking.id)
+        job.invalidate_recordset()
+        self.assertFalse(job.sab_can_open_finished_output)
+        with self.assertRaisesRegex(ValidationError, 'bereits Lieferbelege'):
+            job.action_sab_open_finished_output()
+        output_wizard.action_refresh_costs()
+        self.assertFalse(output_wizard.direct_known)
+        self.assertIn('bereits Lieferbelege', output_wizard.cost_status)
         with self.assertRaises(ValidationError):
             picking.action_sab_dispatch_proposal()
         picking.action_sab_confirm_direct_delivery()
