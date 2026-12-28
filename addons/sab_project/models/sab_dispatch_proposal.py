@@ -1,5 +1,6 @@
 """Reconcile the dispatched quotation with the contract. Never invoice a quotation copy."""
 import os
+from math import isfinite
 from collections import defaultdict
 
 from odoo import _, api, fields, models
@@ -14,6 +15,7 @@ from .sab_purchase_ntg_approval import _customer_approval_snapshot
 from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_invoice_draft import _approved_sale_rows
 from .sab_purchase_ntg_overview import _review_overview_status
+from .sab_purchase_ntg_final_draft import _ntg_history_net
 
 _PROOF = 'sab_dispatch_proposal_proof'
 
@@ -37,6 +39,13 @@ def _direct_proposal_share(original, approved, shipped, offer_net, currency):
                                     line.product_uom_id.rounding, currency.rounding)[1]
               for line in original]
     return currency.round(sum(shares)), currency.round(offer_net * shipped / approved)
+
+
+def _final_net_comparison(contract, posted, currency):
+    """Signed comparison of verified net invoices, not the receivable balance."""
+    if not all(isfinite(value) for value in (contract, posted, contract - posted)):
+        raise ValueError('Invalid net comparison')
+    return currency.round(posted), currency.round(contract - posted)
 
 
 def _sent_revision(review):
@@ -256,8 +265,28 @@ class DispatchProposalPicking(models.Model):
         if history:
             warnings.append(_('Bereits gebuchte Rechnungen oder Gutschriften vorhanden. Die Beträge oben sind vor Verrechnung.'))
         evidence.append([(m.id, m.move_type, m.amount_untaxed) for m in history.sorted('id')])
+        contract_net = currency.round(sum(totals))
+        history_known = False
+        history_posted = history_delta = 0.0
+        if final and not blockers:
+            try:
+                checked_origin, checked_orders, checked_moves = order._sab_ntg_billing_history_scope()
+                checked_rows = checked_moves.sudo().invoice_line_ids.with_env(order.env)
+                checked_rows.check_access('read')
+                checked_rows.sudo().sale_line_ids.with_env(order.env).check_access('read')
+                posted = _ntg_history_net(checked_origin, checked_orders, checked_moves)
+                history_posted, history_delta = _final_net_comparison(contract_net, posted, currency)
+                history_known = True
+                # Only posted evidence: creating the checked draft must not change its own scope.
+                evidence.append(('verified-final-net', history_posted, history_delta,
+                    [(m.id, m.move_type, m.amount_untaxed) for m in
+                     checked_moves.filtered(lambda m: m.state == 'posted').sorted('id')]))
+            except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                warnings.append(_('Abrechnungshistorie nicht vollständig nachgewiesen; keine Restbetragsannahme.'))
+                evidence.append(('verified-final-net-unknown',))
         return dict(picking_id=self.id, currency_id=currency.id, final=final,
-                    proposal_net=currency.round(sum(proposed)), contract_net=currency.round(sum(totals)),
+                    proposal_net=currency.round(sum(proposed)), contract_net=contract_net,
+                    history_known=history_known, history_posted=history_posted, history_delta=history_delta,
                     summary='\n'.join(notes + warnings), blocked='\n'.join(blockers) or False,
                     requires_confirmation=bool(warnings), scope=_digest(self.id, order.id, self.date_done,
                         self.move_ids.ids, source.id, final, evidence, bool(warnings), bool(blockers)))
@@ -274,6 +303,9 @@ class DispatchProposal(models.TransientModel):
     final = fields.Boolean(readonly=True)
     proposal_net = fields.Monetary(string='Angebotsstand netto', readonly=True)
     contract_net = fields.Monetary(string='Beauftragt netto', readonly=True)
+    history_known = fields.Boolean(readonly=True)
+    history_posted = fields.Monetary(string='Bereits gebucht netto (Rechnungen minus Gutschriften)', readonly=True)
+    history_delta = fields.Monetary(string='Rechnerisch verbleibender Vertragsbetrag netto', readonly=True)
     scope = fields.Char(required=True, readonly=True)
     requires_confirmation = fields.Boolean(readonly=True)
     reason = fields.Text(string='Prüfergebnis / Versandnachweis')

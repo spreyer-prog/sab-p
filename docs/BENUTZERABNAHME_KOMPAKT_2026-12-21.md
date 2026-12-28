@@ -980,3 +980,7 @@ Benutzerprioritäten 1/2: .437 Community 628 native Tests ohne Fehler, alle Aggr
 
 ### 28.12.2026 – .439: direkt zugeordnete Teilrechnung und auftragsweite Schlussrechnung getrennt öffnen (Kandidat)
 Punkt 5/13: .438 Schnelltests und Community erfolgreich (628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Matrix-GUI PASS). Am gebuchten Lieferschein bleiben direkte Teilrechnung und Schlussrechnung des Gesamtauftrags unabhängig voneinander erreichbar, auch nach vollständiger Auslieferung. Rechnungsstatus aus realen Beleglinks, keine automatische Buchung und kein Rückschluss aus fehlendem Direktlink. Sechs isolierte Prüfmethoden erfolgreich, bestehende native Lager-/Direktlieferungs- und NTG-Rechnungsregression erweitert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](DELIVERY_INVOICE_NAVIGATION_19.0.5.178.439.md).
+
+
+### 28.12.2026 – .440: Direkt-Schlussrechnungsvorschlag mit bereits gebuchtem Netto und rechnerischer Vertragsdifferenz (Kandidat)
+Punkt 5/13: .439 native CI erfolgreich (628 reguläre Tests ohne Fehler, alle Aggregationsproben/Mindestbestand/Matrix-GUI PASS). Verwendet vollständige geschützte revisionsübergreifende Abrechnungshistorie; keine Nullannahme bei unklarer Historie und keine Finanzbuchung. Fünf isolierte Rechenprüfungen erfolgreich, native Direktlieferungs-/Fracht-/NTG-Regression ergänzt. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](DIRECT_FINAL_NET_PREVIEW_19.0.5.178.440.md).

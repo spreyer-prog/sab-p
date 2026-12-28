@@ -8,6 +8,7 @@
                 <field name="final" invisible="1"/>
                 <field name="currency_id" invisible="1"/>
                 <field name="requires_confirmation" invisible="1"/>
+                <field name="history_known" invisible="1"/>
                 <group>
                     <field name="picking_id" options="{'no_open': True}"/>
                 </group>
@@ -21,6 +22,16 @@
                     <field name="proposal_net"/>
                     <field name="contract_net"/>
                 </group>
+                <group invisible="not final or not history_known" col="4">
+                    <field name="history_posted"/>
+                    <field name="history_delta"/>
+                </group>
+                <div class="text-muted" invisible="not final or not history_known">
+                    Rechnerischer Vertragsabgleich, kein offener Zahlungssaldo. Der geprüfte Rechnungsentwurf bleibt maßgeblich.
+                </div>
+                <div class="alert alert-warning" role="status" invisible="not final or history_known or blocked">
+                    Bereits abgerechnete Beträge sind nicht eindeutig nachgewiesen. Kein Restbetrag wird angenommen.
+                </div>
                 <div class="alert alert-warning" role="alert" invisible="not blocked">
                     <field name="blocked" nolabel="1"/>
                 </div>

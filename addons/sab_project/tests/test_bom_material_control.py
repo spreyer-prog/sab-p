@@ -6295,6 +6295,10 @@ class TestMaterialControl(TransactionCase):
             self.assertFalse(proposal.blocked, proposal.blocked)
             self.assertEqual(proposal.final, final)
             self.assertAlmostEqual(proposal.contract_net, expected, places=2)
+            self.assertEqual(proposal.history_known, final)
+            if final:
+                self.assertAlmostEqual(proposal.history_posted, first_bill.amount_untaxed, places=2)
+                self.assertAlmostEqual(proposal.history_delta, expected - first_bill.amount_untaxed, places=2)
             proposal.write({'confirmed': True, 'reason': 'SYN beauftragter Umfang und Fracht geprüft'})
             return proposal.action_prepare()
 
