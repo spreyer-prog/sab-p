@@ -5,7 +5,7 @@ from fractions import Fraction
 from psycopg2.errors import LockNotAvailable
 
 from odoo import Command, _, api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .sab_cabinet_delivery import _cabinet_history_totals, _has_unlinked_customer_delivery
 from .sab_offer_calculation_group import checked_freight_line
@@ -14,6 +14,7 @@ from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_final_draft import _remaining_contract_line, _validate_final_draft, _lock_final_history_rows
 from .sab_purchase_ntg_overview import _review_overview_status
 
+_BILLING_GROUPS = 'account.group_account_invoice,base.group_system'
 _SOURCE = 'sab_invoice_cabinet_picking_id'
 _CREATING = ContextVar('sab_create_cabinet_invoice', default=None)
 _POSTING = ContextVar('sab_post_cabinet_invoice', default=None)
@@ -61,6 +62,87 @@ class ProductionSelection(models.Model):
 
 class DeliveryInvoice(models.Model):
     _inherit = 'stock.picking'
+
+    sab_delivery_invoice_ids = fields.One2many('account.move', _SOURCE, readonly=True, copy=False,
+        groups=_BILLING_GROUPS)
+    sab_delivery_invoice_id = fields.Many2one('account.move', string='Rechnung zum Lieferschein',
+        compute='_compute_sab_delivery_invoice_documents', compute_sudo=False, groups=_BILLING_GROUPS)
+    sab_delivery_invoice_state = fields.Selection([
+        ('none', 'Kein direkter Rechnungsbeleg'), ('draft', 'Entwurf'), ('posted', 'Gebucht'),
+        ('reversal', 'Gebucht / Berichtigung vorhanden'), ('review', 'Belegzuordnung prüfen / nicht lesbar'),
+    ], string='Direkter Rechnungsstand', compute='_compute_sab_delivery_invoice_documents',
+        compute_sudo=False, groups=_BILLING_GROUPS)
+    sab_delivery_final_invoice_id = fields.Many2one('account.move', string='Schlussrechnungsbeleg des Auftrags',
+        compute='_compute_sab_delivery_invoice_documents', compute_sudo=False, groups=_BILLING_GROUPS)
+
+    def _sab_delivery_invoice_navigation_order(self):
+        self.ensure_one()
+        self.check_access('read')
+        order = self.sab_dispatch_order_id
+        if (self.state != 'done' or self.return_id or not order or order.company_id != self.env.company
+                or self.company_id != order.company_id or order.sab_purchase_ntg_review
+                or not order.sab_project_id or self.sab_dispatch_project_id != order.sab_project_id):
+            raise ValidationError(_('Kein gebuchter SAB-P-Kundenlieferschein der aktiven Firma.'))
+        order._sab_check_ntg_invoice_draft_user()
+        return order
+
+    def _sab_visible_delivery_invoice(self, order):
+        """Resolve the complete explicit link, but disclose only normally readable documents."""
+        empty = self.env['account.move'].browse()
+        linked = self.sudo().sab_delivery_invoice_ids.filtered(lambda move: move.state != 'cancel')
+        if not linked:
+            return empty, 'none'
+        if len(linked) != 1 or linked.company_id != order.company_id or linked.move_type != 'out_invoice':
+            return empty, 'review'
+        move = linked.with_env(self.env)
+        try:
+            move.check_access('read')
+            reversals = move.sudo().reversal_move_ids.filtered(lambda entry: entry.state != 'cancel').with_env(self.env)
+            reversals.check_access('read')
+        except AccessError:
+            return empty, 'review'
+        if move.state not in ('draft', 'posted'):
+            return empty, 'review'
+        return move, 'reversal' if move.state == 'posted' and reversals else move.state
+
+    @api.depends('state', 'return_id', 'company_id', 'sab_dispatch_order_id', 'sab_dispatch_project_id',
+                 'sab_dispatch_order_id.company_id', 'sab_dispatch_order_id.sab_project_id',
+                 'sab_dispatch_order_id.sab_purchase_ntg_review', 'sab_delivery_invoice_ids',
+                 'sab_delivery_invoice_ids.state', 'sab_delivery_invoice_ids.company_id',
+                 'sab_delivery_invoice_ids.move_type', 'sab_delivery_invoice_ids.reversal_move_ids.state',
+                 'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids',
+                 'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids.state',
+                 'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids.sab_purchase_ntg_final_generation',
+                 'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids.sab_purchase_ntg_correction_ids.state')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_delivery_invoice_documents(self):
+        for picking in self:
+            picking.sab_delivery_invoice_id = False
+            picking.sab_delivery_invoice_state = False
+            picking.sab_delivery_final_invoice_id = False
+            if picking.state != 'done' or picking.return_id or not picking.sab_dispatch_order_id:
+                continue
+            try:
+                order = picking._sab_delivery_invoice_navigation_order()
+                move, status = picking._sab_visible_delivery_invoice(order)
+                picking.sab_delivery_invoice_id = move
+                picking.sab_delivery_invoice_state = status
+                picking.sab_delivery_final_invoice_id = order.sab_purchase_ntg_final_document_id
+            except (AccessError, ValidationError):
+                picking.sab_delivery_invoice_state = 'review'
+
+    def action_sab_open_existing_delivery_invoice(self):
+        order = self._sab_delivery_invoice_navigation_order()
+        move, _status = self._sab_visible_delivery_invoice(order)
+        if not move:
+            raise ValidationError(_('Kein eindeutig zugeordneter, lesbarer Rechnungsbeleg zum Lieferschein.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Rechnung zum Lieferschein'),
+                'res_model': 'account.move', 'res_id': move.id, 'view_mode': 'form',
+                'views': [(False, 'form')], 'target': 'current', 'context': {'create': False}}
+
+    def action_sab_open_existing_delivery_final(self):
+        order = self._sab_delivery_invoice_navigation_order()
+        return order.action_sab_open_ntg_final_document()
 
     def _sab_split_delivery_line(self, line, existing, approved, shipped, done_by_picking):
         expected = _exact_delivery_share(line.product_uom_qty, line.price_subtotal, approved, shipped,

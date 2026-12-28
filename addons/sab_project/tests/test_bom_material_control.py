@@ -6308,6 +6308,12 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(selected), 2)
         self.assertEqual(partial.action_sab_invoice_picking()['res_id'], first_bill.id)
         self.assertEqual(first_bill.sab_invoice_cabinet_picking_id, partial)
+        self.assertEqual(partial.sab_delivery_invoice_id, first_bill)
+        self.assertEqual(partial.sab_delivery_invoice_state, 'draft')
+        self.assertFalse(partial.sab_delivery_final_invoice_id)
+        self.assertEqual(partial.action_sab_open_existing_delivery_invoice()['res_id'], first_bill.id)
+        with self.assertRaises(AccessError):
+            partial.with_user(self.env.ref('base.public_user')).action_sab_open_existing_delivery_invoice()
         self.assertEqual(first_bill.delivery_date, partial._sab_booked_delivery_day())
         self.assertEqual(first_bill.delivery_date, partial.with_context(tz='Pacific/Kiritimati')._sab_booked_delivery_day())
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -6387,6 +6393,22 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(final.state, 'posted')
         self.assertAlmostEqual(first_bill.amount_untaxed + final.amount_untaxed, expected_net, places=2)
         self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
+        self.assertEqual((order | review).invoice_ids, first_bill | final)
+        # Completion of the full order must not replace the earlier direct
+        # invoice navigation with the order-wide final invoice.
+        (partial | last).invalidate_recordset()
+        self.assertTrue(partial.sab_ntg_can_invoice)
+        self.assertEqual(partial.sab_delivery_invoice_id, first_bill)
+        self.assertEqual(partial.sab_delivery_invoice_state, 'posted')
+        self.assertEqual(partial.sab_delivery_final_invoice_id, final)
+        self.assertEqual(partial.action_sab_open_existing_delivery_invoice()['res_id'], first_bill.id)
+        self.assertEqual(partial.action_sab_open_existing_delivery_final()['res_id'], final.id)
+        self.assertFalse(last.sab_delivery_invoice_id)
+        self.assertEqual(last.sab_delivery_invoice_state, 'none')
+        self.assertEqual(last.sab_delivery_final_invoice_id, final)
+        self.assertEqual(last.action_sab_open_existing_delivery_final()['res_id'], final.id)
+        with self.assertRaises(ValidationError):
+            last.action_sab_open_existing_delivery_invoice()
         self.assertEqual((order | review).invoice_ids, first_bill | final)
         if freight:
             self.assertEqual(freight_line.invoice_lines.move_id, final)
