@@ -716,3 +716,7 @@ Prioritäten 1/2: .448 Schnelltests 52373173849 und Community 52373173875 succes
 
 ### 28.12.2026 – .450: Materialpreiswarnung bei unvollständiger Angebotsbasis (Kandidat)
 Der bestehende Angebotskopf vergleicht nur eindeutig rekonstruierbare eingefrorene Material-EK; keine Gesamtempfehlung bei fehlenden historischen Kostenbelegen. 12 isolierte Prüfungen bestanden; native Kandidaten-CI und Enterprise-GUI offen. [Nachweis](OFFER_PRICE_SNAPSHOT_RECONCILIATION_19.0.5.178.450.md).
+
+
+### 29.12.2026 – .451: Folge-AB mit aktueller Bestellung abgleichen (Kandidat)
+Ausgang .450: Schnelltests 52402339854 und Community 52402339851 success, 630 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-GUI PASS. Folge-AB muss sowohl gegen ursprüngliche Freigabebasis als auch aktuelle Bestellung geprüft werden; EK-Änderung nach Wareneingang/Rechnung gesperrt. 15 isolierte Methodenprüfungen erfolgreich; native Kandidatenabnahme/Enterprise-GUI offen. [Nachweis](SUPPLIER_CONFIRMATION_CURRENT_ORDER_19.0.5.178.451.md).

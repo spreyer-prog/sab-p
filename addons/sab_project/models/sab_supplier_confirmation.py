@@ -82,6 +82,18 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
                     raise ValidationError(_("Eine ausdrücklich bestätigte Null darf keinen abweichenden Zahlenwert enthalten."))
         return True
 
+    def _sab_confirmation_differs_from_current(self):
+        """The approved snapshot is not the current PO after an accepted AB."""
+        self.ensure_one()
+        return bool(
+            ((self.sab_supplier_confirmed_quantity or self.sab_supplier_zero_quantity_confirmed)
+             and self.sab_supplier_confirmed_quantity != self.product_qty)
+            or ((self.sab_supplier_confirmed_price or self.sab_supplier_zero_price_confirmed)
+                and self.sab_supplier_confirmed_price != self.price_unit)
+            or (self.sab_supplier_confirmed_delivery_date
+                and self.sab_supplier_confirmed_delivery_date != fields.Date.to_date(self.date_planned))
+        )
+
     @api.depends(
         "sab_ordered_quantity_snapshot",
         "sab_ordered_price_snapshot",
@@ -197,6 +209,14 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
         "order_line.sab_supplier_quantity_deviation",
         "order_line.sab_supplier_price_deviation",
         "order_line.sab_supplier_delivery_deviation",
+        "order_line.product_qty",
+        "order_line.price_unit",
+        "order_line.date_planned",
+        "order_line.sab_supplier_confirmed_quantity",
+        "order_line.sab_supplier_confirmed_price",
+        "order_line.sab_supplier_confirmed_delivery_date",
+        "order_line.sab_supplier_zero_quantity_confirmed",
+        "order_line.sab_supplier_zero_price_confirmed",
     )
     def _compute_sab_supplier_confirmation_summary(self):
         for order in self:
@@ -205,6 +225,7 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                 line.sab_supplier_quantity_deviation
                 or line.sab_supplier_price_deviation
                 or line.sab_supplier_delivery_deviation
+                or line._sab_confirmation_differs_from_current()
                 for line in lines
             )
 
@@ -302,12 +323,13 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                     % order.sab_supplier_confirmation_number
                 )
             else:
-                for line in order._sab_confirmation_lines():
-                    if line.sab_supplier_confirmed_delivery_date:
-                        line.date_planned = fields.Datetime.to_datetime(
-                            line.sab_supplier_confirmed_delivery_date
-                        )
-                order.write({"sab_supplier_confirmation_state": "matched"})
+                # A matching AB confirms the existing delivery day, not a
+                # new midnight timestamp or a previous acceptance decision.
+                order.write({
+                    "sab_supplier_confirmation_state": "matched",
+                    "sab_supplier_confirmation_accepted_by_id": False,
+                    "sab_supplier_confirmation_accepted_at": False,
+                })
                 order.message_post(
                     body=_("Lieferanten-Auftragsbestätigung %s ohne Abweichung erfasst.")
                     % order.sab_supplier_confirmation_number
@@ -330,13 +352,19 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                         "Der Lieferant bestätigt eine Nullmenge. Bitte den offenen Bestellbedarf "
                         "gesondert klären; die Bestellung wird nicht automatisch storniert."
                     ))
-                if line.sab_supplier_zero_price_confirmed and (
+                price_changed = (
+                    line.sab_supplier_zero_price_confirmed
+                    or (line.sab_supplier_confirmed_price
+                        and line.sab_supplier_confirmed_price != line.price_unit)
+                )
+                if price_changed and (
                     line.qty_received or line.qty_invoiced or line.invoice_lines
                     or line.move_ids.filtered(lambda move: move.state == "done")
                 ):
                     raise ValidationError(_(
-                        "Ein bestätigter Nullpreis darf nach Wareneingang oder Rechnung "
-                        "nicht automatisch übernommen werden. Bitte die Belege gesondert klären."
+                        "Ein bestätigter Nullpreis oder eine andere Preisänderung darf nach "
+                        "Wareneingang oder Rechnung nicht automatisch übernommen werden. "
+                        "Bitte die Belege gesondert klären."
                     ))
                 confirmed_qty = line.sab_supplier_confirmed_quantity or line.product_qty
                 if ((line.sab_free_stock_article_id or line.sab_material_allocation_grouped)

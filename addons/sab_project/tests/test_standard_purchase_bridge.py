@@ -1386,6 +1386,48 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(line.sab_ordered_quantity_snapshot, 6.0)
         self.assertTrue(line._sab_check_persisted_material_allocations())
 
+    def test_supplier_confirmation_reversion_requires_explicit_approval(self):
+        _cabinet, _total, _package, requirement, order = self._confirm_standard_purchase_order()
+        line = order.order_line
+        original = (line.product_qty, line.price_unit, fields.Date.to_date(line.date_planned))
+        order.write({"sab_supplier_confirmation_number": "SYN-AB-FIRST",
+                     "sab_supplier_confirmation_date": fields.Date.today()})
+        changed = (original[0] + 2, original[1] + 2, original[2] + timedelta(days=5))
+        line.write({"sab_supplier_confirmed_quantity": changed[0],
+                    "sab_supplier_confirmed_price": changed[1],
+                    "sab_supplier_confirmed_delivery_date": changed[2]})
+        order.action_sab_record_supplier_confirmation()
+        order.action_sab_accept_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "accepted")
+        self.assertEqual((line.product_qty, line.price_unit, fields.Date.to_date(line.date_planned)), changed)
+
+        # A later AB can agree with the original snapshot but disagree with
+        # the already amended native PO. It requires another explicit decision.
+        order.sab_supplier_confirmation_number = "SYN-AB-REVERT"
+        line.write({"sab_supplier_confirmed_quantity": original[0],
+                    "sab_supplier_confirmed_price": original[1],
+                    "sab_supplier_confirmed_delivery_date": original[2]})
+        order.action_sab_record_supplier_confirmation()
+        self.assertTrue(order.sab_supplier_confirmation_has_deviation)
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        self.assertFalse(order.sab_supplier_confirmation_accepted_by_id)
+        self.assertEqual((line.product_qty, line.price_unit, fields.Date.to_date(line.date_planned)), changed)
+        self.assertEqual((line.sab_ordered_quantity_snapshot, line.sab_ordered_price_snapshot,
+                          line.sab_ordered_delivery_date_snapshot), original)
+        order.action_sab_accept_supplier_confirmation()
+        self.assertEqual((line.product_qty, line.price_unit, fields.Date.to_date(line.date_planned)), original)
+        self.assertTrue(line._sab_check_persisted_material_allocations())
+        self.assertEqual(line._sab_allocation_rows().requirement_id, requirement)
+        self.assertEqual(line._sab_allocation_rows().quantity, original[0])
+        self.assertEqual(sum(line.move_ids.filtered(lambda move: move.state != "cancel").mapped("product_uom_qty")), original[0])
+        planned = line.date_planned
+        order.action_sab_record_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "matched")
+        self.assertFalse(order.sab_supplier_confirmation_accepted_by_id)
+        self.assertFalse(order.sab_supplier_confirmation_accepted_at)
+        self.assertEqual(line.date_planned, planned)
+        self.assertFalse(order.invoice_ids)
+
     def test_supplier_confirmation_includes_explicit_stock_lines(self):
         _cabinet, _total, _package, requirement, order = self._create_standard_purchase_order()
         bound = requirement.odoo_purchase_line_id
@@ -1532,6 +1574,21 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                          (original_quantity, original_price, 1))
         self.assertEqual([(move.id, move.product_uom_qty, move.state)
                           for move in order.picking_ids.move_ids], booked_moves)
+        self.assertFalse(order.invoice_ids)
+
+        # The same protection applies to positive EK amendments; a completed
+        # receipt must not be retroactively repriced through the AB action.
+        line.write({"sab_supplier_confirmed_price": original_price + 2,
+                    "sab_supplier_zero_price_confirmed": False})
+        order.action_sab_record_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        with self.assertRaisesRegex(ValidationError, "Preisänderung"):
+            order.action_sab_accept_supplier_confirmation()
+        self.assertEqual((line.product_qty, line.price_unit, line.qty_received),
+                         (original_quantity, original_price, 1))
+        self.assertEqual([(move.id, move.product_uom_qty, move.state)
+                          for move in order.picking_ids.move_ids], booked_moves)
+        self.assertTrue(line._sab_check_persisted_material_allocations())
         self.assertFalse(order.invoice_ids)
 
     def test_native_overdue_delivery_uses_open_article_quantities(self):
