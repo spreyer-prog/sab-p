@@ -8,6 +8,7 @@ from odoo import Command, _, api, fields, models
 from odoo.exceptions import ValidationError
 
 from .sab_cabinet_delivery import _cabinet_history_totals, _has_unlinked_customer_delivery
+from .sab_offer_calculation_group import checked_freight_line, require_full_freight_delivery
 from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dispatch_rows
 from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_final_draft import _remaining_contract_line, _validate_final_draft, _lock_final_history_rows
@@ -153,8 +154,18 @@ class DeliveryInvoice(models.Model):
         if order.order_line.filtered('is_downpayment'):
             raise ValidationError(_('Aufträge mit Abschlägen bitte über die Abrechnung im Auftrag prüfen.'))
         expected = {}
+        freight = checked_freight_line(order)
+        if freight:
+            all_headers = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
+            require_full_freight_delivery(all_headers, headers, bool(split_by_header))
+            if freight.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id != existing):
+                raise ValidationError(_('Fracht ist bereits einer Rechnung zugeordnet.'))
+            qty, net = _remaining_contract_line(freight, self.env['account.move'], existing)
+            if qty != 1 or order.currency_id.compare_amounts(net, freight.price_subtotal):
+                raise ValidationError(_('Fracht: Offene Vertragsmenge oder Nettobetrag stimmt nicht.'))
+            expected[freight.id] = (freight, qty, net)
         selected = self.env['sale.order.line']
-        for line in order.order_line.filtered(lambda row: not row.display_type):
+        for line in order.order_line.filtered(lambda row: not row.display_type) - freight:
             source = line.sab_calculation_source_line_id
             if not line.sab_generated_from_calculation or not source or source.order_id != order or not source.parent_cabinet_id:
                 raise ValidationError(_('Auftragsposition ohne eindeutigen Verteiler. Bitte am Auftrag abrechnen.'))
@@ -229,6 +240,10 @@ class DeliveryInvoice(models.Model):
             raise ValidationError(_('Das Lieferdatum der Rechnung weicht vom gebuchten Lieferschein ab.'))
         _validate_final_draft(linked.sudo(), expected)
         for row in linked.sudo().invoice_line_ids.filtered(lambda line: line.display_type == 'product'):
+            if row.sale_line_ids.sab_generated_freight:
+                if row.name != prepared[row.sale_line_ids.id]['name']:
+                    raise ValidationError(_('Frachttext weicht vom Auftrag ab.'))
+                continue
             cabinet = row.sale_line_ids.sab_calculation_source_line_id.parent_cabinet_id
             if not (cabinet.description or '').strip() or row.name != prepared[row.sale_line_ids.id]['name']:
                 raise ValidationError(_('Die Verteilerbezeichnung oder der Positionstext weicht vom Auftrag ab.'))

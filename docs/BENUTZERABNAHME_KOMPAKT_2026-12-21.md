@@ -940,3 +940,7 @@ Punkt 5: .427 Community 616 Tests ohne Fehler, alle Aggregationsproben/Matrix-GU
 
 ### 28.12.2026 – .429: Technische Matrix-Folgesuche (Kandidat)
 Punkt 7: .428 Schnelltests grün, 616 native Odoo-Tests ohne Fehler und alle drei Bestellaggregationsproben PASS, Gesamt-Community-Job rot wegen Playwright-Timeout bei Folgesuche nach Katalog D. Suchrequest-Identität, unmittelbares Input-Leeren, Fokus und sichtbarer Fehler/Wiederholung korrigiert; vier lokale isolierte Prüfungen (Ausgang 0/4, Kandidat 4/4). Ursache des konkreten GUI-Timeouts noch nicht bewiesen; bestehende GUI-Prüfung unverändert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](TECHNICAL_MATRIX_SEARCH_RACE_19.0.5.178.429.md).
+
+
+### 28.12.2026 – .430: Fracht bei vollständiger Einzellieferung (Kandidat)
+Punkt 5/13: .429 Schnelltests und Community erfolgreich, gesamte Matrix-GUI und drei native Aggregationsproben PASS. Neue native Frachtserviceposition in normalen Angebotsentwürfen, vollständiger Lager-/Direktlieferschein mit Fracht im Rechnungsvorschlag, alte unklare Fracht und Teilmengen weiter gesperrt. Acht isolierte Helferprüfungen erfolgreich, native Kandidatenabnahme offen. [Nachweis](FREIGHT_COMPLETE_DELIVERY_19.0.5.178.430.md).

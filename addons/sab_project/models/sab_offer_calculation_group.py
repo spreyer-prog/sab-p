@@ -4,6 +4,32 @@ from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
 
 
+def checked_freight_line(order):
+    """Only a dedicated, frozen native freight service is a billing source."""
+    rows = order.order_line.filtered(lambda row: getattr(row, 'sab_generated_freight', False))
+    freight = order.sab_transport_cost or 0.0
+    if not freight and not rows:
+        return rows
+    if (not isfinite(freight) or order.currency_id.compare_amounts(freight, 0) <= 0
+            or len(rows) != 1):
+        raise ValidationError(_('Fracht: Netto-Angebotssumme und eindeutige native Frachtposition bitte prüfen.'))
+    row = rows.ensure_one()
+    if (row.display_type or row.is_downpayment or not row.sab_generated_from_calculation
+            or row.sab_calculation_source_line_id or not row.product_id
+            or row.product_id.type != 'service' or row.product_id.default_code != 'SAB-CALC'
+            or row.product_id.invoice_policy != 'order' or row.product_uom_qty != 1
+            or row.discount or not isfinite(row.price_unit) or not isfinite(row.price_subtotal)
+            or order.currency_id.compare_amounts(row.price_unit, freight)
+            or order.currency_id.compare_amounts(row.price_subtotal, freight)):
+        raise ValidationError(_('Fracht: Native Vertragsposition weicht von der Netto-Angebotssumme ab.'))
+    return rows
+
+
+def require_full_freight_delivery(all_headers, delivered_headers, split):
+    if not all_headers or delivered_headers != all_headers or split:
+        raise ValidationError(_('Fracht bei Teillieferung bitte am Auftrag kaufmännisch klären.'))
+
+
 def check_header_billing_total(orders, *, by_delivery=False):
     """Reconcile the frozen SAB-P quotation with its actual native contract."""
     for order in orders:
@@ -14,7 +40,8 @@ def check_header_billing_total(orders, *, by_delivery=False):
             continue
         discount = order.sab_object_discount_percent or 0.0
         freight = order.sab_transport_cost or 0.0
-        if not discount and not freight:
+        freight_rows = checked_freight_line(order)
+        if not discount and not freight_rows:
             continue
         if not all(isfinite(value) for value in (discount, freight, order.sab_offer_net_total)):
             raise ValidationError(_('Objektnachlass oder Fracht ist nicht eindeutig.'))
@@ -24,8 +51,6 @@ def check_header_billing_total(orders, *, by_delivery=False):
         if discount and (not generated or any(not isfinite(row.discount) or
                 abs(row.discount - discount) > 1e-8 for row in generated)):
             raise ValidationError(_('Abrechnung gesperrt: Objektnachlass wurde nicht in die Vertragspositionen übernommen.'))
-        if by_delivery and freight:
-            raise ValidationError(_('Abrechnung zum Lieferschein gesperrt: Fracht muss zuerst eindeutig zugeordnet werden.'))
         values = lines.mapped('price_subtotal')
         if (not all(isfinite(value) for value in values)
                 or order.currency_id.compare_amounts(sum(values), order.sab_offer_net_total)):
@@ -94,6 +119,26 @@ class SaleOrder(models.Model):
     def _create_invoices(self, *args, **kwargs):
         self._sab_check_offer_header_billing_total()
         return super()._create_invoices(*args, **kwargs)
+
+
+class SaleOrderFreightLine(models.Model):
+    _inherit = "sale.order.line"
+
+    sab_generated_freight = fields.Boolean(
+        string="SAB-P Frachtposition", readonly=True, copy=False)
+
+
+class SaleOrderFreightSync(models.Model):
+    _inherit = "sale.order"
+
+    def write(self, vals):
+        result = super().write(vals)
+        if 'sab_transport_cost' in vals:
+            drafts = self.filtered(lambda order: order.sab_project_id
+                and not order.sab_purchase_ntg_review and order.state in ('draft', 'sent')
+                and order.sab_offer_release_state != 'released')
+            drafts.mapped('sab_calculation_line_ids')._sync_customer_order_lines()
+        return result
 
 
 class SaleOrderCalculationWorkspaces(models.Model):

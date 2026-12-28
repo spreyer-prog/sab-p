@@ -172,6 +172,7 @@ class SaleOrderLineOfferReleaseSecurity(models.Model):
             "order_id",
             "sab_generated_from_calculation",
             "sab_calculation_source_line_id",
+            "sab_generated_freight",
         }
         if commercial_fields.intersection(vals):
             if vals.get('order_id') and _is_released_sab_order(self.env['sale.order'].browse(vals['order_id'])):

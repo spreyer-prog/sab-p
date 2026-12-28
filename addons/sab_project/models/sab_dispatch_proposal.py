@@ -6,6 +6,7 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_delivery_invoice import _exact_delivery_share
+from .sab_offer_calculation_group import checked_freight_line, require_full_freight_delivery
 from .sab_production_dispatch import dispatch_quantity
 from .sab_ntg_delivery import _order_delivery_problem
 from .sab_ntg_offer_mail import _digest
@@ -189,8 +190,13 @@ class DispatchProposalPicking(models.Model):
                 warnings.append(_('Kein eindeutiger Kundenversand belegt. Vergleichsbasis ist der freigegebene Hauptauftrag %s.') % order.name)
 
         rows = origin.order_line.filtered(lambda line: not line.display_type and not line.is_downpayment)
+        try:
+            freight = checked_freight_line(origin)
+        except ValidationError as exc:
+            freight = self.env['sale.order.line']
+            blockers.append(str(exc))
         if any(not line.sab_generated_from_calculation or line.sab_calculation_source_line_id.parent_cabinet_id not in headers
-               for line in rows):
+               for line in rows - freight):
             blockers.append(_('Vertragspositionen ohne eindeutigen Verteiler bitte am Hauptauftrag prüfen.'))
         if currency.compare_amounts(sum(rows.mapped('price_subtotal')), order.sab_offer_net_total):
             blockers.append(_('Vertragszeilen und Angebotsnetto weichen ab. Fracht, Nachlass und Rundung prüfen.'))
@@ -225,8 +231,20 @@ class DispatchProposalPicking(models.Model):
             evidence.append((header.id, header.description, revision.id, original.ids, price, net))
             totals.append(net)
             proposed.append(price)
-        if source.sab_transport_cost:
-            blockers.append(_('Fracht ist keinem Verteiler zugeordnet. Bitte am Auftrag prüfen.'))
+        if freight or source.sab_transport_cost:
+            try:
+                if not freight or final or seen or source != origin:
+                    raise ValidationError(_('Fracht mit Nachträgen bitte am Auftrag kaufmännisch klären.'))
+                require_full_freight_delivery(headers, delivered,
+                    any(approved != shipped for approved, shipped in delivered_counts.values()))
+            except ValidationError as exc:
+                blockers.append(str(exc))
+            else:
+                amount = currency.round(freight.price_subtotal)
+                proposed.append(amount)
+                totals.append(amount)
+                notes.append(_('Fracht zum vollständig gelieferten Auftrag: %s') % currency.format(amount))
+                evidence.append(('freight', freight.id, amount))
         history = (origin | reviews).invoice_ids.filtered(lambda move: move.state == 'posted')
         if history:
             warnings.append(_('Bereits gebuchte Rechnungen oder Gutschriften vorhanden. Die Beträge oben sind vor Verrechnung.'))

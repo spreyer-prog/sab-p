@@ -6343,7 +6343,18 @@ class TestMaterialControl(TransactionCase):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, from_picking=True)
 
     def test_sab_cabinet_delivery_unallocated_freight_blocks_invoice(self):
-        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40, expect_block=True)
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40,
+                                                 expect_block=True, split=True)
+
+    def test_sab_cabinet_complete_stock_delivery_freight(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40, from_picking=True)
+
+    def test_sab_cabinet_complete_direct_delivery_freight(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40,
+                                                 from_picking=True, direct=True)
+
+    def test_sab_cabinet_complete_order_freight(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40)
 
     def test_direct_cabinet_proposal_to_xrechnung(self):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=5,
@@ -6375,23 +6386,28 @@ class TestMaterialControl(TransactionCase):
             {'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': 30}])
         if object_discount or freight:
             order.write({'sab_object_discount_percent': object_discount, 'sab_transport_cost': freight})
-            self.assertEqual(order.order_line.filtered(lambda row: not row.display_type).mapped('discount'),
-                             [object_discount])
+            self.assertEqual(order.order_line.filtered(lambda row: not row.display_type
+                             and not row.sab_generated_freight).mapped('discount'), [object_discount])
         order.action_sab_release_offer()
         order.action_confirm()
         self.assertEqual(order.state, 'sale')
         contract = order.order_line.filtered(lambda row: not row.display_type)
+        base_contract = contract.filtered(lambda row: not row.sab_generated_freight)
         if object_discount:
-            self.assertEqual(contract.mapped('discount'), [object_discount])
+            self.assertEqual(base_contract.mapped('discount'), [object_discount])
             self.assertEqual(order.currency_id.compare_amounts(
-                order.amount_untaxed + freight, order.sab_offer_net_total), 0)
+                order.amount_untaxed, order.sab_offer_net_total), 0)
+        if freight:
+            freight_line = contract.filtered('sab_generated_freight').ensure_one()
+            self.assertEqual((freight_line.product_uom_qty, freight_line.discount), (1, 0))
+            self.assertEqual(order.currency_id.compare_amounts(freight_line.price_subtotal, freight), 0)
         income = self._ntg_invoice_accounts(order)
         contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
             'property_account_income_id': income.id})
         if split:
-            contract.ensure_one()
-            self.assertEqual(contract.product_uom_qty, 4)
-            contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).invoice_policy = 'order'
+            base_contract.ensure_one()
+            self.assertEqual(base_contract.product_uom_qty, 4)
+            base_contract.product_id.product_tmpl_id.sudo().with_company(order.company_id).invoice_policy = 'order'
         cabinet = self.cabinets(order).ensure_one()
         if no_bill:
             package = self.package(order, cabinet)
@@ -6453,6 +6469,11 @@ class TestMaterialControl(TransactionCase):
             picking.action_sab_book_cabinets()
         self.assertEqual(picking.state, 'done')
         self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
+        if expect_block:
+            with self.assertRaisesRegex(ValidationError, 'Fracht'), self.env.cr.savepoint():
+                picking.action_sab_invoice_picking()
+            self.assertFalse(order.invoice_ids)
+            return
         if split:
             def prepare_split_invoice(document):
                 if not direct:
@@ -6510,15 +6531,6 @@ class TestMaterialControl(TransactionCase):
                 self.assertFalse(job._sab_finished_output_move())
                 assert_xrechnung(self, first)
                 assert_xrechnung(self, second)
-            return
-        if expect_block:
-            with self.assertRaisesRegex(ValidationError, 'Fracht'), self.env.cr.savepoint():
-                picking.action_sab_invoice_picking()
-            wizard = self.env['sale.advance.payment.inv'].with_context(
-                active_model='sale.order', active_ids=order.ids).create({'advance_payment_method': 'delivered'})
-            with self.assertRaisesRegex(ValidationError, 'Netto-Angebotssumme'), self.env.cr.savepoint():
-                wizard.create_invoices()
-            self.assertFalse(order.invoice_ids)
             return
         if no_bill:
             self.assertEqual(order.sab_purchase_ntg_review_ids, review)

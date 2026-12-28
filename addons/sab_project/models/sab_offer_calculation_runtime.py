@@ -1,3 +1,5 @@
+from math import isfinite
+
 from odoo import api, models
 from odoo.exceptions import ValidationError
 
@@ -134,6 +136,19 @@ class SabOfferCalculationRuntime(models.Model):
                         vals["discount"] = order.sab_object_discount_percent or 0.0
                     if tax and not vals.get("display_type"): vals["tax_ids"] = [(6, 0, tax.ids)]
                     SaleLine.create(vals)
+            # Freight is an order-level service, not a physical BOM component.
+            freight = order.sab_transport_cost or 0.0
+            if order.sab_project_id and not order.sab_purchase_ntg_review and freight:
+                if (not isfinite(freight) or order.currency_id.compare_amounts(freight, 0) <= 0
+                        or generic.type != 'service' or generic.invoice_policy != 'order'):
+                    raise ValidationError("Frachtbetrag oder SAB-P Serviceartikel bitte prüfen.")
+                SaleLine.create({
+                    "order_id": order.id, "product_id": generic.id, "name": "Fracht",
+                    "product_uom_qty": 1.0, "price_unit": freight, "discount": 0.0,
+                    "sequence": max(order.sab_calculation_line_ids.mapped("sequence"), default=0) + 10,
+                    "tax_ids": [(6, 0, tax.ids)], "sab_generated_from_calculation": True,
+                    "sab_generated_freight": True, "sab_calculation_source_line_id": False,
+                })
         return True
 
     @api.model_create_multi
