@@ -11,7 +11,7 @@ from .sab_odoo_purchase_project_status import (
 )
 from .sab_receipt_cost import check_receipt_company_currency, project_purchase_net_cost
 from .sab_project_controlling import _contract_basis
-from .sab_finished_output import _read_reviewed_output_costs
+from .sab_finished_output import _read_reviewed_output_costs, _finished_cost_reconciliation_text
 from .sab_production_cost_review import _confirmed_labor_cost
 
 
@@ -352,7 +352,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'uncertain': False, 'incomplete': True, 'receipt_rows': [], 'actual': None, 'draft': None,
                        'issued': None, 'labor': None, 'state': _('Nicht begonnen'),
                        'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None,
-                       'actual_other': None}
+                       'actual_other': None, 'cost_reconciliation': dict(status='not_booked')}
                 row['planned_with_ntg'] = _sum_known((row['planned'], row['ntg_planned']))
                 if order.state in ('sale', 'done'):
                     try:
@@ -403,6 +403,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                                 row['other_actual'] = breakdown['other']
                     except (AccessError, ValidationError, ValueError):
                         pass
+                    row['cost_reconciliation'] = production._sab_finished_cost_reconciliation()
                 rows.append(row)
         return rows
 
@@ -482,6 +483,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _money(row['other_actual'], cost_currency),
                         _money(row['issued'], cost_currency), _money(row['labor'], cost_currency),
                         _money(row['finished_value'], cost_currency),
+                        _finished_cost_reconciliation_text(row['cost_reconciliation'], cost_currency),
                         _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'])))
                     for detail in row['receipt_rows']:
                         def qty(key):
@@ -510,12 +512,16 @@ class SaleOrderCabinetEvaluation(models.Model):
                     # The complete comparison remains unknown if either side is incomplete.
                     total = {key: _sum_known(row[key] for row in rows)
                              for key in ('actual', 'planned_with_ntg')}
+                    status_counts = {status: sum(row['cost_reconciliation']['status'] == status for row in rows)
+                                     for status in ('matched', 'changed', 'not_booked')}
+                    reconciliation_summary = _('%(matched)s unverändert / %(changed)s Abweichung / %(missing)s nicht vergleichbar / %(not_booked)s ohne Einlagerungsbeleg') % dict(
+                        status_counts, missing=len(rows) - sum(status_counts.values()))
                     money_rows.append((_('Gesamt'), '%g' % sum(row['qty'] for row in rows),
                         money_total('material', 'currency'),
                         _currency_total_text(rows, 'cost_currency', _ordered_purchase_total_text),
                         money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
                         money_total('other_actual'), money_total('issued'), money_total('labor'),
-                        money_total('finished_value'),
+                        money_total('finished_value'), reconciliation_summary,
                         _currency_total_text(rows, 'cost_currency', lambda members, currency:
                             _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
                                 currency, any(member['uncertain'] for member in members)))))
@@ -551,7 +557,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
                             _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert'),
-                            _('Offener Bestellwert (Netto)')], money_rows),
+                            _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
                     _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
                     _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
                             _('Einheit'), _('Bestellt'), _('Netto erhalten'), _('Offen'), _('Offener Bestellwert (Netto)'),

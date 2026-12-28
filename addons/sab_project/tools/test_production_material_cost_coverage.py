@@ -82,5 +82,27 @@ class DirectCostEvidence(unittest.TestCase):
                 direct(*values, currency)
 
 
+class FinishedCostReconciliation(unittest.TestCase):
+    def test_current_cost_is_not_the_booked_value(self):
+        from decimal import Decimal, ROUND_HALF_UP
+        source = SOURCE.with_name('sab_finished_output.py')
+        ast_tree = ast.parse(source.read_text(encoding='utf-8'))
+        node = next(n for n in ast_tree.body if isinstance(n, ast.FunctionDef)
+                    and n.name == '_finished_cost_delta')
+        ns = {'isfinite': isfinite}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), 'exec'), ns)
+        compare = ns['_finished_cost_delta']
+        currency = SimpleNamespace(round=lambda value: float(Decimal(str(value)).quantize(
+            Decimal('.01'), rounding=ROUND_HALF_UP)))
+        for booked, current, expected in ((250, 250, 0), (250, 330, 80),
+                                          (250, 200, -50), (10.004, 10.006, .01), (0, 0, 0)):
+            with self.subTest(booked=booked, current=current):
+                self.assertEqual(compare(booked, current, currency), expected)
+        for bad in (None, float('nan'), float('inf'), -1, True, '80'):
+            with self.subTest(bad=bad):
+                self.assertIsNone(compare(bad, 80, currency))
+                self.assertIsNone(compare(80, bad, currency))
+
+
 if __name__ == '__main__':
     unittest.main()

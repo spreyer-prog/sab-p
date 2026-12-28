@@ -297,6 +297,10 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(output.state, 'done')
         self.assertEqual(output.quantity, cabinet_bom.cabinet_line_id.quantity)
         self.assertAlmostEqual(output.value, direct)
+        matched = production._sab_finished_cost_reconciliation()
+        self.assertEqual(matched['status'], 'matched')
+        self.assertAlmostEqual(matched['booked'], direct)
+        self.assertAlmostEqual(matched['delta'], 0.0)
         self.assertEqual(output.location_id, source)
         self.assertEqual(output.location_dest_id, warehouse.lot_stock_id)
         self.assertEqual(Move.search_count([]), move_count + 1)
@@ -323,6 +327,26 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertAlmostEqual(picking.move_ids.value, output.value)
         self.assertEqual(output.product_id.with_context(location=warehouse.lot_stock_id.id).qty_available, 0.0)
         self.assertEqual(requirement.commissioned_quantity, 6.0)
+        self.assertFalse(production.order_id.invoice_ids)
+
+        # A late time entry changes the actual direct cost, not the booked
+        # stock value. Open time is not a complete cost basis.
+        late = Entry.create(dict(base, state='draft', hours=1.0))
+        pending = production._sab_finished_cost_reconciliation()
+        self.assertEqual(pending['status'], 'current_missing')
+        self.assertIsNone(pending['current'])
+        late.action_confirm()
+        changed = production._sab_finished_cost_reconciliation()
+        self.assertEqual(changed['status'], 'changed')
+        self.assertAlmostEqual(changed['booked'], direct)
+        self.assertAlmostEqual(changed['current'], direct + 80.0)
+        self.assertAlmostEqual(changed['delta'], 80.0)
+        rows = production.order_id._sab_cabinet_evaluation_rows(production.order_id)
+        own = next(row for row in rows if row['name'] == cabinet_bom.cabinet_line_id.description)
+        self.assertEqual(own['cost_reconciliation'], changed)
+        self.assertAlmostEqual(own['finished_value'], direct)
+        self.assertAlmostEqual(output.value, direct)
+        self.assertAlmostEqual(picking.move_ids.value, direct)
         self.assertFalse(production.order_id.invoice_ids)
 
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):

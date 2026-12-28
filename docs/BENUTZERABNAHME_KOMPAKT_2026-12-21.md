@@ -968,3 +968,7 @@ Benutzerprioritäten 1/2: Native Nullbewertung bei positivem SAB-P-Journal und f
 
 ### 28.12.2026 – .436: Lohnkostennachweis bis zur Fertigproduktauslieferung (Kandidat)
 Benutzerprioritäten 1/2: .435 Schnelltests und Community erfolgreich (628 native Tests ohne Fehler, drei Aggregationsproben, Mindestbestand und Matrix-GUI PASS). Positive gebuchte Stunden ohne gültigen positiven Kostensatz/-betrag werden weiter als Stunden ausgewiesen, Lohnwert bleibt unbekannt und Einlagerung wird gesperrt. Keine historische Änderung, keine Ersatzkosten. 10 isolierte Fälle erfolgreich. Native Regression um Nullsatz-Gegenprobe und echte Auslieferungsbuchung des aus realen Material-/Zeitquellen eingelagerten Produkts erweitert. Kandidaten-CI und Enterprise-GUI offen. [Nachweis](FINISHED_LABOR_EVIDENCE_AND_DELIVERY_19.0.5.178.436.md).
+
+
+### 28.12.2026 – .437: Direktkostenabgleich nach Einlagerung (Kandidat)
+Benutzerprioritäten 1/2: .436 Schnelltests und Community erfolgreich (628 native Tests ohne Fehler, alle drei Aggregationsproben, Mindestbestand und Community-Matrix-GUI PASS). Fertigungsauftrag und Verteilerauswertung vergleichen bestätigte Direktkosten des unveränderlichen Einlagerungsbelegs mit dem aktuellen vollständigen Material-/Lohnnachweis. Offene oder unklare Kosten bleiben nicht vergleichbar; Statuszählung im Gesamtprojekt. Keine Neubewertung oder historische Änderung. Lokale Helfer-/Modellpfade erfolgreich, erweiterte native Regression und Enterprise-GUI offen. [Nachweis](FINISHED_COST_RECONCILIATION_19.0.5.178.437.md).

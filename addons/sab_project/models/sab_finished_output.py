@@ -76,6 +76,34 @@ def _read_reviewed_output_costs(snapshot, value, currency):
     return snapshot
 
 
+def _finished_cost_delta(booked, current, currency):
+    """Compare independently rounded, nonnegative direct-cost evidence."""
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+           for value in (booked, current)):
+        return None
+    delta = currency.round(current) - currency.round(booked)
+    if not isfinite(delta):
+        return None
+    return currency.round(delta)
+
+
+def _finished_cost_reconciliation_text(data, currency):
+    status = data['status']
+    if status == 'not_booked':
+        return _('Kein Einlagerungsbeleg')
+    if status == 'legacy':
+        return _('Einlagerungsbeleg ohne vergleichbare Direktkostenaufteilung')
+    if status == 'current_missing':
+        return _('Direktkosten bei Einlagerung: %s; aktueller Kostennachweis nicht vollständig') % currency.format(data['booked'])
+    if status not in ('matched', 'changed'):
+        return _('Einlagerungsnachweis nicht eindeutig oder nicht lesbar')
+    return _('%(status)s: bei Einlagerung %(booked)s / aktuell %(current)s / Abweichung %(delta)s') % {
+        'status': _('Direktkosten unverändert') if status == 'matched' else _('Direktkosten seit Einlagerung geändert – Kostenklärung erforderlich'),
+        'booked': currency.format(data['booked']), 'current': currency.format(data['current']),
+        'delta': currency.format(data['delta']),
+    }
+
+
 class NativeFinishedOutput(models.Model):
     _inherit = 'stock.move'
 
@@ -265,6 +293,40 @@ class ProductionFinishedOutput(models.Model):
             raise ValidationError(_('Eindeutiger Produktionslagerort der gebuchten Materialentnahmen fehlt.'))
         return source, _output_direct_cost(data['native'], data['ledger'], data['labor'],
                                            self.order_id.company_id.currency_id)
+
+    def _sab_finished_cost_reconciliation(self):
+        """Read the immutable booked direct costs against the current complete evidence."""
+        self.ensure_one()
+        result = dict(status='unknown', booked=None, current=None, delta=None)
+        try:
+            order = self._sab_check_dispatch_navigation()
+            currency = order.company_id.currency_id
+            move = self._sab_finished_output_move()
+            if not move:
+                return dict(result, status='not_booked')
+            if (len(move) != 1 or move.state != 'done' or move.company_id != order.company_id
+                    or not move.sab_finished_booked_by_id or not isfinite(move.value)
+                    or not isfinite(move.sab_finished_value) or move.sab_finished_value <= 0
+                    or currency.compare_amounts(move.value, move.sab_finished_value)):
+                return result
+            snapshot = _read_reviewed_output_costs(move.sab_finished_cost_breakdown,
+                                                   move.sab_finished_value, currency)
+            if snapshot is None:
+                return dict(result, status='legacy')
+            result.update(status='current_missing', booked=snapshot['direct'])
+            _source, current = self._sab_finished_output_material_source()
+            delta = _finished_cost_delta(result['booked'], current, currency)
+            if delta is not None:
+                result.update(status='matched' if currency.is_zero(delta) else 'changed',
+                              current=current, delta=delta)
+        except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+            pass
+        return result
+
+    def _sab_finished_cost_reconciliation_text(self):
+        self.ensure_one()
+        data = self._sab_finished_cost_reconciliation()
+        return _finished_cost_reconciliation_text(data, self.order_id.company_id.currency_id)
 
     def _sab_book_finished_output(self, category, value, reason, *, reviewed_costs=None):
         self.ensure_one()

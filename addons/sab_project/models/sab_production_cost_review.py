@@ -198,6 +198,7 @@ class ProductionCostReview(models.Model):
                     rows.append(_('Bewertungsdifferenz nativ minus SAB-P (nur Vergleich): %s') % amount(data['native'] - data['ledger']))
                 if data['native'] is not None and data['confirmed'] and data['labor'] is not None:
                     rows.append(_('Gebuchte direkte Teilkosten (nativer Materialwert + Lohn): %s') % amount(data['native'] + data['labor']))
+                rows.append(production._sab_finished_cost_reconciliation_text())
                 rows.append(_('Nicht enthalten: nicht zugeordnete Projektzeiten, weitere Herstellkosten und Gemeinkosten. Keine Einlagerung oder Finanzbuchung.'))
                 production.sab_production_cost_overview = '\n'.join(rows)
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
