@@ -404,3 +404,142 @@ class TestSabSchematicSwitchboard(TransactionCase):
         )
         self.assertAlmostEqual(cabinet_bom.line_ids.quantity, 6.0)
         self.assertAlmostEqual(total_bom.line_ids.quantity, 6.0)
+
+    def _price_comparison_quote(self, source="lv", quantity=10):
+        pricelist = self.env["product.pricelist"].create({
+            "name": "SYN Preisvergleich", "company_id": self.env.company.id,
+            "currency_id": self.env.company.currency_id.id,
+        })
+        order = self.env["sale.order"].create({
+            "partner_id": self.partner.id, "sab_project_id": self.project.id,
+            "company_id": self.env.company.id, "pricelist_id": pricelist.id,
+            "sab_calculation_source": source, "sab_object_discount_percent": 10,
+            "sab_transport_cost": 40, "sab_material_factor": 1, "sab_aux_material_factor": 1,
+            "sab_time_factor": 1, "sab_difficulty_factor": 1, "sab_packaging_factor": 1,
+            "sab_skonto_factor": 1, "sab_margin_factor": 1, "sab_rebate_factor": 1,
+        })
+        self.assertEqual(order.currency_id, order.company_id.currency_id)
+        Line = self.env["sab.offer.calculation.line"]
+        if source == "schematic":
+            Line.create({"order_id": order.id, "line_type": "cabinet",
+                         "description": "SYN UV 1", "sequence": 10})
+        line = Line.create({"order_id": order.id, "calculation_item_id": self.item_new.id,
+                            "quantity": quantity, "sequence": 20})
+        if source == "lv":
+            line.lv_position = "01.01.03"
+        else:
+            Line.create({"order_id": order.id, "line_type": "cabinet_end", "sequence": 30})
+        order.action_sab_release_offer()
+        order.write({"state": "sent"})
+        return order, line
+
+    def _assert_price_increase(self, order, ek, vk, discount, uncovered):
+        order.invalidate_recordset(["sab_offer_price_alert"])
+        comparison = order._sab_offer_price_comparison()
+        self.assertTrue(comparison["increased"])
+        self.assertFalse(comparison["missing"])
+        for key, amount in zip(("old_ek", "new_ek", "delta_ek", "old_vk", "new_vk",
+                                "delta_vk", "discount_percent", "uncovered"),
+                               (*ek, *vk, discount, uncovered)):
+            self.assertAlmostEqual(comparison[key], amount, places=2, msg=key)
+        for text in ("Material-EK", "VK netto", "Nachlass", "alert-danger"):
+            self.assertIn(text, order.sab_offer_price_alert)
+        # The comparison must leave both the frozen sales entries and the quote intact.
+        self.assertEqual(order.sab_offer_net_total, vk[0])
+        self.assertEqual(order.sab_object_discount_percent, 10)
+        self.assertEqual(order.sab_transport_cost, 40)
+        items = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == "item")
+        self.assertEqual(items.unit_recommended_net_price, 100)
+        self.assertEqual(items.sab_project_unit_price, 100)
+        sale_line = order.order_line.filtered(lambda row: row.sab_calculation_source_line_id == items)
+        self.assertEqual((sale_line.price_unit, sale_line.discount), (100, 10))
+
+    def test_offer_price_alert_supplier_discount_and_revision(self):
+        supplier = self.env["sab.supplier"].create({"name": "SYN EK Lieferant"})
+        article = self.env["sab.supplier.product"].create({
+            "supplier_id": supplier.id, "product_id": self.normal_product.id,
+            "supplier_article_number": "SYN LS", "purchase_price": 200, "discount_percent": 50,
+        })
+        self.normal_product.price_mode = "supplier"
+        order, line = self._price_comparison_quote()
+        self.assertEqual(line.component_snapshot_ids.unit_purchase_price, 100)
+        self.assertFalse(order.sab_offer_price_alert)
+        # 10 x 105 less 10% plus unchanged freight. Reducing the discount to 5.5%
+        # would give the same total at the original 100 per unit.
+        article.discount_percent = 47.5
+        self.assertEqual(article.net_purchase_price, 105)
+        self._assert_price_increase(order, (1000, 1050, 50), (940, 985, 45), 5.5, 0)
+        revision = self.env["sale.order"].browse(order.action_create_sab_revision()["res_id"])
+        self.assertEqual(revision.sab_revision_of_id, order)
+        self._assert_price_increase(revision, (1000, 1050, 50), (940, 985, 45), 5.5, 0)
+        self.assertEqual(line.component_snapshot_ids.unit_purchase_price, 100)
+        article.discount_percent = 50
+        (order | revision).invalidate_recordset(["sab_offer_price_alert"])
+        self.assertFalse(order.sab_offer_price_alert)
+        self.assertFalse(revision.sab_offer_price_alert)
+
+    def test_offer_price_alert_schematic_reuses_original_lv_cost_at_new_quantity(self):
+        lv, original = self._price_comparison_quote()
+        self.assertFalse(lv.sab_offer_price_alert)
+        self.normal_product.fixed_purchase_price = 120
+        order, reused = self._price_comparison_quote("schematic", quantity=3)
+        self.assertEqual(reused.lv_position, original.lv_position)
+        self.assertEqual(reused.sab_project_price_source_id, original)
+        self.assertEqual(reused.component_snapshot_ids.unit_purchase_price, 120)
+        # The fresh component snapshot already has the higher EK. Use the original
+        # LV price source but only the three units actually offered in the cabinet.
+        self._assert_price_increase(order, (300, 360, 60), (310, 364, 54), 0, 24)
+        self._assert_price_increase(lv, (1000, 1200, 200), (940, 1120, 180), 0, 80)
+        self.assertEqual(original.component_snapshot_ids.unit_purchase_price, 100)
+
+    def test_offer_price_alert_direct_offset_and_missing(self):
+        order = self._order()
+        order.write({"sab_object_discount_percent": 0, "sab_transport_cost": 0})
+        first = self.normal_product.odoo_product_id
+        second = self.aux_product.odoo_product_id
+        # Both are direct sale items here, not auxiliary components.
+        self.env["sab.offer.calculation.line"].create([
+            {"order_id": order.id, "odoo_product_id": product.id, "quantity": 2, "lv_position": code}
+            for product, code in ((first, "01.02.01"), (second, "01.02.02"))
+        ])
+        order.action_sab_release_offer()
+        self.assertFalse(order.sab_offer_price_alert)
+        first.sab_fixed_purchase_price = 102
+        second.sab_fixed_purchase_price = 3
+        self.assertEqual(order._sab_offer_price_comparison()["delta_ek"], 0)
+        self.assertIn("alert-danger", order.sab_offer_price_alert)
+        self.assertIn("Leistungsschalter", order.sab_offer_price_alert)
+        second.sab_fixed_purchase_price = 0
+        self.assertEqual(order._sab_offer_price_comparison()["missing"], 1)
+        self.assertIn("keine Gesamtempfehlung", order.sab_offer_price_alert)
+        self.assertNotIn("VK netto", order.sab_offer_price_alert)
+
+    def test_offer_price_alert_header_and_cost_scope(self):
+        arch = self.env.ref("sale.view_order_form")._get_combined_arch()
+        field, = arch.xpath("//sheet/field[@name='sab_offer_price_alert']")
+        self.assertEqual(field.get("readonly"), "1")
+        self.assertTrue(field.xpath("following-sibling::div[contains(@class,'oe_title')]"))
+        self.assertFalse(self.env["sale.order"]._fields["sab_offer_price_alert"].store)
+        self.assertNotIn("sab_offer_price_alert", self.env["sale.order"].with_user(
+            self.env.ref("base.public_user")).fields_get(["sab_offer_price_alert"]))
+        order = self._order()
+        order.write({"sab_material_factor": 1.25, "sab_margin_factor": 1.2,
+                     "sab_packaging_factor": 1, "sab_skonto_factor": 1, "sab_rebate_factor": 1,
+                     "sab_object_discount_percent": 10, "sab_transport_cost": 40})
+        self.env["sab.calculation.item.line"].create({
+            "calculation_item_id": self.item_known.id, "product_id": self.aux_product.id,
+            "quantity": 10, "optional": True})
+        line = self.env["sab.offer.calculation.line"].create({
+            "order_id": order.id, "calculation_item_id": self.item_known.id,
+            "quantity": 3, "lv_position": "11.01"})
+        order.action_sab_release_offer()
+        self.aux_product.fixed_purchase_price = 10
+        self.assertFalse(order.sab_offer_price_alert)
+        self.normal_product.fixed_purchase_price = 110
+        data = order._sab_offer_price_comparison()
+        self.assertEqual((data["old_ek"], data["new_ek"], data["delta_ek"]), (600, 660, 60))
+        self.assertEqual(data["delta_vk"], 81)
+        self.assertEqual(line.unit_auxiliary_purchase, 5)
+        self.assertIn("alert-danger", order.sab_offer_price_alert)
+        order.action_confirm()
+        self.assertFalse(order.sab_offer_price_alert)
