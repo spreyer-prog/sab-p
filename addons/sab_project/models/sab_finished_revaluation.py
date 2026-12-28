@@ -318,3 +318,187 @@ class FinishedRevaluationWizard(models.TransientModel):
             raise ValidationError(_('Angezeigten Bewertungsstand und Wertkorrektur ausdrücklich bestätigen.'))
         self.production_id._sab_apply_finished_revaluation(self.plan, self.reason)
         return {'type': 'ir.actions.client', 'tag': 'reload'}
+
+
+class FinishedFinanceReview(models.Model):
+    _name = 'sab.finished.finance.review'
+    _description = 'Dokumentierte kaufmännische Fertigproduktprüfung'
+    _order = 'revision desc, id desc'
+
+    production_id = fields.Many2one('sab.production.order', required=True, index=True, ondelete='restrict')
+    company_id = fields.Many2one('res.company', required=True, ondelete='restrict')
+    revision = fields.Integer(required=True)
+    plan = fields.Json(required=True)
+    evidence = fields.Json(required=True)
+    decision = fields.Selection([
+        ('already_booked', 'Kosten bereits berücksichtigt – keine Zusatzbuchung'),
+        ('correction_required', 'Korrektur in der Buchhaltung erforderlich'),
+        ('corrected', 'Korrektur bereits gebucht und geprüft'),
+    ], required=True)
+    reason = fields.Text(required=True)
+    reviewed_by_id = fields.Many2one('res.users', required=True, ondelete='restrict')
+    reviewed_at = fields.Datetime(required=True)
+
+    _revision_unique = models.Constraint('UNIQUE(production_id, revision)', 'Dieser Finanzprüfstand ist bereits erfasst.')
+
+    def write(self, vals):
+        raise AccessError(_('Finanzprüfungen nicht überschreiben. Neuen Prüfstand erfassen.'))
+
+    def unlink(self):
+        raise AccessError(_('Finanzprüfungen nicht löschen.'))
+
+
+def _finance_evidence_snapshot(lines, company):
+    lines.check_access('read')
+    if any(line.company_id != company or line.parent_state != 'posted'
+           or line.move_id.reversal_move_ids.filtered(lambda move: move.state == 'posted')
+           for line in lines):
+        raise ValidationError(_('Nur gebuchte, nicht stornierte Belege derselben Firma auswählen.'))
+    return [dict(id=line.id, move_id=line.move_id.id, move_name=line.move_id.name,
+                 account_id=line.account_id.id, account_type=line.account_id.account_type,
+                 move_type=line.move_id.move_type, balance=line.balance,
+                 write_date=fields.Datetime.to_string(line.write_date)) for line in lines.sorted('id')]
+
+
+def _validate_finance_decision(decision, evidence, reason):
+    if decision not in ('already_booked', 'correction_required', 'corrected') or not isinstance(reason, str) or not reason.strip():
+        raise ValidationError(_('Prüfentscheidung und nachvollziehbare Begründung erforderlich.'))
+    if decision == 'correction_required':
+        return
+    if not any(row['account_type'] in ('expense', 'expense_direct_cost', 'expense_depreciation')
+               and isfinite(row['balance']) and row['balance'] != 0
+               and (decision != 'corrected' or row['move_type'] == 'entry') for row in evidence):
+        raise ValidationError(_('Mindestens eine gebuchte Aufwandsposition als Beleg auswählen; für eine gebuchte Korrektur aus einer Journalbuchung.'))
+
+
+class ProductionFinishedFinanceReview(models.Model):
+    _inherit = 'sab.production.order'
+
+    sab_finished_finance_review_status = fields.Text(compute='_compute_finished_finance_review', groups='project.group_project_manager')
+    sab_can_review_finished_finance = fields.Boolean(compute='_compute_finished_finance_review', groups='project.group_project_manager')
+
+    def _sab_finance_review_records(self):
+        self.ensure_one()
+        return self.env['sab.finished.finance.review'].sudo().search([('production_id', '=', self.id)])
+
+    def _sab_finance_review_plan(self):
+        order, output, product, _documents = self._sab_finished_finance_scope()
+        distribution = self._sab_stored_value_distribution()
+        currency = order.company_id.currency_id
+        if (product.valuation != 'periodic' or not distribution or distribution['delivered_qty'] <= 0
+                or not currency.is_zero(distribution['stock_delta'])
+                or currency.is_zero(distribution['delivered_delta'])):
+            raise ValidationError(_('Nur eindeutige offene Abweichungen ausgelieferter Fertigprodukte mit periodischer Bewertung und abgestimmtem Restbestand prüfen.'))
+        _native, moves = self._sab_finished_value_history()
+        if any(move.state not in ('done', 'cancel') for move in moves):
+            raise ValidationError(_('Offene Lieferbewegungen zuerst abschließen oder stornieren.'))
+        latest = self._sab_direct_cost_latest(stored=True)
+        return dict(scope=dispatch_scope(self), output_id=output.id, distribution=distribution,
+                    native_value=self._sab_finished_native_value(output),
+                    cost_revision=latest.revision if latest else 0,
+                    native_reviews=self._sab_finished_native_reviews(output).ids,
+                    delivered_moves=_dispatch_value_snapshot((moves - output).filtered(lambda move: move.state == 'done')))
+
+    @api.depends_context('uid', 'company')
+    @api.depends('sab_can_open_finished_finance', 'sab_stored_cost_status')
+    def _compute_finished_finance_review(self):
+        for production in self:
+            production.sab_finished_finance_review_status = False
+            production.sab_can_review_finished_finance = False
+            if not production.id or not production.sab_can_open_finished_finance:
+                continue
+            try:
+                production._sab_finished_finance_scope()
+                records = production._sab_finance_review_records()
+                latest = records[:1]
+                try:
+                    plan = production._sab_finance_review_plan()
+                    production.sab_can_review_finished_finance = True
+                except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                    plan = None
+                if not latest:
+                    if plan:
+                        production.sab_finished_finance_review_status = _('Kaufmännische Prüfung der ausgelieferten Wertabweichung offen.')
+                    continue
+                current = False
+                if plan and latest.plan == plan:
+                    try:
+                        lines = production.env['account.move.line'].browse([row['id'] for row in latest.evidence['lines']]).exists()
+                        current = _finance_evidence_snapshot(lines, production.order_id.company_id) == latest.evidence['lines']
+                    except (AccessError, ValidationError, ValueError, TypeError, KeyError):
+                        pass
+                labels = dict(latest._fields['decision']._description_selection(production.env))
+                history = [_('Stand %(revision)s · %(decision)s · %(user)s · %(date)s · %(reason)s') % {
+                    'revision': row.revision, 'decision': labels[row.decision], 'user': row.reviewed_by_id.display_name,
+                    'date': fields.Datetime.to_string(row.reviewed_at), 'reason': row.reason} for row in records]
+                prefix = _('Aktuelle dokumentierte Prüfentscheidung (keine automatische Verrechnung).') if current else _('Kostenstand oder Belegstand geändert/ungeklärt – erneut prüfen.')
+                production.sab_finished_finance_review_status = '\n'.join([prefix] + history)
+            except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                continue
+
+    def action_sab_open_finished_finance_review(self):
+        self.ensure_one()
+        plan = self._sab_finance_review_plan()
+        latest = self._sab_finance_review_records()[:1]
+        return {'type': 'ir.actions.act_window', 'name': _('Ausgelieferte Herstellkosten kaufmännisch prüfen'),
+                'res_model': 'sab.finished.finance.review.wizard', 'view_mode': 'form', 'target': 'new',
+                'views': [(self.env.ref('sab_project.view_sab_finished_finance_review_wizard').id, 'form')],
+                'context': {'default_production_id': self.id, 'default_plan': plan,
+                            'default_revision': latest.revision if latest else 0,
+                            'default_delivered_delta': plan['distribution']['delivered_delta']}}
+
+    def _sab_record_finished_finance_review(self, plan, revision, decision, lines, reason):
+        self.ensure_one()
+        self._sab_finished_finance_scope()
+        self.env.flush_all()
+        try:
+            with self.env.cr.savepoint():
+                lock_dispatch_rows(self.env.cr, 'sab_production_order', self.ids)
+                self.env.invalidate_all(flush=False)
+                current = self._sab_finance_review_plan()
+                latest = self._sab_finance_review_records()[:1]
+                if current != plan or revision != (latest.revision if latest else 0):
+                    raise ValidationError(_('Prüfstand geändert. Dialog neu öffnen.'))
+                if lines.exists() != lines:
+                    raise ValidationError(_('Ausgewählte Finanzbelege nicht mehr vorhanden.'))
+                evidence = _finance_evidence_snapshot(lines, self.order_id.company_id)
+                _validate_finance_decision(decision, evidence, reason)
+                if latest and (latest.plan, latest.decision, latest.evidence, latest.reason) == (current, decision, {'lines': evidence}, reason.strip()):
+                    raise ValidationError(_('Identische Prüfentscheidung bereits dokumentiert.'))
+                record = self.env['sab.finished.finance.review'].sudo().with_context({}).create({
+                    'production_id': self.id, 'company_id': self.order_id.company_id.id,
+                    'revision': revision + 1, 'plan': current, 'evidence': {'lines': evidence}, 'decision': decision,
+                    'reason': reason.strip(), 'reviewed_by_id': self.env.uid, 'reviewed_at': fields.Datetime.now(),
+                })
+                self.invalidate_recordset(['sab_finished_finance_review_status', 'sab_can_review_finished_finance'])
+                return record
+        except LockNotAvailable as exc:
+            raise ValidationError(_('Fertigung wird gleichzeitig bearbeitet. Bitte neu öffnen.')) from exc
+
+
+class FinishedFinanceReviewWizard(models.TransientModel):
+    _name = 'sab.finished.finance.review.wizard'
+    _description = 'Kaufmännische Prüfung ausgelieferter Herstellkosten'
+
+    production_id = fields.Many2one('sab.production.order', required=True, readonly=True, ondelete='cascade')
+    company_id = fields.Many2one(related='production_id.order_id.company_id')
+    currency_id = fields.Many2one(related='company_id.currency_id')
+    plan = fields.Json(required=True, readonly=True)
+    revision = fields.Integer(readonly=True)
+    delivered_delta = fields.Monetary(string='Rechnerische Herstellwertabweichung (keine Buchungsanweisung)', readonly=True)
+    decision = fields.Selection([
+        ('already_booked', 'Kosten bereits berücksichtigt – keine Zusatzbuchung'),
+        ('correction_required', 'Korrektur in der Buchhaltung erforderlich'),
+        ('corrected', 'Korrektur bereits gebucht und geprüft'),
+    ], required=True, string='Kaufmännische Entscheidung')
+    line_ids = fields.Many2many('account.move.line', string='Gebuchte Finanzbelege')
+    reason = fields.Text(required=True, string='Belegreferenz und Begründung')
+    confirmed = fields.Boolean(string='Kosten, Buchhaltung und Ausschluss einer Doppelbuchung ausdrücklich geprüft')
+
+    def action_book(self):
+        self.ensure_one()
+        self.check_access('write')
+        if not self.confirmed or not isinstance(self.plan, dict) or self.delivered_delta != self.plan.get('distribution', {}).get('delivered_delta'):
+            raise ValidationError(_('Angezeigten Kostenstand und kaufmännische Entscheidung ausdrücklich bestätigen.'))
+        self.production_id._sab_record_finished_finance_review(self.plan, self.revision, self.decision, self.line_ids, self.reason)
+        return {'type': 'ir.actions.client', 'tag': 'reload'}

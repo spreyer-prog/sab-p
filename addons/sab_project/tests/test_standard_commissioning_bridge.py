@@ -744,6 +744,39 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         with self.assertRaises(AccessError):
             production.with_user(self.procurement_user).action_sab_view_finished_accounts()
 
+        self.assertTrue(production.sab_can_review_finished_finance)
+        finance_action = production.action_sab_open_finished_finance_review()
+        Review = self.env[finance_action['res_model']].with_context(finance_action['context'])
+        review = Review.create({'decision': 'correction_required', 'reason': 'SYN Klärung', 'confirmed': True})
+        stale = Review.create({'decision': 'correction_required', 'reason': 'SYN veraltet', 'confirmed': True})
+        self.assertEqual(review.delivered_delta, 15.0)
+        review.action_book()
+        with self.assertRaises(ValidationError):
+            stale.action_book()
+        finance_action = production.action_sab_open_finished_finance_review()
+        Review = self.env[finance_action['res_model']].with_context(finance_action['context'])
+        expense = posted.line_ids.filtered(lambda line: line.account_id == variation)
+        draft_expense = draft.line_ids.filtered(lambda line: line.account_id == variation)
+        bad = Review.create({'decision': 'corrected', 'reason': 'SYN Entwurf', 'confirmed': True,
+                             'line_ids': [Command.set(draft_expense.ids)]})
+        with self.assertRaises(ValidationError):
+            bad.action_book()
+        good = Review.create({'decision': 'corrected', 'reason': 'SYN gebuchte Klärung', 'confirmed': True,
+                              'line_ids': [Command.set(expense.ids)]})
+        good.action_book()
+        records = production._sab_finance_review_records()
+        self.assertEqual(records.mapped('revision'), [2, 1])
+        self.assertEqual(records[0].evidence['lines'][0]['id'], expense.id)
+        self.assertEqual(records[0].decision, 'corrected')
+        self.assertIn('Aktuelle dokumentierte Prüfentscheidung', production.sab_finished_finance_review_status)
+        with self.assertRaises(AccessError):
+            records[0].write({'reason': 'SYN unzulässig'})
+        with self.assertRaises(AccessError):
+            production.with_user(self.procurement_user).action_sab_open_finished_finance_review()
+        self.assertEqual(self.env['account.move'].search_count([]), original_count)
+        self.assertEqual(production._sab_stored_value_distribution(),
+                         {'stock_qty': 0, 'delivered_qty': 2, 'stock_delta': 0.0, 'delivered_delta': 15.0})
+
     def test_receipt_creates_project_assignment_list_from_done_quantity(self):
         cabinet_bom, package, requirement, purchase_order = (
             self._prepare_received_package()
