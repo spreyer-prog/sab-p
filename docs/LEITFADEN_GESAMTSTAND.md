@@ -713,3 +713,6 @@ Prioritäten 1/2: .447 Schnelltests 52362567603 und Community 52362567625 comple
 
 ### 28.12.2026 – .449: Fertigproduktbestand und kaufmännischer Prüfstand in der Verteilerauswertung (Kandidat)
 Prioritäten 1/2: .448 Schnelltests 52373173849 und Community 52373173875 success; gelesener Job 161994377504: 629 native Tests, 0 Fehler, drei Aggregationsproben, Mindestbestand und Community-Matrix-GUI PASS. Verteilerauswertung zeigt jetzt nachgewiesenen Lagerrest, ausgelieferte Stückzahl und getrennte rechnerische Wertdifferenzen samt aktuellem kaufmännischem Prüfstand. Keine automatische Verrechnung oder Finanzbuchung, unbekannte Werte nicht als Null; direkte Navigation zu den leseberechtigten Fertigungsaufträgen. 11 isolierte Methodenprüfungen erfolgreich, native Kandidatenregression und Enterprise-GUI offen. [Nachweis](FINISHED_EVALUATION_FINANCE_STATUS_19.0.5.178.449.md).
+
+### 28.12.2026 – .450: Materialpreiswarnung bei unvollständiger Angebotsbasis (Kandidat)
+Der bestehende Angebotskopf vergleicht nur eindeutig rekonstruierbare eingefrorene Material-EK; keine Gesamtempfehlung bei fehlenden historischen Kostenbelegen. 12 isolierte Prüfungen bestanden; native Kandidaten-CI und Enterprise-GUI offen. [Nachweis](OFFER_PRICE_SNAPSHOT_RECONCILIATION_19.0.5.178.450.md).

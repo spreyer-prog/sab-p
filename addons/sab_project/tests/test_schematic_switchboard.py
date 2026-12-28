@@ -543,3 +543,34 @@ class TestSabSchematicSwitchboard(TransactionCase):
         self.assertIn("alert-danger", order.sab_offer_price_alert)
         order.action_confirm()
         self.assertFalse(order.sab_offer_price_alert)
+
+    def test_offer_price_alert_rejects_unreconciled_frozen_components(self):
+        # Synthetic legacy-shaped rows: the original material EK cannot be
+        # explained by the remaining snapshot. Do not repair or reprice it.
+        order = self._order()
+        Line = self.env["sab.offer.calculation.line"]
+        incomplete = Line.create({
+            "order_id": order.id, "calculation_item_id": self.item_new.id,
+            "quantity": 1, "lv_position": "SYN.01",
+            "unit_material_purchase": 200,
+        })
+        excess = Line.create({
+            "order_id": order.id, "calculation_item_id": self.item_new.id,
+            "quantity": 1, "lv_position": "SYN.02",
+            "unit_material_purchase": 80,
+        })
+        self.assertEqual(incomplete.component_snapshot_ids.unit_purchase_price, 100)
+        self.assertEqual(excess.component_snapshot_ids.unit_purchase_price, 100)
+        self.assertEqual((incomplete.unit_material_purchase, excess.unit_material_purchase), (200, 80))
+        old_net = order.sab_offer_net_total
+        old_prices = (incomplete.unit_recommended_net_price, excess.unit_recommended_net_price)
+        self.normal_product.fixed_purchase_price = 120
+        order.invalidate_recordset(["sab_offer_price_alert"])
+        data = order._sab_offer_price_comparison()
+        self.assertEqual(data["missing"], 2)
+        self.assertEqual((data["old_ek"], data["new_ek"], data["delta_ek"]), (0, 0, 0))
+        self.assertIn("keine Gesamtempfehlung", order.sab_offer_price_alert)
+        self.assertNotIn("VK netto", order.sab_offer_price_alert)
+        self.assertEqual(order.sab_offer_net_total, old_net)
+        self.assertEqual((incomplete.unit_material_purchase, excess.unit_material_purchase), (200, 80))
+        self.assertEqual((incomplete.unit_recommended_net_price, excess.unit_recommended_net_price), old_prices)

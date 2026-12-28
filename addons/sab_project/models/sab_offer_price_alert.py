@@ -91,15 +91,34 @@ def _compare_line(line, price):
     parts = _parts(source)
     if source != line and _signature(parts) != _signature(_parts(line)):
         return None
-    fixed = sum(row['cost'] for row in source.sab_placeholder_snapshot or ())
+    try:
+        fixed_costs = [row['cost'] for row in source.sab_placeholder_snapshot or ()]
+        if any(not isfinite(cost) or cost < 0 for cost in fixed_costs):
+            return None
+        fixed = sum(fixed_costs)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    # Never infer a price change from a historical snapshot which cannot
+    # explain the frozen material EK. Missing components are not zero cost.
+    frozen = fixed
+    for part in parts:
+        if (not isfinite(part.unit_purchase_price) or part.unit_purchase_price <= 0
+                or not isfinite(part.quantity_per_unit) or part.quantity_per_unit <= 0):
+            return None
+        extended = part.unit_purchase_price * part.quantity_per_unit
+        if not isfinite(extended):
+            return None
+        frozen += float_round(extended, precision_digits=2)
+    if not isfinite(frozen) or currency.compare_amounts(frozen, old):
+        return None
     if not parts:
-        return (old, old, []) if currency.is_zero(old - fixed) else None
+        return old, old, []
     current = fixed
     increases = []
     for part in parts:
         product = part.odoo_product_id or part.product_id
         unit = price(product)
-        if unit is None or part.unit_purchase_price <= 0 or part.quantity_per_unit <= 0:
+        if unit is None:
             return None
         # The catalogue rounds the extended component cost, not the unit input.
         current += float_round(unit * part.quantity_per_unit, precision_digits=2)
