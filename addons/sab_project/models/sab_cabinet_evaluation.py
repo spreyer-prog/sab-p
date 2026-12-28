@@ -389,6 +389,42 @@ class SaleOrderCabinetEvaluation(models.Model):
                 rows.append(row)
         return rows
 
+    def _sab_cabinet_evaluation_gaps(self, orders):
+        """List excluded offer/requirement sources without guessing their cost allocation."""
+        rows = []
+        for order in orders:
+            label = order.sab_offer_reference or order.name
+            def row(kind, reference, material=None, auxiliary=None, planned=None):
+                return dict(order=label, kind=kind, reference=reference, currency=order.currency_id,
+                            material=material, auxiliary=auxiliary, planned=planned)
+            try:
+                calc = order.sudo().sab_calculation_line_ids.with_env(self.env)
+                calc.check_access('read')
+                cabinets = calc.filtered(lambda line: line.line_type == 'cabinet')
+                for line in calc.filtered(lambda line: line.line_type == 'item' and line.parent_cabinet_id not in cabinets):
+                    rows.append(row(_('Kalkulationsposition ohne Verteiler'),
+                        '%s / %s' % (line.lv_position or '–', line.description or line.display_name),
+                        _sum_known([line.material_purchase_total]), _sum_known([line.auxiliary_purchase_total]),
+                        _sum_known([line.total_hours])))
+                if order.state not in ('sale', 'done'):
+                    continue
+                reqs = self.env['sab.purchase.requirement'].sudo().search([
+                    ('order_id', '=', order.id), ('bom_id.bom_scope', '=', 'procurement'),
+                    ('state', '!=', 'cancel'), ('optional', '=', False),
+                ]).with_env(self.env)
+                reqs.check_access('read')
+                reqs.source_cabinet_bom_id.check_access('read')
+                for req in reqs:
+                    source = req.source_cabinet_bom_id
+                    if (source and source.bom_scope == 'cabinet' and source.order_id == order
+                            and source.project_id == order.sab_project_id and req.project_id == order.sab_project_id
+                            and source.cabinet_line_id in cabinets):
+                        continue
+                    rows.append(row(_('Einkaufsbedarf: Bestell-EK nicht zugeordnet'), req.name))
+            except (AccessError, ValidationError, ValueError):
+                rows.append(row(_('Zuordnung nicht vollständig nachweisbar'), _('Quellen prüfen')))
+        return rows
+
     @api.depends_context('uid', 'company', 'lang')
     @api.depends('sab_project_id', 'state', 'sab_calculation_line_ids')
     def _compute_sab_cabinet_evaluation(self):
@@ -470,8 +506,20 @@ class SaleOrderCabinetEvaluation(models.Model):
                         'open': hours(_sum_known((project_entries - booked).mapped('hours')))}
                 except AccessError:
                     unassigned = _('Nicht erfasst')
+                gaps = order._sab_cabinet_evaluation_gaps(scope)
+                gap_table = (_table([_('Auftrag'), _('Zuordnung'), _('Position / Bedarf'),
+                        _('Material-EK Soll'), _('Hilfsmaterial Soll'), _('Planzeit')],
+                        [(g['order'], g['kind'], g['reference'], _money(g['material'], g['currency']),
+                          _money(g['auxiliary'], g['currency']), hours(g['planned'])) for g in gaps])
+                    if gaps else Markup('<p>%s</p>') % _('Keine unzugeordneten Positionen im geprüften Umfang gefunden.'))
+                gap_section = Markup('<h4>%s</h4><p>%s</p>%s') % (
+                    _('Nicht zugeordnete Positionen'),
+                    _('Die Summenzeile Gesamt enthält nur Verteiler mit zugeordneten Positionen. '
+                      'Nicht zugeordnete Kalkulationswerte und Einkaufsbedarfe sind nicht enthalten. '
+                      'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
+                    gap_table)
                 order.sab_cabinet_evaluation_html = Markup(
-                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<p>%s</p><p>%s</p>') % (
+                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
@@ -487,6 +535,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Soll inkl. NTG'), _('Ist gebucht'), _('Abweichung inkl. NTG'),
                             _('Mechanik Ursprung / Ist'), _('Verdrahtung Ursprung / Ist'),
                             _('Prüfung Ursprung / Ist'), _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
+                    gap_section,
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
                     _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten werden nur aus der bei Einlagerung bestätigten separaten Kostenaufteilung übernommen; keine automatische Lagerentnahme oder pauschale Ist-Annahme. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte bleiben der Ursprungsstand. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):

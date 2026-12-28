@@ -24,7 +24,7 @@
             <xpath expr="//page[@name='sab_calculation']/separator[@name='sab_calculation_heading']" position="before">
                 <button name="action_sab_cabinet_evaluation" type="object" string="Verteiler auswerten" icon="fa-bar-chart"
                     class="btn-primary mb-2" groups="project.group_project_manager"
-                    invisible="not sab_project_id or sab_purchase_ntg_review or sab_calculation_source != 'schematic'"/>
+                    invisible="not sab_project_id or sab_purchase_ntg_review"/>
             </xpath>
         </field>
     </record>

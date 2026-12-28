@@ -2949,6 +2949,34 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIn('1/2 Verteiler ohne Nachweis', time_total.xpath('string(td[6])'))
         self.assertEqual(time_total.xpath('string(td[7])'), 'Nicht erfasst')
 
+    def test_sab_cabinet_evaluation_discloses_flat_lv_without_assignment(self):
+        self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.env['sale.order'].create({
+            'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_calculation_source': 'lv',
+        })
+        line = self.env['sab.offer.calculation.line'].create({
+            'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 2,
+        })
+        self.assertFalse(line.parent_cabinet_id)
+        self.assertEqual(order.action_sab_cabinet_evaluation()['res_id'], order.id)
+        self.assertFalse(order._sab_cabinet_evaluation_rows(order))
+        gaps = order._sab_cabinet_evaluation_gaps(order)
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual(gaps[0]['material'], 40.0)
+        self.assertEqual(gaps[0]['auxiliary'], line.auxiliary_purchase_total)
+        self.assertEqual(gaps[0]['planned'], line.total_hours)
+        html = str(order.sab_cabinet_evaluation_html)
+        self.assertIn('Kalkulationsposition ohne Verteiler', html)
+        self.assertIn('Nicht zugeordnete Positionen', html)
+        self.assertIn(line.description, html)
+        arch = self.env.ref('sab_project.view_sab_cabinet_evaluation_button')._get_combined_arch()
+        buttons = arch.xpath('//button[@name="action_sab_cabinet_evaluation"]')
+        self.assertTrue(buttons)
+        self.assertTrue(all('sab_calculation_source' not in (b.get('invisible') or '') for b in buttons))
+        assigned = self.order(names=('UV1',))
+        self.assertFalse(assigned._sab_cabinet_evaluation_gaps(assigned))
+
     def test_sab_cabinet_evaluation_subtotals_preserve_unknowns_and_currencies(self):
         from types import SimpleNamespace
         from ..models.sab_cabinet_evaluation import _known_subtotal, _currency_total_text
