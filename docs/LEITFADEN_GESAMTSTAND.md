@@ -689,3 +689,7 @@ Im Fertigungsauftrag nach gebuchter Direktlieferung unter Ist-Kosten „Zusatzko
 
 ### 28.12.2026 – Zusatzkosten nach Einlagerung (.443)
 Im Fertigungsauftrag unter Ist-Kosten „Zusatzkosten nach Einlagerung korrigieren“ wählen. Ausgang sind die bei Einlagerung bestätigten separaten Zusatzkosten. Den gesamten aktuellen Zusatzkostenstand mit Belegreferenz und Begründung bestätigen; frühere Stände bleiben unverändert sichtbar. Die Verteilerauswertung zeigt den aktuellen belegten Gesamtwert und die Abweichung zum gebuchten Herstellwert. Keine nachträgliche Lager- oder Finanzbuchung. Unklare Altbelege zuerst gesondert klären.
+
+
+### 28.12.2026 – Fertigprodukt-Bestands- und Werthistorie (.444)
+Im Fertigungsauftrag „Bestands- und Werthistorie“ wählen, um native Lagerbewegungen des eingelagerten Fertigprodukts mit Bewegungswert, Restmenge und Restwert zu prüfen. Unter Ist-Kosten wird die belegte rechnerische Abweichung in eingelagerten und bereits ausgelieferten Anteil getrennt, wenn alle Mengen und Werte eindeutig übereinstimmen. Bei Rücknahmen, fehlenden Nachweisen oder nicht übereinstimmenden Bewegungen bleibt die Aufteilung ungeklärt. Keine finanzielle Buchung; keine historische Bewegung verändern.

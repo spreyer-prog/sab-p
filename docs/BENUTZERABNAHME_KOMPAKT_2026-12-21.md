@@ -996,3 +996,7 @@ Prioritäten 1/2/5: .441 Schnelltests 52299492255 und Community 52299492266 comp
 
 ### 28.12.2026 – .443: belegte Zusatzkosten nach Einlagerung korrigieren (Kandidat)
 Benutzerprioritäten 1/2: .442 Community 628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-GUI PASS. Aktueller Zusatzkostennachweis nach Einlagerung, auch nach Auslieferung, mit unveränderlicher Kette, Belegbindung und Rollenprüfung. Verteilerauswertung zeigt gesamten aktuellen Wert und Differenz zum gebuchten Herstellwert; keine Lager-/Finanzbuchung. 21 isolierte Prüfungen bestanden (exakter Modellblob), native Regression erweitert, Kandidaten-CI/Enterprise-GUI offen. [Nachweis](STORED_COST_EVIDENCE_19.0.5.178.443.md).
+
+
+### 28.12.2026 – .444: native Bestands- und Werthistorie mit aufgeteilter Kostenabweichung (Kandidat)
+Prioritäten 1/2: .443 Community 628 native Tests ohne Fehler, alle Aggregationsproben, Mindestbestand und Community-GUI PASS. Neuer rollenbeschränkter direkter Einstieg in tatsächliche Fertigproduktbewegungen, native Restmengen/-werte und rechnerische Aufteilung der belegten Herstellwertabweichung auf Bestand und ausgelieferte Menge bei eindeutigem unverändertem Bewertungsstand. Unklare Historien und Retouren ohne automatische Zuordnung. Acht isolierte Rechenprüfungen, Python-/XML-Fragmente erfolgreich; native Kandidaten-CI, finanzielle Wertkorrektur und Enterprise-GUI offen. [Nachweis](FINISHED_VALUE_HISTORY_19.0.5.178.444.md).

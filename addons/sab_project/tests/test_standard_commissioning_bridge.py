@@ -389,6 +389,14 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(matched['status'], 'matched')
         self.assertAlmostEqual(matched['booked'], direct)
         self.assertAlmostEqual(matched['delta'], 0.0)
+        distribution = production._sab_stored_value_distribution()
+        self.assertEqual(distribution, {'stock_qty': int(output.quantity), 'delivered_qty': 0,
+            'stock_delta': 0.0, 'delivered_delta': 0.0})
+        history = production.action_sab_view_finished_value_history()
+        self.assertEqual(Move.search(history['domain']), output)
+        self.assertFalse(history['context']['edit'])
+        with self.assertRaises(AccessError):
+            production.with_user(self.env.ref('base.public_user')).action_sab_view_finished_value_history()
         self.assertEqual(output.location_id, source)
         self.assertEqual(output.location_dest_id, warehouse.lot_stock_id)
         self.assertEqual(Move.search_count([]), move_count + 1)
@@ -489,6 +497,13 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertAlmostEqual(own['finished_value'], direct)
         self.assertAlmostEqual(own['current_total'], direct + 160.0)
         self.assertAlmostEqual(own['total_delta'], 160.0)
+        history = production.action_sab_view_finished_value_history()
+        self.assertEqual(Move.search(history['domain']), output | picking.move_ids)
+        distribution = production._sab_stored_value_distribution()
+        self.assertEqual(distribution, {'stock_qty': 0, 'delivered_qty': int(output.quantity),
+            'stock_delta': 0.0, 'delivered_delta': 160.0})
+        production.invalidate_recordset(['sab_stored_cost_status', 'sab_can_record_stored_costs'])
+        self.assertIn('Rechnerische Wertabweichung', production.sab_stored_cost_status)
         self.assertAlmostEqual(output.value, direct)
         self.assertAlmostEqual(picking.move_ids.value, direct)
         self.assertEqual(Move.search_count([]), before_count)

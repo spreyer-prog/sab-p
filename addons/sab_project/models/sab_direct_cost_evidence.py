@@ -28,6 +28,22 @@ def _stored_cost_delta(booked, current, currency):
     return currency.round(delta) if isfinite(delta) else None
 
 
+def _stored_cost_distribution(booked, current, quantity, remaining, currency):
+    """Split the documented difference, not a financial posting instruction."""
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+           for value in (booked, current, quantity, remaining)):
+        return None
+    if not quantity or quantity != int(quantity) or remaining != int(remaining) or remaining > quantity:
+        return None
+    delta = _stored_cost_delta(booked, current, currency)
+    stock = _stored_cost_delta(currency.round(booked * (remaining / quantity)),
+                              currency.round(current * (remaining / quantity)), currency)
+    if delta is None or stock is None:
+        return None
+    return {'stock_qty': int(remaining), 'delivered_qty': int(quantity - remaining),
+            'stock_delta': stock, 'delivered_delta': currency.round(delta - stock)}
+
+
 class DirectCostEvidence(models.Model):
     _name = 'sab.direct.cost.evidence'
     _description = 'Unveränderlicher Zusatzkostennachweis für Fertigprodukte'
@@ -177,10 +193,86 @@ class ProductionDirectCosts(models.Model):
                         'revision': evidence.revision, 'aux': currency.format(evidence.auxiliary),
                         'other': currency.format(evidence.other), 'user': evidence.reviewed_by_id.display_name,
                         'date': fields.Datetime.to_string(evidence.reviewed_at), 'reason': evidence.reason})
+                try:
+                    distribution = production._sab_stored_value_distribution()
+                except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                    distribution = None
+                if distribution is None:
+                    lines.append(_('Aufteilung Bestand / ausgeliefert ungeklärt; native Bestands- und Werthistorie prüfen.'))
+                else:
+                    lines.append(_('Rechnerische Wertabweichung: Lager %(stock_qty)s Stück: %(stock)s / ausgeliefert %(delivered_qty)s Stück: %(delivered)s') % {
+                        'stock_qty': distribution['stock_qty'], 'stock': currency.format(distribution['stock_delta']),
+                        'delivered_qty': distribution['delivered_qty'], 'delivered': currency.format(distribution['delivered_delta'])})
                 lines.append(_('Kostenklärung ohne Lager- oder Finanzbuchung.'))
                 production.sab_stored_cost_status = '\n'.join(lines)
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                 continue
+
+    def _sab_finished_value_history(self):
+        self.ensure_one()
+        order = self._sab_check_dispatch_navigation()
+        output = self._sab_finished_output_move()
+        if (len(output) != 1 or output.state != 'done' or output.company_id != order.company_id
+                or not output.product_id.sab_is_finished_switchboard
+                or output.product_id.company_id != order.company_id):
+            raise ValidationError(_('Eindeutiger Fertigproduktbeleg erforderlich.'))
+        Move = self.env['stock.move'].with_context({}, allowed_company_ids=[order.company_id.id]).with_company(order.company_id)
+        moves = Move.sudo().search([('product_id', '=', output.product_id.id)], order='date, id').with_env(Move.env)
+        moves.check_access('read')
+        if output not in moves or any(move.company_id != order.company_id for move in moves):
+            raise ValidationError(_('Fertigproduktbewegungen nicht eindeutig der aktiven Firma zugeordnet.'))
+        return output.with_env(Move.env), moves
+
+    def _sab_stored_value_distribution(self):
+        self.ensure_one()
+        order, output, snapshot = self._sab_stored_cost_scope()
+        native, moves = self._sab_finished_value_history()
+        if native != output:
+            return None
+        history = moves - native
+        active = history.filtered(lambda move: move.state != 'cancel')
+        quantity = dispatch_scope(self)['quantity']
+        if (any(move.sab_dispatch_production_id != self or move.origin_returned_move_id for move in active)
+                or (active and dispatch_state(self) != 'released')):
+            return None
+        _reserved, delivered, _available, review = _cabinet_history_totals(self, history, quantity)
+        if review:
+            return None
+        native.invalidate_recordset(['remaining_qty', 'remaining_value'], flush=False)
+        remaining = native.remaining_qty
+        physical = native.product_id.qty_available
+        currency = order.company_id.currency_id
+        booked = snapshot['total']
+        if (not isfinite(remaining) or not isfinite(physical) or remaining != physical
+                or remaining != quantity - delivered or not 0 <= remaining <= quantity):
+            return None
+        outgoing = active.filtered(lambda move: move.state == 'done')
+        if any(not move.is_out or not isfinite(move.value) or move.value < 0 for move in outgoing):
+            return None
+        stock_value = native.remaining_value
+        sent_value = sum(outgoing.mapped('value'))
+        if (not isfinite(stock_value) or stock_value < 0 or not isfinite(sent_value)
+                or currency.compare_amounts(stock_value, currency.round(booked * (remaining / quantity)))
+                or currency.compare_amounts(stock_value + sent_value, booked)):
+            return None
+        _source, direct = self._sab_finished_output_material_source()
+        evidence = self._sab_direct_cost_latest(stored=True)
+        auxiliary = evidence.auxiliary if evidence else snapshot['auxiliary']
+        other = evidence.other if evidence else snapshot['other']
+        current = direct + auxiliary + other
+        if not isfinite(current):
+            return None
+        return _stored_cost_distribution(booked, currency.round(current), quantity, remaining, currency)
+
+    def action_sab_view_finished_value_history(self):
+        self.ensure_one()
+        self._sab_check_finished_output_role()
+        _output, moves = self._sab_finished_value_history()
+        return {'type': 'ir.actions.act_window', 'name': _('Fertigprodukt: Bestands- und Werthistorie'),
+                'res_model': 'stock.move', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.view_sab_finished_value_history_list').id, 'list')],
+                'domain': [('id', 'in', moves.ids)],
+                'context': {'create': False, 'edit': False, 'delete': False}}
 
     def action_sab_open_stored_costs(self):
         self.ensure_one()
