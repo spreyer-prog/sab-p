@@ -8,7 +8,7 @@ from odoo import Command, _, api, fields, models
 from odoo.exceptions import ValidationError
 
 from .sab_cabinet_delivery import _cabinet_history_totals, _has_unlinked_customer_delivery
-from .sab_offer_calculation_group import checked_freight_line, require_full_freight_delivery
+from .sab_offer_calculation_group import checked_freight_line
 from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dispatch_rows
 from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_final_draft import _remaining_contract_line, _validate_final_draft, _lock_final_history_rows
@@ -93,6 +93,27 @@ class DeliveryInvoice(models.Model):
             raise ValidationError(_('Teilrechnung: Offene Vertragsmenge oder Restbetrag stimmt nicht.'))
         return expected
 
+    def _sab_delivery_freight_due(self, order, freight, *, lock=False):
+        """Assign a single contractual freight charge to the last completed delivery."""
+        self.ensure_one()
+        from .sab_ntg_delivery import _order_delivery_problem
+        problem = _order_delivery_problem(order, lock=lock)
+        docs = self.env['stock.picking'].sudo().search([
+            ('sab_dispatch_order_id', '=', order.id), ('state', '!=', 'cancel')])
+        booked = docs.filtered(lambda doc: doc.state == 'done')
+        if (self not in booked or docs.filtered('return_id')
+                or docs.move_ids.filtered(lambda move: move.state != 'cancel' and move.origin_returned_move_id)
+                or any(not doc._sab_booked_delivery_day() for doc in booked)):
+            raise ValidationError(_('Fracht: Lieferhistorie oder Rücknahmen bitte kaufmännisch prüfen.'))
+        if problem:
+            return False
+        last = booked.sorted(lambda doc: (doc.date_done, doc.id))[-1]
+        linked = self.env['account.move'].sudo().search([
+            (_SOURCE, '=', last.id), ('state', '!=', 'cancel')])
+        if len(linked) > 1 or any(freight not in move.invoice_line_ids.sale_line_ids for move in linked):
+            raise ValidationError(_('Fracht: Letzter Lieferschein hat bereits eine abweichende Rechnung. Bitte am Auftrag klären.'))
+        return self == last
+
     def _sab_delivered_contract_lines(self, order, existing):
         """Invoice exact delivered shares; returns and ambiguous prior bills still require review."""
         self.ensure_one()
@@ -142,12 +163,14 @@ class DeliveryInvoice(models.Model):
                         for m in active if m.state == 'done'}
                 split_by_header[header.id] = (qty, shipped, done)
         headers = jobs.bom_id.cabinet_line_id
+        has_documented_ntg = False
         for review in order.sab_purchase_ntg_review_ids:
             status = _review_overview_status(review, order)
             if status in ('cancelled', 'no_bill'):
                 continue
             if status != 'documented':
                 raise ValidationError(_('Offene Nachträge zuerst kaufmännisch klären.'))
+            has_documented_ntg = True
             if any(not entry.get('cabinet_origin_id') or entry['cabinet_origin_id'] in headers.ids
                    for entry in review.sab_purchase_ntg_approved_snapshot['lines']):
                 raise ValidationError(_('Dieser Lieferschein enthält Nachträge. Bitte die geprüfte Nachtragsabrechnung verwenden.'))
@@ -156,14 +179,15 @@ class DeliveryInvoice(models.Model):
         expected = {}
         freight = checked_freight_line(order)
         if freight:
-            all_headers = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
-            require_full_freight_delivery(all_headers, headers, bool(split_by_header))
-            if freight.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id != existing):
-                raise ValidationError(_('Fracht ist bereits einer Rechnung zugeordnet.'))
-            qty, net = _remaining_contract_line(freight, self.env['account.move'], existing)
-            if qty != 1 or order.currency_id.compare_amounts(net, freight.price_subtotal):
-                raise ValidationError(_('Fracht: Offene Vertragsmenge oder Nettobetrag stimmt nicht.'))
-            expected[freight.id] = (freight, qty, net)
+            if has_documented_ntg:
+                raise ValidationError(_('Fracht mit Nachträgen bitte am Auftrag kaufmännisch klären.'))
+            if self._sab_delivery_freight_due(order, freight, lock=True):
+                if freight.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id != existing):
+                    raise ValidationError(_('Fracht ist bereits einer Rechnung zugeordnet.'))
+                qty, net = _remaining_contract_line(freight, self.env['account.move'], existing)
+                if qty != 1 or order.currency_id.compare_amounts(net, freight.price_subtotal):
+                    raise ValidationError(_('Fracht: Offene Vertragsmenge oder Nettobetrag stimmt nicht.'))
+                expected[freight.id] = (freight, qty, net)
         selected = self.env['sale.order.line']
         for line in order.order_line.filtered(lambda row: not row.display_type) - freight:
             source = line.sab_calculation_source_line_id

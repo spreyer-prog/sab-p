@@ -6342,9 +6342,17 @@ class TestMaterialControl(TransactionCase):
     def test_sab_cabinet_delivery_object_discount_to_picking_xrechnung(self):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, from_picking=True)
 
-    def test_sab_cabinet_delivery_unallocated_freight_blocks_invoice(self):
-        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40,
+    def test_sab_cabinet_delivery_freight_return_blocks_invoice(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, freight=40,
                                                  expect_block=True, split=True)
+
+    def test_sab_cabinet_split_stock_delivery_freight_once(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, freight=40,
+                                                 from_picking=True, split=True)
+
+    def test_sab_cabinet_split_direct_delivery_freight_once(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, freight=40,
+                                                 from_picking=True, direct=True, split=True)
 
     def test_sab_cabinet_complete_stock_delivery_freight(self):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=10, freight=40, from_picking=True)
@@ -6470,7 +6478,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(picking.state, 'done')
         self.assertFalse(picking.sab_ntg_can_invoice or order.invoice_ids)
         if expect_block:
-            with self.assertRaisesRegex(ValidationError, 'Fracht'), self.env.cr.savepoint():
+            picking.action_sab_prepare_cabinet_return()
+            with self.assertRaisesRegex(ValidationError, 'Fracht|Rücknahmen'), self.env.cr.savepoint():
                 picking.action_sab_invoice_picking()
             self.assertFalse(order.invoice_ids)
             return
@@ -6482,14 +6491,15 @@ class TestMaterialControl(TransactionCase):
                     document.action_sab_dispatch_proposal()['res_id'])
                 self.assertFalse(proposal.blocked, proposal.blocked)
                 self.assertFalse(proposal.final)
-                self.assertAlmostEqual(proposal.contract_net * 2, order.amount_untaxed, places=2)
+                expected = (order.amount_untaxed - freight) / 2 + (freight if document != picking else 0)
+                self.assertAlmostEqual(proposal.contract_net, expected, places=2)
                 proposal.write({'confirmed': True, 'reason': 'SYN Teillieferung und Versand geprüft'})
                 return proposal.action_prepare()
 
             first = self.env['account.move'].browse(prepare_split_invoice(picking)['res_id'])
-            self.assertEqual(first.invoice_line_ids.sale_line_ids, contract)
+            self.assertEqual(first.invoice_line_ids.sale_line_ids, base_contract)
             self.assertEqual(first.invoice_line_ids.quantity, 2)
-            self.assertAlmostEqual(first.amount_untaxed * 2, order.amount_untaxed, places=2)
+            self.assertAlmostEqual(first.amount_untaxed * 2, order.amount_untaxed - freight, places=2)
             self.assertEqual(prepare_split_invoice(picking)['res_id'], first.id)
             if direct:
                 second_action = job.action_sab_dispatch_document()
@@ -6517,7 +6527,13 @@ class TestMaterialControl(TransactionCase):
             second = self.env['account.move'].browse(prepare_split_invoice(second_picking)['res_id'])
             self.assertNotEqual(first, second)
             self.assertEqual(second.invoice_line_ids.sale_line_ids, contract)
-            self.assertEqual(second.invoice_line_ids.quantity, 2)
+            self.assertEqual(second.invoice_line_ids.filtered(
+                lambda row: not row.sale_line_ids.sab_generated_freight).quantity, 2)
+            if freight:
+                charged = second.invoice_line_ids.filtered(lambda row: row.sale_line_ids == freight_line).ensure_one()
+                self.assertEqual(charged.quantity, 1)
+                self.assertAlmostEqual(charged.price_subtotal, freight, places=2)
+                self.assertEqual(freight_line.invoice_lines.move_id, second)
             self.assertAlmostEqual(first.amount_untaxed + second.amount_untaxed, order.amount_untaxed, places=2)
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 second.invoice_line_ids.quantity += 1

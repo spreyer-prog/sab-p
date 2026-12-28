@@ -6,7 +6,7 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_delivery_invoice import _exact_delivery_share
-from .sab_offer_calculation_group import checked_freight_line, require_full_freight_delivery
+from .sab_offer_calculation_group import checked_freight_line
 from .sab_production_dispatch import dispatch_quantity
 from .sab_ntg_delivery import _order_delivery_problem
 from .sab_ntg_offer_mail import _digest
@@ -235,16 +235,19 @@ class DispatchProposalPicking(models.Model):
             try:
                 if not freight or final or seen or source != origin:
                     raise ValidationError(_('Fracht mit Nachträgen bitte am Auftrag kaufmännisch klären.'))
-                require_full_freight_delivery(headers, delivered,
-                    any(approved != shipped for approved, shipped in delivered_counts.values()))
+                freight_due = self.sudo()._sab_delivery_freight_due(origin, freight, lock=lock)
             except ValidationError as exc:
                 blockers.append(str(exc))
             else:
                 amount = currency.round(freight.price_subtotal)
-                proposed.append(amount)
-                totals.append(amount)
-                notes.append(_('Fracht zum vollständig gelieferten Auftrag: %s') % currency.format(amount))
-                evidence.append(('freight', freight.id, amount))
+                if freight_due:
+                    proposed.append(amount)
+                    totals.append(amount)
+                    notes.append(_('Fracht zum letzten vollständig gebuchten Lieferschein: %s') % currency.format(amount))
+                    evidence.append(('freight', freight.id, amount))
+                else:
+                    notes.append(_('Fracht bleibt dem letzten vollständig gebuchten Lieferschein vorbehalten.'))
+                    evidence.append(('freight-deferred', freight.id, amount))
         history = (origin | reviews).invoice_ids.filtered(lambda move: move.state == 'posted')
         if history:
             warnings.append(_('Bereits gebuchte Rechnungen oder Gutschriften vorhanden. Die Beträge oben sind vor Verrechnung.'))

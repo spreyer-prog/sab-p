@@ -944,3 +944,7 @@ Punkt 7: .428 Schnelltests grün, 616 native Odoo-Tests ohne Fehler und alle dre
 
 ### 28.12.2026 – .430: Fracht bei vollständiger Einzellieferung (Kandidat)
 Punkt 5/13: .429 Schnelltests und Community erfolgreich, gesamte Matrix-GUI und drei native Aggregationsproben PASS. Neue native Frachtserviceposition in normalen Angebotsentwürfen, vollständiger Lager-/Direktlieferschein mit Fracht im Rechnungsvorschlag, alte unklare Fracht und Teilmengen weiter gesperrt. Acht isolierte Helferprüfungen erfolgreich, native Kandidatenabnahme offen. [Nachweis](FREIGHT_COMPLETE_DELIVERY_19.0.5.178.430.md).
+
+
+### 28.12.2026 – .431: Einmalige Fracht auf letzter Lieferung (Kandidat)
+Punkt 5/13: .430 Schnelltests und Community erfolgreich (619 native Tests ohne Fehler, alle Aggregationsproben und Matrix-GUI PASS). Erste Teilrechnungen ohne Fracht; letzte tatsächlich gebuchte Lieferung bei vollständig geliefertem Auftrag übernimmt einmalig vereinbarte Vertragsfracht. Rücknahmen/unklare Historie und Fracht mit Nachträgen bleiben gesperrt. 11 isolierte Helferprüfungen erfolgreich, native Kandidatenabnahme/Enterprise-GUI offen. [Nachweis](FREIGHT_LAST_DELIVERY_19.0.5.178.431.md).
