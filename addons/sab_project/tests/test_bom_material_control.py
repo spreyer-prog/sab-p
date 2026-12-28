@@ -6154,12 +6154,22 @@ class TestMaterialControl(TransactionCase):
         run_quote_to_commissioned_output_xrechnung(self)
 
     def test_ntg_partial_multi_cabinet_delivery_to_posted_final(self):
-        """Two of three ready cabinets first. Invoice exactly UV1/UV3, then the open UV2 with its NTG."""
+        self._check_ntg_partial_multi_cabinet_delivery_to_posted_final()
+
+    def test_ntg_partial_stock_delivery_with_freight_to_posted_final(self):
+        self._check_ntg_partial_multi_cabinet_delivery_to_posted_final(freight=40)
+
+    def test_ntg_partial_direct_delivery_with_freight_to_posted_final(self):
+        self._check_ntg_partial_multi_cabinet_delivery_to_posted_final(freight=40, direct=True)
+
+    def _check_ntg_partial_multi_cabinet_delivery_to_posted_final(self, *, freight=0, direct=False):
+        """Two cabinets first; remaining cabinet, approved NTG and single freight in the final."""
+
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
         prepare_xrechnung(self, self.partner)
-        order = self.order(names=('UV1', 'UV2', 'UV3'))
+        order = self.order(names=('UV1', 'UV2', 'UV3'), sab_transport_cost=freight)
         cabinets = self.cabinets(order)
         package = self.package(order, cabinets)
         package.action_release_for_purchase()
@@ -6177,6 +6187,13 @@ class TestMaterialControl(TransactionCase):
         review.write({'sab_purchase_ntg_approval_reference': 'SYN Freigabe UV2'})
         review.action_sab_purchase_ntg_approve_customer()
         contract = order.order_line.filtered(lambda row: not row.display_type)
+        freight_line = contract.filtered('sab_generated_freight')
+        if freight:
+            self.assertEqual(len(freight_line), 1)
+            self.assertEqual(freight_line.product_uom_qty, 1)
+            self.assertAlmostEqual(freight_line.price_subtotal, freight, places=2)
+        else:
+            self.assertFalse(freight_line)
         supplement = review.order_line.filtered(
             lambda row: row.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id).ensure_one()
         income = self._ntg_invoice_accounts(order)
@@ -6197,6 +6214,8 @@ class TestMaterialControl(TransactionCase):
                 step.action_skip()
             job.action_mark_done()
             jobs[name] = job
+            if direct:
+                job.action_sab_release_for_dispatch()
             products[name] = self.env['product.product'].create({
                 'name': 'SYN Fertigprodukt %s' % name, 'type': 'consu', 'is_storable': True,
                 'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
@@ -6212,18 +6231,26 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual({name: row.available_quantity for name, row in rows.items()}, available)
             self.assertFalse(any(wizard.line_ids.mapped('quantity')))
             for name in selected:
-                rows[name].write({'quantity': 1, 'product_id': products[name].id})
+                rows[name].write({'quantity': 1} if direct else
+                                 {'quantity': 1, 'product_id': products[name].id})
             return wizard
 
         def reserve(wizard, selected):
-            picking = Picking.browse(wizard.action_sab_release_and_prepare_delivery()['res_id'])
-            self.assertEqual(wizard.action_sab_release_and_prepare_delivery()['res_id'], picking.id)
+            action = (wizard.action_sab_create_direct_delivery_draft if direct
+                      else wizard.action_sab_release_and_prepare_delivery)
+            picking = Picking.browse(action()['res_id'])
+            self.assertEqual(action()['res_id'], picking.id)
             self.assertEqual((picking.state, picking.sab_dispatch_order_id), ('draft', order))
             self.assertEqual(len(picking.move_ids), len(selected))
-            self.assertEqual({m.sab_dispatch_production_id.id: (m.product_id.id, m.product_uom_qty)
-                              for m in picking.move_ids}, {jobs[n].id: (products[n].id, 1) for n in selected})
-            picking.action_sab_reserve_cabinets()
-            self.assertEqual(picking.state, 'assigned')
+            if direct:
+                self.assertTrue(picking.sab_direct_dispatch)
+                self.assertEqual({m.sab_dispatch_production_id.id: m.product_uom_qty for m in picking.move_ids},
+                                 {jobs[n].id: 1 for n in selected})
+            else:
+                self.assertEqual({m.sab_dispatch_production_id.id: (m.product_id.id, m.product_uom_qty)
+                                  for m in picking.move_ids}, {jobs[n].id: (products[n].id, 1) for n in selected})
+                picking.action_sab_reserve_cabinets()
+                self.assertEqual(picking.state, 'assigned')
             return picking
 
         def stock():
@@ -6234,19 +6261,26 @@ class TestMaterialControl(TransactionCase):
         first = ('UV1', 'UV3')
         stale = selection(first, all_ready)
         partial = reserve(selection(first, all_ready), first)
-        self.assertEqual(jobs['UV2'].sab_dispatch_state, 'ready')
-        self.assertFalse(jobs['UV2'].sab_dispatch_approved_at)
+        self.assertEqual(jobs['UV2'].sab_dispatch_state, 'released' if direct else 'ready')
+        if not direct:
+            self.assertFalse(jobs['UV2'].sab_dispatch_approved_at)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
-            stale.action_sab_release_and_prepare_delivery()
+            if direct:
+                stale.action_sab_create_direct_delivery_draft()
+            else:
+                stale.action_sab_release_and_prepare_delivery()
         self.assertFalse(stale.picking_id)
         from odoo import fields
         # The first shipment was booked two days before today's final shipment.
         earlier = fields.Datetime.subtract(fields.Datetime.now(), days=2)
         with patch.object(fields.Datetime, 'now', return_value=earlier):
-            partial.action_sab_book_cabinets()
+            if direct:
+                partial.action_sab_confirm_direct_delivery()
+            else:
+                partial.action_sab_book_cabinets()
         self.assertEqual(partial.date_done, earlier)
         self.assertEqual(partial.state, 'done')
-        self.assertEqual(stock(), {'UV1': 0, 'UV2': 1, 'UV3': 0})
+        self.assertEqual(stock(), all_ready if direct else {'UV1': 0, 'UV2': 1, 'UV3': 0})
         self.assertFalse(partial.sab_ntg_can_invoice)
         self.assertTrue(partial.sab_ntg_delivery_notice)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -6255,8 +6289,21 @@ class TestMaterialControl(TransactionCase):
             order.action_sab_prepare_ntg_final_draft()
         self.assertFalse((order | review).invoice_ids)
         # UV2 and its supplement must not appear on the UV1/UV3 invoice.
-        first_bill = self.env['account.move'].browse(partial.action_sab_invoice_picking()['res_id'])
-        selected = contract.filtered(lambda row: row.sab_calculation_source_line_id.parent_cabinet_id.description in first)
+        def prepare_direct(document, *, final, expected):
+            proposal = self.env['sab.dispatch.proposal'].browse(
+                document.action_sab_dispatch_proposal()['res_id'])
+            self.assertFalse(proposal.blocked, proposal.blocked)
+            self.assertEqual(proposal.final, final)
+            self.assertAlmostEqual(proposal.contract_net, expected, places=2)
+            proposal.write({'confirmed': True, 'reason': 'SYN beauftragter Umfang und Fracht geprüft'})
+            return proposal.action_prepare()
+
+        selected = (contract - freight_line).filtered(
+            lambda row: row.sab_calculation_source_line_id.parent_cabinet_id.description in first)
+        action = (prepare_direct(partial, final=False, expected=sum(selected.mapped('price_subtotal')))
+                  if direct else partial.action_sab_invoice_picking())
+        first_bill = self.env['account.move'].browse(action['res_id'])
+        self.assertFalse(freight_line.invoice_lines)
         self.assertEqual(first_bill.invoice_line_ids.sale_line_ids, selected)
         self.assertEqual(len(selected), 2)
         self.assertEqual(partial.action_sab_invoice_picking()['res_id'], first_bill.id)
@@ -6293,9 +6340,10 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             first_bill.sab_invoice_cabinet_picking_id = False
         # A pending return after draft creation must block posting, even for an administrator.
-        with self.assertRaisesRegex(ValidationError, 'Rücknahmen'), self.env.cr.savepoint():
-            partial.action_sab_prepare_cabinet_return()
-            first_bill.action_post()
+        if not direct:
+            with self.assertRaisesRegex(ValidationError, 'Rücknahmen'), self.env.cr.savepoint():
+                partial.action_sab_prepare_cabinet_return()
+                first_bill.action_post()
         self.assertEqual(first_bill.state, 'draft')
         first_bill.action_post()
         self.assertEqual(first_bill.state, 'posted')
@@ -6304,16 +6352,27 @@ class TestMaterialControl(TransactionCase):
         last = reserve(selection(('UV2',), {'UV1': 0, 'UV2': 1, 'UV3': 0}), ('UV2',))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             partial.action_sab_invoice_delivered_order()
-        last.action_sab_book_cabinets()
-        last.action_sab_book_cabinets()
+        book = last.action_sab_confirm_direct_delivery if direct else last.action_sab_book_cabinets
+        book()
+        book()
         self.assertEqual(last.state, 'done')
         self.assertEqual(Picking.search([('sab_dispatch_order_id', '=', order.id)]), partial | last)
-        self.assertEqual(stock(), {'UV1': 0, 'UV2': 0, 'UV3': 0})
+        self.assertEqual(stock(), all_ready if direct else {'UV1': 0, 'UV2': 0, 'UV3': 0})
         self.assertEqual((order | review).invoice_ids, first_bill)
         self.assertTrue(last.sab_ntg_can_invoice)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             last.action_sab_invoice_picking()
-        final = self.env['account.move'].browse(last.action_sab_invoice_delivered_order()['res_id'])
+        action = (prepare_direct(last, final=True, expected=expected_net)
+                  if direct else last.action_sab_invoice_delivered_order())
+        final = self.env['account.move'].browse(action['res_id'])
+        if freight:
+            charged = final.invoice_line_ids.filtered(lambda line: line.sale_line_ids == freight_line).ensure_one()
+            self.assertEqual(charged.quantity, 1)
+            self.assertAlmostEqual(charged.price_subtotal, freight, places=2)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                charged.quantity += 1
+                final.action_sab_book_ntg_final()
+            self.assertEqual(charged.quantity, 1)
         self.assertEqual((final.state, final.sab_purchase_ntg_final_origin_id), ('draft', order))
         self.assertEqual(final.invoice_line_ids.sale_line_ids, (contract - selected) | supplement)
         self.assertNotEqual(first_bill.delivery_date, final.delivery_date)
@@ -6329,6 +6388,8 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(first_bill.amount_untaxed + final.amount_untaxed, expected_net, places=2)
         self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
         self.assertEqual((order | review).invoice_ids, first_bill | final)
+        if freight:
+            self.assertEqual(freight_line.invoice_lines.move_id, final)
         assert_xrechnung(self, final)
 
     def test_sab_cabinet_delivery_without_ntg_to_standard_xrechnung(self):

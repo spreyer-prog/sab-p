@@ -233,9 +233,11 @@ class DispatchProposalPicking(models.Model):
             proposed.append(price)
         if freight or source.sab_transport_cost:
             try:
-                if not freight or final or seen or source != origin:
-                    raise ValidationError(_('Fracht mit Nachträgen bitte am Auftrag kaufmännisch klären.'))
-                freight_due = self.sudo()._sab_delivery_freight_due(origin, freight, lock=lock)
+                if not freight or currency.compare_amounts(
+                        source.sab_transport_cost or 0.0, freight.price_subtotal):
+                    raise ValidationError(_('Fracht: Angebotsstand und verbindlicher Frachtbetrag weichen ab. Bitte am Auftrag klären.'))
+                freight_due = self.sudo()._sab_delivery_freight_scope(
+                    origin, freight, documented_ntg=bool(seen), final=final, lock=lock)
             except ValidationError as exc:
                 blockers.append(str(exc))
             else:
@@ -243,7 +245,9 @@ class DispatchProposalPicking(models.Model):
                 if freight_due:
                     proposed.append(amount)
                     totals.append(amount)
-                    notes.append(_('Fracht zum letzten vollständig gebuchten Lieferschein: %s') % currency.format(amount))
+                    notes.append((_('Verbindliche Fracht in der geprüften Schlussrechnung (vor Verrechnung): %s')
+                                  if final else _('Fracht zum letzten vollständig gebuchten Lieferschein: %s'))
+                                 % currency.format(amount))
                     evidence.append(('freight', freight.id, amount))
                 else:
                     notes.append(_('Fracht bleibt dem letzten vollständig gebuchten Lieferschein vorbehalten.'))

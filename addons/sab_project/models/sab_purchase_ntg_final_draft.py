@@ -886,7 +886,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             ntg_cabinets = {line.id: entry.get('cabinet_origin_id') for line, entry in pairs}
             cabinet_ids = {ntg_cabinets[line.id] if line.id in ntg_cabinets
                            else line.sab_calculation_source_line_id.parent_cabinet_id.id
-                           for line, qty, net in expected.values() if not line.is_downpayment}
+                           for line, qty, net in expected.values()
+                           if not line.is_downpayment and not line.sab_generated_freight}
             day = origin._sab_actual_delivery_day(cabinet_ids)
             if day and existing and existing.delivery_date != day:
                 raise ValidationError(_('Das Lieferdatum der Schlussrechnung stimmt nicht mit der Auslieferung überein.'))
