@@ -1,6 +1,7 @@
 """Operational order status based on SAB-P's existing stock-unit checks."""
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import SQL
 
 
 def _dashboard_usage_key(usages):
@@ -25,6 +26,37 @@ def _worklist_order(sort):
 
 class PurchaseOrderDashboard(models.Model):
     _inherit = "purchase.order"
+
+    def _order_field_to_sql(self, alias, field_name, direction, nulls, query):
+        if field_name != "sab_project_ids":
+            return super()._order_field_to_sql(alias, field_name, direction, nulls, query)
+        relation = self._fields[field_name]
+        self._check_field_access(relation, "read")
+        # Sort by all visible project references, never by a stored sudo snapshot.
+        projects = self.env["project.project"].with_context(active_test=False)
+        try:
+            visible_query = projects._search([
+                "|", ("company_id", "=", False), ("company_id", "in", self.env.companies.ids),
+            ])
+            project_id = projects._field_to_sql(projects._table, "id", visible_query)
+            reference = projects._field_to_sql(projects._table, "sab_project_reference", visible_query)
+            visible = visible_query.select(
+                SQL("%s AS project_id", project_id),
+                SQL("NULLIF(%s, '') AS project_key", reference),
+            )
+        except AccessError:
+            key = SQL("(SELECT NULL::text[])")
+        else:
+            key = SQL(
+                "(SELECT array_agg(DISTINCT visible.project_key ORDER BY visible.project_key) "
+                "FROM %s AS links JOIN (%s) AS visible ON visible.project_id = %s "
+                "WHERE %s = %s AND visible.project_key IS NOT NULL)",
+                SQL.identifier(relation.relation, to_flush=relation), visible,
+                SQL.identifier("links", relation.column2),
+                SQL.identifier("links", relation.column1), SQL.identifier(alias, "id"),
+            )
+        query._order_groupby.append(key)
+        return SQL("%s %s %s", key, direction, nulls if nulls.code else SQL("NULLS LAST"))
 
     sab_dashboard_closed = fields.Boolean(
         string="Erledigt", compute="_compute_sab_order_dashboard", store=True,

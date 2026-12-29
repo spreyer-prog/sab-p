@@ -255,3 +255,51 @@ class TestSabOrderDashboard(TransactionCase):
         self.assertFalse(normal.sab_dashboard_vendor_label)
         self.assertEqual(first_order.state, 'draft')
         self.assertFalse(first_order.order_line)
+
+    def test_dashboard_project_sort_uses_only_readable_project_references(self):
+        projects = self.env["project.project"].create([
+            {"name": name, "company_id": self.env.company.id, "privacy_visibility": "employees"}
+            for name in ("SYN Sort hidden", "SYN Sort A", "SYN Sort B")
+        ]).sorted("sab_project_reference")
+        hidden, first, second = projects
+        buyer = new_test_user(
+            self.env, login="order_dashboard_project_sort",
+            groups="sab_project.group_sab_purchasing,project.group_project_user",
+        )
+        self.env["ir.rule"].create({
+            "name": "Synthetic project sorting visibility",
+            "model_id": self.env["ir.model"]._get_id("project.project"),
+            "domain_force": "[('id', '!=', %d)]" % hidden.id,
+            "perm_read": True, "perm_write": False, "perm_create": False, "perm_unlink": False,
+        })
+        visible = self.env["project.project"].with_user(buyer).search([("id", "in", projects.ids)])
+        self.assertEqual(set(visible.ids), {first.id, second.id})
+        Purchase = self.env["purchase.order"]
+
+        def order(projects):
+            return Purchase.create({
+                "partner_id": self.vendor.id, "sab_is_suite_order": True,
+                "sab_project_ids": [Command.set(projects.ids)],
+            })
+
+        only_second = order(second)
+        mixed = order(hidden | second)
+        only_first = order(first)
+        hidden_only = order(hidden)
+        free = order(self.env["project.project"])
+        orders = only_second | mixed | only_first | hidden_only | free
+        domain = [("id", "in", orders.ids)]
+        buyer_purchase = Purchase.with_user(buyer).with_context(sab_order_dashboard=True)
+        self.assertTrue(buyer_purchase.fields_get(
+            ["sab_project_ids"], attributes=["sortable"]
+        )["sab_project_ids"]["sortable"])
+        self.assertEqual(buyer_purchase.search(domain, order="sab_project_ids asc,id asc").ids,
+                         (only_first | only_second | mixed | hidden_only | free).ids)
+        self.assertEqual(buyer_purchase.search(domain, order="sab_project_ids desc,id asc").ids,
+                         (only_second | mixed | only_first | hidden_only | free).ids)
+        self.assertEqual(buyer_purchase.search(domain, order="sab_project_ids asc,id asc",
+                                               offset=1, limit=2).ids,
+                         (only_second | mixed).ids)
+        self.assertEqual(mixed.sab_project_ids, hidden | second)
+        self.assertTrue(all(o.state == "draft" for o in orders))
+        self.assertFalse(orders.order_line)
