@@ -1442,7 +1442,16 @@ class TestSabStandardStockUomBridge(TestSabStandardCommissioningBridge):
         output.create(dict(defaults, category_id=category.id, confirmed=True, costs_confirmed=True,
                            reason="SYN Keine Zusatzkosten")).action_book()
         self.env.invalidate_all()
-        self.assertEqual(first.sab_booking_output, "Eingelagert")
+        # Einlagerungsbeleg und Kundenlieferung sind getrennte Nachweise.
+        self.assertEqual(first.sab_finished_output_status, "Eingelagert")
+        self.assertEqual(first._sab_finished_output_move().state, "done")
+        self.assertEqual(first.sab_booking_output, "Erstellen")
+        self.assertGreater(first.sab_dispatch_approved_quantity, 0)
+        self.assertIn("0/%s geliefert" % first.sab_dispatch_approved_quantity,
+                      first.sab_booking_delivery_quantities)
+        self.assertIn("0 vorbereitet", first.sab_booking_delivery_quantities)
+        self.assertIn("%s auswählbar" % first.sab_dispatch_approved_quantity,
+                      first.sab_booking_delivery_quantities)
         self.assertFalse(first.sab_booking_editable or first.sab_booking_can_store)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             before_storage.write(dict(values, step_id=first.step_ids[0].id, confirmed=True))
