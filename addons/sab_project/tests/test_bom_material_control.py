@@ -1607,6 +1607,11 @@ class TestMaterialControl(TransactionCase):
     def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending, freight=0,
                                                                   last_unaffected=False, stock_affected=False,
                                                                   stock_unaffected=False):
+        review_audit_case = stock_affected or stock_unaffected
+        if review_audit_case:
+            from .material_xrechnung import assert_xrechnung, prepare_xrechnung
+            prepare_xrechnung(self, self.partner)
+            self.partner.vat = 'DE100007911'
         order, cabinet, review, source = self._single_dispatch_supplement(
             names=('UV1', 'UV2'), sab_transport_cost=freight)
         if not pending:
@@ -1682,6 +1687,17 @@ class TestMaterialControl(TransactionCase):
         if stock_unaffected:
             self.assertEqual(first_invoice, unchecked_partial)
             self.assertEqual(first_invoice.sab_dispatch_proposal_proof['picking_id'], first.id)
+        if review_audit_case:
+            proof = first_invoice.sab_dispatch_proposal_proof
+            self.assertEqual(proof['review_summary'], draft.summary)
+            self.assertEqual(proof['reviewer_name'], self.env.user.name)
+            self.assertEqual(proof['currency'], first_invoice.currency_id.name)
+            self.assertIn(draft.summary, first_invoice.sab_dispatch_proposal_audit)
+            self.assertIn('SYN Versandstand UV1 geprüft', first_invoice.sab_dispatch_proposal_audit)
+            self.assertEqual(first_invoice.sab_dispatch_proposal_audit_source_id, first)
+            self.assertEqual(first_invoice.action_sab_open_proposal_source()['res_id'], first.id)
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                first_invoice.write({'sab_dispatch_proposal_proof': {}})
         self.assertEqual(first_invoice.invoice_line_ids.sale_line_ids, selected)
         self.assertEqual(draft.action_prepare()['res_id'], first_invoice.id)
 
@@ -1714,6 +1730,9 @@ class TestMaterialControl(TransactionCase):
             first_invoice.action_post()
             self.assertEqual(first_invoice.state, 'posted')
 
+        if review_audit_case:
+            posted_proof = dict(first_invoice.sab_dispatch_proposal_proof)
+
         if stock_affected:
             self.assertTrue(first.sab_direct_dispatch)
             self.assertFalse(last.sab_direct_dispatch)
@@ -1739,6 +1758,21 @@ class TestMaterialControl(TransactionCase):
             self.assertAlmostEqual(freight_line.invoice_lines.price_subtotal, freight, places=2)
         self.assertAlmostEqual(first_invoice.amount_untaxed + final_invoice.amount_untaxed,
                                order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
+        if review_audit_case:
+            self.assertEqual(first_invoice.sab_dispatch_proposal_proof, posted_proof)
+            self.assertIn(posted_proof['review_summary'], first_invoice.sab_dispatch_proposal_audit)
+            self.assertEqual(final_invoice.sab_dispatch_proposal_proof['review_summary'], final.summary)
+            self.assertIn('SYN Beauftragung UV2 geprüft', final_invoice.sab_dispatch_proposal_audit)
+            self.assertEqual(final_invoice.sab_dispatch_proposal_audit_source_id, last)
+            self.assertEqual(final_invoice.action_sab_open_proposal_source()['res_id'], last.id)
+            with self.assertRaisesRegex(ValidationError, 'gebuchter Prüfnachweis'), self.env.cr.savepoint():
+                first_invoice._sab_record_proposal({}, 'SYN unzulässige Änderung')
+            self.assertEqual(first_invoice.sab_dispatch_proposal_proof, posted_proof)
+            view = self.env['account.move'].get_view(view_id=self.env.ref('account.view_move_form').id,
+                                                     view_type='form')
+            self.assertIn('sab_dispatch_proposal_audit', view['arch'])
+            assert_xrechnung(self, first_invoice)
+            assert_xrechnung(self, final_invoice)
 
     def test_native_purchase_ntg_final_from_booked_delivery(self):
         order, cabinet, review, source = self._single_dispatch_supplement()

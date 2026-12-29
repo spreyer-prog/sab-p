@@ -49,6 +49,43 @@ def _final_net_comparison(contract, posted, currency):
     return currency.round(posted), currency.round(contract - posted)
 
 
+def _dispatch_audit_text(proof):
+    """Display the saved review, never reconstruct a historical comparison."""
+    if not isinstance(proof, dict) or not proof.get('scope'):
+        return False
+    currency = proof.get('currency') or ''
+
+    def amount(key):
+        value = proof.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+            return _('Nicht nachgewiesen')
+        return ('%s %s' % (value, currency)).strip()
+
+    reviewer = proof.get('reviewer_name') or _('Benutzer-ID %s') % (proof.get('uid') or '—')
+    lines = [
+        _('Geprüfter Rechnungsvorschlag – gespeicherter Stand, keine erneute Prüfung.'),
+        _('Geprüft von: %s') % reviewer,
+        _('Prüfzeitpunkt (UTC): %s') % (proof.get('date') or '—'),
+        _('Angebotsstand netto: %s') % amount('proposed'),
+        _('Beauftragter Umfang netto: %s') % amount('contract'),
+        _('Rechnungsentwurf netto bei Prüfung: %s') % amount('net'),
+    ]
+    if not currency:
+        lines.append(_('Währung im älteren Prüfnachweis nicht gespeichert.'))
+    if proof.get('final') is True and proof.get('history_known') is True:
+        lines.extend([
+            _('Bereits gebucht netto bei Prüfung: %s') % amount('history_posted'),
+            _('Rechnerischer Vertragsrest bei Prüfung: %s') % amount('history_delta'),
+        ])
+    if proof.get('reason'):
+        lines.append(_('Prüfbegründung: %s') % proof['reason'])
+    if proof.get('review_summary'):
+        lines.extend(['', _('Gespeicherter Angebots-/Auftragsvergleich:'), proof['review_summary']])
+    else:
+        lines.append(_('Der vollständige Vergleichstext wurde in diesem älteren Prüfnachweis nicht gespeichert.'))
+    return '\n'.join(lines)
+
+
 def _sent_revision(review):
     """Only evidence for this exact PDF scope, never an outgoing or test message."""
     log = review.sab_ntg_external_log or []
@@ -389,7 +426,7 @@ class DispatchProposal(models.TransientModel):
         with self.env.cr.savepoint():
             picking = self.picking_id
             data = picking._sab_dispatch_proposal_values(lock=True)
-            if data['scope'] != self.scope or data['blocked']:
+            if data['scope'] != self.scope or data['summary'] != self.summary or data['blocked']:
                 raise ValidationError(data['blocked'] or _('Der Stand hat sich geändert. Bitte den Vorschlag erneut öffnen.'))
             reason = (self.reason or '').strip()
             if data['requires_confirmation'] and not (self.confirmed and reason):
@@ -407,6 +444,53 @@ class DispatchProposalInvoice(models.Model):
 
     sab_dispatch_proposal_proof = fields.Json(readonly=True, copy=False,
         groups='account.group_account_invoice,base.group_system')
+    sab_dispatch_proposal_audit = fields.Text(
+        string='Gespeicherter Rechnungsvorschlag', compute='_compute_sab_dispatch_proposal_audit',
+        compute_sudo=False, groups='account.group_account_invoice,base.group_system')
+    sab_dispatch_proposal_audit_source_id = fields.Many2one(
+        'stock.picking', string='Geprüfter Lieferschein', compute='_compute_sab_dispatch_proposal_audit',
+        compute_sudo=False, groups='account.group_account_invoice,base.group_system')
+
+    def _sab_dispatch_proposal_audit_source(self):
+        self.ensure_one()
+        empty = self.env['stock.picking']
+        proof = self.sab_dispatch_proposal_proof or {}
+        picking_id = proof.get('picking_id') if isinstance(proof, dict) else False
+        if (self.move_type != 'out_invoice' or self.company_id != self.env.company
+                or type(picking_id) is not int or picking_id <= 0):
+            return empty
+        source = empty.browse(picking_id).exists()
+        if not source or not source.has_access('read'):
+            return empty
+        try:
+            picking = self.sab_invoice_cabinet_picking_id
+            final = self.sab_purchase_ntg_final_origin_id
+            if (source.company_id != self.company_id or source.state != 'done' or source.return_id
+                    or not (picking or final) or (picking and picking != source)
+                    or (final and source.sab_dispatch_order_id != final)):
+                return empty
+        except AccessError:
+            return empty
+        return source
+
+    @api.depends(_PROOF, 'move_type', 'company_id', 'sab_invoice_cabinet_picking_id',
+                 'sab_purchase_ntg_final_origin_id')
+    @api.depends_context('uid', 'company', 'lang')
+    def _compute_sab_dispatch_proposal_audit(self):
+        for move in self:
+            move.sab_dispatch_proposal_audit = _dispatch_audit_text(move.sab_dispatch_proposal_proof)
+            move.sab_dispatch_proposal_audit_source_id = move._sab_dispatch_proposal_audit_source()
+
+    def action_sab_open_proposal_source(self):
+        self.ensure_one()
+        self.check_access('read')
+        source = self._sab_dispatch_proposal_audit_source()
+        if not source:
+            raise AccessError(_('Kein eindeutig zugeordneter, lesbarer Lieferschein im Prüfnachweis.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Geprüfter Lieferschein'),
+                'res_model': 'stock.picking', 'res_id': source.id, 'view_mode': 'form',
+                'views': [(self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id, 'form')],
+                'target': 'current', 'context': {'create': False}}
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -422,9 +506,15 @@ class DispatchProposalInvoice(models.Model):
     def _sab_record_proposal(self, data, reason):
         self.ensure_one()
         self.check_access('write')
+        if self.state != 'draft':
+            raise ValidationError(_('Ein gebuchter Prüfnachweis darf nicht geändert werden.'))
         record = dict(picking_id=data['picking_id'], scope=data['scope'], reason=reason,
                       uid=self.env.uid, date=fields.Datetime.to_string(fields.Datetime.now()),
-                      net=self.amount_untaxed, contract=data['contract_net'], proposed=data['proposal_net'])
+                      net=self.amount_untaxed, contract=data['contract_net'], proposed=data['proposal_net'],
+                      reviewer_name=self.env.user.name, currency=self.currency_id.name,
+                      final=data['final'], review_summary=data['summary'],
+                      history_known=data['history_known'], history_posted=data['history_posted'],
+                      history_delta=data['history_delta'])
         super(DispatchProposalInvoice, self).write({_PROOF: record})
 
     def _post(self, soft=True):
