@@ -81,8 +81,40 @@ def _original_message(order):
     return False
 
 
+class SaleOrderDispatchProposal(models.Model):
+    _inherit = 'sale.order'
+
+    sab_dispatch_proposal_picking_ids = fields.One2many(
+        'stock.picking', 'sab_dispatch_order_id', readonly=True, copy=False,
+        groups='account.group_account_invoice,base.group_system')
+
+
 class DispatchProposalPicking(models.Model):
     _inherit = 'stock.picking'
+
+    sab_dispatch_proposal_required = fields.Boolean(
+        compute='_compute_sab_dispatch_proposal_required', compute_sudo=False,
+        groups='account.group_account_invoice,base.group_system')
+
+    def _sab_dispatch_has_direct_delivery(self, order):
+        return bool(order and self.sudo().search_count([
+            ('sab_dispatch_order_id', '=', order.id), ('company_id', '=', order.company_id.id),
+            ('sab_direct_dispatch', '=', True), ('state', '=', 'done'),
+            ('return_id', '=', False)], limit=1))
+
+    @api.depends('sab_direct_dispatch', 'state', 'return_id', 'company_id', 'sab_dispatch_order_id',
+                 'sab_dispatch_order_id.sab_dispatch_proposal_picking_ids.state',
+                 'sab_dispatch_order_id.sab_dispatch_proposal_picking_ids.sab_direct_dispatch',
+                 'sab_dispatch_order_id.sab_dispatch_proposal_picking_ids.return_id')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_dispatch_proposal_required(self):
+        for picking in self:
+            order = picking.sab_dispatch_order_id
+            picking.sab_dispatch_proposal_required = bool(
+                picking.state == 'done' and not picking.return_id and order
+                and picking.company_id == self.env.company == order.company_id
+                and order.has_access('read')
+                and (picking.sab_direct_dispatch or picking._sab_dispatch_has_direct_delivery(order)))
 
     def action_sab_dispatch_proposal(self):
         self.ensure_one()
@@ -93,11 +125,13 @@ class DispatchProposalPicking(models.Model):
         self.check_access('read')
         order = self.sab_dispatch_order_id
         order._sab_check_ntg_invoice_draft_user()
-        if (not self.sab_direct_dispatch or self.state != 'done' or self.return_id
+        if (self.state != 'done' or self.return_id
                 or self.company_id != self.env.company or not order or order.company_id != self.company_id
                 or order.sab_purchase_ntg_review or order.state != 'sale'
                 or order.sab_offer_release_state != 'released' or self.sab_cabinet_report_review_reason()):
-            raise ValidationError(_('Bitte einen gebuchten Direktlieferschein des freigegebenen Kundenauftrags öffnen.'))
+            raise ValidationError(_('Bitte einen gebuchten SAB-P-Lieferschein des freigegebenen Kundenauftrags öffnen.'))
+        if not (self.sab_direct_dispatch or self._sab_dispatch_has_direct_delivery(order)):
+            raise ValidationError(_('Der Rechnungsvorschlag gilt für Direktlieferungen und deren gemischte Lieferaufträge.'))
         if lock:
             self.env.flush_all()
             (order | order.sudo().sab_purchase_ntg_review_ids.with_env(self.env))._sab_lock_bom_order()
@@ -308,7 +342,7 @@ class DispatchProposalPicking(models.Model):
 
 class DispatchProposal(models.TransientModel):
     _name = 'sab.dispatch.proposal'
-    _description = 'Rechnungsvorschlag zum Direktlieferschein'
+    _description = 'Rechnungsvorschlag zum SAB-P-Lieferschein'
 
     picking_id = fields.Many2one('stock.picking', string='Lieferschein', readonly=True, required=True, ondelete='cascade')
     currency_id = fields.Many2one('res.currency', readonly=True, required=True)
@@ -394,14 +428,12 @@ class DispatchProposalInvoice(models.Model):
             picking = move.sab_invoice_cabinet_picking_id
             final = move.sab_purchase_ntg_final_origin_id
             if not (picking and picking.sudo().sab_direct_dispatch) and not (
-                    final and self.env['stock.picking'].sudo().search_count([
-                        ('sab_direct_dispatch', '=', True), ('sab_dispatch_order_id', '=', final.id),
-                        ('state', '=', 'done'), ('return_id', '=', False)], limit=1)):
+                    final and self.env['stock.picking']._sab_dispatch_has_direct_delivery(final)):
                 continue
             proof = move.sudo().sab_dispatch_proposal_proof or {}
             source = self.env['stock.picking'].browse(proof.get('picking_id'))
             if not source or (picking and picking != source) or (final and source.sab_dispatch_order_id != final):
-                raise ValidationError(_('Bitte den Rechnungsvorschlag am Direktlieferschein prüfen.'))
+                raise ValidationError(_('Bitte den Rechnungsvorschlag am gebuchten SAB-P-Lieferschein prüfen.'))
             data = source._sab_dispatch_proposal_values(lock=True)
             if (data['blocked'] or data['scope'] != proof.get('scope') or data['final'] != bool(final)
                     or move.currency_id.compare_amounts(proof['net'], move.amount_untaxed)

@@ -1596,7 +1596,12 @@ class TestMaterialControl(TransactionCase):
         self._check_direct_delivery_unaffected_cabinet_before_ntg_final(
             pending=True, freight=40, last_unaffected=True)
 
-    def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending, freight=0, last_unaffected=False):
+    def test_mixed_delivery_stock_final_uses_checked_proposal(self):
+        self._check_direct_delivery_unaffected_cabinet_before_ntg_final(
+            pending=False, freight=40, stock_affected=True)
+
+    def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending, freight=0,
+                                                                  last_unaffected=False, stock_affected=False):
         order, cabinet, review, source = self._single_dispatch_supplement(
             names=('UV1', 'UV2'), sab_transport_cost=freight)
         if not pending:
@@ -1618,6 +1623,26 @@ class TestMaterialControl(TransactionCase):
                 step.action_done()
             job.action_mark_done()
             job.action_sab_release_for_dispatch()
+            if stock_affected and bom == cabinet:
+                warehouse = order.warehouse_id
+                finished = self.env['product.product'].create({
+                    'name': 'SYN fertige Verteilung Mischlieferung', 'type': 'consu', 'is_storable': True,
+                    'company_id': order.company_id.id, 'uom_id': self.env.ref('uom.product_uom_unit').id,
+                    'sab_is_finished_switchboard': True})
+                self.env['stock.quant']._update_available_quantity(finished, warehouse.lot_stock_id, 1)
+                action = order.action_sab_create_order_cabinet_delivery()
+                wizard = self.env[action['res_model']].browse(action['res_id'])
+                wizard.picking_type_id = warehouse.out_type_id
+                row = wizard.line_ids.filtered(lambda line: line.production_id == job).ensure_one()
+                row.write({'quantity': 1, 'product_id': finished.id})
+                picking = self.env['stock.picking'].browse(wizard.action_create_delivery_draft()['res_id'])
+                self.assertFalse(picking.sab_direct_dispatch)
+                picking.action_sab_reserve_cabinets()
+                picking.action_sab_book_cabinets()
+                self.assertEqual(picking.state, 'done')
+                self.assertEqual(self.env['stock.quant']._get_available_quantity(
+                    finished, warehouse.lot_stock_id), 0)
+                return picking
             picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
             picking.action_sab_confirm_direct_delivery()
             return picking
@@ -1672,12 +1697,23 @@ class TestMaterialControl(TransactionCase):
             first_invoice.action_post()
             self.assertEqual(first_invoice.state, 'posted')
 
+        if stock_affected:
+            self.assertTrue(first.sab_direct_dispatch)
+            self.assertFalse(last.sab_direct_dispatch)
+            self.assertTrue(last.sab_dispatch_proposal_required)
+            unchecked = self.env['account.move'].browse(last.action_sab_invoice_delivered_order()['res_id'])
+            with self.assertRaisesRegex(ValidationError, 'Rechnungsvorschlag'), self.env.cr.savepoint():
+                unchecked.action_sab_book_ntg_final()
+            self.assertEqual(unchecked.state, 'draft')
         final = proposal(last)
         self.assertTrue(final.final)
         self.assertFalse(final.blocked, final.blocked)
         final.write({'confirmed': True, 'reason': 'SYN Beauftragung UV2 geprüft'})
         final_invoice = self.env['account.move'].browse(final.action_prepare()['res_id'])
         self.assertEqual(final_invoice.invoice_line_ids.sale_line_ids, (contract - selected) | supplement)
+        if stock_affected:
+            self.assertEqual(final_invoice, unchecked)
+            self.assertEqual(final_invoice.sab_dispatch_proposal_proof['picking_id'], last.id)
         final_invoice.action_sab_book_ntg_final()
         self.assertEqual(final_invoice.state, 'posted')
         if freight and last_unaffected:
