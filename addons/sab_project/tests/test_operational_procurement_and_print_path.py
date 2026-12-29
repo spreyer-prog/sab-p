@@ -238,6 +238,9 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
         # fresh synthetic, unbooked requirement. Roll back the entire probe.
         probe = requirements[0]
         self.assertFalse(probe.stock_movement_ids or probe.odoo_purchase_line_id)
+        # The public write guard must remain effective; recompute through the ORM.
+        with self.assertRaises(AccessError):
+            package.write({"sab_buy_done": True})
         with self.assertRaisesRegex(RuntimeError, "rollback synthetic scope probe"), self.env.cr.savepoint():
             self.env.flush_all()
             self.env.cr.execute("UPDATE sab_purchase_requirement SET quantity=%s WHERE id=%s",
@@ -247,7 +250,9 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             self.env.flush_all()
             self.assertEqual(package.sab_buy_scope_issue_count, 1)
             with patch.object(type(package), "_sab_demand_covered", return_value=True):
-                package._compute_sab_buy_done()
+                self.env.add_to_compute(package._fields["sab_buy_done"], package)
+                package.flush_recordset(["sab_buy_done"])
+                package.invalidate_recordset(["sab_buy_done"])
                 self.assertFalse(package.sab_buy_done)
             issue_row = next(row for row in order_queue.sab_procurement_worklist(
                 query=package.procurement_reference)["rows"] if row["id"] == package.id)

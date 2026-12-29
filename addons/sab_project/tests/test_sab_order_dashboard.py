@@ -134,6 +134,11 @@ class TestSabOrderDashboard(TransactionCase):
         extra.catalog_product_id = product.id
         extra._onchange_catalog_product_id()
         self.assertEqual(extra.article_id.id, article.id)
+        # Supplier selection must not silently classify a free material row.
+        with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
+            extra.action_add()
+        self.assertFalse(order.order_line)
+        extra.usage = 'stock'
         extra.action_add()
         self.assertEqual(order.order_line.product_id.id, product.id)
         self.assertEqual(order.order_line.price_unit, 17.5)

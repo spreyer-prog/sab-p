@@ -125,8 +125,13 @@ class TestSabPurchaseCostReview(TransactionCase):
         self.assertEqual(set(review.selection[1]), set(reqs.ids))
         self.assertFalse(reqs.odoo_purchase_order_id)
         self.assertEqual((cabinet.sab_material_baseline, cabinet.sab_material_release_rows), frozen)
-        with self.assertRaises(ValidationError):
-            package._sab_check_changeable_material(package.line_ids)
+        # An untouched automatically planned job is not manufacturing history.
+        production = cabinet.production_order_ids
+        self.assertEqual(len(production), 1)
+        self.assertTrue(production.sab_planned_from_release)
+        self.assertEqual(production.state, 'planned')
+        self.assertFalse(cabinet._sab_production_blocked_bom_ids())
+        self.assertEqual(package._sab_check_changeable_material(package.line_ids), reqs)
         review.action_order()
         orders = reqs.odoo_purchase_order_id
         self.assertEqual(len(orders), 2)
@@ -134,6 +139,15 @@ class TestSabPurchaseCostReview(TransactionCase):
         self.assertFalse(orders.picking_ids)
         linked = scope.action_sab_matrix_linked_orders()
         self.assertEqual(orders.search(linked['domain']), orders)
+        # A real linked order still blocks rewriting material, even in draft.
+        with self.assertRaisesRegex(ValidationError, 'Bestellung'):
+            package._sab_check_changeable_material(package.line_ids)
+        # Actual production evidence, unlike mere planning, independently locks the cabinet.
+        production.action_prepare_production_documents()
+        self.assertTrue(production.document_ids)
+        self.assertEqual(cabinet._sab_production_blocked_bom_ids(), set(cabinet.ids))
+        with self.assertRaisesRegex(ValidationError, 'Fertigungsauftrag'):
+            package._sab_check_material_production(cabinet)
 
     def test_minimum_stock_opt_in_once_per_product(self):
         self.product.write({'minimum_stock_quantity': 5})
