@@ -13,6 +13,8 @@ from .sab_receipt_cost import check_receipt_company_currency, project_purchase_n
 from .sab_project_controlling import _contract_basis
 from .sab_finished_output import _read_reviewed_output_costs, _finished_cost_reconciliation_text
 from .sab_production_cost_review import _confirmed_labor_cost
+from .sab_cabinet_delivery import _cabinet_history_totals, _direct_dispatch_product_valid
+from .sab_production_dispatch import dispatch_scope, dispatch_state
 
 
 def _sum_known(values):
@@ -334,6 +336,56 @@ class SaleOrderCabinetEvaluation(models.Model):
         except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
             return empty, {}, _('NTG-Planzeit nicht eindeutig / nicht lesbar')
 
+    def _sab_cabinet_evaluation_dispatch_quantities(self, production):
+        """Verify physical and linked delivery quantities independently of valuation."""
+        order = production._sab_check_dispatch_navigation()
+        quantity = dispatch_scope(production)['quantity']
+        if not quantity:
+            raise ValidationError(_('Verteilermenge nicht eindeutig.'))
+        linked = self.env['stock.move'].sudo().search([
+            ('sab_dispatch_production_id', '=', production.id),
+        ]).with_env(self.env)
+        linked.check_access('read')
+        linked.picking_id.check_access('read')
+        output = production._sab_finished_output_move()
+        release = dispatch_state(production)
+        if output:
+            native, moves = production._sab_finished_value_history()
+            history = (moves - native).with_env(self.env)
+            if (native != output or native.quantity != quantity or not native.is_in
+                    or native.product_uom != native.product_id.uom_id
+                    or not native.sab_finished_booked_by_id or linked - history):
+                raise ValidationError(_('Einlagerungs- oder Lieferzuordnung nicht eindeutig.'))
+            history.picking_id.check_access('read')
+            active = history.filtered(lambda move: move.state != 'cancel')
+            if (release not in ('ready', 'released') or (active and release != 'released')
+                    or any(move.sab_dispatch_production_id != production
+                           or move.picking_id.sab_direct_dispatch for move in active)):
+                raise ValidationError(_('Fertigproduktbewegungen nicht eindeutig.'))
+            route = _('Einlagerung / Lagerlieferung')
+        else:
+            history = linked
+            active = history.filtered(lambda move: move.state != 'cancel')
+            if not active:
+                return {}
+            if (release != 'released'
+                    or any(not move.picking_id.sab_direct_dispatch
+                           or not _direct_dispatch_product_valid(order.company_id, move.product_id)
+                           for move in active)):
+                raise ValidationError(_('Direktlieferungsnachweis nicht eindeutig.'))
+            route = _('Direktlieferung ohne Einlagerung')
+        reserved, delivered, _available, review = _cabinet_history_totals(production, history, quantity)
+        if review:
+            raise ValidationError(_('Lieferhistorie nicht eindeutig.'))
+        result = dict(delivery_mode='stock' if output else 'direct',
+                      delivery_route=route, delivered_qty=delivered,
+                      reserved_delivery_qty=reserved, open_delivery_qty=quantity - delivered)
+        if output:
+            physical = native.product_id.qty_available
+            if isfinite(physical) and physical == quantity - delivered:
+                result['stock_qty'] = physical
+        return result
+
     def _sab_cabinet_evaluation_rows(self, orders):
         env = self.env
         rows = []
@@ -362,6 +414,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
                        'ntg_status': ntg_status, 'finished_value': None, 'native_finished_value': None, 'native_delta': None, 'auxiliary_actual': None, 'other_actual': None,
                        'stock_qty': None, 'delivered_qty': None, 'stock_delta': None, 'delivered_delta': None,
+                       'delivery_mode': None, 'delivery_route': _('Kein eindeutiger Liefernachweis'),
+                       'reserved_delivery_qty': None, 'open_delivery_qty': None,
                        'finance_review': _('Kein nachgewiesener Einlagerungsbeleg'),
                        'current_direct': None, 'current_total': None, 'total_delta': None, 'extra_reference': _('Nicht nachgewiesen'),
                        'material': _sum_known(items.mapped('material_purchase_total')),
@@ -382,6 +436,10 @@ class SaleOrderCabinetEvaluation(models.Model):
                         row['ordered'], row['uncertain'] = None, True
                         row['receipt_rows'] = []
                 if production:
+                    try:
+                        row.update(self._sab_cabinet_evaluation_dispatch_quantities(production))
+                    except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                        pass
                     row['state'] = dict(production._fields['state']._description_selection(env)).get(production.state, production.state)
                     try:
                         entries = env['sab.time.entry'].sudo().search([
@@ -553,7 +611,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                         row['extra_reference'],
                         _finished_cost_reconciliation_text(row['cost_reconciliation'], cost_currency),
                         _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'])))
-                    finished_rows.append((label, pieces(row['stock_qty']), pieces(row['delivered_qty']),
+                    finished_rows.append((label, row['delivery_route'],
+                        _('Nicht anwendbar') if row['delivery_mode'] == 'direct' else pieces(row['stock_qty']),
+                        pieces(row['delivered_qty']), pieces(row['reserved_delivery_qty']), pieces(row['open_delivery_qty']),
                         _money(row['stock_delta'], cost_currency), _money(row['delivered_delta'], cost_currency),
                         row['finance_review']))
                     for detail in row['receipt_rows']:
@@ -597,9 +657,12 @@ class SaleOrderCabinetEvaluation(models.Model):
                         _currency_total_text(rows, 'cost_currency', lambda members, currency:
                             _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
                                 currency, any(member['uncertain'] for member in members)))))
-                    finished_rows.append((_('Gesamt'),
-                        _subtotal_text((row['stock_qty'] for row in rows), pieces),
+                    stock_rows = [row for row in rows if row['delivery_mode'] != 'direct']
+                    finished_rows.append((_('Gesamt'), '',
+                        _subtotal_text((row['stock_qty'] for row in stock_rows), pieces) if stock_rows else _('Nicht anwendbar'),
                         _subtotal_text((row['delivered_qty'] for row in rows), pieces),
+                        _subtotal_text((row['reserved_delivery_qty'] for row in rows), pieces),
+                        _subtotal_text((row['open_delivery_qty'] for row in rows), pieces),
                         money_total('stock_delta'), money_total('delivered_delta'),
                         _('Prüfentscheidung je Verteiler; keine automatische Verrechnung')))
                     time_rows.append((_('Gesamt'), '', hours_total('planned'), hours_total('ntg_planned'),
@@ -637,7 +700,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Aktuell nachgewiesene Direktkosten'), _('Aktuell belegte Herstellkosten (Direkt + Zusatz)'),
                             _('Abweichung zum ursprünglichen Herstellwert'), _('Rechnerische Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
                     _('Fertigproduktbestand und kaufmännischer Prüfstand'),
-                    _table([_('Auftrag / Verteiler'), _('Lagerstückzahl'), _('Ausgelieferte Stückzahl'),
+                    _table([_('Auftrag / Verteiler'), _('Lieferweg / Nachweis'), _('Lagerstückzahl'), _('Netto ausgeliefert'),
+                            _('Lieferentwürfe'), _('Offen inkl. Entwürfe'),
                             _('Lagerwertabweichung'), _('Rechnerische Lieferwertabweichung'),
                             _('Kaufmännischer Prüfstand')], finished_rows),
                     _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),

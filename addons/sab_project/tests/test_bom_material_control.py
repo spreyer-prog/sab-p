@@ -6560,7 +6560,20 @@ class TestMaterialControl(TransactionCase):
                 unlinked = order._create_invoices()
                 unlinked.action_post()
             self.assertFalse(order.invoice_ids)
+            draft_quantities = order._sab_cabinet_evaluation_dispatch_quantities(job)
+            self.assertEqual(draft_quantities['delivery_mode'], 'direct')
+            self.assertEqual(draft_quantities['delivered_qty'], 0)
+            self.assertEqual(draft_quantities['reserved_delivery_qty'], 1)
+            self.assertEqual(draft_quantities['open_delivery_qty'], 2 if split else 1)
             picking.action_sab_confirm_direct_delivery()
+            quantities = order._sab_cabinet_evaluation_dispatch_quantities(job)
+            self.assertEqual(quantities['delivered_qty'], 1)
+            self.assertEqual(quantities['reserved_delivery_qty'], 0)
+            self.assertEqual(quantities['open_delivery_qty'], 1 if split else 0)
+            self.assertNotIn('stock_qty', quantities)
+            evaluation = order._sab_cabinet_evaluation_rows(order)[0]
+            self.assertEqual(evaluation['delivered_qty'], 1)
+            self.assertIsNone(evaluation['stock_qty'])
         else:
             # Separate synthetic stock fixture, independent of production costing.
             product = self.env['product.product'].create({
@@ -6612,6 +6625,8 @@ class TestMaterialControl(TransactionCase):
                     second_wizard.action_sab_create_direct_delivery_draft()['res_id'])
                 self.assertNotEqual(second_picking, picking)
                 second_picking.action_sab_confirm_direct_delivery()
+                quantities = order._sab_cabinet_evaluation_dispatch_quantities(job)
+                self.assertEqual((quantities['delivered_qty'], quantities['open_delivery_qty']), (2, 0))
             else:
                 action = order.action_sab_create_order_cabinet_delivery()
                 delivery = self.env[action['res_model']].browse(action['res_id'])

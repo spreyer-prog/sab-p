@@ -2915,6 +2915,12 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(wizard.line_ids.product_id, move.product_id)
         self.assertEqual(wizard.line_ids.eligible_product_ids, move.product_id)
         rows = {r['name']: r for r in order._sab_cabinet_evaluation_rows(order)}
+        self.assertEqual(rows['UV1']['delivery_mode'], 'stock')
+        self.assertEqual(rows['UV1']['stock_qty'], 3)
+        self.assertEqual(rows['UV1']['delivered_qty'], 0)
+        self.assertEqual(rows['UV1']['reserved_delivery_qty'], 0)
+        self.assertEqual(rows['UV1']['open_delivery_qty'], 3)
+        self.assertIsNone(rows['UV2']['delivered_qty'])
         self.assertEqual(rows['UV1']['finished_value'], 300.0)
         self.assertEqual(rows['UV1']['auxiliary_actual'], 30.0)
         self.assertEqual(rows['UV1']['other_actual'], 70.0)
