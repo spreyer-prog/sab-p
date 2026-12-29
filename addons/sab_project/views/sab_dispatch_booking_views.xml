@@ -29,6 +29,10 @@
                 <field name="sab_booking_material" decoration-warning="sab_booking_needs_material" groups="project.group_project_manager"/>
                 <field name="sab_booking_time" decoration-warning="sab_booking_needs_time" groups="project.group_project_manager"/>
                 <field name="sab_booking_output" widget="badge" groups="project.group_project_manager"/>
+                <field name="sab_booking_delivery_quantities" optional="show" groups="project.group_project_manager"/>
+                <field name="sab_finished_output_status" string="Einlagerung" optional="show" groups="project.group_project_manager"/>
+                <field name="sab_can_open_finished_output" column_invisible="True" groups="project.group_project_manager"/>
+                <field name="sab_finished_output_move_id" column_invisible="True" groups="project.group_project_manager"/>
                 <field name="sab_dispatch_approved_at" optional="hide" groups="project.group_project_manager"/>
                 <field name="sab_booking_warehouse" column_invisible="True" groups="project.group_project_manager"/>
                 <field name="document_count" column_invisible="True" groups="project.group_project_manager"/>
@@ -43,6 +47,10 @@
                         confirm="Alle beauftragten Schränke dieses Verteilers sind physisch fertig. Technische Freigabe erteilen? Ausstehende Buchungen bleiben offen. Es wird keine Lieferung gebucht."/>
                 <button name="action_sab_dispatch_document" type="object" string="Lieferschein" class="btn-primary"
                         groups="project.group_project_manager" invisible="not sab_can_open_dispatch or sab_dispatch_state != 'released'"/>
+                <button name="action_sab_open_finished_output" type="object" string="Einlagern" title="Fertigprodukt optional einlagern"
+                        groups="project.group_project_manager" invisible="not sab_can_open_finished_output"/>
+                <button name="action_sab_view_finished_output" type="object" icon="fa-archive" title="Einlagerungsbeleg"
+                        groups="project.group_project_manager" invisible="not sab_finished_output_move_id or not sab_can_open_dispatch"/>
                 <button name="action_prepare_production_documents" type="object" icon="fa-file-text-o" title="Protokolle vorbereiten"
                         groups="project.group_project_manager" invisible="document_count or state == 'cancel'"/>
                 <button name="action_view_production_documents" type="object" icon="fa-folder-open-o" title="Protokolle öffnen"
@@ -69,6 +77,7 @@
                         <strong>Auslieferungsfreigabe · <field name="sab_dispatch_cabinet_name" class="oe_inline"/></strong>
                         <field name="sab_booking_output" widget="badge" class="oe_inline"/>
                     </div>
+                    <field name="sab_booking_delivery_quantities" nolabel="1" class="w-100" invisible="not sab_booking_delivery_quantities"/>
                     <field name="sab_booking_note" nolabel="1" class="w-100"/>
                     <field name="sab_booking_needs_material" invisible="1"/>
                     <field name="sab_booking_editable" invisible="1"/>

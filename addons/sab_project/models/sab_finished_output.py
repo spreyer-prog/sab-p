@@ -197,6 +197,9 @@ class NativeFinishedOutputLine(models.Model):
 class ProductionFinishedOutput(models.Model):
     _inherit = 'sab.production.order'
 
+    sab_dispatch_history_move_ids = fields.One2many('stock.move', 'sab_dispatch_production_id',
+        string='Verknüpfte Lieferbewegungen', readonly=True, copy=False, groups='stock.group_stock_user')
+
     sab_can_manage_finished_output = fields.Boolean(compute='_compute_sab_finished_output',
         compute_sudo=False, groups='project.group_project_manager')
     sab_can_open_finished_output = fields.Boolean(compute='_compute_sab_finished_output',
@@ -219,7 +222,7 @@ class ProductionFinishedOutput(models.Model):
             ('sab_dispatch_production_id', '=', self.id), ('state', '!=', 'cancel')], limit=1))
 
     @api.depends_context('uid', 'company')
-    @api.depends('state', 'bom_id', 'finished_at', 'sab_dispatch_state')
+    @api.depends('state', 'bom_id', 'finished_at', 'sab_dispatch_state', 'sab_dispatch_history_move_ids.state')
     def _compute_sab_finished_output(self):
         for production in self:
             production.sab_can_manage_finished_output = bool(

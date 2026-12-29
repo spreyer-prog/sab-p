@@ -4,7 +4,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.misc import formatLang
 
 from .sab_production_dispatch import dispatch_state
-from .sab_cabinet_delivery import _cabinet_selection_totals
+from .sab_cabinet_delivery import _cabinet_selection_totals, _has_unlinked_customer_delivery
 
 
 _BOOKING = dict(compute='_compute_sab_dispatch_booking', compute_sudo=False,
@@ -17,6 +17,7 @@ class DispatchBooking(models.Model):
     sab_booking_material = fields.Char(string='Entnahmen', **_BOOKING)
     sab_booking_time = fields.Char(string='Ist-Zeit', **_BOOKING)
     sab_booking_output = fields.Char(string='Lieferschein', **_BOOKING)
+    sab_booking_delivery_quantities = fields.Char(string='Liefermengen', **_BOOKING)
     sab_booking_note = fields.Text(string='Buchungsstand', **_BOOKING)
     sab_booking_warehouse = fields.Boolean(**_BOOKING)
     sab_booking_editable = fields.Boolean(**_BOOKING)
@@ -63,7 +64,12 @@ class DispatchBooking(models.Model):
     @api.depends('sab_dispatch_state', 'project_id.active', 'sab_finished_output_move_id',
                  'bom_id.sab_source_package_ids.purchase_requirement_ids.stock_movement_ids.quantity',
                  'bom_id.sab_source_package_ids.purchase_requirement_ids.state',
-                 'bom_id.sab_source_package_ids.purchase_release_state')
+                 'bom_id.sab_source_package_ids.purchase_release_state',
+                 'sab_dispatch_history_move_ids.state', 'sab_dispatch_history_move_ids.product_uom_qty',
+                 'sab_dispatch_history_move_ids.quantity', 'sab_dispatch_history_move_ids.origin_returned_move_id',
+                 'sab_dispatch_history_move_ids.returned_move_ids.state', 'sab_dispatch_history_move_ids.picking_id.state',
+                 'sab_dispatch_history_move_ids.picking_id.sab_dispatch_booked_at',
+                 'sab_dispatch_history_move_ids.picking_id.sab_dispatch_booked_by_id')
     def _compute_sab_dispatch_booking(self):
         warehouse = (self.env.is_superuser() or self.env.user.has_group('base.group_system')
                      or self.env.user.has_group('sab_project.group_sab_warehouse'))
@@ -71,16 +77,22 @@ class DispatchBooking(models.Model):
             job.sab_booking_warehouse = warehouse
             job.sab_booking_material = job.sab_booking_time = job.sab_booking_output = False
             job.sab_booking_note = False
+            job.sab_booking_delivery_quantities = False
             job.sab_booking_editable = job.sab_booking_can_store = False
             job.sab_booking_needs_material = job.sab_booking_needs_time = False
             if not job.id or job.sab_dispatch_state not in ('ready', 'released'):
                 continue
             try:
                 job._sab_read_dispatch_bookings()
-                if job.sab_can_open_dispatch and not job.sab_finished_output_move_id:
-                    job.sab_booking_output = job._sab_dispatch_document_status()
+                if job.sab_can_open_dispatch and job.project_id.active:
+                    status, quantities = job._sab_dispatch_document_summary()
+                    job.sab_booking_output = status
+                    job.sab_booking_delivery_quantities = quantities
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                 job.sab_booking_material = _('Prüfen')
+                if job.sab_can_open_dispatch:
+                    job.sab_booking_output = _('Belege prüfen')
+                    job.sab_booking_delivery_quantities = False
                 job.sab_booking_note = _('Buchungsnachweise oder Zugriffsrechte prüfen. Keine automatische Buchung.')
                 job.sab_booking_can_store = False
 
@@ -91,7 +103,6 @@ class DispatchBooking(models.Model):
             return
         closed = self._sab_dispatch_booking_closed()
         if self.sab_finished_output_move_id:
-            self.sab_booking_output = self.sab_finished_output_status
             self.sab_booking_note = self.sab_finished_output_status
             return
         entries = self.env['sab.time.entry'].sudo().search([
@@ -145,21 +156,28 @@ class DispatchBooking(models.Model):
         notes.append(_('Lieferschein ohne Einlagerung. Die tatsächliche Auslieferung separat bestätigen.'))
         self.sab_booking_note = '\n'.join(notes)
 
-    def _sab_dispatch_document_status(self):
+    def _sab_dispatch_document_summary(self):
         self.ensure_one()
         if self.sab_dispatch_state == 'ready':
-            return _('Freigabe fehlt')
-        moves = self.env['stock.move'].search([('sab_dispatch_production_id', '=', self.id)])
-        _approved, reserved, delivered, remaining, review = _cabinet_selection_totals(self, moves, 'released')
-        if review:
-            return _('Belege prüfen')
+            return _('Freigabe fehlt'), False
+        moves = self.env['stock.move'].sudo().search([
+            ('sab_dispatch_production_id', '=', self.id)]).with_env(self.env)
+        moves.check_access('read')
+        approved, reserved, delivered, remaining, review = _cabinet_selection_totals(self, moves, 'released')
+        if review or not approved or _has_unlinked_customer_delivery(self.env, self.order_id):
+            return _('Belege prüfen'), False
+        quantities = _('%(delivered)s/%(approved)s geliefert · %(reserved)s vorbereitet · %(open)s auswählbar') % {
+            'delivered': delivered, 'approved': approved, 'reserved': reserved, 'open': remaining}
         if moves.filtered(lambda m: m.origin_returned_move_id and m.state not in ('done', 'cancel')):
-            return _('Rücknahme offen')
+            return _('Rücknahme offen'), quantities
         if reserved:
-            return _('Entwurf')
+            return (_('Teillieferung / Entwurf') if delivered else _('Entwurf')), quantities
         if delivered:
-            return _('Teillieferung') if remaining else _('Geliefert')
-        return _('Erstellen') if remaining else _('Belege prüfen')
+            return (_('Teillieferung') if remaining else _('Geliefert')), quantities
+        return (_('Erstellen') if remaining else _('Belege prüfen')), quantities
+
+    def _sab_dispatch_document_status(self):
+        return self._sab_dispatch_document_summary()[0]
 
     def action_sab_dispatch_document(self):
         """Open an existing note, or create one draft for the selected released cabinets."""

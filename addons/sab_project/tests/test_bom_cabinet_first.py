@@ -2928,6 +2928,71 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIsNone(rows['UV2']['finished_value'])
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             move.write({'sab_finished_cost_breakdown': {}})
+        # The inventory receipt and actual customer dispatch are distinct evidence.
+        # The existing native output fixture above isolates the material source;
+        # every subsequent picking, reservation, return and quant is native.
+        self.assertEqual(production.sab_finished_output_status, 'Eingelagert')
+        self.assertEqual(production.sab_booking_output, 'Erstellen')
+        self.assertIn('0/3 geliefert', production.sab_booking_delivery_quantities)
+        queue = self.env.ref('sab_project.view_sab_dispatch_booking_list')._get_combined_arch()
+        self.assertTrue(queue.xpath('//field[@name="sab_finished_output_status"]'))
+        self.assertTrue(queue.xpath('//field[@name="sab_booking_delivery_quantities"]'))
+        self.assertTrue(queue.xpath('//button[@name="action_sab_open_finished_output"]'))
+        self.assertTrue(queue.xpath('//button[@name="action_sab_view_finished_output"]'))
+
+        def stock_dispatch(selection, quantity):
+            selection.picking_type_id = order.warehouse_id.out_type_id
+            selection.line_ids.quantity = quantity
+            picking = self.env['stock.picking'].browse(selection.action_create_delivery_draft()['res_id'])
+            self.assertEqual(picking.state, 'draft')
+            self.assertIn('%s vorbereitet' % quantity, production.sab_booking_delivery_quantities)
+            picking.action_sab_reserve_cabinets()
+            picking.action_sab_book_cabinets()
+            self.assertEqual(picking.state, 'done')
+            self.assertEqual(production.sab_finished_output_status, 'Eingelagert')
+            return picking
+
+        def on_hand():
+            return sum(self.env['stock.quant'].search([
+                ('product_id', '=', move.product_id.id),
+                ('location_id', '=', move.location_dest_id.id)]).mapped('quantity'))
+
+        first = stock_dispatch(wizard, 1)
+        self.assertEqual(production.sab_booking_output, 'Teillieferung')
+        self.assertIn('1/3 geliefert', production.sab_booking_delivery_quantities)
+        remaining = self.env['sab.cabinet.delivery.wizard'].browse(
+            production.action_sab_prepare_cabinet_delivery()['res_id'])
+        self.assertEqual(remaining.line_ids.available_quantity, 2)
+        stock_dispatch(remaining, 2)
+        self.assertEqual(production.sab_booking_output, 'Geliefert')
+        self.assertIn('3/3 geliefert', production.sab_booking_delivery_quantities)
+        self.assertEqual(on_hand(), 0)
+
+        correction = self.env['stock.picking'].browse(first.action_sab_prepare_cabinet_return()['res_id'])
+        self.assertEqual(production.sab_booking_output, 'Rücknahme offen')
+        correction.action_sab_book_cabinets()
+        self.assertEqual(production.sab_booking_output, 'Teillieferung')
+        self.assertIn('2/3 geliefert', production.sab_booking_delivery_quantities)
+        self.assertIn('1 auswählbar', production.sab_booking_delivery_quantities)
+        self.assertEqual(on_hand(), 1)
+        self.assertEqual(production._sab_finished_output_move(), move)
+
+        # The other cabinet follows the direct route of the very same order.
+        other.step_ids.sorted('sequence')[0].action_done()
+        other.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+        other.action_mark_done()
+        other.action_sab_release_for_dispatch()
+        direct = self.env['stock.picking'].browse(other.action_sab_dispatch_document()['res_id'])
+        self.assertTrue(direct.sab_direct_dispatch)
+        self.assertEqual(other.sab_booking_output, 'Entwurf')
+        self.assertIn('0/1 geliefert', other.sab_booking_delivery_quantities)
+        direct.action_sab_confirm_direct_delivery()
+        self.assertEqual(other.sab_booking_output, 'Geliefert')
+        self.assertIn('1/1 geliefert', other.sab_booking_delivery_quantities)
+        self.assertFalse(other._sab_finished_output_move())
+        self.assertIn('Lieferbeleg vorhanden', other.sab_finished_output_status)
+        self.assertEqual(production.sab_booking_output, 'Teillieferung')
+        self.assertFalse(order.invoice_ids)
 
     def test_sab_cabinet_evaluation_includes_unstarted_and_booked_hours(self):
         self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
