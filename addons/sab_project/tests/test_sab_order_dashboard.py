@@ -229,3 +229,29 @@ class TestSabOrderDashboard(TransactionCase):
         for order in orders:
             self.assertEqual(order.sab_dashboard_status_code, order._sab_dashboard_status_key())
             self.assertEqual(order.sab_dashboard_order_status, order._sab_dashboard_status())
+
+    def test_dashboard_supplier_column_is_sortable_and_tracks_supplier_changes(self):
+        first, second = self.env['sab.supplier'].create([
+            {'name': 'SYN Zeta', 'supplier_number': 'SYN-001'},
+            {'name': 'SYN Alpha', 'supplier_number': 'SYN-999'},
+        ])
+        env = self.env(user=self.buyer)
+        Purchase = env['purchase.order']
+        first_order = Purchase.browse(first.with_env(env).action_sab_create_free_purchase_order()['res_id'])
+        second_order = Purchase.browse(second.with_env(env).action_sab_create_free_purchase_order()['res_id'])
+        domain = [('id', 'in', (first_order | second_order).ids)]
+        self.assertEqual(first_order.sab_dashboard_vendor_label, 'SYN Zeta · SYN-001')
+        self.assertEqual(second_order.sab_dashboard_vendor_label, 'SYN Alpha · SYN-999')
+        self.assertEqual(Purchase.search(domain, order='sab_dashboard_vendor_label asc,id asc').ids,
+                         [second_order.id, first_order.id])
+        first.name = 'SYN Aardvark'
+        first_order.invalidate_recordset(['sab_dashboard_vendor_label'])
+        self.assertEqual(Purchase.search(domain, order='sab_dashboard_vendor_label asc,id asc').ids,
+                         [first_order.id, second_order.id])
+        self.assertEqual(first_order.sab_dashboard_vendor_label, 'SYN Aardvark · SYN-001')
+        legacy = self._order()
+        self.assertEqual(legacy.sab_dashboard_vendor_label, self.vendor.name)
+        normal = self.env['purchase.order'].create({'partner_id': self.vendor.id, 'sab_is_suite_order': False})
+        self.assertFalse(normal.sab_dashboard_vendor_label)
+        self.assertEqual(first_order.state, 'draft')
+        self.assertFalse(first_order.order_line)

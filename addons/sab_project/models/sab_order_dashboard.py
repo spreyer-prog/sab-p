@@ -71,6 +71,24 @@ class PurchaseOrderDashboard(models.Model):
         string="MA-Nr.", compute="_compute_sab_dashboard_material_refs",
     )
 
+    sab_dashboard_vendor_label = fields.Char(
+        string="Lieferant", compute="_compute_sab_dashboard_vendor_label",
+        store=True, compute_sudo=False, readonly=True, copy=False,
+    )
+
+    @api.depends("sab_is_suite_order", "sab_supplier_id.name",
+                 "sab_supplier_id.supplier_number", "partner_id.name")
+    def _compute_sab_dashboard_vendor_label(self):
+        for order in self:
+            if not order.sab_is_suite_order:
+                order.sab_dashboard_vendor_label = False
+                continue
+            supplier = order.sab_supplier_id
+            order.sab_dashboard_vendor_label = (
+                ' · '.join(filter(None, (supplier.name, supplier.supplier_number)))
+                if supplier else order.partner_id.name
+            )
+
     @api.depends("sab_is_suite_order", "sab_supplier_id", "sab_project_ids", "sab_procurement_bom_ids",
                  "order_line.product_id", "order_line.display_type", "order_line.sab_purchase_requirement_id",
                  "order_line.sab_free_stock_article_id", "order_line.sab_material_allocation_grouped",

@@ -97,7 +97,7 @@
                 <field name="name" string="Bestell-Nr."/>
                 <field name="sab_vendor_link_error" column_invisible="True"/>
                 <field name="sab_can_choose_supplier" column_invisible="True"/>
-                <field name="sab_order_vendor_label" string="Lieferant" decoration-danger="sab_vendor_link_error"/>
+                <field name="sab_dashboard_vendor_label" string="Lieferant" decoration-danger="sab_vendor_link_error"/>
                 <button name="action_sab_choose_supplier" string="Lieferant ändern" type="object"
                         groups="sab_project.group_sab_purchasing,base.group_system"
                         invisible="not sab_vendor_link_error or not sab_can_choose_supplier"/>
@@ -144,7 +144,7 @@
         <field name="arch" type="xml">
             <search string="Bestelldashboard">
                 <field name="name"/>
-                <field name="sab_order_vendor_label" string="Lieferant oder Nummer"
+                <field name="sab_dashboard_vendor_label" string="Lieferant oder Nummer"
                        filter_domain="['|','|', ('sab_supplier_id.name','ilike',self), ('sab_supplier_id.supplier_number','ilike',self), '&amp;', ('sab_supplier_id','=',False), ('partner_id.name','ilike',self)]"/>
                 <field name="partner_id" string="Odoo-Kontakt"/>
                 <field name="sab_dashboard_material_refs" string="MA-Nr."
