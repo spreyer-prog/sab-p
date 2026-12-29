@@ -29,6 +29,13 @@ def _cabinet_delivery_type_eligible(picking_type, company):
                 and source.company_id == company and source.usage == 'internal')
 
 
+def _cabinet_stock_route_jobs(jobs, moves):
+    """Use actual output or non-cancelled stock deliveries, never an assumed route."""
+    stock_moves = moves.filtered(lambda move: move.state != 'cancel' and not move.picking_id.sab_direct_dispatch)
+    return jobs.filtered(lambda job: job._sab_finished_output_move()) | (
+        stock_moves.sab_dispatch_production_id.with_env(jobs.env) & jobs)
+
+
 def _cabinet_finished_product_domain(company, unit, material, cabinet, fixed):
     """Candidates for this cabinet, with the exact piece unit and prior identity."""
     domain = [('active', '=', True), ('company_id', '=', company.id),
@@ -1454,6 +1461,23 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                               if discarded else False)
         return self._open()
 
+    def _sab_direct_delivery_candidates(self):
+        """Shared, read-only preflight for all direct quantity-selection entries."""
+        self.ensure_one()
+        self._check_scope()
+        order = self.order_id
+        if not _cabinet_delivery_type_eligible(order.warehouse_id.out_type_id, order.company_id):
+            raise ValidationError(_('Das Auftragslager benötigt eine direkte einstufige Kundenauslieferung.'))
+        candidates = self.line_ids.filtered(lambda line: line.production_id and
+            line.approved_quantity > 0 and line.available_quantity > 0 and not line.review)
+        jobs = candidates.production_id
+        if jobs:
+            moves = self.env['stock.move'].sudo().search([
+                ('sab_dispatch_production_id', 'in', jobs.ids), ('state', '!=', 'cancel')])
+            stocked = _cabinet_stock_route_jobs(jobs, moves)
+            candidates = candidates.filtered(lambda line: line.production_id not in stocked)
+        return candidates
+
     def action_sab_open_direct_quantities(self):
         """Switch from the project/order overview to an explicit direct-delivery selection."""
         self.ensure_one()
@@ -1468,16 +1492,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         action = self.project_id._sab_open_cabinet_delivery_wizard(
             order=order, production=self.production_fixed_id or None)
         wizard = self.env[self._name].browse(action['res_id'])
-        candidates = wizard.line_ids.filtered(lambda line: line.production_id and
-            line.approved_quantity > 0 and line.available_quantity > 0 and not line.review)
-        jobs = candidates.production_id
-        if jobs:
-            stocked = jobs.filtered(lambda job: job._sab_finished_output_move())
-            legacy = self.env['stock.move'].sudo().search([
-                ('sab_dispatch_production_id', 'in', jobs.ids), ('state', '!=', 'cancel'),
-                ('picking_id.sab_direct_dispatch', '=', False),
-            ]).sab_dispatch_production_id.with_env(self.env)
-            candidates = candidates.filtered(lambda line: line.production_id not in (stocked | legacy))
+        candidates = wizard._sab_direct_delivery_candidates()
         if not candidates:
             raise ValidationError(_('Keine freigegebenen offenen Verteiler für einen Direktlieferschein vorhanden. Lager- und bestehende Lieferbelege bitte separat öffnen.'))
         (wizard.line_ids - candidates).unlink()
@@ -2008,9 +2023,9 @@ class ProductionOrderCabinetDelivery(models.Model):
                 raise ValidationError(_('Nur zur Auslieferung freigegebene Verteiler desselben Auftrags auswählen.'))
         action = order.action_sab_create_order_cabinet_delivery()
         wizard = jobs.env['sab.cabinet.delivery.wizard'].browse(action['res_id'])
-        selected = wizard.line_ids.filtered(lambda line: line.production_id in jobs)
+        selected = wizard._sab_direct_delivery_candidates().filtered(lambda line: line.production_id in jobs)
         if len(selected) != len(jobs) or selected.production_id != jobs:
-            raise ValidationError(_('Die Auswahl stimmt nicht mehr mit den Fertigungsaufträgen überein.'))
+            raise ValidationError(_('Die Auswahl enthält Verteiler ohne offene Direktliefermenge oder mit festgelegtem Lagerlieferweg. Bitte getrennt auswählen.'))
         for line in selected:
             if line.review or not line.available_quantity or not line.approved_quantity:
                 raise ValidationError(_('Die gewünschte Liefermenge ist für %s nicht mehr offen.') % line.cabinet_name)
@@ -2039,10 +2054,10 @@ class ProductionOrderCabinetDelivery(models.Model):
             with jobs.env.cr.savepoint():
                 action = order.action_sab_create_order_cabinet_delivery()
                 wizard = jobs.env['sab.cabinet.delivery.wizard'].browse(action['res_id'])
-                selected = wizard.line_ids.filtered(lambda line: line.production_id in jobs)
+                selected = wizard._sab_direct_delivery_candidates().filtered(lambda line: line.production_id in jobs)
                 if (len(selected) != len(jobs) or selected.production_id != jobs
                         or any((wizard.line_ids - selected).mapped('quantity'))):
-                    raise ValidationError(_('Die Auswahl stimmt nicht mehr mit den Fertigungsaufträgen überein.'))
+                    raise ValidationError(_('Die Auswahl enthält Verteiler ohne offene Direktliefermenge oder mit festgelegtem Lagerlieferweg. Bitte getrennt auswählen.'))
                 for line in selected:
                     quantity = quantities[line.production_id.id] if quantities else line.available_quantity
                     if line.review or not quantity or quantity > line.available_quantity:

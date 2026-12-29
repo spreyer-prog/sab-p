@@ -28,6 +28,7 @@
                 <field name="sab_can_open_dispatch" column_invisible="True"/>
                 <field name="sab_booking_material" decoration-warning="sab_booking_needs_material" groups="project.group_project_manager"/>
                 <field name="sab_booking_time" decoration-warning="sab_booking_needs_time" groups="project.group_project_manager"/>
+                <field name="sab_booking_route" optional="show" groups="project.group_project_manager"/>
                 <field name="sab_booking_output" widget="badge" groups="project.group_project_manager"/>
                 <field name="sab_booking_delivery_quantities" optional="show" groups="project.group_project_manager"/>
                 <field name="sab_finished_output_status" string="Einlagerung" optional="show" groups="project.group_project_manager"/>
@@ -75,6 +76,7 @@
                      class="border rounded p-3 mb-3">
                     <div class="d-flex flex-wrap gap-2 align-items-center mb-1">
                         <strong>Auslieferungsfreigabe · <field name="sab_dispatch_cabinet_name" class="oe_inline"/></strong>
+                        <field name="sab_booking_route" class="oe_inline" invisible="not sab_booking_route"/>
                         <field name="sab_booking_output" widget="badge" class="oe_inline"/>
                     </div>
                     <field name="sab_booking_delivery_quantities" nolabel="1" class="w-100" invisible="not sab_booking_delivery_quantities"/>

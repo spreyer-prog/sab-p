@@ -2933,10 +2933,12 @@ class TestCabinetFirstBom(TransactionCase):
         # every subsequent picking, reservation, return and quant is native.
         self.assertEqual(production.sab_finished_output_status, 'Eingelagert')
         self.assertEqual(production.sab_booking_output, 'Erstellen')
+        self.assertEqual(production.sab_booking_route, 'Lagerlieferung')
         self.assertIn('0/3 geliefert', production.sab_booking_delivery_quantities)
         queue = self.env.ref('sab_project.view_sab_dispatch_booking_list')._get_combined_arch()
         self.assertTrue(queue.xpath('//field[@name="sab_finished_output_status"]'))
         self.assertTrue(queue.xpath('//field[@name="sab_booking_delivery_quantities"]'))
+        self.assertTrue(queue.xpath('//field[@name="sab_booking_route"]'))
         self.assertTrue(queue.xpath('//button[@name="action_sab_open_finished_output"]'))
         self.assertTrue(queue.xpath('//button[@name="action_sab_view_finished_output"]'))
 
@@ -2982,8 +2984,27 @@ class TestCabinetFirstBom(TransactionCase):
         other.step_ids.filtered(lambda step: step.state != 'done').action_skip()
         other.action_mark_done()
         other.action_sab_release_for_dispatch()
+        self.assertEqual(other.sab_booking_route, 'Direkt möglich')
+        count = self.env['stock.picking'].search_count([('sab_dispatch_order_id', '=', order.id)])
+        with self.assertRaisesRegex(ValidationError, 'Lagerlieferweg'), self.env.cr.savepoint():
+            (production | other).action_sab_prepare_direct_delivery_quantities()
+        with self.assertRaisesRegex(ValidationError, 'Lagerlieferweg'), self.env.cr.savepoint():
+            production.action_sab_direct_delivery()
+        overview = self.env['sab.cabinet.delivery.wizard'].browse(
+            order.action_sab_create_order_cabinet_delivery()['res_id'])
+        selection = self.env['sab.cabinet.delivery.wizard'].browse(
+            overview.action_sab_open_direct_quantities()['res_id'])
+        self.assertEqual(selection.line_ids.production_id, other)
+        self.assertEqual(selection.line_ids.quantity, 0)
+        selected = self.env['sab.cabinet.delivery.wizard'].browse(
+            other.action_sab_prepare_direct_delivery_quantities()['res_id'])
+        self.assertEqual(selected.line_ids.production_id, other)
+        self.assertEqual(selected.line_ids.quantity, 1)
+        self.assertEqual(self.env['stock.picking'].search_count([('sab_dispatch_order_id', '=', order.id)]), count)
+        self.assertEqual(on_hand(), 1)
         direct = self.env['stock.picking'].browse(other.action_sab_dispatch_document()['res_id'])
         self.assertTrue(direct.sab_direct_dispatch)
+        self.assertEqual(other.sab_booking_route, 'Direktlieferung')
         self.assertEqual(other.sab_booking_output, 'Entwurf')
         self.assertIn('0/1 geliefert', other.sab_booking_delivery_quantities)
         direct.action_sab_confirm_direct_delivery()

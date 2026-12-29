@@ -4,7 +4,7 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.misc import formatLang
 
 from .sab_production_dispatch import dispatch_state
-from .sab_cabinet_delivery import _cabinet_selection_totals, _has_unlinked_customer_delivery
+from .sab_cabinet_delivery import _cabinet_selection_totals, _has_unlinked_customer_delivery, _cabinet_stock_route_jobs
 
 
 _BOOKING = dict(compute='_compute_sab_dispatch_booking', compute_sudo=False,
@@ -17,6 +17,7 @@ class DispatchBooking(models.Model):
     sab_booking_material = fields.Char(string='Entnahmen', **_BOOKING)
     sab_booking_time = fields.Char(string='Ist-Zeit', **_BOOKING)
     sab_booking_output = fields.Char(string='Lieferschein', **_BOOKING)
+    sab_booking_route = fields.Char(string='Lieferweg', **_BOOKING)
     sab_booking_delivery_quantities = fields.Char(string='Liefermengen', **_BOOKING)
     sab_booking_note = fields.Text(string='Buchungsstand', **_BOOKING)
     sab_booking_warehouse = fields.Boolean(**_BOOKING)
@@ -68,6 +69,7 @@ class DispatchBooking(models.Model):
                  'sab_dispatch_history_move_ids.state', 'sab_dispatch_history_move_ids.product_uom_qty',
                  'sab_dispatch_history_move_ids.quantity', 'sab_dispatch_history_move_ids.origin_returned_move_id',
                  'sab_dispatch_history_move_ids.returned_move_ids.state', 'sab_dispatch_history_move_ids.picking_id.state',
+                 'sab_dispatch_history_move_ids.picking_id.sab_direct_dispatch',
                  'sab_dispatch_history_move_ids.picking_id.sab_dispatch_booked_at',
                  'sab_dispatch_history_move_ids.picking_id.sab_dispatch_booked_by_id')
     def _compute_sab_dispatch_booking(self):
@@ -77,6 +79,7 @@ class DispatchBooking(models.Model):
             job.sab_booking_warehouse = warehouse
             job.sab_booking_material = job.sab_booking_time = job.sab_booking_output = False
             job.sab_booking_note = False
+            job.sab_booking_route = False
             job.sab_booking_delivery_quantities = False
             job.sab_booking_editable = job.sab_booking_can_store = False
             job.sab_booking_needs_material = job.sab_booking_needs_time = False
@@ -85,14 +88,16 @@ class DispatchBooking(models.Model):
             try:
                 job._sab_read_dispatch_bookings()
                 if job.sab_can_open_dispatch and job.project_id.active:
-                    status, quantities = job._sab_dispatch_document_summary()
+                    status, quantities, route = job._sab_dispatch_document_details()
                     job.sab_booking_output = status
                     job.sab_booking_delivery_quantities = quantities
+                    job.sab_booking_route = route
             except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                 job.sab_booking_material = _('Prüfen')
                 if job.sab_can_open_dispatch:
                     job.sab_booking_output = _('Belege prüfen')
                     job.sab_booking_delivery_quantities = False
+                    job.sab_booking_route = False
                 job.sab_booking_note = _('Buchungsnachweise oder Zugriffsrechte prüfen. Keine automatische Buchung.')
                 job.sab_booking_can_store = False
 
@@ -156,25 +161,33 @@ class DispatchBooking(models.Model):
         notes.append(_('Lieferschein ohne Einlagerung. Die tatsächliche Auslieferung separat bestätigen.'))
         self.sab_booking_note = '\n'.join(notes)
 
-    def _sab_dispatch_document_summary(self):
+    def _sab_dispatch_document_details(self):
         self.ensure_one()
         if self.sab_dispatch_state == 'ready':
-            return _('Freigabe fehlt'), False
+            return _('Freigabe fehlt'), False, False
         moves = self.env['stock.move'].sudo().search([
             ('sab_dispatch_production_id', '=', self.id)]).with_env(self.env)
         moves.check_access('read')
         approved, reserved, delivered, remaining, review = _cabinet_selection_totals(self, moves, 'released')
         if review or not approved or _has_unlinked_customer_delivery(self.env, self.order_id):
-            return _('Belege prüfen'), False
+            return _('Belege prüfen'), False, _('Lieferweg prüfen')
+        stocked = bool(_cabinet_stock_route_jobs(self, moves))
+        direct = bool(moves.filtered(lambda move: move.state != 'cancel' and move.picking_id.sab_direct_dispatch))
+        if stocked and direct:
+            return _('Belege prüfen'), False, _('Lieferweg prüfen')
+        route = _('Lagerlieferung') if stocked else (_('Direktlieferung') if direct else _('Direkt möglich'))
         quantities = _('%(delivered)s/%(approved)s geliefert · %(reserved)s vorbereitet · %(open)s auswählbar') % {
             'delivered': delivered, 'approved': approved, 'reserved': reserved, 'open': remaining}
         if moves.filtered(lambda m: m.origin_returned_move_id and m.state not in ('done', 'cancel')):
-            return _('Rücknahme offen'), quantities
+            return _('Rücknahme offen'), quantities, route
         if reserved:
-            return (_('Teillieferung / Entwurf') if delivered else _('Entwurf')), quantities
+            return (_('Teillieferung / Entwurf') if delivered else _('Entwurf')), quantities, route
         if delivered:
-            return (_('Teillieferung') if remaining else _('Geliefert')), quantities
-        return (_('Erstellen') if remaining else _('Belege prüfen')), quantities
+            return (_('Teillieferung') if remaining else _('Geliefert')), quantities, route
+        return (_('Erstellen') if remaining else _('Belege prüfen')), quantities, route
+
+    def _sab_dispatch_document_summary(self):
+        return self._sab_dispatch_document_details()[:2]
 
     def _sab_dispatch_document_status(self):
         return self._sab_dispatch_document_summary()[0]
@@ -187,8 +200,9 @@ class DispatchBooking(models.Model):
         for job in self:
             if job._sab_check_dispatch_navigation() != order or dispatch_state(job) != 'released':
                 raise ValidationError(_('Bitte nur zur Auslieferung freigegebene Verteiler desselben Auftrags auswählen.'))
-        moves = self.env['stock.move'].search([
-            ('sab_dispatch_production_id', 'in', self.ids), ('state', '!=', 'cancel')])
+        moves = self.env['stock.move'].sudo().search([
+            ('sab_dispatch_production_id', 'in', self.ids), ('state', '!=', 'cancel')]).with_env(self.env)
+        moves.check_access('read')
         opened = moves.filtered(lambda m: m.state != 'done')
         if opened:
             if len(opened.picking_id) == 1 and opened.sab_dispatch_production_id == self:
@@ -203,8 +217,7 @@ class DispatchBooking(models.Model):
                 return (self.action_sab_view_dispatch_documents() if len(self) == 1
                         else order.action_sab_view_order_cabinet_documents())
         # Preserve the stock path for actual inventory and historic stock deliveries.
-        stocked = self.filtered(lambda job: job._sab_finished_output_move()) | moves.filtered(
-            lambda m: not m.picking_id.sab_direct_dispatch).sab_dispatch_production_id
+        stocked = _cabinet_stock_route_jobs(self, moves)
         if stocked and stocked != self:
             raise ValidationError(_('Eingelagerte und direkt gelieferte Verteiler bitte getrennt auswählen.'))
         if stocked:
