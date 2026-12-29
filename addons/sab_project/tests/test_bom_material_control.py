@@ -4423,6 +4423,11 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual(len(details), 2)
             self.assertTrue(all(detail['purchase'] == purchase.name for detail in details))
             self.assertTrue(all(detail['ordered'] == 6 for detail in details))
+            self.assertTrue(all(detail['unit_net'] == 10 for detail in details))
+            self.assertTrue(all(detail['ordered_value'] == 60 for detail in details))
+            self.assertTrue(all(detail['unit'] for detail in details))
+            self.assertAlmostEqual(sum(detail['received_value'] for detail in details), received * 10)
+            self.assertAlmostEqual(sum(detail['ordered_value'] for detail in details), 120)
             self.assertTrue(all(detail['open'] == detail['ordered'] - detail['received'] for detail in details))
             self.assertAlmostEqual(sum(detail['received'] for detail in details), received)
             self.assertAlmostEqual(sum(detail['open'] for detail in details), remaining)
@@ -4430,6 +4435,18 @@ class TestMaterialControl(TransactionCase):
             self.assertAlmostEqual(sum(row['ordered'] for row in rows), 120)
 
         check(0, 12)
+        # A missing receipt history must not erase the verified purchase price
+        # and allocated order value, nor pretend that receipt value is zero.
+        from unittest.mock import patch
+        with patch('odoo.addons.sab_project.models.sab_cabinet_evaluation._reconciled_native_requirement_quantities',
+                   side_effect=ValidationError('SYN Wareneingang nicht eindeutig')):
+            rows = order._sab_cabinet_evaluation_rows(order)
+            details = [detail for row in rows for detail in row['receipt_rows']]
+            self.assertEqual(len(details), 2)
+            self.assertTrue(all(detail['unit_net'] == 10 and detail['ordered_value'] == 60
+                                and detail['ordered'] == 6 for detail in details))
+            self.assertTrue(all(detail['received_value'] is None and detail['received'] is None
+                                and detail['open_value'] is None for detail in details))
         for qty, received, remaining in ((4, 4, 8), (8, 12, 0)):
             entry = self.env['sab.receipt.entry'].browse(purchase.action_sab_receipt_entry()['res_id'])
             entry.delivery_note = 'SYN-EVALUATION-%s' % qty

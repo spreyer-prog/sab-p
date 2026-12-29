@@ -126,6 +126,23 @@ def _open_purchase_balance(ordered, received, unit_net):
     return remaining, amount
 
 
+def _purchase_received_value(received, unit_net):
+    """Commercial receipt value at the agreed price, not a stock valuation."""
+    if any(not isfinite(value) or value < 0 for value in (received, unit_net)):
+        raise ValueError('Ungültiger Netto-Bestellwert des Wareneingangs')
+    amount = received * unit_net
+    if not isfinite(amount):
+        raise ValueError('Ungültiger Netto-Bestellwert des Wareneingangs')
+    return amount
+
+
+def _purchase_unit_price_text(value, currency):
+    if value is None:
+        return _('Nicht erfasst')
+    # Currency rounding would hide small but real component prices.
+    return '%s %s' % (format(value, '.12g').replace('.', ','), currency.name)
+
+
 def _open_purchase_value_text(details, currency, uncertain=False):
     """Expose a known subtotal without inventing missing receipt amounts."""
     if not details:
@@ -244,6 +261,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                 continue
             detail = {'purchase': line.order_id.name, 'article': line.product_id.display_name,
                       'requirement': requirement.name, 'unit': '', 'ordered': None,
+                      'unit_net': None, 'ordered_value': None, 'received_value': None,
                       'received': None, 'open': None, 'open_value': None,
                       'status': _('Zuordnung oder Wareneingang prüfen')}
             if receipt_rows is not None:
@@ -266,9 +284,13 @@ class SaleOrderCabinetEvaluation(models.Model):
                 combined = amount if total is None else total + amount
                 if not isfinite(combined):
                     raise ValidationError(_('Ungültige Summe der Bestell-EK.'))
+                unit = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
                 total = combined
                 if max(ordered, requirement.project_reserved_quantity + requirement.commissioned_quantity) < requirement.quantity - 1e-6:
                     incomplete = True
+                # Commercial purchase evidence is independent of receipt reconciliation.
+                detail.update(unit=unit.display_name, ordered=ordered,
+                              unit_net=net, ordered_value=amount)
             except (ValidationError, ValueError):
                 uncertain = True
                 continue
@@ -281,8 +303,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                     if abs(checked_ordered - ordered) > max(1e-9, abs(ordered) * 1e-12):
                         raise ValidationError(_('Bestellmengen stimmen nicht überein.'))
                     remaining, open_value = _open_purchase_balance(ordered, received, net)
-                    unit = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
-                    detail.update(unit=unit.display_name, ordered=ordered, received=received,
+                    received_value = _purchase_received_value(received, net)
+                    detail.update(received=received, received_value=received_value,
                                   open=remaining, open_value=open_value,
                                   status=(_('Überlieferung') if received > ordered + 1e-9 else
                                           _('Offen') if remaining > 1e-9 else _('Vollständig geliefert')))
@@ -655,7 +677,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                         def qty(key):
                             return _('Nicht erfasst') if detail[key] is None else '%.9g' % detail[key]
                         receipt_rows.append((label, detail['purchase'], detail['article'], detail['requirement'],
-                            detail['unit'], qty('ordered'), qty('received'), qty('open'),
+                            detail['unit'], qty('ordered'), _purchase_unit_price_text(detail['unit_net'], cost_currency),
+                            _money(detail['ordered_value'], cost_currency), qty('received'),
+                            _money(detail['received_value'], cost_currency), qty('open'),
                             _money(detail['open_value'], cost_currency), detail['status']))
                     time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
                         hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
@@ -736,8 +760,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Kaufmännischer Prüfstand')], finished_rows),
                     _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
                     _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
-                            _('Einheit'), _('Bestellt'), _('Netto erhalten'), _('Offen'), _('Offener Bestellwert (Netto)'),
-                            _('Wareneingang')], receipt_rows) if receipt_rows else
+                            _('Einheit'), _('Bestellt'), _('Netto-EK je Bedarfseinheit'), _('Bestell-EK (Netto)'),
+                            _('Netto erhalten'), _('Netto erhalten zum Bestellpreis (kein Entnahmewert)'),
+                            _('Offen'), _('Offener Bestellwert (Netto)'), _('Wareneingang')], receipt_rows) if receipt_rows else
                         Markup('<p>%s</p>') % _('Keine bestätigten Bestellpositionen nachgewiesen.'),
                     _('Fertigungszeiten Soll / Ist'),
                     _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll Ursprung'), _('NTG genehmigt'),

@@ -1064,3 +1064,14 @@ Ausgang `159aeb3c5f1333e63ac293b05a5ed3c69c6c3451`: native Community [5246892203
 ### 29.12.2026 – .457: vollständiger Projektzeitstand und direkte Zeitbuchungsprüfung (Kandidat)
 
 Ausgang `1c7483ac89e63924469143146e2121d01f8886d8`: Schnelltests 52476903897 und native Community 52476903900 erfolgreich, Job 162341739300: 651 native Tests ohne Fehler, drei Aggregationsproben, beide Mindestbestandsproben und Community-Matrix-GUI PASS. „Verteiler auswerten“ zeigt die unabhängige Gesamtzahl gebuchter/offener Projektstunden zusätzlich zur eingeschränkten Verteilersumme und öffnet die tatsächlichen Zeitbuchungen zur Belegprüfung. Keine doppelte Summierung, keine Rechteerweiterung, keine Zeit-/Lagerbuchung. Sieben isolierte Methodenprüfungen und Python-/XML-Fragmente erfolgreich; native Kandidaten-CI und Enterprise-GUI offen. [Nachweis](CABINET_EVALUATION_PROJECT_TIME_TOTAL_19.0.5.178.457.md).
+
+
+### 29.12.2026 – .458: nachvollziehbarer Bestellwert je Verteiler und Bedarf (Kandidat)
+
+Ausgang `af704934b9c6a7f78afd4c7bde7bcdc4e490c4d6`. Schnelltests [52485047669](https://github.com/spreyer-prog/sab-p/actions/runs/52485047669) und native Community [52485047617](https://github.com/spreyer-prog/sab-p/actions/runs/52485047617) completed/success. Gelesener Job 162368822648: 651 reguläre native Tests, 0 Fehler; Projektzeitregression gestartet; alle drei Aggregationsproben, beide Mindestbestandsproben, vier ORM-Parallelfälle und Community-Matrix-GUI PASS. Kein aktueller Odoo.sh-Nachweis.
+
+Die Bestell-/Wareneingangsdetails der Verteilerauswertung zeigen nun den bestätigten Netto-EK je Bedarfseinheit (auch kleine Stückpreise), den tatsächlich zugeordneten Bestellwert und den Nettoempfangswert zum Bestellpreis. Die bestehenden offenen Mengen und offenen Bestellwerte bleiben getrennt. Bei nicht eindeutig nachgewiesener Empfangshistorie bleibt der Empfangswert unbekannt, der unabhängig geprüfte Bestellanteil bleibt sichtbar. Keine Neubewertung, keine Buchung, keine Veränderung von Angebotsbasis oder Bestell-/Lagerhistorie. Die Empfangswerte sind kaufmännische Werte, keine Lagerbewertung und nicht mit Entnahmewerten zu addieren.
+
+Lokal sechs isolierte Prüfmethoden (Teil-/Vollzugang, Rückgabe, Überlieferung, ungültige Werte, Überlauf, kleine Preise) und Python-Syntax der neuen Helfer erfolgreich. Native bestehende Teil-/Restwareneingangsregression um Wertabgleich und fehlenden Empfangsnachweis erweitert; Kandidaten-CI und Enterprise-GUI noch nicht nachgewiesen. Direkter Git-Zugang und Odoo.sh-DNS fehlgeschlagen, Chromium tatsächlich gestartet, nach 18 Sekunden ohne DOM beendet. GitHub-API verfügbar; keine authentifizierte Odoo.sh-Sitzung, Build-ID oder Logs, keine lokale Odoo-Runtime. Kein main, kein Merge, keine Produktivdaten.
+
+[Nachweis](CABINET_PURCHASE_VALUE_EVIDENCE_19.0.5.178.458.md).
