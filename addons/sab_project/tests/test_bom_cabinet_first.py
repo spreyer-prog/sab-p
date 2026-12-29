@@ -2994,11 +2994,22 @@ class TestCabinetFirstBom(TransactionCase):
         Time.create({'name': 'SYN anderer Auftrag offen', 'production_step_id': other_production.step_ids[0].id,
                      'activity_type': 'wiring', 'hours': 1.0, 'state': 'draft'})
         gaps = order._sab_cabinet_evaluation_project_time_gaps(rows)
-        self.assertEqual(gaps, {'unassigned': (2.0, 0.5), 'outside': (4.0, 1.0)})
+        self.assertEqual(gaps, {'unassigned': (2.0, 0.5), 'outside': (4.0, 1.0),
+                                'total': (9.25, 2.5)})
         all_rows = order._sab_cabinet_evaluation_rows(order | other_order)
         self.assertEqual(order._sab_cabinet_evaluation_project_time_gaps(all_rows),
-                         {'unassigned': (2.0, 0.5), 'outside': (0.0, 0.0)})
+                         {'unassigned': (2.0, 0.5), 'outside': (0.0, 0.0), 'total': (9.25, 2.5)})
         self.assertEqual(by_name['UV1']['actual'], 3.25)
+        review = order.action_sab_cabinet_evaluation_project_times()
+        self.assertEqual(review['res_model'], 'sab.time.entry')
+        self.assertEqual(review['domain'], [('id', 'in', Time.search([
+            ('project_id', '=', order.sab_project_id.id)]).ids)])
+        self.assertEqual(review['views'], [(self.env.ref(
+            'sab_project.view_sab_cabinet_evaluation_time_list').id, 'list')])
+        self.assertFalse(review['context']['create'])
+        order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+        self.assertIn('Projekt gesamt – alle Zeitbuchungen', str(order.sab_cabinet_evaluation_html))
+        self.assertIn('9.25 h gebucht / 2.50 h offen', str(order.sab_cabinet_evaluation_html))
 
     def test_sab_cabinet_evaluation_discloses_flat_lv_without_assignment(self):
         self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
