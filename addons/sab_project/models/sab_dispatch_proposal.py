@@ -20,13 +20,14 @@ from .sab_purchase_ntg_final_draft import _ntg_history_net
 _PROOF = 'sab_dispatch_proposal_proof'
 
 
-def _dispatch_invoice_scope(approved_cabinets, delivered_cabinets, delivery_problem, has_cabinet_invoice):
+def _dispatch_invoice_scope(approved_cabinets, delivered_cabinets, delivery_problem, has_cabinet_invoice,
+                            *, pending_elsewhere=False):
     """Keep unaffected partial invoices separate from the documented NTG final invoice."""
     if not approved_cabinets:
         return False, False
     if not set(delivered_cabinets).isdisjoint(approved_cabinets):
         return True, delivery_problem
-    if delivery_problem or has_cabinet_invoice:
+    if pending_elsewhere or delivery_problem or has_cabinet_invoice:
         return False, False
     return True, False
 
@@ -175,7 +176,8 @@ class DispatchProposalPicking(models.Model):
         problem = _order_delivery_problem(order) if seen else False
         has_cabinet_invoice = bool(self.env['account.move'].sudo().search_count([
             ('sab_invoice_cabinet_picking_id', '=', self.id), ('state', '!=', 'cancel')], limit=1))
-        final, blocker = _dispatch_invoice_scope(additions, delivered.ids, problem, has_cabinet_invoice)
+        final, blocker = _dispatch_invoice_scope(additions, delivered.ids, problem, has_cabinet_invoice,
+                                                 pending_elsewhere=pending_elsewhere)
         if blocker:
             blockers.append(blocker)
         if pending_elsewhere and final:

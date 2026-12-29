@@ -1501,6 +1501,81 @@ class TestMaterialControl(TransactionCase):
     def test_direct_delivery_unaffected_cabinet_with_open_ntg(self):
         self._check_direct_delivery_unaffected_cabinet_before_ntg_final(pending=True)
 
+    def test_direct_delivery_last_unaffected_with_mixed_ntg(self):
+        order, approved_cabinet, approved, approved_source = self._single_dispatch_supplement(
+            names=('UV1', 'UV2', 'UV3'))
+        approved.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt UV3'})
+        approved.action_sab_purchase_ntg_approve_customer()
+        cabinets = self.cabinets(order)
+        pending_cabinet = cabinets.filtered(lambda bom: bom.cabinet_line_id.description == 'UV2').ensure_one()
+        unaffected = cabinets.filtered(lambda bom: bom.cabinet_line_id.description == 'UV1').ensure_one()
+        package = self.package(order, pending_cabinet)
+        package.action_release_for_purchase()
+        extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+        extra.write({'package_usage': 'project_ntg', 'cabinet_id': pending_cabinet.id,
+                     'article_id': self.supplier_product(self.replacement).id, 'quantity': 1,
+                     'price_unit': 19, 'reason': 'SYN offener Nachtrag UV2'})
+        extra.action_add()
+        pending_source = extra.result_requirement_id.bom_line_id
+        pending = order.sab_purchase_ntg_open_review_id
+        self.assertNotEqual(pending, approved)
+        manual = self.env['sab.purchase.ntg.manual'].browse(pending_source.action_sab_manual_purchase_ntg()['res_id'])
+        manual.write({'description': 'SYN Nachtrag UV2', 'work_minutes': 15})
+        manual.action_apply()
+        self.assertEqual(approved.sab_purchase_ntg_overview_status, 'documented')
+        self.assertEqual(pending.sab_purchase_ntg_overview_status, 'open')
+        income = self._ntg_invoice_accounts(order)
+        (order | approved | pending).order_line.filtered(lambda row: not row.display_type).product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        if unaffected.state != 'released':
+            unaffected.action_release()
+
+        def dispatch(bom):
+            job = self.env['sab.production.order'].browse(bom.action_create_production_order()['res_id'])
+            for step in job.step_ids.sorted('sequence'):
+                step.action_done()
+            job.action_mark_done()
+            job.action_sab_release_for_dispatch()
+            picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+            picking.action_sab_confirm_direct_delivery()
+            return picking
+
+        def proposal(picking):
+            return self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
+
+        affected = dispatch(approved_cabinet)
+        pending_delivery = dispatch(pending_cabinet)
+        last = dispatch(unaffected)
+        self.assertTrue(proposal(affected).blocked)
+        self.assertTrue(proposal(pending_delivery).blocked)
+        checked = proposal(last)
+        self.assertFalse(checked.final)
+        self.assertFalse(checked.blocked, checked.blocked)
+        self.assertIn('Offener Nachtrag ausschließlich anderer Verteiler', checked.summary)
+        checked.write({'confirmed': True, 'reason': 'SYN ausschließlich UV1 abrechnen'})
+        invoice = self.env['account.move'].browse(checked.action_prepare()['res_id'])
+        contract = order.order_line.filtered(lambda row: not row.display_type)
+        selected = contract.filtered(lambda row: row.sab_calculation_source_line_id.parent_cabinet_id == unaffected.cabinet_line_id)
+        self.assertEqual(invoice.invoice_line_ids.sale_line_ids, selected)
+        invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertFalse((approved | pending).invoice_ids)
+        self.assertTrue(proposal(affected).blocked)
+        pending.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt UV2'})
+        pending.action_sab_purchase_ntg_approve_customer()
+        final = proposal(affected)
+        self.assertTrue(final.final)
+        self.assertFalse(final.blocked, final.blocked)
+        final.write({'confirmed': True, 'reason': 'SYN alle Nachträge genehmigt'})
+        final_invoice = self.env['account.move'].browse(final.action_prepare()['res_id'])
+        supplements = (approved | pending).order_line.filtered(lambda row: row.sab_calculation_source_line_id in (approved_source | pending_source).sab_purchase_ntg_selected_line_id)
+        self.assertEqual(len(supplements), 2)
+        self.assertEqual(final_invoice.invoice_line_ids.sale_line_ids, (contract - selected) | supplements)
+        final_invoice.action_sab_book_ntg_final()
+        self.assertEqual(final_invoice.state, 'posted')
+        self.assertAlmostEqual(invoice.amount_untaxed + final_invoice.amount_untaxed,
+                               order.amount_untaxed + approved.sab_purchase_ntg_approved_net + pending.sab_purchase_ntg_approved_net, places=2)
+
     def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending):
         order, cabinet, review, source = self._single_dispatch_supplement(names=('UV1', 'UV2'))
         if not pending:
