@@ -2992,6 +2992,22 @@ class TestCabinetFirstBom(TransactionCase):
             production.action_sab_direct_delivery()
         overview = self.env['sab.cabinet.delivery.wizard'].browse(
             order.action_sab_create_order_cabinet_delivery()['res_id'])
+        stock_line = overview.line_ids.filtered(lambda line: line.production_id == production)
+        direct_line = overview.line_ids.filtered(lambda line: line.production_id == other)
+        self.assertEqual(stock_line.delivery_route, 'Lagerlieferung')
+        self.assertEqual(stock_line.direct_available_quantity, 0)
+        self.assertEqual(direct_line.delivery_route, 'Direkt möglich')
+        self.assertEqual(direct_line.direct_available_quantity, 1)
+        overview.picking_type_id = False
+        general_view = self.env.ref('sab_project.view_sab_cabinet_delivery_wizard_form')._get_combined_arch()
+        self.assertFalse(general_view.xpath('//field[@name="picking_type_id"]')[0].get('required'))
+        self.assertTrue(general_view.xpath('//button[@name="action_sab_select_direct_quantities"]'))
+        row_selection = self.env['sab.cabinet.delivery.wizard'].browse(
+            direct_line.action_sab_select_direct_quantities()['res_id'])
+        self.assertEqual(row_selection.line_ids.production_id, other)
+        self.assertEqual(row_selection.line_ids.quantity, 1)
+        with self.assertRaisesRegex(ValidationError, 'Lagerlieferweg'), self.env.cr.savepoint():
+            stock_line.action_sab_select_direct_quantities()
         selection = self.env['sab.cabinet.delivery.wizard'].browse(
             overview.action_sab_open_direct_quantities()['res_id'])
         self.assertEqual(selection.line_ids.production_id, other)

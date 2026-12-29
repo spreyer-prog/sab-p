@@ -36,6 +36,20 @@ def _cabinet_stock_route_jobs(jobs, moves):
         stock_moves.sab_dispatch_production_id.with_env(jobs.env) & jobs)
 
 
+def _cabinet_delivery_route_snapshot(release_state, stocked, direct, approved, available, review, eligible):
+    """Explain direct capacity separately from contractual open quantity."""
+    if review or (stocked and direct):
+        return _('Lieferweg prüfen'), 0
+    if stocked:
+        return _('Lagerlieferung'), 0
+    if direct:
+        route = _('Direktlieferung')
+    elif release_state not in ('ready', 'released'):
+        return False, 0
+    else:
+        route = _('Direkt möglich') if eligible else _('Lieferweg prüfen')
+    return route, available if release_state == 'released' and approved > 0 and eligible else 0
+
 def _cabinet_finished_product_domain(company, unit, material, cabinet, fixed):
     """Candidates for this cabinet, with the exact piece unit and prior identity."""
     domain = [('active', '=', True), ('company_id', '=', company.id),
@@ -1359,20 +1373,30 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         productions = self.env['sab.production.order'].search(domain, order='id')
         result = [Command.clear()]
         history_review = self._has_unlinked_customer_delivery()
+        direct_eligible = _cabinet_delivery_type_eligible(self.order_id.warehouse_id.out_type_id, self.order_id.company_id)
         for production in productions:
             moves = self.env['stock.move'].sudo().search([('sab_dispatch_production_id', '=', production.id)])
             release_state = dispatch_state(production)
             approved, reserved, delivered, available, review = _cabinet_selection_totals(
                 production, moves, release_state)
             products = moves.filtered(lambda m: m.state != 'cancel').product_id
+            stocked = bool(_cabinet_stock_route_jobs(production, moves))
+            direct = bool(moves.filtered(lambda m: m.state != 'cancel' and m.picking_id.sab_direct_dispatch))
+            review = review or (stocked and direct)
             display = _cabinet_selection_display(
                 production.sab_dispatch_ordered_quantity, release_state,
                 production.state == 'done' and bool(production.finished_at),
                 reserved, delivered, available, review, history_review, len(products))
-            if (available and not review and not history_review
+            route, direct_qty = _cabinet_delivery_route_snapshot(
+                release_state, stocked, direct, approved, available, display['review'], direct_eligible)
+            display.update(delivery_route=route, direct_available_quantity=direct_qty)
+            if (available and not display['review']
                     and not self._eligible_finished_products(production)):
-                display['delivery_status'] = (_('Freigegeben · Fertigprodukt fehlt') if release_state == 'released'
-                                              else _('Freigabe und Fertigprodukt offen'))
+                if direct_qty:
+                    display['delivery_status'] = _('Freigegeben – Direktlieferung möglich')
+                else:
+                    display['delivery_status'] = (_('Freigegeben · Fertigprodukt fehlt') if release_state == 'released'
+                                                  else _('Freigabe und Fertigprodukt offen'))
             result.append(Command.create({'production_id': production.id,
                 'cabinet_line_id': production.bom_id.cabinet_line_id.id,
                 'cabinet_name': production.sab_dispatch_cabinet_name,
@@ -1785,6 +1809,8 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
     available_quantity = fields.Integer(string='Noch auswählbar', readonly=True)
     open_quantity_display = fields.Char(string='Offen (Stück)', readonly=True)
     delivery_status = fields.Char(string='Lieferstatus', readonly=True)
+    delivery_route = fields.Char(string='Lieferweg', readonly=True)
+    direct_available_quantity = fields.Integer(string='Direkt auswählbar', readonly=True)
     review = fields.Boolean(string='Prüfung erforderlich', readonly=True)
     review_reason = fields.Char(string='Prüfhinweis', readonly=True)
     product_id = fields.Many2one('product.product', string='Fertige Schaltanlage (Produkt)')
@@ -1793,6 +1819,20 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
                                            compute_sudo=False, string='Zulässige Fertigprodukte')
     product_selection_hint = fields.Char(compute='_compute_eligible_product_ids',
                                          compute_sudo=False, string='Produktauswahl')
+
+
+    def action_sab_select_direct_quantities(self):
+        """Open the existing exact direct selection for this overview row."""
+        self.ensure_one()
+        self.check_access('read')
+        wizard, production = self.wizard_id, self.production_id
+        wizard.check_access('read')
+        wizard._check_scope()
+        if (wizard.picking_id or not production or production.order_id != wizard.order_id
+                or production.project_id != wizard.project_id
+                or production.bom_id.cabinet_line_id != self.cabinet_line_id):
+            raise ValidationError(_('Bitte einen Verteiler des aktuellen Lieferdialogs auswählen.'))
+        return production.action_sab_prepare_direct_delivery_quantities()
 
     def action_sab_view_finished_stock(self):
         """Inspect the same native stock scope as the reservation preview, without writing stock."""
@@ -1878,7 +1918,7 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
 
     @api.depends_context('uid', 'company')
     @api.depends('wizard_id.order_id', 'wizard_id.project_id', 'production_id',
-                 'available_quantity', 'review', 'product_id')
+                 'available_quantity', 'direct_available_quantity', 'review', 'product_id')
     def _compute_eligible_product_ids(self):
         for line in self:
             candidates = self.env['product.product']
@@ -1886,7 +1926,9 @@ class SabCabinetDeliveryWizardLine(models.TransientModel):
             if line.wizard_id and line.available_quantity > 0 and not line.review:
                 candidates = line.wizard_id._eligible_finished_products(line.production_id)
                 if not candidates:
-                    hint = _('Kein zulässiges Fertigprodukt. Über „Arbeitsstand“ offene Buchungen und Produktzuordnung prüfen. Danach Verteiler neu laden.')
+                    hint = (_('Direktlieferung benötigt kein Fertigprodukt. Für Lagerlieferung zuerst die Produktzuordnung prüfen.')
+                            if line.direct_available_quantity else
+                            _('Kein zulässiges Fertigprodukt. Über „Arbeitsstand“ offene Buchungen und Produktzuordnung prüfen. Danach Verteiler neu laden.'))
                 elif line.product_id and line.product_id not in candidates:
                     hint = _('Das gewählte Fertigprodukt ist nicht mehr zulässig. Bitte neu auswählen.')
             line.eligible_product_ids = candidates

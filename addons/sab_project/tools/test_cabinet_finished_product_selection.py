@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 
 SOURCE = Path(__file__).resolve().parents[1] / 'models/sab_cabinet_delivery.py'
 tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
-NAMES = {'_cabinet_finished_product_domain', '_eligible_finished_products', '_compute_eligible_product_ids'}
+NAMES = {'_cabinet_finished_product_domain', '_eligible_finished_products', '_compute_eligible_product_ids', '_cabinet_delivery_route_snapshot'}
 methods = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in NAMES]
 for method in methods:
     method.decorator_list = []
@@ -154,7 +154,7 @@ class FinishedProductSelection(unittest.TestCase):
             self.wizard._eligible_finished_products(self.production)
         self.assertFalse(self.moves.domains)
     def compute_line(self, **changes):
-        values = dict(wizard_id=self.wizard, available_quantity=2, review=False,
+        values = dict(wizard_id=self.wizard, available_quantity=2, direct_available_quantity=0, review=False,
                       production_id=self.production, product_id=False)
         line = NS(**(values | changes))
         class LineSet(list): pass
@@ -172,6 +172,28 @@ class FinishedProductSelection(unittest.TestCase):
         line = self.compute_line()
         self.assertFalse(line.eligible_product_ids)
         self.assertIn('Kein zulässiges', line.product_selection_hint)
+    def test_direct_delivery_without_finished_product_hint(self):
+        self.products.candidates.clear()
+        line = self.compute_line(direct_available_quantity=1)
+        self.assertFalse(line.eligible_product_ids)
+        self.assertIn('Direktlieferung benötigt kein Fertigprodukt', line.product_selection_hint)
+
+    def test_direct_route_quantities_are_separate(self):
+        for args, expected in (
+                (('released', False, False, 3, 2, False, True), ('Direkt möglich', 2)),
+                (('ready', False, False, 0, 3, False, True), ('Direkt möglich', 0)),
+                (('released', True, False, 3, 2, False, True), ('Lagerlieferung', 0)),
+                (('released', False, True, 3, 1, False, True), ('Direktlieferung', 1)),
+                (('released', True, True, 3, 2, False, True), ('Lieferweg prüfen', 0)),
+                (('released', False, False, 3, 2, True, True), ('Lieferweg prüfen', 0)),
+                (('released', False, False, 3, 2, False, False), ('Lieferweg prüfen', 0)),
+                (('released', False, True, 3, 1, False, False), ('Direktlieferung', 0)),
+                (('unstarted', False, False, 0, 0, False, True), (False, 0)),
+                (('released', False, False, 3, 0, False, True), ('Direkt möglich', 0)),
+                (('released', False, False, 0, 3, False, True), ('Direkt möglich', 0))):
+            with self.subTest(args=args):
+                self.assertEqual(_cabinet_delivery_route_snapshot(*args), expected)
+
     def test_invalid_selection_hint(self):
         self.moves.fixed = Records([self.good])
         line = self.compute_line(product_id=self.alternate)
