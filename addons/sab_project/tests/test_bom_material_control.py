@@ -4403,6 +4403,42 @@ class TestMaterialControl(TransactionCase):
         original.action_create_standard_purchase_orders()
         return package, cabinets, original, original.odoo_purchase_order_id.ensure_one(), addition
 
+    def test_cabinet_evaluation_readable_zero_time_and_unassigned_cabinet(self):
+        order = self.order().sudo()
+        cabinet = self.cabinets(order)[0]
+        cabinet.action_release()
+        job = self.env['sab.production.order'].sudo().browse(
+            cabinet.action_create_production_order()['res_id'])
+        step = job.step_ids.sorted('sequence')[0]
+
+        def evaluation():
+            rows = order._sab_cabinet_evaluation_rows(order)
+            self.assertEqual(len(rows), 2)
+            booked = next(row for row in rows if row['production_id'] == job.id)
+            unassigned = next(row for row in rows if not row['production_id'])
+            self.assertIsNone(unassigned['actual'])
+            self.assertIsNone(unassigned['labor'])
+            return booked
+
+        row = evaluation()
+        self.assertEqual((row['actual'], row['draft'], row['actual_mechanical'],
+                          row['actual_wiring'], row['actual_testing'], row['actual_other']),
+                         (0, 0, 0, 0, 0, 0))
+        self.assertIsNone(row['labor'])
+        entry = self.env['sab.time.entry'].sudo().create({
+            'name': 'SYN Verteilerauswertung Verdrahtung',
+            'project_id': order.sab_project_id.id, 'production_step_id': step.id,
+            'activity_type': 'wiring', 'hours': 3, 'hourly_cost': 80,
+        })
+        row = evaluation()
+        self.assertEqual((row['actual'], row['draft']), (0, 3))
+        self.assertIsNone(row['labor'])
+        entry.action_confirm()
+        row = evaluation()
+        self.assertEqual((row['actual'], row['draft'], row['actual_wiring'],
+                          row['actual_mechanical'], row['actual_testing'], row['actual_other']),
+                         (3, 0, 3, 0, 0, 0))
+
     def test_cabinet_evaluation_open_order_value_tracks_native_partial_receipt(self):
         from odoo import fields
         package, cabinets, original, purchase, _article = self._buyer_matrix_extra_fixture()
@@ -4410,6 +4446,8 @@ class TestMaterialControl(TransactionCase):
         before = order._sab_cabinet_evaluation_rows(order)
         self.assertEqual(len(before), 2)
         self.assertTrue(all(not row['receipt_rows'] and row['ordered'] is None and row['incomplete'] for row in before))
+        from odoo.addons.sab_project.models.sab_cabinet_evaluation import _purchase_variance_text
+        self.assertIn('Noch nicht vergleichbar', _purchase_variance_text(before, order.company_id.currency_id))
         action = order.action_sab_cabinet_evaluation_requirements()
         self.assertEqual(action['res_model'], 'sab.purchase.requirement')
         self.assertEqual(action['view_mode'], 'list')
@@ -4440,9 +4478,11 @@ class TestMaterialControl(TransactionCase):
             self.assertAlmostEqual(sum(detail['open'] for detail in details), remaining)
             self.assertAlmostEqual(sum(detail['open_value'] for detail in details), remaining * 10)
             self.assertAlmostEqual(sum(row['ordered'] for row in rows), 120)
+            self.assertAlmostEqual(sum(row['material'] for row in rows), 120)
             from odoo.addons.sab_project.models.sab_cabinet_evaluation import _open_purchase_value_text
             from odoo.addons.sab_project.models.sab_bom_material_comparison import _money
             currency = order.company_id.currency_id
+            self.assertEqual(_purchase_variance_text(rows, currency), _money(0, currency))
             self.assertEqual(_open_purchase_value_text(details, currency, value_key='received_value'),
                              _money(received * 10, currency))
             action = order.action_sab_cabinet_evaluation_requirements()

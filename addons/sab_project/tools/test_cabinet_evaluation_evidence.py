@@ -88,3 +88,45 @@ class PurchaseReceiptValueEvidence(unittest.TestCase):
         self.assertIn('80,00 EUR (nur nachgewiesene Werte', value(rows + [{'received_value': None}], currency, value_key='received_value'))
         self.assertNotIn('0,00 EUR', value([{'received_value': None}], currency, value_key='received_value'))
         self.assertEqual(value([{'received_value': 0}], currency, value_key='received_value'), '0,00 EUR')
+
+
+class PurchaseVarianceAndTimeEvidence(unittest.TestCase):
+    def helpers(self):
+        src = ast.parse((ROOT / 'models/sab_cabinet_evaluation.py').read_text(encoding='utf-8'))
+        common = ast.parse((ROOT / 'models/sab_bom_material_comparison.py').read_text(encoding='utf-8'))
+        nodes = [node for node in src.body if isinstance(node, ast.FunctionDef)
+                 and node.name in {'_sum_known', '_purchase_variance_text', '_cabinet_time_totals'}]
+        nodes += [node for node in common.body if isinstance(node, ast.FunctionDef) and node.name == '_money']
+        ns = {'isfinite': isfinite, '_': lambda value: value}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), 'cabinet_evidence.py', 'exec'), ns)
+        return ns
+
+    def test_purchase_variance_only_complete_same_currency(self):
+        ns = self.helpers()
+        fn = ns['_purchase_variance_text']
+        eur = SimpleNamespace(id=1, name='EUR', decimal_places=2)
+        usd = SimpleNamespace(id=2, name='USD', decimal_places=2)
+        def row(ordered, material, **kw):
+            return dict(currency=eur, cost_currency=eur, ordered=ordered,
+                        material=material, uncertain=False, incomplete=False) | kw
+        self.assertEqual(fn([row(80, 60)], eur), '+20,00 EUR')
+        self.assertEqual(fn([row(40, 60)], eur), '-20,00 EUR')
+        self.assertEqual(fn([row(80, 60), row(40, 60)], eur), '0,00 EUR')
+        self.assertEqual(fn([row(0, 60)], eur), '-60,00 EUR')
+        for bad in (row(80, 60, uncertain=True), row(80, 60, incomplete=True),
+                    row(None, 60), row(80, float('nan')), row(80, 60, currency=usd)):
+            self.assertIn('vergleichbar', fn([row(60, 60), bad], eur))
+        self.assertIn('vergleichbar', fn([], eur))
+
+    def test_readable_zero_hours_and_open_times(self):
+        fn = self.helpers()['_cabinet_time_totals']
+        self.assertEqual(fn([], []), dict(actual=0, draft=0, actual_mechanical=0,
+                         actual_wiring=0, actual_testing=0, actual_other=0))
+        draft = [SimpleNamespace(hours=2, activity_type='mechanical')]
+        self.assertEqual(fn([], draft)['actual'], 0)
+        self.assertEqual(fn([], draft)['draft'], 2)
+        confirmed = [SimpleNamespace(hours=3, activity_type='wiring'),
+                     SimpleNamespace(hours=1, activity_type='engineering')]
+        self.assertEqual(fn(confirmed, draft), dict(actual=4, draft=2, actual_mechanical=0,
+                         actual_wiring=3, actual_testing=0, actual_other=1))
+        self.assertIsNone(fn([SimpleNamespace(hours=float('nan'), activity_type='wiring')], [])['actual'])

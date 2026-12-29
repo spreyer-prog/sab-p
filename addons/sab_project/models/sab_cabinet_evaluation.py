@@ -154,6 +154,35 @@ def _open_purchase_value_text(details, currency, uncertain=False, *, value_key='
     return value
 
 
+def _purchase_variance_text(rows, currency):
+    """Compare only complete, proven purchase totals in the offer currency."""
+    if not rows or any(row['currency'].id != currency.id or row['cost_currency'].id != currency.id for row in rows):
+        return _('Nicht vergleichbar (Währung oder Umfang)')
+    if any(row['uncertain'] or row['incomplete'] for row in rows):
+        return _('Noch nicht vergleichbar (Beschaffung / Zuordnung offen)')
+    amounts = [row['ordered'] for row in rows] + [row['material'] for row in rows]
+    if any(type(value) not in (int, float) or not isfinite(value) or value < 0 for value in amounts):
+        return _('Nicht vergleichbar (EK-Nachweis fehlt)')
+    delta = _sum_known(row['ordered'] - row['material'] for row in rows)
+    if delta is None:
+        return _('Nicht vergleichbar (EK-Nachweis fehlt)')
+    return ('+' if delta > 0 else '') + _money(delta, currency)
+
+
+def _cabinet_time_totals(confirmed, draft):
+    """An entirely readable empty booking set proves zero hours, not zero costs."""
+    confirmed, draft = list(confirmed), list(draft)
+    totals = {'actual': _sum_known(entry.hours for entry in confirmed),
+              'draft': _sum_known(entry.hours for entry in draft)}
+    activities = ('mechanical', 'wiring', 'testing')
+    for activity in activities:
+        totals['actual_' + activity] = _sum_known(entry.hours for entry in confirmed
+                                                 if entry.activity_type == activity)
+    totals['actual_other'] = _sum_known(entry.hours for entry in confirmed
+                                       if entry.activity_type not in activities)
+    return totals
+
+
 class SaleOrderCabinetEvaluation(models.Model):
     _inherit = 'sale.order'
 
@@ -494,15 +523,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                                for entry in entries):
                             raise ValidationError(_('Zeitbuchungsherkunft nicht eindeutig.'))
                         confirmed = entries.filtered(lambda entry: entry.state == 'confirmed')
+                        row.update(_cabinet_time_totals(confirmed, entries - confirmed))
                         if confirmed:
-                            row['actual'] = _sum_known(confirmed.mapped('hours'))
                             row['labor'] = _confirmed_labor_cost(entry._sab_labor_cost_values() for entry in confirmed)
-                            for activity in ('mechanical', 'wiring', 'testing'):
-                                row['actual_' + activity] = _sum_known(confirmed.filtered(
-                                    lambda entry: entry.activity_type == activity).mapped('hours'))
-                            row['actual_other'] = _sum_known(confirmed.filtered(
-                                lambda entry: entry.activity_type not in ('mechanical', 'wiring', 'testing')).mapped('hours'))
-                        row['draft'] = _sum_known((entries - confirmed).mapped('hours'))
                     except (AccessError, ValidationError, ValueError):
                         pass
                     try:
@@ -681,6 +704,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     label = '%s / %s' % (row['order'], row['name'])
                     money_rows.append((label, '%g' % row['qty'], _money(row['material'], currency),
                         _cost_status(row['ordered'], row['uncertain'], row['incomplete'], cost_currency),
+                        _purchase_variance_text([row], cost_currency),
                         _money(row['auxiliary'], currency), _money(row['auxiliary_actual'], cost_currency),
                         _money(row['other_actual'], cost_currency),
                         _money(row['issued'], cost_currency), _money(row['labor'], cost_currency),
@@ -733,6 +757,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     money_rows.append((_('Gesamt'), '%g' % sum(row['qty'] for row in rows),
                         money_total('material', 'currency'),
                         _currency_total_text(rows, 'cost_currency', _ordered_purchase_total_text),
+                        _currency_total_text(rows, 'cost_currency', _purchase_variance_text),
                         money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
                         money_total('other_actual'), money_total('issued'), money_total('labor'),
                         money_total('finished_value'), money_total('native_finished_value'), money_total('current_direct'), money_total('current_total'), money_total('total_delta'), money_total('native_delta'), '',
@@ -776,7 +801,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p><p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
-                            _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
+                            _('Bestell-EK Ist'), _('Bestell-EK minus Material-Soll (kein Verbrauchsvergleich)'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
                             _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Nativer Einlagerungsbewegungswert gesamt'),
                             _('Aktuell nachgewiesene Direktkosten'), _('Aktuell belegte Herstellkosten (Direkt + Zusatz)'),
                             _('Abweichung zum ursprünglichen Herstellwert'), _('Rechnerische Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Netto erhalten zum Bestellpreis'), _('Offener Bestellwert (Netto)')], money_rows),
@@ -801,6 +826,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % project_time_text('unassigned'),
                     _('Projektzeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs (nicht in Verteilersummen): %s') % project_time_text('outside'),
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')
