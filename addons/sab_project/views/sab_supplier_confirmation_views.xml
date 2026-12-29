@@ -38,17 +38,18 @@
                 <page string="Lieferanten-AB"
                       name="sab_supplier_confirmation"
                       invisible="not sab_is_suite_order">
+                    <field name="sab_supplier_confirmation_can_edit" invisible="1"/>
                     <group string="Auftragsbestätigung" col="4">
                         <field name="sab_supplier_confirmation_state" readonly="1" widget="badge"/>
-                        <field name="sab_supplier_confirmation_number"/>
-                        <field name="sab_supplier_confirmation_date"/>
+                        <field name="sab_supplier_confirmation_number" readonly="not sab_supplier_confirmation_can_edit or state != 'purchase' or locked"/>
+                        <field name="sab_supplier_confirmation_date" readonly="not sab_supplier_confirmation_can_edit or state != 'purchase' or locked"/>
                         <field name="sab_supplier_confirmation_has_deviation" readonly="1"/>
-                        <field name="sab_supplier_confirmation_file" filename="sab_supplier_confirmation_filename"/>
+                        <field name="sab_supplier_confirmation_file" filename="sab_supplier_confirmation_filename" readonly="not sab_supplier_confirmation_can_edit or state != 'purchase' or locked"/>
                         <field name="sab_supplier_confirmation_filename" invisible="1"/>
                         <field name="sab_supplier_confirmation_accepted_by_id" readonly="1" invisible="sab_supplier_confirmation_state != 'accepted'"/>
                         <field name="sab_supplier_confirmation_accepted_at" readonly="1" invisible="sab_supplier_confirmation_state != 'accepted'"/>
                     </group>
-                    <field name="order_line" nolabel="1" readonly="state == 'cancel' or locked">
+                    <field name="order_line" nolabel="1" readonly="state != 'purchase' or locked or not sab_supplier_confirmation_can_edit">
                         <list editable="bottom" create="0" delete="0">
                             <field name="display_type" column_invisible="True"/>
                             <field name="product_id" readonly="1"/>
@@ -57,15 +58,18 @@
                             <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
                             <field name="sab_grouped_allocation_summary" readonly="1" optional="show"/>
                             <field name="sab_ordered_supplier_article_number" string="Lieferanten-Art.-Nr." readonly="1" optional="show"/>
-                            <field name="sab_ordered_quantity_snapshot" string="Bestellt" readonly="1"/>
+                            <field name="sab_ordered_quantity_snapshot" string="Urspr. Menge" readonly="1"/>
+                            <field name="product_qty" string="Aktuelle Menge" readonly="1" optional="show"/>
                             <field name="sab_supplier_confirmed_quantity" string="AB-Menge"/>
                             <field name="sab_supplier_zero_quantity_confirmed" string="0 bestätigt" optional="show" readonly="display_type"/>
                             <field name="sab_supplier_quantity_deviation" string="Mengenabw." readonly="1"/>
-                            <field name="sab_ordered_price_snapshot" string="Bestell-EK" readonly="1"/>
+                            <field name="sab_ordered_price_snapshot" string="Urspr. EK" readonly="1"/>
+                            <field name="price_unit" string="Aktueller EK" readonly="1" optional="show"/>
                             <field name="sab_supplier_confirmed_price" string="AB-EK"/>
                             <field name="sab_supplier_zero_price_confirmed" string="0 EUR bestätigt" optional="show" readonly="display_type"/>
                             <field name="sab_supplier_price_deviation" string="Preisabw." readonly="1"/>
-                            <field name="sab_ordered_delivery_date_snapshot" string="Bestelltermin" readonly="1"/>
+                            <field name="sab_ordered_delivery_date_snapshot" string="Urspr. Termin" readonly="1"/>
+                            <field name="date_planned" string="Aktueller Termin" readonly="1" optional="show"/>
                             <field name="sab_supplier_confirmed_delivery_date" string="AB-Liefertermin"/>
                             <field name="sab_supplier_delivery_deviation" string="Terminabw." readonly="1"/>
                             <field name="qty_received" string="Bereits geliefert" readonly="1" optional="show"/>

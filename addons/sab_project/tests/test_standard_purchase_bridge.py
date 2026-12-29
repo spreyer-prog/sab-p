@@ -1414,7 +1414,31 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual((line.product_qty, line.price_unit, fields.Date.to_date(line.date_planned)), changed)
         self.assertEqual((line.sab_ordered_quantity_snapshot, line.sab_ordered_price_snapshot,
                           line.sab_ordered_delivery_date_snapshot), original)
-        order.action_sab_accept_supplier_confirmation()
+        self.assertTrue(line.sab_supplier_quantity_deviation)
+        self.assertTrue(line.sab_supplier_price_deviation)
+        self.assertTrue(line.sab_supplier_delivery_deviation)
+
+        from odoo.tests.common import new_test_user
+        from odoo.exceptions import AccessError
+        approver = new_test_user(
+            self.env, login="sab-ab-only-approver@example.invalid",
+            groups="base.group_user,sab_project.group_sab_purchase_approver",
+            company_id=order.company_id.id,
+            company_ids=[Command.set([order.company_id.id])],
+        )
+        restricted = order.with_user(approver).with_context(
+            allowed_company_ids=[order.company_id.id])
+        self.assertTrue(restricted._sab_is_pure_purchase_approver())
+        self.assertFalse(restricted.sab_supplier_confirmation_can_edit)
+        self.assertTrue(order.sab_supplier_confirmation_can_edit)
+        with self.assertRaises(AccessError):
+            restricted.order_line.write({"price_unit": original[1]})
+        with self.assertRaises(AccessError):
+            restricted.write({"sab_supplier_confirmation_state": "accepted"})
+        restricted.action_sab_accept_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_accepted_by_id, approver)
+        with self.assertRaises(AccessError):
+            restricted.order_line.write({"price_unit": original[1] + 1})
         self.assertEqual((line.product_qty, line.price_unit, fields.Date.to_date(line.date_planned)), original)
         self.assertTrue(line._sab_check_persisted_material_allocations())
         self.assertEqual(line._sab_allocation_rows().requirement_id, requirement)
@@ -1427,6 +1451,19 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertFalse(order.sab_supplier_confirmation_accepted_at)
         self.assertEqual(line.date_planned, planned)
         self.assertFalse(order.invoice_ids)
+
+        # A fresh quantity on a now-red article must not bypass the signal gate.
+        line.product_id.product_tmpl_id.sudo().write({"sab_purchase_signal": "red"})
+        line.write({"sab_supplier_confirmed_quantity": original[0] + 2})
+        order.action_sab_record_supplier_confirmation()
+        before_moves = [(m.id, m.product_uom_qty, m.state) for m in line.move_ids]
+        with self.assertRaisesRegex(ValidationError, "Artikel-Gruppenfreigabe"):
+            restricted.action_sab_accept_supplier_confirmation()
+        self.assertEqual(order.sab_supplier_confirmation_state, "deviation")
+        self.assertEqual(line.product_qty, original[0])
+        self.assertEqual(line._sab_allocation_rows().quantity, original[0])
+        self.assertEqual([(m.id, m.product_uom_qty, m.state) for m in line.move_ids],
+                         before_moves)
 
     def test_supplier_confirmation_includes_explicit_stock_lines(self):
         _cabinet, _total, _package, requirement, order = self._create_standard_purchase_order()
@@ -1446,7 +1483,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         })
         self.assertNotIn(note, order._sab_confirmation_lines())
         allocations = free._sab_allocation_rows()
+        bound.date_planned = bound.date_planned.replace(hour=13, minute=15)
         order.button_approve()
+        unchanged_timestamp = bound.date_planned
         order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
         self.assertEqual(order.state, "purchase")
         original_date = fields.Date.to_date(free.date_planned)
@@ -1487,6 +1526,7 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         free.invalidate_recordset()
         self.assertEqual(order.sab_supplier_confirmation_state, "accepted")
         self.assertEqual((free.product_qty, free.price_unit), (5, 27))
+        self.assertEqual(bound.date_planned, unchanged_timestamp)
         self.assertEqual(fields.Date.to_date(free.date_planned), confirmed_date)
         self.assertEqual(free.sab_ordered_price_snapshot, 26)
         self.assertEqual(free._sab_allocation_rows(), allocations)

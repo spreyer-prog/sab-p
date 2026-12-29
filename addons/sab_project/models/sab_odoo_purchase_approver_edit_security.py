@@ -3,6 +3,8 @@ from contextvars import ContextVar
 from odoo import api, models
 from odoo.exceptions import AccessError
 
+from .sab_supplier_confirmation_scope import supplier_confirmation_write_allowed
+
 
 # A request context is client-controlled. Only the server-side approval call
 # may open this short-lived write scope, for its own cursor, user and orders.
@@ -45,7 +47,9 @@ class PurchaseOrderSabApproverEditSecurity(models.Model):
             self._sab_is_pure_purchase_approver()
             and (vals.get("sab_is_suite_order")
                  or (self.filtered("sab_is_suite_order")
-                     and ("sab_is_suite_order" in vals or not _approval_write_allowed(self))))
+                     and ("sab_is_suite_order" in vals or
+                          (not _approval_write_allowed(self)
+                           and not supplier_confirmation_write_allowed(self, vals)))))
         ):
             raise AccessError(
                 "Ein reiner Bestellfreigeber darf SAB-P-Bestellungen nicht "
@@ -105,7 +109,8 @@ class PurchaseOrderLineSabApproverEditSecurity(models.Model):
             orders = self.mapped("order_id")
             if vals.get("order_id"):
                 orders |= self.env["purchase.order"].browse(vals["order_id"])
-            if orders.filtered("sab_is_suite_order"):
+            if (orders.filtered("sab_is_suite_order")
+                    and not supplier_confirmation_write_allowed(self, vals)):
                 raise AccessError(
                     "Ein reiner Bestellfreigeber darf Positionen einer "
                     "SAB-P-Bestellung nicht verändern."

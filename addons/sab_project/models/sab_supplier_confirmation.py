@@ -4,6 +4,10 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.float_utils import float_compare
 
+from .sab_supplier_confirmation_scope import (
+    confirmation_values, supplier_confirmation_write_scope,
+)
+
 
 class PurchaseOrderLineSabSupplierConfirmation(models.Model):
     _inherit = "purchase.order.line"
@@ -82,17 +86,12 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
                     raise ValidationError(_("Eine ausdrücklich bestätigte Null darf keinen abweichenden Zahlenwert enthalten."))
         return True
 
-    def _sab_confirmation_differs_from_current(self):
-        """The approved snapshot is not the current PO after an accepted AB."""
+    def _sab_confirmation_update_values(self):
         self.ensure_one()
-        return bool(
-            ((self.sab_supplier_confirmed_quantity or self.sab_supplier_zero_quantity_confirmed)
-             and self.sab_supplier_confirmed_quantity != self.product_qty)
-            or ((self.sab_supplier_confirmed_price or self.sab_supplier_zero_price_confirmed)
-                and self.sab_supplier_confirmed_price != self.price_unit)
-            or (self.sab_supplier_confirmed_delivery_date
-                and self.sab_supplier_confirmed_delivery_date != fields.Date.to_date(self.date_planned))
-        )
+        return confirmation_values(self, fields.Date.to_date, fields.Datetime.to_datetime)
+
+    def _sab_confirmation_differs_from_current(self):
+        return bool(self._sab_confirmation_update_values())
 
     @api.depends(
         "sab_ordered_quantity_snapshot",
@@ -125,7 +124,9 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
                 line.sab_ordered_delivery_date_snapshot
                 or (fields.Date.to_date(line.date_planned) if line.date_planned else False)
             )
+            current_changes = line._sab_confirmation_update_values()
             line.sab_supplier_quantity_deviation = bool(
+                'product_qty' in current_changes or
                 (line.sab_supplier_confirmed_quantity or line.sab_supplier_zero_quantity_confirmed)
                 and float_compare(
                     line.sab_supplier_confirmed_quantity,
@@ -135,6 +136,7 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
             )
             currency = line.order_id.currency_id or line.company_id.currency_id
             line.sab_supplier_price_deviation = bool(
+                'price_unit' in current_changes or
                 (line.sab_supplier_confirmed_price or line.sab_supplier_zero_price_confirmed)
                 and float_compare(
                     line.sab_supplier_confirmed_price,
@@ -143,6 +145,7 @@ class PurchaseOrderLineSabSupplierConfirmation(models.Model):
                 )
             )
             line.sab_supplier_delivery_deviation = bool(
+                'date_planned' in current_changes or
                 line.sab_supplier_confirmed_delivery_date
                 and date_reference
                 and line.sab_supplier_confirmed_delivery_date != date_reference
@@ -196,6 +199,17 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
         readonly=True,
         copy=False,
     )
+    sab_supplier_confirmation_can_edit = fields.Boolean(
+        compute="_compute_sab_supplier_confirmation_can_edit",
+    )
+
+    @api.depends_context("uid")
+    def _compute_sab_supplier_confirmation_can_edit(self):
+        allowed = (self.env.is_superuser()
+                   or self.env.user.has_group("sab_project.group_sab_purchasing"))
+        for order in self:
+            order.sab_supplier_confirmation_can_edit = allowed
+
     sab_supplier_confirmation_has_deviation = fields.Boolean(
         string="AB-Abweichung vorhanden",
         compute="_compute_sab_supplier_confirmation_summary",
@@ -338,6 +352,8 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
 
     def _sab_check_confirmation_acceptance(self):
         for order in self:
+            if order.company_id not in self.env.companies:
+                raise AccessError(_("Keine Berechtigung für diese Firma."))
             if (not order.sab_is_suite_order or order.state != "purchase"
                     or order.sab_supplier_confirmation_state != "deviation"):
                 raise ValidationError("Für diese Bestellung liegt keine freizugebende AB-Abweichung vor.")
@@ -352,11 +368,7 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                         "Der Lieferant bestätigt eine Nullmenge. Bitte den offenen Bestellbedarf "
                         "gesondert klären; die Bestellung wird nicht automatisch storniert."
                     ))
-                price_changed = (
-                    line.sab_supplier_zero_price_confirmed
-                    or (line.sab_supplier_confirmed_price
-                        and line.sab_supplier_confirmed_price != line.price_unit)
-                )
+                price_changed = "price_unit" in line._sab_confirmation_update_values()
                 if price_changed and (
                     line.qty_received or line.qty_invoiced or line.invoice_lines
                     or line.move_ids.filtered(lambda move: move.state == "done")
@@ -392,6 +404,7 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
 
     def _sab_apply_supplier_confirmation(self):
         for order in self:
+            quantity_changed = False
             for line in order._sab_confirmation_lines():
                 confirmed_qty = line.sab_supplier_confirmed_quantity or line.product_qty
                 if float_compare(
@@ -403,25 +416,22 @@ class PurchaseOrderSabSupplierConfirmation(models.Model):
                         _("Die bestätigte Menge für %s liegt unter der bereits gelieferten Menge.")
                         % line.product_id.display_name
                     )
-                values = {
-                    "product_qty": confirmed_qty,
-                    "price_unit": (
-                        0.0 if line.sab_supplier_zero_price_confirmed
-                        else line.sab_supplier_confirmed_price or line.price_unit
-                    ),
-                }
-                if line.sab_supplier_confirmed_delivery_date:
-                    values["date_planned"] = fields.Datetime.to_datetime(
-                        line.sab_supplier_confirmed_delivery_date
-                    )
-                line.write(values)
-            order.write(
-                {
-                    "sab_supplier_confirmation_state": "accepted",
-                    "sab_supplier_confirmation_accepted_by_id": self.env.user.id,
-                    "sab_supplier_confirmation_accepted_at": fields.Datetime.now(),
-                }
-            )
+                values = line._sab_confirmation_update_values()
+                if values:
+                    with supplier_confirmation_write_scope(line, values):
+                        line.write(values)
+                    quantity_changed |= "product_qty" in values
+            # A supplier cannot expand a previously approved quantity scope.
+            # The surrounding savepoint rolls back all native moves on failure.
+            if quantity_changed:
+                order._sab_assert_signal_group_approvals()
+            accepted = {
+                "sab_supplier_confirmation_state": "accepted",
+                "sab_supplier_confirmation_accepted_by_id": self.env.user.id,
+                "sab_supplier_confirmation_accepted_at": fields.Datetime.now(),
+            }
+            with supplier_confirmation_write_scope(order, accepted):
+                order.write(accepted)
             order.message_post(
                 body=_("Abweichende Auftragsbestätigung %s freigegeben und in die Bestellung übernommen durch %s.")
                 % (
