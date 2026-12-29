@@ -410,6 +410,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     raise ValidationError(_('Mehrere Fertigungsaufträge je Verteiler.'))
                 row = {'name': cabinet.description, 'order': order.sab_offer_reference or order.name,
                        'qty': cabinet.quantity, 'currency': order.currency_id,
+                       'production_id': production.id if production else False,
                        'cost_currency': order.company_id.currency_id,
                        'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
                        'ntg_status': ntg_status, 'finished_value': None, 'native_finished_value': None, 'native_delta': None, 'auxiliary_actual': None, 'other_actual': None,
@@ -527,6 +528,27 @@ class SaleOrderCabinetEvaluation(models.Model):
                             pass
                 rows.append(row)
         return rows
+
+    def _sab_cabinet_evaluation_project_time_gaps(self, rows):
+        """Report project time outside the evaluated cabinets once, without reallocating it."""
+        self.ensure_one()
+        covered = sorted({row['production_id'] for row in rows if row['production_id']})
+        base = [('project_id', '=', self.sab_project_id.id)]
+        domains = {
+            'unassigned': [('production_order_id', '=', False)],
+            'outside': [('production_order_id', '!=', False), ('production_order_id', 'not in', covered)],
+        }
+        result = {}
+        for kind, domain in domains.items():
+            try:
+                entries = self.env['sab.time.entry'].sudo().search(base + domain).with_env(self.env)
+                entries.check_access('read')
+                booked = entries.filtered(lambda entry: entry.state == 'confirmed')
+                result[kind] = (_sum_known(booked.mapped('hours')),
+                                _sum_known((entries - booked).mapped('hours')))
+            except AccessError:
+                result[kind] = (None, None)
+        return result
 
     def _sab_cabinet_evaluation_gaps(self, orders):
         """List excluded offer/requirement sources without guessing their cost allocation."""
@@ -669,16 +691,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                         hours_total('planned_with_ntg'), hours_total('actual'), delta(total),
                         pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
                         hours_total('actual_other'), hours_total('draft'), '', ''))
-                project_entries = order.env['sab.time.entry'].sudo().search([
-                    ('project_id', '=', order.sab_project_id.id), ('production_order_id', '=', False)]).with_env(order.env)
-                try:
-                    project_entries.check_access('read')
-                    booked = project_entries.filtered(lambda entry: entry.state == 'confirmed')
-                    unassigned = _('%(booked)s gebucht / %(open)s offen') % {
-                        'booked': hours(_sum_known(booked.mapped('hours'))),
-                        'open': hours(_sum_known((project_entries - booked).mapped('hours')))}
-                except AccessError:
-                    unassigned = _('Nicht erfasst')
+                time_gaps = order._sab_cabinet_evaluation_project_time_gaps(rows)
+                def project_time_text(kind):
+                    booked, pending = time_gaps[kind]
+                    return _('%(booked)s gebucht / %(open)s offen') % {
+                        'booked': hours(booked), 'open': hours(pending)}
                 gaps = order._sab_cabinet_evaluation_gaps(scope)
                 gap_table = (_table([_('Auftrag'), _('Zuordnung'), _('Position / Bedarf'),
                         _('Material-EK Soll'), _('Hilfsmaterial Soll'), _('Planzeit')],
@@ -692,7 +709,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                       'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
                     gap_table)
                 order.sab_cabinet_evaluation_html = Markup(
-                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p>') % (
+                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
@@ -716,7 +733,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Prüfung Ursprung / Ist / Abw.'), _('Sonstige Ist-Zeiten (ohne Arbeitsart-Soll)'),
                             _('Offene Zeit'), _('NTG-Stand'), _('NTG-Bezug')], time_rows),
                     gap_section,
-                    _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % unassigned,
+                    _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % project_time_text('unassigned'),
+                    _('Projektzeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs (nicht in Verteilersummen): %s') % project_time_text('outside'),
                     _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

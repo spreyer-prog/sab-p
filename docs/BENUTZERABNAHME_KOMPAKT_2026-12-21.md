@@ -1054,3 +1054,8 @@ GitHub-API verfügbar, direkter Git-Checkout und Odoo.sh-DNS fehlgeschlagen. Chr
 ### 29.12.2026 – .455: Mengenfortschritt in der Verteilerauswertung
 
 Ausgang `2bfe8da16ec669d73453505dd786cb05e2a06015`: [Schnelltests](https://github.com/spreyer-prog/sab-p/actions/runs/52452116943) und [Community-Integration](https://github.com/spreyer-prog/sab-p/actions/runs/52452116985) success. Neue Auswertung liefert unabhängig vom Wertnachweis die nachvollziehbaren Netto-Liefermengen, Entwürfe, offenen Mengen und physischen Lagerbestand bei eindeutiger Zuordnung. Direktlieferung wird getrennt gekennzeichnet. Keine Änderung der Buchungslogik. Sechs lokale Methodenprüfungen erfolgreich, native Kandidaten-CI und Odoo.sh-GUI offen. [Nachweis](CABINET_EVALUATION_DISPATCH_QUANTITIES_19.0.5.178.455.md).
+
+
+### 29.12.2026 – .456: vollständige Abgrenzung der Projektzeiten in der Verteilerauswertung
+
+Ausgang `159aeb3c5f1333e63ac293b05a5ed3c69c6c3451`: native Community [52468922033](https://github.com/spreyer-prog/sab-p/actions/runs/52468922033) 651 Tests ohne Fehler, Schnelltests [52468921858](https://github.com/spreyer-prog/sab-p/actions/runs/52468921858) erfolgreich. Die .455-Liefermengen-Auswertung ist nativ bestätigt. Neue operative Anzeige trennt Projektzeiten ohne Fertigungsauftrag und Zeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs, jeweils gebucht/offen; keine stillschweigende Zuordnung oder Doppelzählung. Sechs lokale gezielte Prüfungen bestanden, native Kandidaten-CI sowie aktuelle Odoo.sh-GUI offen. [Nachweis](CABINET_EVALUATION_PROJECT_TIME_GAPS_19.0.5.178.456.md).

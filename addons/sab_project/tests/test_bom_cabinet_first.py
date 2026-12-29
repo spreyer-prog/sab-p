@@ -2974,6 +2974,31 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIn('Nicht erfasst', time_total.xpath('string(td[8])'))
         self.assertIn('0.75 h', time_total.xpath('string(td[11])'))
         self.assertIn('Sonstige Ist-Zeiten', str(order.sab_cabinet_evaluation_html))
+        self.assertIn('Projektzeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs',
+                      str(order.sab_cabinet_evaluation_html))
+
+        # Project-level time and another commissioned order must not disappear
+        # or enter the current cabinet subtotal when only this order is evaluated.
+        Time = self.env['sab.time.entry']
+        Time.create({'name': 'SYN Projektzeit', 'project_id': order.sab_project_id.id,
+                     'activity_type': 'engineering', 'hours': 2.0, 'state': 'confirmed'})
+        Time.create({'name': 'SYN Projektzeit offen', 'project_id': order.sab_project_id.id,
+                     'activity_type': 'engineering', 'hours': 0.5, 'state': 'draft'})
+        other_order = self.order(names=('UV3',))
+        other_bom = self.cabinets(other_order)
+        other_bom.action_release()
+        other_production = self.env['sab.production.order'].browse(
+            other_bom.action_create_production_order()['res_id'])
+        Time.create({'name': 'SYN anderer Auftrag', 'production_step_id': other_production.step_ids[0].id,
+                     'activity_type': 'mechanical', 'hours': 4.0, 'state': 'confirmed'})
+        Time.create({'name': 'SYN anderer Auftrag offen', 'production_step_id': other_production.step_ids[0].id,
+                     'activity_type': 'wiring', 'hours': 1.0, 'state': 'draft'})
+        gaps = order._sab_cabinet_evaluation_project_time_gaps(rows)
+        self.assertEqual(gaps, {'unassigned': (2.0, 0.5), 'outside': (4.0, 1.0)})
+        all_rows = order._sab_cabinet_evaluation_rows(order | other_order)
+        self.assertEqual(order._sab_cabinet_evaluation_project_time_gaps(all_rows),
+                         {'unassigned': (2.0, 0.5), 'outside': (0.0, 0.0)})
+        self.assertEqual(by_name['UV1']['actual'], 3.25)
 
     def test_sab_cabinet_evaluation_discloses_flat_lv_without_assignment(self):
         self.env.ref('project.group_project_manager').write({'user_ids': [Command.link(self.env.user.id)]})
