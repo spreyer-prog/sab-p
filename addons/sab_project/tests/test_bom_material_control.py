@@ -1496,9 +1496,16 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(invoice.state, 'posted')
 
     def test_direct_delivery_unaffected_cabinet_before_ntg_final(self):
+        self._check_direct_delivery_unaffected_cabinet_before_ntg_final(pending=False)
+
+    def test_direct_delivery_unaffected_cabinet_with_open_ntg(self):
+        self._check_direct_delivery_unaffected_cabinet_before_ntg_final(pending=True)
+
+    def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending):
         order, cabinet, review, source = self._single_dispatch_supplement(names=('UV1', 'UV2'))
-        review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag UV2'})
-        review.action_sab_purchase_ntg_approve_customer()
+        if not pending:
+            review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag UV2'})
+            review.action_sab_purchase_ntg_approve_customer()
         contract = order.order_line.filtered(lambda row: not row.display_type)
         supplement = review.order_line.filtered(
             lambda row: row.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id)
@@ -1534,15 +1541,34 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(first_invoice.invoice_line_ids.sale_line_ids, selected)
         self.assertEqual(draft.action_prepare()['res_id'], first_invoice.id)
 
+        if pending:
+            self.assertIn('Offener Nachtrag ausschließlich anderer Verteiler', draft.summary)
+            first_invoice.action_post()
+            self.assertEqual(first_invoice.state, 'posted')
+            self.assertFalse(review.invoice_ids)
         last = dispatch(cabinet)
-        # Completion of the other cabinet must not reinterpret the existing partial draft.
-        again = proposal(first)
-        self.assertFalse(again.final)
-        self.assertFalse(again.blocked, again.blocked)
-        again.write({'confirmed': True, 'reason': 'SYN Teillieferung erneut geprüft'})
-        self.assertEqual(again.action_prepare()['res_id'], first_invoice.id)
-        first_invoice.action_post()
-        self.assertEqual(first_invoice.state, 'posted')
+        if pending:
+            affected = proposal(last)
+            self.assertTrue(affected.blocked)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                affected.action_prepare()
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                last.action_sab_invoice_picking()
+            self.assertEqual(order.invoice_ids, first_invoice)
+            self.assertFalse(review.invoice_ids)
+            review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag UV2'})
+            review.action_sab_purchase_ntg_approve_customer()
+            supplement = review.order_line.filtered(
+                lambda row: row.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id)
+        else:
+            # Completion of the other cabinet must not reinterpret the existing partial draft.
+            again = proposal(first)
+            self.assertFalse(again.final)
+            self.assertFalse(again.blocked, again.blocked)
+            again.write({'confirmed': True, 'reason': 'SYN Teillieferung erneut geprüft'})
+            self.assertEqual(again.action_prepare()['res_id'], first_invoice.id)
+            first_invoice.action_post()
+            self.assertEqual(first_invoice.state, 'posted')
 
         final = proposal(last)
         self.assertTrue(final.final)

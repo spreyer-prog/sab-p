@@ -6,7 +6,7 @@ from collections import defaultdict
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
-from .sab_delivery_invoice import _exact_delivery_share
+from .sab_delivery_invoice import _exact_delivery_share, _pending_ntg_outside_delivery
 from .sab_offer_calculation_group import checked_freight_line
 from .sab_production_dispatch import dispatch_quantity
 from .sab_ntg_delivery import _order_delivery_problem
@@ -116,6 +116,7 @@ class DispatchProposalPicking(models.Model):
         seen = set()
         latest = False
         by_cabinet = {}
+        pending_elsewhere = False
         for review in reviews:
             status = _review_overview_status(review, origin)
             evidence.append((review.id, status, review.sab_purchase_ntg_approved_at,
@@ -149,8 +150,7 @@ class DispatchProposalPicking(models.Model):
             label = state.get(review.sab_ntg_offer_mail_status, '')
             if review.sab_ntg_offer_test:
                 label = _('Testversand · %s') % label
-            blockers.append(_('%(ref)s · %(status)s · Nachtrag kaufmännisch klären.',
-                              ref=review.name, status=label))
+            pending = []
             try:
                 pending = _customer_approval_snapshot(review, origin)['lines']
             except ValidationError:
@@ -163,6 +163,14 @@ class DispatchProposalPicking(models.Model):
                     notes.append(_('%(uv)s · %(pos)s · offen %(net)s vor Nachlass, nicht beauftragt.',
                                    uv=cabinet.description, pos=row['lv_position'], net=currency.format(row['net'])))
                 evidence.append(pending)
+            if status == 'open' and _pending_ntg_outside_delivery(review, origin, pending, headers, delivered):
+                pending_elsewhere = True
+                warnings.append(_('%s · Offener Nachtrag ausschließlich anderer Verteiler. '
+                                  'Nur den beauftragten Lieferumfang abrechnen; Schlussrechnung bleibt gesperrt.') % review.name)
+                evidence.append(('pending-outside', review.id))
+            else:
+                blockers.append(_('%(ref)s · %(status)s · Nachtrag kaufmännisch klären.',
+                                  ref=review.name, status=label))
 
         problem = _order_delivery_problem(order) if seen else False
         has_cabinet_invoice = bool(self.env['account.move'].sudo().search_count([
@@ -170,7 +178,9 @@ class DispatchProposalPicking(models.Model):
         final, blocker = _dispatch_invoice_scope(additions, delivered.ids, problem, has_cabinet_invoice)
         if blocker:
             blockers.append(blocker)
-        if seen and not final:
+        if pending_elsewhere and final:
+            blockers.append(_('Schlussrechnung: Offene Nachträge zuerst kaufmännisch klären.'))
+        if (seen or pending_elsewhere) and not final:
             notes.append(_('Dieser Lieferschein enthält keine beauftragten Nachträge. '
                            'Nur diese Verteiler abrechnen; übrige Nachträge bleiben der Schlussrechnung vorbehalten.'))
         scope = headers if final else delivered
@@ -246,7 +256,7 @@ class DispatchProposalPicking(models.Model):
                         source.sab_transport_cost or 0.0, freight.price_subtotal):
                     raise ValidationError(_('Fracht: Angebotsstand und verbindlicher Frachtbetrag weichen ab. Bitte am Auftrag klären.'))
                 freight_due = self.sudo()._sab_delivery_freight_scope(
-                    origin, freight, documented_ntg=bool(seen), final=final, lock=lock)
+                    origin, freight, documented_ntg=bool(seen or pending_elsewhere), final=final, lock=lock)
             except ValidationError as exc:
                 blockers.append(str(exc))
             else:

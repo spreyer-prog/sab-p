@@ -13,6 +13,7 @@ from .sab_production_dispatch import dispatch_quantity, dispatch_state, lock_dis
 from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_final_draft import _remaining_contract_line, _validate_final_draft, _lock_final_history_rows
 from .sab_purchase_ntg_overview import _review_overview_status
+from .sab_purchase_ntg_approval import _customer_approval_snapshot
 
 _BILLING_GROUPS = 'account.group_account_invoice,base.group_system'
 _SOURCE = 'sab_invoice_cabinet_picking_id'
@@ -33,6 +34,20 @@ def _exact_delivery_share(quantity, net, approved, shipped, quantity_rounding, c
         return float(per_q * shipped), float(per_n * shipped)
     except (ValueError, ZeroDivisionError, OverflowError) as exc:
         raise ValidationError(_('Teilrechnung: Vertragsmenge oder Nettobetrag nicht exakt je Verteilerstück teilbar.')) from exc
+
+
+def _pending_ntg_outside_delivery(review, origin, entries, headers, delivered):
+    """Only a fully mapped, never-approved open supplement can be outside this invoice."""
+    if (not review.sab_purchase_ntg_review or review.sab_revision_of_id != origin
+            or review.state != 'draft' or review.sab_offer_release_state != 'draft'
+            or review.sab_purchase_ntg_approved_at or review.sab_purchase_ntg_no_bill_at
+            or not origin.sab_project_id or review.sab_project_id != origin.sab_project_id
+            or any(getattr(review, name) != getattr(origin, name) for name in (
+                'company_id', 'currency_id', 'partner_id', 'partner_invoice_id',
+                'partner_shipping_id', 'fiscal_position_id', 'payment_term_id'))):
+        return False
+    affected = {row.get('cabinet_origin_id') for row in entries}
+    return bool(affected and affected <= set(headers.ids) and affected.isdisjoint(delivered.ids))
 
 
 class ProductionSelection(models.Model):
@@ -260,7 +275,18 @@ class DeliveryInvoice(models.Model):
             if status in ('cancelled', 'no_bill'):
                 continue
             if status != 'documented':
-                raise ValidationError(_('Offene Nachträge zuerst kaufmännisch klären.'))
+                pending = []
+                if status == 'open':
+                    try:
+                        pending = _customer_approval_snapshot(review, order)['lines']
+                    except ValidationError:
+                        pass
+                order_headers = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
+                if not _pending_ntg_outside_delivery(review, order, pending, order_headers, headers):
+                    raise ValidationError(_('Offene Nachträge zuerst kaufmännisch klären.'))
+                # Preserve the final freight and global posting/closure guards.
+                has_documented_ntg = True
+                continue
             has_documented_ntg = True
             if any(not entry.get('cabinet_origin_id') or entry['cabinet_origin_id'] in headers.ids
                    for entry in review.sab_purchase_ntg_approved_snapshot['lines']):
