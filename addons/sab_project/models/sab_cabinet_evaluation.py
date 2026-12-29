@@ -143,11 +143,11 @@ def _purchase_unit_price_text(value, currency):
     return '%s %s' % (format(value, '.12g').replace('.', ','), currency.name)
 
 
-def _open_purchase_value_text(details, currency, uncertain=False):
-    """Expose a known subtotal without inventing missing receipt amounts."""
+def _open_purchase_value_text(details, currency, uncertain=False, *, value_key='open_value'):
+    """Expose known commercial subtotals without inventing missing receipt amounts."""
     if not details:
         return _('Nicht erfasst / Zuordnung prüfen') if uncertain else _('Keine bestätigte Bestellposition nachgewiesen')
-    amount, missing = _known_subtotal(row['open_value'] for row in details)
+    amount, missing = _known_subtotal(row[value_key] for row in details)
     value = _money(amount, currency)
     if missing or uncertain:
         return _('%s (nur nachgewiesene Werte; Zuordnung prüfen)') % value
@@ -186,6 +186,28 @@ class SaleOrderCabinetEvaluation(models.Model):
                           (self.env.ref('sab_project.view_sab_production_order_form').id, 'form')],
                 'domain': [('id', 'in', productions.ids)], 'target': 'current',
                 'context': {'create': False, 'delete': False}}
+
+    def action_sab_cabinet_evaluation_requirements(self):
+        """Open the actual procurement sources, including not-yet-ordered demand."""
+        self.ensure_one()
+        orders, _notice = self._sab_cabinet_evaluation_orders()
+        orders = orders.filtered(lambda order: order.state in ('sale', 'done'))
+        if any(order.company_id != self.env.company or order.sab_project_id != self.sab_project_id
+               for order in orders):
+            raise ValidationError(_('Einkaufsbedarf gehört nicht zum ausgewerteten Projekt der aktiven Firma.'))
+        reqs = self.env['sab.purchase.requirement'].sudo().search([
+            ('order_id', 'in', orders.ids), ('project_id', '=', self.sab_project_id.id),
+            ('bom_id.bom_scope', '=', 'procurement'), ('state', '!=', 'cancel'),
+            ('optional', '=', False),
+        ]).with_env(self.env)
+        reqs.check_access('read')
+        reqs.source_cabinet_bom_id.check_access('read')
+        reqs.odoo_purchase_order_id.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Materialbedarf und Bestellnachweise prüfen'),
+                'res_model': 'sab.purchase.requirement', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.view_sab_cabinet_evaluation_requirement_list').id, 'list')],
+                'domain': [('id', 'in', reqs.ids)], 'target': 'current',
+                'context': {'create': False, 'edit': False, 'delete': False}}
 
     def _sab_check_cabinet_evaluation(self):
         self.ensure_one()
@@ -667,6 +689,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                          _money(row['total_delta'], cost_currency), _money(row['native_delta'], cost_currency),
                         row['extra_reference'],
                         _finished_cost_reconciliation_text(row['cost_reconciliation'], cost_currency),
+                        _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'],
+                                                  value_key='received_value'),
                         _open_purchase_value_text(row['receipt_rows'], cost_currency, row['uncertain'])))
                     finished_rows.append((label, row['delivery_route'],
                         _('Nicht anwendbar') if row['delivery_mode'] == 'direct' else pieces(row['stock_qty']),
@@ -715,6 +739,9 @@ class SaleOrderCabinetEvaluation(models.Model):
                         reconciliation_summary,
                         _currency_total_text(rows, 'cost_currency', lambda members, currency:
                             _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
+                                currency, any(member['uncertain'] for member in members), value_key='received_value')),
+                        _currency_total_text(rows, 'cost_currency', lambda members, currency:
+                            _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
                                 currency, any(member['uncertain'] for member in members)))))
                     stock_rows = [row for row in rows if row['delivery_mode'] != 'direct']
                     finished_rows.append((_('Gesamt'), '',
@@ -752,7 +779,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Bestell-EK Ist'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
                             _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Nativer Einlagerungsbewegungswert gesamt'),
                             _('Aktuell nachgewiesene Direktkosten'), _('Aktuell belegte Herstellkosten (Direkt + Zusatz)'),
-                            _('Abweichung zum ursprünglichen Herstellwert'), _('Rechnerische Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Offener Bestellwert (Netto)')], money_rows),
+                            _('Abweichung zum ursprünglichen Herstellwert'), _('Rechnerische Abweichung Bestand + ausgeliefert (native Werte)'), _('Zusatzkostennachweis'), _('Direktkostenabgleich nach Einlagerung'), _('Netto erhalten zum Bestellpreis'), _('Offener Bestellwert (Netto)')], money_rows),
                     _('Fertigproduktbestand und kaufmännischer Prüfstand'),
                     _table([_('Auftrag / Verteiler'), _('Lieferweg / Nachweis'), _('Lagerstückzahl'), _('Netto ausgeliefert'),
                             _('Lieferentwürfe'), _('Offen inkl. Entwürfe'),

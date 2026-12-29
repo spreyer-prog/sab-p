@@ -4410,6 +4410,13 @@ class TestMaterialControl(TransactionCase):
         before = order._sab_cabinet_evaluation_rows(order)
         self.assertEqual(len(before), 2)
         self.assertTrue(all(not row['receipt_rows'] and row['ordered'] is None and row['incomplete'] for row in before))
+        action = order.action_sab_cabinet_evaluation_requirements()
+        self.assertEqual(action['res_model'], 'sab.purchase.requirement')
+        self.assertEqual(action['view_mode'], 'list')
+        self.assertEqual(action['domain'][0][:2], ('id', 'in'))
+        self.assertCountEqual(action['domain'][0][2], original.ids)
+        self.assertFalse(action['context']['edit'])
+        self.assertEqual(action['views'][0][0], self.env.ref('sab_project.view_sab_cabinet_evaluation_requirement_list').id)
         purchase.button_confirm()
         if purchase.state == 'to approve':
             purchase.button_approve()
@@ -4433,6 +4440,13 @@ class TestMaterialControl(TransactionCase):
             self.assertAlmostEqual(sum(detail['open'] for detail in details), remaining)
             self.assertAlmostEqual(sum(detail['open_value'] for detail in details), remaining * 10)
             self.assertAlmostEqual(sum(row['ordered'] for row in rows), 120)
+            from odoo.addons.sab_project.models.sab_cabinet_evaluation import _open_purchase_value_text
+            from odoo.addons.sab_project.models.sab_bom_material_comparison import _money
+            currency = order.company_id.currency_id
+            self.assertEqual(_open_purchase_value_text(details, currency, value_key='received_value'),
+                             _money(received * 10, currency))
+            action = order.action_sab_cabinet_evaluation_requirements()
+            self.assertCountEqual(action['domain'][0][2], original.ids)
 
         check(0, 12)
         # A missing receipt history must not erase the verified purchase price

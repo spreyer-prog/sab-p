@@ -69,3 +69,22 @@ class TimeVarianceEvidence(unittest.TestCase):
             self.assertEqual(variance(2, value), (None, None))
             self.assertEqual(variance(value, 2), (None, None))
         self.assertIsNone(variance(1e-300, 1e308)[1])
+
+
+class PurchaseReceiptValueEvidence(unittest.TestCase):
+    def test_receipt_subtotals_preserve_unknown_values(self):
+        src = ast.parse((ROOT / 'models/sab_cabinet_evaluation.py').read_text(encoding='utf-8'))
+        common = ast.parse((ROOT / 'models/sab_bom_material_comparison.py').read_text(encoding='utf-8'))
+        nodes = [node for node in src.body if isinstance(node, ast.FunctionDef)
+                 and node.name in {'_known_subtotal', '_open_purchase_value_text'}]
+        nodes += [node for node in common.body if isinstance(node, ast.FunctionDef) and node.name == '_money']
+        ns = {'isfinite': isfinite, '_': lambda value: value}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), 'receipt_evidence.py', 'exec'), ns)
+        currency = SimpleNamespace(name='EUR', decimal_places=2)
+        value = ns['_open_purchase_value_text']
+        rows = [{'open_value': 40, 'received_value': 20}, {'open_value': 0, 'received_value': 60}]
+        self.assertEqual(value(rows, currency), '40,00 EUR')
+        self.assertEqual(value(rows, currency, value_key='received_value'), '80,00 EUR')
+        self.assertIn('80,00 EUR (nur nachgewiesene Werte', value(rows + [{'received_value': None}], currency, value_key='received_value'))
+        self.assertNotIn('0,00 EUR', value([{'received_value': None}], currency, value_key='received_value'))
+        self.assertEqual(value([{'received_value': 0}], currency, value_key='received_value'), '0,00 EUR')
