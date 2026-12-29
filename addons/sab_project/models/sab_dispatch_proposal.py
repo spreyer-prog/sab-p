@@ -102,6 +102,10 @@ class DispatchProposalPicking(models.Model):
             ('sab_direct_dispatch', '=', True), ('state', '=', 'done'),
             ('return_id', '=', False)], limit=1))
 
+    def _sab_dispatch_uses_proposal(self):
+        self.ensure_one()
+        return bool(self.sab_direct_dispatch or self._sab_dispatch_has_direct_delivery(self.sab_dispatch_order_id))
+
     @api.depends('sab_direct_dispatch', 'state', 'return_id', 'company_id', 'sab_dispatch_order_id',
                  'sab_dispatch_order_id.sab_dispatch_proposal_picking_ids.state',
                  'sab_dispatch_order_id.sab_dispatch_proposal_picking_ids.sab_direct_dispatch',
@@ -114,7 +118,7 @@ class DispatchProposalPicking(models.Model):
                 picking.state == 'done' and not picking.return_id and order
                 and picking.company_id == self.env.company == order.company_id
                 and order.has_access('read')
-                and (picking.sab_direct_dispatch or picking._sab_dispatch_has_direct_delivery(order)))
+                and picking._sab_dispatch_uses_proposal())
 
     def action_sab_dispatch_proposal(self):
         self.ensure_one()
@@ -130,7 +134,7 @@ class DispatchProposalPicking(models.Model):
                 or order.sab_purchase_ntg_review or order.state != 'sale'
                 or order.sab_offer_release_state != 'released' or self.sab_cabinet_report_review_reason()):
             raise ValidationError(_('Bitte einen gebuchten SAB-P-Lieferschein des freigegebenen Kundenauftrags öffnen.'))
-        if not (self.sab_direct_dispatch or self._sab_dispatch_has_direct_delivery(order)):
+        if not self._sab_dispatch_uses_proposal():
             raise ValidationError(_('Der Rechnungsvorschlag gilt für Direktlieferungen und deren gemischte Lieferaufträge.'))
         if lock:
             self.env.flush_all()
@@ -427,7 +431,7 @@ class DispatchProposalInvoice(models.Model):
         for move in self.filtered(lambda m: m.move_type == 'out_invoice'):
             picking = move.sab_invoice_cabinet_picking_id
             final = move.sab_purchase_ntg_final_origin_id
-            if not (picking and picking.sudo().sab_direct_dispatch) and not (
+            if not (picking and picking.sudo()._sab_dispatch_uses_proposal()) and not (
                     final and self.env['stock.picking']._sab_dispatch_has_direct_delivery(final)):
                 continue
             proof = move.sudo().sab_dispatch_proposal_proof or {}

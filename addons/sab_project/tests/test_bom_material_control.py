@@ -1600,8 +1600,13 @@ class TestMaterialControl(TransactionCase):
         self._check_direct_delivery_unaffected_cabinet_before_ntg_final(
             pending=False, freight=40, stock_affected=True)
 
+    def test_mixed_delivery_stock_partial_requires_checked_proposal(self):
+        self._check_direct_delivery_unaffected_cabinet_before_ntg_final(
+            pending=True, freight=40, last_unaffected=True, stock_unaffected=True)
+
     def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending, freight=0,
-                                                                  last_unaffected=False, stock_affected=False):
+                                                                  last_unaffected=False, stock_affected=False,
+                                                                  stock_unaffected=False):
         order, cabinet, review, source = self._single_dispatch_supplement(
             names=('UV1', 'UV2'), sab_transport_cost=freight)
         if not pending:
@@ -1623,7 +1628,7 @@ class TestMaterialControl(TransactionCase):
                 step.action_done()
             job.action_mark_done()
             job.action_sab_release_for_dispatch()
-            if stock_affected and bom == cabinet:
+            if (stock_affected and bom == cabinet) or (stock_unaffected and bom == unaffected):
                 warehouse = order.warehouse_id
                 finished = self.env['product.product'].create({
                     'name': 'SYN fertige Verteilung Mischlieferung', 'type': 'consu', 'is_storable': True,
@@ -1663,8 +1668,20 @@ class TestMaterialControl(TransactionCase):
             self.assertAlmostEqual(freight_line.price_subtotal, freight, places=2)
             selected |= freight_line
         self.assertAlmostEqual(draft.contract_net, sum(selected.mapped('price_subtotal')), places=2)
+        if stock_unaffected:
+            self.assertFalse(first.sab_direct_dispatch)
+            self.assertTrue(affected_delivery.sab_direct_dispatch)
+            self.assertTrue(first.sab_dispatch_proposal_required)
+            unchecked_partial = self.env['account.move'].browse(first.action_sab_invoice_picking()['res_id'])
+            self.assertFalse(unchecked_partial.sab_dispatch_proposal_proof)
+            with self.assertRaisesRegex(ValidationError, 'Rechnungsvorschlag'), self.env.cr.savepoint():
+                unchecked_partial.action_post()
+            self.assertEqual(unchecked_partial.state, 'draft')
         draft.write({'confirmed': True, 'reason': 'SYN Versandstand UV1 geprüft'})
         first_invoice = self.env['account.move'].browse(draft.action_prepare()['res_id'])
+        if stock_unaffected:
+            self.assertEqual(first_invoice, unchecked_partial)
+            self.assertEqual(first_invoice.sab_dispatch_proposal_proof['picking_id'], first.id)
         self.assertEqual(first_invoice.invoice_line_ids.sale_line_ids, selected)
         self.assertEqual(draft.action_prepare()['res_id'], first_invoice.id)
 
