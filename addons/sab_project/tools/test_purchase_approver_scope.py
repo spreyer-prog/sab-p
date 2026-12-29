@@ -3,9 +3,9 @@
 This is not an Odoo ACL, database or purchase integration test.
 """
 from pathlib import Path
-import runpy
+from importlib import import_module
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -86,13 +86,18 @@ class Model:
         return self
 
 
+# Load the actual sibling modules without importing the Odoo add-on package.
+_fixture_package = ModuleType("_sab_purchase_approver_fixture")
+_fixture_package.__path__ = [str(Path(__file__).resolve().parents[1] / "models")]
 with patch.dict(sys.modules, {
+    _fixture_package.__name__: _fixture_package,
     "odoo": SimpleNamespace(api=SimpleNamespace(model_create_multi=lambda f: f),
                             models=SimpleNamespace(Model=Model)),
     "odoo.exceptions": SimpleNamespace(AccessError=AccessError),
 }):
-    namespace = runpy.run_path(str(Path(__file__).resolve().parents[1] / "models" /
-                                  "sab_odoo_purchase_approver_edit_security.py"))
+    namespace = vars(import_module(
+        _fixture_package.__name__ + ".sab_odoo_purchase_approver_edit_security"
+    ))
 Order = namespace["PurchaseOrderSabApproverEditSecurity"]
 Line = namespace["PurchaseOrderLineSabApproverEditSecurity"]
 
