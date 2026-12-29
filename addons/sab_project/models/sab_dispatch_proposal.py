@@ -258,7 +258,7 @@ class DispatchProposalPicking(models.Model):
                         source.sab_transport_cost or 0.0, freight.price_subtotal):
                     raise ValidationError(_('Fracht: Angebotsstand und verbindlicher Frachtbetrag weichen ab. Bitte am Auftrag klären.'))
                 freight_due = self.sudo()._sab_delivery_freight_scope(
-                    origin, freight, documented_ntg=bool(seen or pending_elsewhere),
+                    origin, freight, documented_ntg=bool(seen),
                     approved_ntg=bool(seen), final=final, lock=lock)
             except ValidationError as exc:
                 blockers.append(str(exc))

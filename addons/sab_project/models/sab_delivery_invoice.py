@@ -288,8 +288,9 @@ class DeliveryInvoice(models.Model):
                 order_headers = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
                 if not _pending_ntg_outside_delivery(review, order, pending, order_headers, headers):
                     raise ValidationError(_('Offene Nachträge zuerst kaufmännisch klären.'))
-                # Preserve the final freight and global posting/closure guards.
-                has_documented_ntg = True
+                # An open supplement outside this delivery is not an approved
+                # contractual change. Keep the original freight rule; the
+                # pending supplement and final-invoice guards remain in force.
                 continue
             has_documented_ntg = has_approved_ntg = True
             if any(not entry.get('cabinet_origin_id') or entry['cabinet_origin_id'] in headers.ids

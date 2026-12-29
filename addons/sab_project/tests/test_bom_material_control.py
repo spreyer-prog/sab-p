@@ -1592,8 +1592,13 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(invoice.amount_untaxed + final_invoice.amount_untaxed,
                                order.amount_untaxed + approved.sab_purchase_ntg_approved_net + pending.sab_purchase_ntg_approved_net, places=2)
 
-    def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending):
-        order, cabinet, review, source = self._single_dispatch_supplement(names=('UV1', 'UV2'))
+    def test_direct_delivery_last_unaffected_with_only_open_ntg_and_freight(self):
+        self._check_direct_delivery_unaffected_cabinet_before_ntg_final(
+            pending=True, freight=40, last_unaffected=True)
+
+    def _check_direct_delivery_unaffected_cabinet_before_ntg_final(self, *, pending, freight=0, last_unaffected=False):
+        order, cabinet, review, source = self._single_dispatch_supplement(
+            names=('UV1', 'UV2'), sab_transport_cost=freight)
         if not pending:
             review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag UV2'})
             review.action_sab_purchase_ntg_approve_customer()
@@ -1620,12 +1625,18 @@ class TestMaterialControl(TransactionCase):
         def proposal(picking):
             return self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
 
+        affected_delivery = dispatch(cabinet) if last_unaffected else False
         first = dispatch(unaffected)
         draft = proposal(first)
         self.assertFalse(draft.final)
         self.assertFalse(draft.blocked, draft.blocked)
         selected = contract.filtered(
             lambda row: row.sab_calculation_source_line_id.parent_cabinet_id == unaffected.cabinet_line_id)
+        freight_line = contract.filtered('sab_generated_freight')
+        if freight and last_unaffected:
+            self.assertEqual(len(freight_line), 1)
+            self.assertAlmostEqual(freight_line.price_subtotal, freight, places=2)
+            selected |= freight_line
         self.assertAlmostEqual(draft.contract_net, sum(selected.mapped('price_subtotal')), places=2)
         draft.write({'confirmed': True, 'reason': 'SYN Versandstand UV1 geprüft'})
         first_invoice = self.env['account.move'].browse(draft.action_prepare()['res_id'])
@@ -1637,7 +1648,7 @@ class TestMaterialControl(TransactionCase):
             first_invoice.action_post()
             self.assertEqual(first_invoice.state, 'posted')
             self.assertFalse(review.invoice_ids)
-        last = dispatch(cabinet)
+        last = affected_delivery or dispatch(cabinet)
         if pending:
             affected = proposal(last)
             self.assertTrue(affected.blocked)
@@ -1669,6 +1680,10 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(final_invoice.invoice_line_ids.sale_line_ids, (contract - selected) | supplement)
         final_invoice.action_sab_book_ntg_final()
         self.assertEqual(final_invoice.state, 'posted')
+        if freight and last_unaffected:
+            self.assertEqual(len(freight_line.invoice_lines), 1)
+            self.assertEqual(freight_line.invoice_lines.move_id, first_invoice)
+            self.assertAlmostEqual(freight_line.invoice_lines.price_subtotal, freight, places=2)
         self.assertAlmostEqual(first_invoice.amount_untaxed + final_invoice.amount_untaxed,
                                order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
 
