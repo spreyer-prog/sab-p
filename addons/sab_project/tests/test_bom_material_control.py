@@ -1412,10 +1412,10 @@ class TestMaterialControl(TransactionCase):
         order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
         return income
 
-    def _single_dispatch_supplement(self, names=('UV1',)):
+    def _single_dispatch_supplement(self, names=('UV1',), **values):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
-        order = self.order(names=names)
+        order = self.order(names=names, **values)
         cabinet = self.cabinets(order).filtered(lambda bom: bom.cabinet_line_id.description == names[-1]).ensure_one()
         package = self.package(order, cabinet)
         package.action_release_for_purchase()
@@ -1502,8 +1502,14 @@ class TestMaterialControl(TransactionCase):
         self._check_direct_delivery_unaffected_cabinet_before_ntg_final(pending=True)
 
     def test_direct_delivery_last_unaffected_with_mixed_ntg(self):
+        self._check_direct_delivery_last_unaffected_with_mixed_ntg()
+
+    def test_direct_delivery_last_unaffected_with_mixed_ntg_and_freight(self):
+        self._check_direct_delivery_last_unaffected_with_mixed_ntg(freight=40)
+
+    def _check_direct_delivery_last_unaffected_with_mixed_ntg(self, *, freight=0):
         order, approved_cabinet, approved, approved_source = self._single_dispatch_supplement(
-            names=('UV1', 'UV2', 'UV3'))
+            names=('UV1', 'UV2', 'UV3'), sab_transport_cost=freight)
         approved.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt UV3'})
         approved.action_sab_purchase_ntg_approve_customer()
         cabinets = self.cabinets(order)
@@ -1556,6 +1562,12 @@ class TestMaterialControl(TransactionCase):
         invoice = self.env['account.move'].browse(checked.action_prepare()['res_id'])
         contract = order.order_line.filtered(lambda row: not row.display_type)
         selected = contract.filtered(lambda row: row.sab_calculation_source_line_id.parent_cabinet_id == unaffected.cabinet_line_id)
+        freight_line = contract.filtered('sab_generated_freight')
+        if freight:
+            self.assertEqual(len(freight_line), 1)
+            self.assertAlmostEqual(freight_line.price_subtotal, freight, places=2)
+            self.assertFalse(freight_line.invoice_lines)
+            self.assertIn('Fracht bleibt der geprüften Schlussrechnung vorbehalten', checked.summary)
         self.assertEqual(invoice.invoice_line_ids.sale_line_ids, selected)
         invoice.action_post()
         self.assertEqual(invoice.state, 'posted')
@@ -1571,6 +1583,10 @@ class TestMaterialControl(TransactionCase):
         supplements = (approved | pending).order_line.filtered(lambda row: row.sab_calculation_source_line_id in (approved_source | pending_source).sab_purchase_ntg_selected_line_id)
         self.assertEqual(len(supplements), 2)
         self.assertEqual(final_invoice.invoice_line_ids.sale_line_ids, (contract - selected) | supplements)
+        if freight:
+            self.assertEqual(len(freight_line.invoice_lines), 1)
+            self.assertEqual(freight_line.invoice_lines.move_id, final_invoice)
+            self.assertAlmostEqual(freight_line.invoice_lines.price_subtotal, freight, places=2)
         final_invoice.action_sab_book_ntg_final()
         self.assertEqual(final_invoice.state, 'posted')
         self.assertAlmostEqual(invoice.amount_untaxed + final_invoice.amount_untaxed,

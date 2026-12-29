@@ -190,7 +190,7 @@ class DeliveryInvoice(models.Model):
             raise ValidationError(_('Teilrechnung: Offene Vertragsmenge oder Restbetrag stimmt nicht.'))
         return expected
 
-    def _sab_delivery_freight_due(self, order, freight, *, lock=False):
+    def _sab_delivery_freight_due(self, order, freight, *, lock=False, allow_deferred=False, whole_order=False):
         """Assign a single contractual freight charge to the last completed delivery."""
         self.ensure_one()
         from .sab_ntg_delivery import _order_delivery_problem
@@ -207,15 +207,19 @@ class DeliveryInvoice(models.Model):
         last = booked.sorted(lambda doc: (doc.date_done, doc.id))[-1]
         linked = self.env['account.move'].sudo().search([
             (_SOURCE, '=', last.id), ('state', '!=', 'cancel')])
-        if len(linked) > 1 or any(freight not in move.invoice_line_ids.sale_line_ids for move in linked):
+        if len(linked) > 1 or (not allow_deferred and any(freight not in move.invoice_line_ids.sale_line_ids for move in linked)):
             raise ValidationError(_('Fracht: Letzter Lieferschein hat bereits eine abweichende Rechnung. Bitte am Auftrag klären.'))
-        return self == last
+        return whole_order or self == last
 
-    def _sab_delivery_freight_scope(self, order, freight, *, documented_ntg=False, final=False, lock=False):
+    def _sab_delivery_freight_scope(self, order, freight, *, documented_ntg=False, approved_ntg=False, final=False, lock=False):
         """Keep contractual freight on the last delivery or the checked NTG final invoice."""
-        due = self._sab_delivery_freight_due(order, freight, lock=lock)
+        due = self._sab_delivery_freight_due(
+            order, freight, lock=lock, allow_deferred=approved_ntg,
+            whole_order=approved_ntg and final)
         if final and not due:
             raise ValidationError(_('Fracht: Bitte die Schlussrechnung am letzten gebuchten Lieferschein öffnen.'))
+        if approved_ntg and not final:
+            return False
         if documented_ntg and due and not final:
             raise ValidationError(_('Fracht mit beauftragten Nachträgen bitte über die geprüfte Schlussrechnung abrechnen.'))
         return due
@@ -269,7 +273,7 @@ class DeliveryInvoice(models.Model):
                         for m in active if m.state == 'done'}
                 split_by_header[header.id] = (qty, shipped, done)
         headers = jobs.bom_id.cabinet_line_id
-        has_documented_ntg = False
+        has_documented_ntg = has_approved_ntg = False
         for review in order.sab_purchase_ntg_review_ids:
             status = _review_overview_status(review, order)
             if status in ('cancelled', 'no_bill'):
@@ -287,7 +291,7 @@ class DeliveryInvoice(models.Model):
                 # Preserve the final freight and global posting/closure guards.
                 has_documented_ntg = True
                 continue
-            has_documented_ntg = True
+            has_documented_ntg = has_approved_ntg = True
             if any(not entry.get('cabinet_origin_id') or entry['cabinet_origin_id'] in headers.ids
                    for entry in review.sab_purchase_ntg_approved_snapshot['lines']):
                 raise ValidationError(_('Dieser Lieferschein enthält Nachträge. Bitte die geprüfte Nachtragsabrechnung verwenden.'))
@@ -297,7 +301,7 @@ class DeliveryInvoice(models.Model):
         freight = checked_freight_line(order)
         if freight:
             if self._sab_delivery_freight_scope(
-                    order, freight, documented_ntg=has_documented_ntg, lock=True):
+                    order, freight, documented_ntg=has_documented_ntg, approved_ntg=has_approved_ntg, lock=True):
                 if freight.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id != existing):
                     raise ValidationError(_('Fracht ist bereits einer Rechnung zugeordnet.'))
                 qty, net = _remaining_contract_line(freight, self.env['account.move'], existing)
