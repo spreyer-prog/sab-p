@@ -50,6 +50,33 @@ def _cabinet_delivery_route_snapshot(release_state, stocked, direct, approved, a
         route = _('Direkt möglich') if eligible else _('Lieferweg prüfen')
     return route, available if release_state == 'released' and approved > 0 and eligible else 0
 
+def _cabinet_direct_reload_values(rows, selections):
+    """Keep the explicit cabinet scope and never silently increase a delivery."""
+    selected = {}
+    for production_id, cabinet_id, quantity, name in selections:
+        key = (production_id, cabinet_id)
+        if not production_id or not cabinet_id or key in selected:
+            raise ValidationError(_('Die bisherige Verteiler-Auswahl ist nicht eindeutig. Bitte den Auftrag neu öffnen.'))
+        selected[key] = (quantity, name)
+    refreshed, reset, seen = [], [], set()
+    for row in rows:
+        key = (row.get('production_id'), row.get('cabinet_line_id'))
+        if key not in selected:
+            continue
+        if key in seen:
+            raise ValidationError(_('Die aktuelle Verteiler-Auswahl ist nicht eindeutig. Bitte den Auftrag neu öffnen.'))
+        seen.add(key)
+        quantity, name = selected[key]
+        capacity = row.get('direct_available_quantity', 0)
+        if (row.get('review') or not capacity
+                or (quantity and (not dispatch_quantity(quantity) or quantity > capacity))):
+            reset.append(name or _('Unbekannter Verteiler'))
+            quantity = 0
+        refreshed.append(dict(row, quantity=quantity, product_id=False))
+    reset.extend(name or _('Unbekannter Verteiler') for key, (_quantity, name) in selected.items() if key not in seen)
+    return refreshed, reset
+
+
 def _cabinet_finished_product_domain(company, unit, material, cabinet, fixed):
     """Candidates for this cabinet, with the exact piece unit and prior identity."""
     domain = [('active', '=', True), ('company_id', '=', company.id),
@@ -1402,7 +1429,7 @@ class SabCabinetDeliveryWizard(models.TransientModel):
                 'cabinet_name': production.sab_dispatch_cabinet_name,
                 'ordered_quantity': production.sab_dispatch_ordered_quantity, 'approved_quantity': approved,
                 'reserved_quantity': reserved, 'delivered_quantity': delivered, **display,
-                'product_id': products.id if len(products) == 1 else False}))
+                'product_id': products.id if len(products) == 1 and not direct else False}))
         if self.production_fixed_id:
             return result
         # The commissioned cabinet headers remain the source even if the
@@ -1484,6 +1511,23 @@ class SabCabinetDeliveryWizard(models.TransientModel):
         self.reload_notice = (_('Auswahl nicht mehr zulässig, bitte neu wählen: %s') % ', '.join(discarded)
                               if discarded else False)
         return self._open()
+
+    def action_sab_reload_direct_quantities(self):
+        """Refresh only the chosen direct-delivery rows, without a stock selection."""
+        self.ensure_one()
+        self.check_access('write')
+        self._check_scope()
+        if self.picking_id:
+            return self._open_picking()
+        selections = [(line.production_id.id, line.cabinet_line_id.id, line.quantity, line.cabinet_name)
+                      for line in self.line_ids]
+        rows = [command[2] for command in self._line_commands() if command[0] == 0]
+        refreshed, reset = _cabinet_direct_reload_values(rows, selections)
+        self.line_ids = [Command.clear(), *(Command.create(row) for row in refreshed)]
+        self.reload_notice = (_('Nicht mehr direkt auswählbar oder Menge zurückgesetzt: %s. Bitte die Mengen erneut prüfen.')
+                              % ', '.join(reset) if reset else False)
+        return dict(self._open(), name=_('Direktlieferschein – Liefermengen wählen'),
+                    views=[(self.env.ref('sab_project.view_sab_direct_delivery_quantities_form').id, 'form')])
 
     def _sab_direct_delivery_candidates(self):
         """Shared, read-only preflight for all direct quantity-selection entries."""

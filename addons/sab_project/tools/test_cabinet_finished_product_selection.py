@@ -1,15 +1,23 @@
 import ast
+import math
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 
 SOURCE = Path(__file__).resolve().parents[1] / 'models/sab_cabinet_delivery.py'
 tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
-NAMES = {'_cabinet_finished_product_domain', '_eligible_finished_products', '_compute_eligible_product_ids', '_cabinet_delivery_route_snapshot'}
+NAMES = {'_cabinet_finished_product_domain', '_eligible_finished_products', '_compute_eligible_product_ids', '_cabinet_delivery_route_snapshot', '_cabinet_direct_reload_values'}
 methods = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in NAMES]
 for method in methods:
     method.decorator_list = []
 exec(compile(ast.Module(body=methods, type_ignores=[]), str(SOURCE), 'exec'), globals())
+
+dispatch_tree = ast.parse((SOURCE.parent / 'sab_production_dispatch.py').read_text(encoding='utf-8'))
+dispatch_method = next(node for node in dispatch_tree.body if isinstance(node, ast.FunctionDef) and node.name == 'dispatch_quantity')
+exec(compile(ast.Module(body=[dispatch_method], type_ignores=[]), str(SOURCE), 'exec'), globals())
+
+class ValidationError(Exception):
+    pass
 
 def _(value):
     return value
@@ -193,6 +201,34 @@ class FinishedProductSelection(unittest.TestCase):
                 (('released', False, False, 0, 3, False, True), ('Direkt möglich', 0))):
             with self.subTest(args=args):
                 self.assertEqual(_cabinet_delivery_route_snapshot(*args), expected)
+
+    def test_direct_reload_preserves_scope_and_valid_quantities(self):
+        def row(p, c, capacity):
+            return dict(production_id=p, cabinet_line_id=c, direct_available_quantity=capacity, product_id=99)
+        current = [row(1, 11, 1), row(2, 22, 4), row(3, 33, 2), row(4, 44, 3)]
+        rows, reset = _cabinet_direct_reload_values(current,
+            [(1, 11, 2, 'UV1'), (2, 22, 3, 'UV2'), (3, 33, 0, 'UV3')])
+        self.assertEqual([r['production_id'] for r in rows], [1, 2, 3])
+        self.assertEqual([r['quantity'] for r in rows], [0, 3, 0])
+        self.assertTrue(all(not r['product_id'] for r in rows))
+        self.assertEqual(reset, ['UV1'])
+
+    def test_direct_reload_route_review_and_missing_identity(self):
+        for row in (dict(production_id=1, cabinet_line_id=11, direct_available_quantity=0),
+                    dict(production_id=1, cabinet_line_id=11, direct_available_quantity=2, review=True)):
+            rows, reset = _cabinet_direct_reload_values([row], [(1, 11, 1, 'UV1')])
+            self.assertEqual(rows[0]['quantity'], 0)
+            self.assertEqual(reset, ['UV1'])
+        rows, reset = _cabinet_direct_reload_values([], [(1, 11, 1, 'UV1')])
+        self.assertFalse(rows)
+        self.assertEqual(reset, ['UV1'])
+
+    def test_direct_reload_rejects_duplicate_identity(self):
+        row = dict(production_id=1, cabinet_line_id=11, direct_available_quantity=2)
+        with self.assertRaises(ValidationError):
+            _cabinet_direct_reload_values([row], [(1, 11, 1, 'UV1'), (1, 11, 1, 'UV1')])
+        with self.assertRaises(ValidationError):
+            _cabinet_direct_reload_values([row, row], [(1, 11, 1, 'UV1')])
 
     def test_invalid_selection_hint(self):
         self.moves.fixed = Records([self.good])
