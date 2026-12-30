@@ -4719,7 +4719,9 @@ class TestMaterialControl(TransactionCase):
             self.assertTrue(all(detail['unit_net'] == 10 and detail['ordered_value'] == 60
                                 and detail['ordered'] == 6 for detail in details))
             self.assertTrue(all(detail['received_value'] is None and detail['received'] is None
-                                and detail['open_value'] is None for detail in details))
+                                and detail['open_value'] is None and detail['undisposed'] is None
+                                for detail in details))
+            self.assertTrue(all(row['incomplete'] for row in rows))
         for qty, received, remaining in ((4, 4, 8), (8, 12, 0)):
             entry = self.env['sab.receipt.entry'].browse(purchase.action_sab_receipt_entry()['res_id'])
             entry.delivery_note = 'SYN-EVALUATION-%s' % qty
@@ -4869,6 +4871,16 @@ class TestMaterialControl(TransactionCase):
         if purchase.state == 'to approve':
             purchase.button_approve()
         purchase._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
+        # The reserved stock unit and one outstanding purchase unit cover
+        # the same two-unit demand without counting the later receipt twice.
+        evaluated = package.order_id.sudo()._sab_cabinet_evaluation_rows(package.order_id)
+        details = [detail for row in evaluated for detail in row['receipt_rows']
+                   if detail['article'] == product.display_name]
+        self.assertEqual(len(details), 2)
+        self.assertCountEqual(
+            [(detail['required'], detail['physical'], detail['open'], detail['undisposed'])
+             for detail in details], [(2, 1, 1, 0), (2, 0, 2, 0)])
+        self.assertTrue(all(not row['incomplete'] for row in evaluated))
         receipt = purchase.picking_ids.filtered(lambda p: p.picking_type_id.code == 'incoming').ensure_one()
         entry_action = receipt.action_sab_open_grouped_receipt()
         entry = self.env[entry_action['res_model']].browse(entry_action['res_id'])
@@ -4883,6 +4895,13 @@ class TestMaterialControl(TransactionCase):
         demands.invalidate_recordset()
         self.assertEqual(sum(demands.mapped('shortage_quantity')), 0)
         self.assertEqual(sum(extra.mapped('project_reserved_quantity')), 4)
+        evaluated = package.order_id.sudo()._sab_cabinet_evaluation_rows(package.order_id)
+        details = [detail for row in evaluated for detail in row['receipt_rows']
+                   if detail['article'] == product.display_name]
+        self.assertCountEqual(
+            [(detail['required'], detail['physical'], detail['open'], detail['undisposed'])
+             for detail in details], [(2, 2, 0, 0), (2, 2, 0, 0)])
+        self.assertTrue(all(not row['incomplete'] for row in evaluated))
         self.assertEqual(package.sab_material_available_percent, 100)
         self.assertTrue(package.sab_buy_done)
         batch = self.env['sab.commission.batch'].browse(demands.action_sab_prepare_commission_batch()['res_id'])

@@ -130,3 +130,31 @@ class PurchaseVarianceAndTimeEvidence(unittest.TestCase):
         self.assertEqual(fn(confirmed, draft), dict(actual=4, draft=2, actual_mechanical=0,
                          actual_wiring=3, actual_testing=0, actual_other=1))
         self.assertIsNone(fn([SimpleNamespace(hours=float('nan'), activity_type='wiring')], [])['actual'])
+
+
+class PurchaseCoverageEvidence(unittest.TestCase):
+    def test_mixed_stock_and_open_purchase_coverage(self):
+        src = ast.parse((ROOT / 'models/sab_cabinet_evaluation.py').read_text(encoding='utf-8'))
+        node = next(n for n in src.body if isinstance(n, ast.FunctionDef) and n.name == '_purchase_coverage')
+        ns = {'isfinite': isfinite}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'evaluation.py', 'exec'), ns)
+        coverage = ns['_purchase_coverage']
+        for values, expected in (
+                ((10, 4, 0, 6), (4, 0)),
+                ((10, 6, 0, 4), (6, 0)),
+                ((10, 10, 0, 0), (10, 0)),
+                ((10, 0, 10, 0), (10, 0)),
+                ((10, 4, 0, 0), (4, 6)),
+                ((10, 8, 0, 2), (8, 0)),
+                ((10, 4, 0, 4), (4, 2)),
+                ((10, 8, 3, 2), (10, 0))):
+            with self.subTest(values=values):
+                self.assertEqual(coverage(*values), expected)
+        for value in (-1, float('inf'), float('nan')):
+            for index in range(4):
+                values = [10, 4, 0, 6]
+                values[index] = value
+                with self.assertRaises(ValueError):
+                    coverage(*values)
+        with self.assertRaises(ValueError):
+            coverage(10, 1e308, 1e308, 0)
