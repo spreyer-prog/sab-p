@@ -505,6 +505,47 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             collective.picking_type_id = False
             collective.action_reload_cabinets()
             self.assertEqual(collective.picking_type_id, warehouse.out_type_id)
+            # The immutable output movement records the original storage
+            # destination, not the current physical warehouse after a transfer.
+            transfer = Move.create({
+                'product_id': output.product_id.id,
+                'product_uom': output.product_uom.id,
+                'product_uom_qty': output.quantity,
+                'company_id': output.company_id.id,
+                'location_id': warehouse.lot_stock_id.id,
+                'location_dest_id': secondary.lot_stock_id.id,
+                'procure_method': 'make_to_stock',
+                'origin': 'SYN interner Fertigprodukttransfer',
+                **({'name': 'SYN interner Fertigprodukttransfer'} if 'name' in Move._fields else {}),
+            })
+            transfer._action_confirm(merge=False, create_proc=False)
+            transfer._action_assign()
+            self.assertEqual(transfer.state, 'assigned')
+            self.assertEqual(transfer.quantity, output.quantity)
+            transfer.picked = True
+            transfer._action_done(cancel_backorder=True)
+            self.assertEqual(transfer.state, 'done')
+            self.assertEqual(output.location_dest_id, warehouse.lot_stock_id)
+            self.assertEqual(output.product_id.with_context(location=warehouse.lot_stock_id.id).qty_available, 0.0)
+            self.assertEqual(output.product_id.with_context(location=secondary.lot_stock_id.id).qty_available, output.quantity)
+            selection = self.env['sab.cabinet.delivery.wizard'].browse(
+                production.action_sab_prepare_cabinet_delivery()['res_id'])
+            self.assertEqual(selection.picking_type_id, secondary.out_type_id)
+            collective = self.env['sab.cabinet.delivery.wizard'].browse(
+                production.order_id.action_sab_create_order_cabinet_delivery()['res_id'])
+            self.assertEqual(collective.picking_type_id, secondary.out_type_id)
+            own = collective.line_ids.filtered(lambda row: row.production_id == production)
+            own.quantity = output.quantity
+            transferred_delivery = self.env['stock.picking'].browse(
+                collective.action_create_delivery_draft()['res_id'])
+            self.assertEqual(transferred_delivery.location_id, secondary.lot_stock_id)
+            transferred_delivery.action_sab_reserve_cabinets()
+            self.assertEqual(transferred_delivery.state, 'assigned')
+            transferred_delivery.action_sab_book_cabinets()
+            self.assertEqual(transferred_delivery.state, 'done')
+            self.assertEqual(production._sab_finished_output_move(), output)
+            self.assertEqual(output.product_id.with_context(location=secondary.lot_stock_id.id).qty_available, 0.0)
+            self.assertFalse(production.order_id.invoice_ids)
             raise ValidationError('SYN rollback warehouse selection')
         delivery = self.env['sab.cabinet.delivery.wizard'].browse(
             production.action_sab_prepare_cabinet_delivery()['res_id'])

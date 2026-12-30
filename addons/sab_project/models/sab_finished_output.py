@@ -7,7 +7,7 @@ from odoo.exceptions import AccessError, ValidationError
 from psycopg2.errors import LockNotAvailable
 
 from .sab_production_dispatch import dispatch_quantity, dispatch_state, dispatch_scope, lock_dispatch_rows
-from .sab_cabinet_delivery import _cabinet_delivery_type_eligible
+from .sab_cabinet_delivery import _cabinet_delivery_type_eligible, _cabinet_stock_readiness_rows
 
 _OUTPUT_CATEGORY_DOMAIN = [('property_cost_method', 'in', ['fifo', 'average'])]
 _OUTPUT = ContextVar('sab_finished_output_scope', default=None)
@@ -551,42 +551,53 @@ class CabinetDeliveryFinishedOutput(models.TransientModel):
     _inherit = 'sab.cabinet.delivery.wizard'
 
     def _sab_select_delivery_picking_type(self, *, preserve=False):
-        """Use a common native output warehouse for fixed or collective delivery."""
+        """Use a unique currently sufficient warehouse for native finished outputs."""
         self.ensure_one()
         selected = self.picking_type_id
         super()._sab_select_delivery_picking_type(preserve=preserve)
-        # Do not silently replace an explicit warehouse, including an invalid
-        # selection cleared by the base method.
+        # Preserve an explicit choice, including the base method's rejection
+        # of a choice that is no longer eligible.
         if preserve and selected:
             return
-        productions = self.production_fixed_id
-        if not productions:
-            if not self.order_id or not self._eligible_delivery_picking_types():
+        eligible = self._eligible_delivery_picking_types()
+        if not self.order_id or not eligible:
+            return
+        products = self.env['product.product']
+        demands = {}
+        for command in self._line_commands():
+            if command[0] != 0:
+                continue
+            row = command[2]
+            quantity = dispatch_quantity(row.get('available_quantity', 0))
+            if not row.get('production_id') or not quantity or row.get('review'):
+                continue
+            production = self.env['sab.production.order'].browse(row['production_id'])
+            output = production._sab_finished_output_move()
+            if not output:
+                continue
+            # The output proves identity, not current location. A subsequent
+            # internal transfer or reservation may have changed availability.
+            self.picking_type_id = False
+            if (len(output) != 1 or output.state != 'done'
+                    or output.company_id != self.order_id.company_id):
                 return
-            # Use the same current selection rules as the actual delivery
-            # overview. Closed, unstarted and reviewed rows cannot choose
-            # a warehouse for the remaining shippable cabinets.
-            production_ids = [command[2]['production_id']
-                for command in self._line_commands()
-                if command[0] == 0 and command[2].get('production_id')
-                and command[2].get('available_quantity') and not command[2].get('review')]
-            productions = self.env['sab.production.order'].browse(production_ids)
-        outputs = [output for production in productions
-                   if (output := production._sab_finished_output_move())]
-        if not outputs:
+            product = output.product_id
+            if (not product or product.id in demands
+                    or product not in self._eligible_finished_products(production)):
+                return
+            products |= product
+            demands[product.id] = quantity
+        if not demands:
             return
-        # With actual stored cabinets, never default to an unrelated warehouse.
-        # Multiple source locations require an explicit choice and the existing
-        # native stock-readiness check remains binding at reservation.
-        self.picking_type_id = False
-        if any(len(output) != 1 or output.state != 'done'
-               or output.company_id != self.order_id.company_id for output in outputs):
+        try:
+            matching = eligible.filtered(lambda picking_type: all(
+                not row['shortage'] for row in _cabinet_stock_readiness_rows(
+                    self.env, self.order_id.company_id,
+                    picking_type.default_location_src_id, products, demands)))
+        except (AccessError, ValidationError):
+            # Never elevate stock-read access or turn incomplete evidence into
+            # a default. Explicit selection and booking preflight remain available.
             return
-        sources = {output.location_dest_id.id for output in outputs}
-        if len(sources) != 1:
-            return
-        matching = self._eligible_delivery_picking_types().filtered(
-            lambda picking_type: picking_type.default_location_src_id.id in sources)
         if len(matching) == 1:
             self.picking_type_id = matching
 

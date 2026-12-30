@@ -19,7 +19,7 @@
                     <button name="action_sab_open_full_order" type="object" string="Gesamten Auftrag öffnen (Sammellieferung)" invisible="not production_fixed_id or picking_id" confirm="Die aktuelle Auswahl wird nicht übernommen. Gesamten Auftrag öffnen?"/>
                 </group>
                 <div class="alert alert-warning" role="alert" invisible="not order_id or eligible_picking_type_ids">Kein zulässiges direktes Auslieferungslager in der aktiven Firma vorhanden. Bitte die Lagerkonfiguration prüfen und die Verteiler neu laden. Es wird kein Lieferentwurf erstellt.</div>
-                <div class="alert alert-info" role="status" invisible="not order_id or picking_type_id or not eligible_picking_type_ids">Für Lagerlieferung zuerst das Auslieferungslager wählen. Direktlieferung verwendet das Auftragslager.</div>
+                <div class="alert alert-info" role="status" invisible="not order_id or picking_type_id or not eligible_picking_type_ids">Für Lagerlieferung zuerst das Auslieferungslager wählen. Bei eingelagerten Verteilern wird ein Lager nur bei eindeutig ausreichendem freiem Bestand vorbelegt. Bei verteiltem Bestand die Lieferungen je Lager vorbereiten. Direktlieferung verwendet das Auftragslager.</div>
                 <div class="alert alert-info" role="status" invisible="not order_id or not eligible_picking_type_ids or not picking_type_id or has_ready_selection">
                     Direktlieferung: „Direkt liefern“ je Verteiler oder den Sammeldialog öffnen. Für Lagerlieferung Fertigprodukt wählen und Liefermenge eintragen. Bei 0 bleibt der Verteiler unberücksichtigt.
                     Der Entwurf bindet die gewählte Menge. Erst die Buchung bestätigt die Lieferung.
