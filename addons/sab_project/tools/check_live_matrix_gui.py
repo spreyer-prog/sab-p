@@ -34,6 +34,134 @@ def local_url(raw):
     return raw.rstrip('/')
 
 
+def seed_stored_delivery(env, engineer, dispatch):
+    """Independent, priced native fixture. No synthetic cost overrides or mail."""
+    require_disposable()
+    assert env.cr.dbname == 'sab_ci'
+    from odoo import fields
+    from odoo.fields import Command
+    for group in ('project.group_project_manager', 'sab_project.group_sab_purchasing',
+                  'sab_project.group_sab_purchase_approver', 'sab_project.group_sab_warehouse',
+                  'stock.group_stock_manager', 'stock.group_stock_user'):
+        env.ref(group).write({'user_ids': [Command.link(env.user.id)]})
+    worker = env['res.users'].sudo().with_context(no_reset_password=True).create({
+        'name': 'SAB GUI synthetic procurement fixture',
+        'login': 'sab_gui_ci_output_procurement@example.invalid',
+        'email': 'sab_gui_ci_output_procurement@example.invalid',
+        'group_ids': [Command.link(env.ref('base.group_user').id)],
+    })
+    env['sab.employee.profile'].create({
+        'name': worker.name, 'login': worker.login, 'email': worker.email, 'user_id': worker.id,
+        'mobile_access': False, 'purchasing_access': True,
+        'purchase_approval_access': True, 'warehouse_access': True,
+    }).action_apply_permissions()
+    billing = env['res.users'].create({
+        'name': 'SAB GUI synthetic billing clerk', 'login': 'sab_gui_ci_output_billing',
+        'password': os.environ['SAB_GUI_TEST_PASSWORD'], 'lang': 'en_US',
+        'group_ids': [Command.set([env.ref(x).id for x in (
+            'base.group_user', 'project.group_project_manager', 'sales_team.group_sale_manager',
+            'stock.group_stock_user', 'account.group_account_invoice')])],
+    })
+    assert not billing.has_group('base.group_system')
+    assert not dispatch.has_group('account.group_account_invoice')
+    category = env['product.category'].create({
+        'name': 'SAB GUI synthetic valued output', 'property_cost_method': 'average',
+        'property_valuation': 'periodic'})
+    partner = env['res.partner'].create({'name': 'SAB GUI synthetic output customer'})
+    supplier = env['sab.supplier'].create({'name': 'SAB GUI synthetic output vendor'})
+    project = env['project.project'].create({'name': 'SAB GUI synthetic stored delivery',
+        'partner_id': partner.id, 'user_id': engineer.id})
+    order = env['sale.order'].create({'partner_id': partner.id, 'sab_project_id': project.id,
+        'sab_calculation_source': 'schematic', 'user_id': engineer.id})
+    product = env['sab.product'].create({'name': 'SAB GUI synthetic valued material',
+        'manufacturer_article_number': 'SAB-GUI-OUTPUT-MAT', 'product_type': 'material',
+        'price_mode': 'fixed', 'fixed_purchase_price': 15.0})
+    product.odoo_product_id.product_tmpl_id.categ_id = category
+    supplier_product = env['sab.supplier.product'].create({'supplier_id': supplier.id,
+        'product_id': product.id, 'supplier_article_number': 'SAB-GUI-OUTPUT-SUP',
+        'purchase_price': 15.0, 'unit': 'pcs', 'packaging_quantity': 1.0,
+        'minimum_order_quantity': 1.0, 'preferred': True})
+    calc = env['sab.calculation.item'].create({'name': 'SAB GUI stored UV calculation',
+        'quotation_text': 'SAB GUI stored UV', 'product_line_ids': [Command.create({
+            'product_id': product.id, 'quantity': 6, 'unit': 'pcs'})]})
+    Line = env['sab.offer.calculation.line']
+    header = Line.create({'order_id': order.id, 'line_type': 'cabinet',
+        'description': 'UV-STORED-GUI', 'quantity': 1, 'sequence': 10})
+    Line.create({'order_id': order.id, 'calculation_item_id': calc.id, 'quantity': 1, 'sequence': 20})
+    Line.create({'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': 30})
+    order.action_sab_release_offer()
+    assert order.amount_untaxed > 0
+    line = {'sequence': 10, 'product_id': product.id, 'odoo_product_id': product.odoo_product_id.id,
+            'quantity': 6.0, 'unit': 'pcs', 'supplier_product_id': supplier_product.id,
+            'unit_purchase_price': 15.0}
+    Bom = env['sab.project.bom']
+    cabinet = Bom.create({'name': 'SAB GUI stored cabinet BOM', 'order_id': order.id,
+        'project_id': project.id, 'bom_scope': 'cabinet', 'cabinet_line_id': header.id,
+        'line_ids': [Command.create(line)]})
+    total = Bom.create({'name': 'SAB GUI stored total BOM', 'order_id': order.id,
+        'project_id': project.id, 'bom_scope': 'total', 'line_ids': [Command.create(line)]})
+    total.action_release()
+    order.write({'state': 'sale'})
+    handover = env['sab.procurement.package.wizard'].create({'order_id': order.id,
+        'cabinet_bom_ids': [Command.set(cabinet.ids)]})
+    package = Bom.browse(handover.action_create_procurement_package()['res_id'])
+    package.action_release_for_purchase()
+    requirement = package.purchase_requirement_ids
+    requirement._sab_prepare_order_quantities(force=True)
+    purchase = env['purchase.order'].browse(requirement.action_create_standard_purchase_orders()['domain'][0][2])
+    purchase.button_confirm()
+    if purchase.state == 'to approve':
+        purchase.button_approve()
+    # Synthetic vendor dispatch evidence only; never send an email.
+    purchase._sab_dispatch_write({'sab_order_dispatch_state': 'sent',
+        'sab_order_sent_at': fields.Datetime.now()})
+    receipt = purchase.picking_ids.filtered(lambda p: p.picking_type_id.code == 'incoming' and p.state != 'cancel')
+    receipt.write({'sab_supplier_delivery_note_number': 'SAB-GUI-OUTPUT-LS',
+                   'sab_supplier_delivery_note_date': fields.Date.today()})
+    receipt.move_ids.quantity = purchase.order_line.product_qty
+    receipt.button_validate()
+    requirement.invalidate_recordset()
+    assert receipt.state == 'done' and requirement.project_reserved_quantity == 6.0
+    package.write({'picking_user_id': env.user.id})
+    commission = env['stock.picking'].search([('id', 'in', package.action_complete_picking()['domain'][0][2])])
+    assert commission.state == 'done' and requirement.commissioned_quantity == 6.0
+    if cabinet.state != 'released':
+        cabinet.action_release()
+    production = env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+    env['sab.time.entry'].create({'project_id': project.id, 'production_step_id': production.step_ids[0].id,
+        'name': 'SAB GUI synthetic confirmed labor', 'hours': 2.0, 'hourly_cost': 80.0, 'state': 'confirmed'})
+    production.step_ids.sorted('sequence')[0].action_done()
+    production.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+    production.action_sab_finish_and_open_output()
+    production.action_sab_release_for_dispatch()
+    source, direct = production._sab_finished_output_material_source()
+    assert source == commission.move_ids.location_dest_id and direct > 160.0
+    assert abs(direct - (commission.move_ids.value + 160.0)) < 0.01
+    assert not production._sab_finished_output_move() and not order.invoice_ids
+    company = order.company_id
+    Account = env['account.account'].sudo().with_company(company)
+    income = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'income')], limit=1)
+    if not income:
+        income = Account.create({'name': 'SAB GUI synthetic income', 'code': 'SBPG8401',
+            'account_type': 'income', 'company_ids': [Command.set(company.ids)]})
+    receivable = Account.search([('company_ids', 'in', company.ids), ('account_type', '=', 'asset_receivable')], limit=1)
+    if not receivable:
+        receivable = Account.create({'name': 'SAB GUI synthetic receivable', 'code': 'SBPG1411',
+            'account_type': 'asset_receivable', 'reconcile': True, 'company_ids': [Command.set(company.ids)]})
+    Journal = env['account.journal'].sudo().with_company(company)
+    if not Journal.search([('company_id', '=', company.id), ('type', '=', 'sale')], limit=1):
+        Journal.create({'name': 'SAB GUI synthetic invoices', 'code': 'SBPG', 'type': 'sale',
+            'company_id': company.id, 'default_account_id': income.id})
+    order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
+    contract = order.order_line.filtered(lambda row: not row.display_type)
+    assert contract
+    contract.product_id.product_tmpl_id.sudo().with_company(company).write({
+        'property_account_income_id': income.id, 'invoice_policy': 'order'})
+    return {'production': production.id, 'order': order.id, 'category': category.name,
+            'direct': direct, 'net': order.amount_untaxed, 'billing_uid': billing.id,
+            'commission_move': commission.move_ids.id, 'material_quantity': 6.0}
+
+
 def seed(env):
     require_disposable()
     if env.cr.dbname != 'sab_ci':
@@ -140,9 +268,10 @@ def seed(env):
                  'lv_position': '01.02.03', 'sequence': 10})
     line.create({'order_id': draft.id, 'calculation_item_id': draft_item.id, 'quantity': 1, 'sequence': 20})
     line.create({'order_id': draft.id, 'line_type': 'cabinet_end', 'sequence': 30})
+    stored_delivery = seed_stored_delivery(env, engineer, dispatch)
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
-        'approver_uid': approver.id, 'dispatch_uid': dispatch.id, 'quote_draft': draft.id,
+        'approver_uid': approver.id, 'dispatch_uid': dispatch.id, 'quote_draft': draft.id, 'stored_delivery': stored_delivery,
         'technical_queue': env.ref('sab_project.action_sab_technical_queue').id,
         'wallboard': env.ref('sab_project.action_sab_production_wallboard').id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
@@ -977,6 +1106,143 @@ def exercise_direct_delivery_after_release(browser, base, expect, evidence, fixt
         context.close()
 
 
+def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixture):
+    """Real role-separated browser proof, not an RPC simulation of booking."""
+    require_disposable()
+    data = fixture['stored_delivery']
+    production_url = f'/odoo/sab.production.order/{data["production"]}'
+    context = browser.new_context(base_url=local_url(base), viewport={'width': 1440, 'height': 1000})
+    page = context.new_page()
+    page.set_default_timeout(30000)
+    def search(request, model, domain, fields):
+        return rpc(request, f'/web/dataset/call_kw/{model}/search_read', {
+            'model': model, 'method': 'search_read', 'args': [domain], 'kwargs': {'fields': fields}})
+    def outputs(request):
+        return search(request, 'stock.move', [['sab_finished_production_id', '=', data['production']]],
+                      ['state', 'quantity', 'value', 'product_id'])
+    def deliveries(request):
+        return search(request, 'stock.picking', [['sab_dispatch_order_id', '=', data['order']]],
+                      ['state', 'sab_direct_dispatch', 'sab_dispatch_booked_at', 'move_ids'])
+    def invoices(request):
+        return read(request, 'sale.order', [data['order']], ['invoice_ids'])[data['order']]['invoice_ids']
+    try:
+        session = rpc(context.request, '/web/session/authenticate', {
+            'db': 'sab_ci', 'login': DISPATCH_LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
+        assert session['uid'] == fixture['dispatch_uid']
+        request = context.request
+        assert not outputs(request) and not deliveries(request) and not invoices(request)
+        page.goto(production_url)
+        store = page.locator('button[name="action_sab_open_finished_output"]:visible')
+        expect(store).to_have_count(1)
+        store.click()
+        dialog = page.locator('.modal:visible').last
+        expect(dialog.locator('.o_field_widget[name="cost_status"]')).to_contain_text('vollständig geprüft')
+        expect(dialog.locator('.o_field_widget[name="direct_value"]:visible')).to_have_count(1)
+        category = dialog.locator('.o_field_widget[name="category_id"] input')
+        category.fill(data['category'])
+        dialog.locator('.o-autocomplete--dropdown-item').filter(has_text=data['category']).click()
+        dialog.locator('.o_field_widget[name="reason"] textarea').fill('Synthetic CI: no additional proven costs')
+        dialog.locator('.o_field_widget[name="costs_confirmed"] input[type="checkbox"]').check()
+        dialog.locator('.o_field_widget[name="confirmed"] input[type="checkbox"]').check()
+        button = dialog.locator('button[name="action_book"]:visible')
+        expect(button).to_have_count(1)
+        page.screenshot(path=str(evidence / 'stored-output-cost-confirmation.png'), full_page=True)
+        button.click()
+        expect(dialog).to_have_count(0)
+        expect(page.locator('.o_list_view tr.o_data_row')).to_have_count(1)
+        receipt = outputs(request)
+        assert len(receipt) == 1 and receipt[0]['state'] == 'done' and receipt[0]['quantity'] == 1.0
+        assert abs(receipt[0]['value'] - data['direct']) < 0.01
+        assert not deliveries(request) and not invoices(request)
+        page.goto(production_url)
+        expect(store).to_have_count(0)
+        page.locator('button[name="action_sab_dispatch_document"]:visible').click()
+        dialog = page.locator('.modal:visible').last
+        expect(dialog.locator('.o_field_widget[name="picking_type_id"] input')).not_to_have_value('')
+        row = dialog.locator('.o_field_widget[name="line_ids"] tr.o_data_row').filter(has_text='UV-STORED-GUI')
+        expect(row).to_have_count(1)
+        expect(row.locator('td[name="product_id"]')).not_to_be_empty()
+        cell = row.locator('td[name="quantity"]')
+        cell.click()
+        cell.locator('input').fill('1')
+        cell.locator('input').press('Tab')
+        dialog.locator('button[name="action_create_and_reserve_delivery"]:visible').click()
+        confirmation = page.locator('.modal:visible').last
+        expect(confirmation).to_contain_text('jetzt nativ reservieren')
+        confirmation.locator('button.btn-primary:visible').click()
+        book = page.locator('button[name="action_sab_book_cabinets"]:visible')
+        expect(book).to_have_count(1)
+        prepared = deliveries(request)
+        assert len(prepared) == 1 and prepared[0]['state'] == 'assigned'
+        assert not prepared[0]['sab_direct_dispatch'] and not prepared[0]['sab_dispatch_booked_at']
+        assert outputs(request) == receipt and not invoices(request)
+        page.screenshot(path=str(evidence / 'stored-delivery-reserved.png'), full_page=True)
+        book.click()
+        confirmation = page.locator('.modal:visible').last
+        expect(confirmation).to_contain_text('tatsächlich ausgeliefert')
+        confirmation.locator('button.btn-primary:visible').click()
+        expect(book).to_have_count(0)
+        delivered = deliveries(request)
+        assert len(delivered) == 1 and delivered[0]['id'] == prepared[0]['id']
+        assert delivered[0]['state'] == 'done' and delivered[0]['sab_dispatch_booked_at']
+        moves = read(request, 'stock.move', delivered[0]['move_ids'], ['state', 'quantity', 'value', 'product_id'])
+        assert len(moves) == 1
+        move = next(iter(moves.values()))
+        assert move['state'] == 'done' and move['quantity'] == 1.0 and move['product_id'] == receipt[0]['product_id']
+        assert abs(move['value'] - receipt[0]['value']) < 0.01
+        assert outputs(request) == receipt and not invoices(request)
+        commission = read(request, 'stock.move', [data['commission_move']], ['state', 'quantity'])[data['commission_move']]
+        assert commission['state'] == 'done' and commission['quantity'] == data['material_quantity']
+        expect(page.locator('button[name="action_sab_invoice_picking"]:visible')).to_have_count(0)
+        page.screenshot(path=str(evidence / 'stored-delivery-booked.png'), full_page=True)
+        print('LIVE_STORED_DELIVERY_PASS: material and labor value, one native receipt, reserve and deliver, no automatic invoice')
+    except Exception:
+        page.screenshot(path=str(evidence / 'stored-delivery-failure.png'), full_page=True)
+        raise
+    finally:
+        context.close()
+    context = browser.new_context(base_url=local_url(base), viewport={'width': 1440, 'height': 1000})
+    page = context.new_page()
+    page.set_default_timeout(30000)
+    try:
+        session = rpc(context.request, '/web/session/authenticate', {'db': 'sab_ci',
+            'login': 'sab_gui_ci_output_billing', 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
+        assert session['uid'] == data['billing_uid']
+        request = context.request
+        page.goto(production_url)
+        page.locator('button[name="action_sab_dispatch_document"]:visible').click()
+        create = page.locator('button[name="action_sab_invoice_picking"]:visible')
+        expect(create).to_have_count(1)
+        assert not invoices(request)
+        create.click()
+        post = page.locator('button[name="action_post"]:visible')
+        expect(post).to_have_count(1)
+        ids = invoices(request)
+        assert len(ids) == 1
+        fields = ['state', 'amount_untaxed', 'sab_invoice_cabinet_picking_id', 'delivery_date']
+        draft = read(request, 'account.move', ids, fields)[ids[0]]
+        assert draft['state'] == 'draft' and draft['sab_invoice_cabinet_picking_id'][0] == delivered[0]['id']
+        assert draft['delivery_date'] and abs(draft['amount_untaxed'] - data['net']) < 0.01
+        page.screenshot(path=str(evidence / 'stored-delivery-invoice-draft.png'), full_page=True)
+        post.click()
+        expect(post).to_have_count(0)
+        posted = read(request, 'account.move', ids, fields)[ids[0]]
+        assert posted['state'] == 'posted' and posted['amount_untaxed'] == draft['amount_untaxed']
+        page.screenshot(path=str(evidence / 'stored-delivery-invoice-posted.png'), full_page=True)
+        page.goto(production_url)
+        page.locator('button[name="action_sab_dispatch_document"]:visible').click()
+        expect(create).to_have_count(0)
+        page.locator('button[name="action_sab_open_existing_delivery_invoice"]:visible').click()
+        expect(page.locator('.o_form_view:visible')).to_have_count(1)
+        assert invoices(request) == ids
+        print('LIVE_STORED_DELIVERY_INVOICE_PASS: explicit draft and post, same document reopened, no duplicate invoice')
+    except Exception:
+        page.screenshot(path=str(evidence / 'stored-delivery-invoice-failure.png'), full_page=True)
+        raise
+    finally:
+        context.close()
+
+
 def run_browser(base, fixture_path, evidence):
     require_disposable()
     base = local_url(base)
@@ -1284,6 +1550,7 @@ def run_browser(base, fixture_path, evidence):
             exercise_quote_layout(page, expect, fixture['quote_draft'])
             production_id = exercise_production_from_evaluation(page, context, expect, evidence, fixture)
             exercise_direct_delivery_after_release(browser, base, expect, evidence, fixture, production_id)
+            exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixture)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise
