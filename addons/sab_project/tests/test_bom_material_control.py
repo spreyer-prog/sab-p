@@ -4690,6 +4690,38 @@ class TestMaterialControl(TransactionCase):
                              for detail in details), 1)
         self.assertEqual(len(package.purchase_requirement_ids), 1)
 
+    def test_cabinet_evaluation_unverified_source_does_not_hide_material(self):
+        order = self.order().sudo()
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        reqs = package.purchase_requirement_ids
+        self.assertEqual(len(reqs), 2)
+        self.assertFalse(order._sab_cabinet_evaluation_gaps(order))
+        self.assertTrue(all(order._sab_cabinet_requirement_matches_source(
+            req.source_cabinet_bom_id, req) for req in reqs))
+        # Simulate the existing source check rejecting provenance. Do not write
+        # or repair any material, purchase or stock history, even in this test.
+        with patch.object(type(reqs), '_sab_check_bom_source',
+                          side_effect=ValidationError('SYN Herkunft nicht nachweisbar')):
+            rows = order._sab_cabinet_evaluation_rows(order)
+            self.assertTrue(all(row['uncertain'] and row['incomplete']
+                                and row['ordered'] is None for row in rows))
+            details = [detail for row in rows for detail in row['pending_rows']]
+            self.assertEqual(len(details), 2)
+            self.assertTrue(all(detail['required'] == 6 and detail['physical'] is None
+                                and detail['undisposed'] is None for detail in details))
+            gaps = order._sab_cabinet_evaluation_gaps(order)
+            self.assertCountEqual([gap['reference'] for gap in gaps], reqs.mapped('name'))
+            self.assertIn('nicht zugeordnete Projektpositionen',
+                          order._sab_cabinet_project_variance(rows, order.company_id.currency_id, gaps))
+            order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+            html = order.sab_cabinet_evaluation_html
+            self.assertIn('nicht zugeordnete Projektpositionen', html)
+            self.assertIn('Verteiler gesamt (zugeordnet)', html)
+        self.assertEqual(len(package.purchase_requirement_ids), 2)
+        self.assertFalse(reqs.odoo_purchase_line_id)
+
     def test_cabinet_evaluation_unordered_and_stock_covered_demand(self):
         self.receive(self.product, 6)
         order = self.order().sudo()

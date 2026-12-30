@@ -368,6 +368,25 @@ class SaleOrderCabinetEvaluation(models.Model):
             pass
         return detail
 
+    def _sab_cabinet_requirement_matches_source(self, bom, requirement):
+        """Only a verified, active cabinet source can hide an unlinked material row."""
+        if (requirement.order_id != bom.order_id or requirement.project_id != bom.project_id
+                or requirement.source_cabinet_bom_id != bom):
+            return False
+        try:
+            requirement._sab_check_bom_source()
+        except (ValidationError, ValueError):
+            return False
+        source = requirement.bom_line_id.source_cabinet_line_id
+        source.check_access('read')
+        return bool(source and source.bom_id == bom and not source.optional
+                    and not source.sab_material_removed)
+
+    def _sab_cabinet_project_variance(self, rows, currency, gaps):
+        if gaps:
+            return _('Nicht vergleichbar (nicht zugeordnete Projektpositionen)')
+        return _purchase_variance_text(rows, currency)
+
     def _sab_cabinet_ordered_ek(self, bom, receipt_rows=None, pending_rows=None):
         """Confirmed net purchase amounts only. Never count an entire grouped PO line per UV."""
         if not bom:
@@ -381,7 +400,8 @@ class SaleOrderCabinetEvaluation(models.Model):
         required = bom.sudo().line_ids.with_env(env)
         required.check_access('read')
         required = required.filtered(lambda row: not row.optional and not row.sab_material_removed)
-        covered_ids = reqs.bom_line_id.source_cabinet_line_id
+        valid_reqs = reqs.filtered(lambda req: self._sab_cabinet_requirement_matches_source(bom, req))
+        covered_ids = valid_reqs.bom_line_id.source_cabinet_line_id
         uncertain = bool(reqs and (set(required.ids) != set(covered_ids.ids)
                                   or len(reqs) != len(covered_ids)))
         missing_sources = required - covered_ids
@@ -390,9 +410,8 @@ class SaleOrderCabinetEvaluation(models.Model):
             for source in missing_sources:
                 pending_rows.append(self._sab_cabinet_unlinked_material(bom, source))
         total = None
-        for requirement in reqs:
-            if (requirement.order_id != bom.order_id or requirement.project_id != bom.project_id
-                    or requirement.bom_line_id.source_cabinet_line_id not in required):
+        for requirement in valid_reqs:
+            if requirement.bom_line_id.source_cabinet_line_id not in required:
                 uncertain = True
                 continue
             line = requirement.odoo_purchase_line_id
@@ -777,7 +796,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                     source = req.source_cabinet_bom_id
                     if (source and source.bom_scope == 'cabinet' and source.order_id == order
                             and source.project_id == order.sab_project_id and req.project_id == order.sab_project_id
-                            and source.cabinet_line_id in cabinets):
+                            and source.cabinet_line_id in cabinets
+                            and self._sab_cabinet_requirement_matches_source(source, req)):
                         continue
                     rows.append(row(_('Einkaufsbedarf: Bestell-EK nicht zugeordnet'), req.name))
             except (AccessError, ValidationError, ValueError):
@@ -851,6 +871,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                     time_rows.append((label, row['state'], hours(row['planned']), hours(row['ntg_planned']),
                         hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
                         hours(row['actual_other']), hours(row['draft']), row['ntg_status'], row['ntg_reference']))
+                gaps = order._sab_cabinet_evaluation_gaps(scope)
+                total_label = _('Verteiler gesamt (zugeordnet)') if gaps else _('Verteiler gesamt')
+                if gaps:
+                    notice += ' ' + _('Nicht zugeordnete Projektpositionen separat prüfen; '
+                                      'die Verteilersummen sind kein vollständiger Projektvergleich.')
                 if rows:
                     def money_total(key, currency_key='cost_currency'):
                         return _currency_total_text(rows, currency_key, lambda members, currency:
@@ -873,10 +898,11 @@ class SaleOrderCabinetEvaluation(models.Model):
                                      for status in ('matched', 'changed', 'not_booked')}
                     reconciliation_summary = _('%(matched)s unverändert / %(changed)s Abweichung / %(missing)s nicht vergleichbar / %(not_booked)s ohne Einlagerungsbeleg') % dict(
                         status_counts, missing=len(rows) - sum(status_counts.values()))
-                    money_rows.append((_('Gesamt'), '%g' % sum(row['qty'] for row in rows),
+                    money_rows.append((total_label, '%g' % sum(row['qty'] for row in rows),
                         money_total('material', 'currency'),
                         _currency_total_text(rows, 'cost_currency', _ordered_purchase_total_text),
-                        _currency_total_text(rows, 'cost_currency', _purchase_variance_text),
+                        _currency_total_text(rows, 'cost_currency', lambda members, currency:
+                            order._sab_cabinet_project_variance(members, currency, gaps)),
                         money_total('auxiliary', 'currency'), money_total('auxiliary_actual'),
                         money_total('other_actual'), money_total('issued'), money_total('labor'),
                         money_total('finished_value'), money_total('native_finished_value'), money_total('current_direct'), money_total('current_total'), money_total('total_delta'), money_total('native_delta'), '',
@@ -888,14 +914,14 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _open_purchase_value_text([detail for member in members for detail in member['receipt_rows']],
                                 currency, any(member['uncertain'] for member in members)))))
                     stock_rows = [row for row in rows if row['delivery_mode'] != 'direct']
-                    finished_rows.append((_('Gesamt'), '',
+                    finished_rows.append((total_label, '',
                         _subtotal_text((row['stock_qty'] for row in stock_rows), pieces) if stock_rows else _('Nicht anwendbar'),
                         _subtotal_text((row['delivered_qty'] for row in rows), pieces),
                         _subtotal_text((row['reserved_delivery_qty'] for row in rows), pieces),
                         _subtotal_text((row['open_delivery_qty'] for row in rows), pieces),
                         money_total('stock_delta'), money_total('delivered_delta'),
                         _('Prüfentscheidung je Verteiler; keine automatische Verrechnung')))
-                    time_rows.append((_('Gesamt'), '', hours_total('planned'), hours_total('ntg_planned'),
+                    time_rows.append((total_label, '', hours_total('planned'), hours_total('ntg_planned'),
                         hours_total('planned_with_ntg'), hours_total('actual'), delta(total),
                         pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
                         hours_total('actual_other'), hours_total('draft'), '', ''))
@@ -904,7 +930,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                     booked, pending = time_gaps[kind]
                     return _('%(booked)s gebucht / %(open)s offen') % {
                         'booked': hours(booked), 'open': hours(pending)}
-                gaps = order._sab_cabinet_evaluation_gaps(scope)
                 gap_table = (_table([_('Auftrag'), _('Zuordnung'), _('Position / Bedarf'),
                         _('Material-EK Soll'), _('Hilfsmaterial Soll'), _('Planzeit')],
                         [(g['order'], g['kind'], g['reference'], _money(g['material'], g['currency']),
@@ -912,7 +937,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     if gaps else Markup('<p>%s</p>') % _('Keine unzugeordneten Positionen im geprüften Umfang gefunden.'))
                 gap_section = Markup('<h4>%s</h4><p>%s</p>%s') % (
                     _('Nicht zugeordnete Positionen'),
-                    _('Die Summenzeile Gesamt enthält nur Verteiler mit zugeordneten Positionen. '
+                    _('Die Verteilersumme enthält nur Verteiler mit zugeordneten Positionen. '
                       'Nicht zugeordnete Kalkulationswerte und Einkaufsbedarfe sind nicht enthalten. '
                       'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
                     gap_table)
