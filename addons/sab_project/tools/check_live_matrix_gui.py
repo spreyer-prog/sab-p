@@ -822,7 +822,10 @@ def exercise_production_from_evaluation(page, context, expect, evidence, fixture
     expect(uv3).to_have_count(1)
     uv3.locator('td[name="name"]').click()
     page.locator('button[name="action_create_production_order"]:visible').click()
-    expect(page.locator('button[name="action_start"]:visible')).to_be_visible()
+    # Work-step rows also expose action_start; require the actual production header.
+    start = page.get_by_role('button', name='Fertigung starten', exact=True)
+    expect(start).to_have_count(1)
+    expect(start).to_be_visible()
     dialog = open_evaluation()
     dialog.locator('button[name="action_sab_cabinet_evaluation_productions"]').click()
     production = page.locator('.o_list_view tr.o_data_row').filter(has_text='UV3')
