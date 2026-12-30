@@ -87,19 +87,24 @@ class DispatchBooking(models.Model):
                 continue
             try:
                 job._sab_read_dispatch_bookings()
-                if job.sab_can_open_dispatch and job.project_id.active:
+            except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
+                job.sab_booking_material = _('Prüfen')
+                job.sab_booking_time = _('Prüfen')
+                job.sab_booking_editable = job.sab_booking_can_store = False
+                job.sab_booking_needs_material = job.sab_booking_needs_time = False
+                job.sab_booking_note = _('Buchungsnachweise oder Zugriffsrechte prüfen. Keine automatische Buchung.')
+            # Delivery evidence is independent of the cost and time review.
+            if job.sab_can_open_dispatch and job.project_id.active:
+                try:
                     status, quantities, route = job._sab_dispatch_document_details()
                     job.sab_booking_output = status
                     job.sab_booking_delivery_quantities = quantities
                     job.sab_booking_route = route
-            except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
-                job.sab_booking_material = _('Prüfen')
-                if job.sab_can_open_dispatch:
+                except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
                     job.sab_booking_output = _('Belege prüfen')
                     job.sab_booking_delivery_quantities = False
                     job.sab_booking_route = False
-                job.sab_booking_note = _('Buchungsnachweise oder Zugriffsrechte prüfen. Keine automatische Buchung.')
-                job.sab_booking_can_store = False
+                    job.sab_booking_editable = job.sab_booking_can_store = False
 
     def _sab_read_dispatch_bookings(self):
         self.ensure_one()
@@ -107,12 +112,12 @@ class DispatchBooking(models.Model):
             self.sab_booking_note = _('Projekt archiviert')
             return
         closed = self._sab_dispatch_booking_closed()
-        if self.sab_finished_output_move_id:
-            self.sab_booking_note = self.sab_finished_output_status
-            return
         entries = self.env['sab.time.entry'].sudo().search([
             ('production_order_id', '=', self.id)]).with_env(self.env)
         entries.check_access('read')
+        if any(entry.project_id != self.project_id or entry.production_step_id not in self.step_ids
+               for entry in entries):
+            raise ValidationError(_('Zeitbuchungsherkunft ist nicht eindeutig.'))
         confirmed = entries.filtered(lambda e: e.state == 'confirmed')
         drafts = len(entries - confirmed)
         hours = formatLang(self.env, sum(confirmed.mapped('hours')), digits=2)
@@ -122,18 +127,16 @@ class DispatchBooking(models.Model):
             if confirmed:
                 time = _('%(hours)s h + %(open)s') % {'hours': hours, 'open': time}
         self.sab_booking_time = time
-        if closed:
-            self.sab_booking_output = closed
-            self.sab_booking_note = _('%s. Bestehende Belege prüfen.') % closed
-            return
-        self.sab_booking_editable = self.has_access('write')
+        self.sab_booking_editable = not closed and self.has_access('write')
         self.sab_booking_needs_time = not confirmed or bool(drafts)
-        self.sab_booking_output = _('Offen')
+        self.sab_booking_output = closed or _('Offen')
         notes = []
         if drafts:
-            notes.append(_('Ist-Zeit · %s. Entwürfe prüfen und buchen.') % time)
+            notes.append((_('Ist-Zeit · %s. Entwürfe prüfen.') if closed else
+                          _('Ist-Zeit · %s. Entwürfe prüfen und buchen.')) % time)
         elif not confirmed:
-            notes.append(_('Ist-Zeit fehlt. Tatsächliche Stunden einem erledigten Arbeitsschritt zuordnen.'))
+            notes.append(_('Ist-Zeit fehlt. Nachweis prüfen.') if closed else
+                         _('Ist-Zeit fehlt. Tatsächliche Stunden einem erledigten Arbeitsschritt zuordnen.'))
         else:
             notes.append(_('Ist-Zeit · %s gebucht. Vollständigkeit prüfen.') % time)
 
@@ -149,7 +152,8 @@ class DispatchBooking(models.Model):
                 self.sab_booking_material = _('%(open)s von %(total)s offen') % dict(
                     open=data['open'], total=data['required'])
                 self.sab_booking_needs_material = True
-                notes.insert(0, _('Materialentnahmen · %s. Nur tatsächlich entnommene Mengen buchen.') %
+                notes.insert(0, (_('Materialentnahmen · %s. Nachweis prüfen.') if closed else
+                                 _('Materialentnahmen · %s. Nur tatsächlich entnommene Mengen buchen.')) %
                              self.sab_booking_material)
             elif not data['moves'] or data['native'] is None:
                 self.sab_booking_material = _('Bewertung prüfen')
@@ -157,8 +161,11 @@ class DispatchBooking(models.Model):
             else:
                 self.sab_booking_material = _('Gebucht')
                 notes.insert(0, _('Material vollständig entnommen und bewertet.'))
-                self.sab_booking_can_store = not self.sab_booking_needs_time
-        notes.append(_('Lieferschein ohne Einlagerung. Die tatsächliche Auslieferung separat bestätigen.'))
+                self.sab_booking_can_store = not closed and not self.sab_booking_needs_time
+        if closed:
+            notes.insert(0, _('%s. Nachbuchung gesperrt; vorhandene Nachweise nur prüfen.') % closed)
+        else:
+            notes.append(_('Lieferschein ohne Einlagerung. Die tatsächliche Auslieferung separat bestätigen.'))
         self.sab_booking_note = '\n'.join(notes)
 
     def _sab_dispatch_document_details(self):

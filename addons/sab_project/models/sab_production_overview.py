@@ -5,34 +5,8 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_procurement_progress import procurement_progress_percent
-from .sab_production_cost_review import _material_coverage_differences
-
-
-def _material_key(line):
-    product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
-    return product._name, product.id, line.unit
-
-
-def _cabinet_sources_complete(job, source, requirements):
-    """Every mandatory source must have exactly one verified demand of its own."""
-    job.order_id.check_access('read')
-    source.check_access('read')
-    requirements.check_access('read')
-    expected = {line.id: line for line in source}
-    seen = set()
-    for requirement in requirements:
-        if not job.order_id._sab_cabinet_requirement_matches_source(job.bom_id, requirement):
-            return False
-        origin = requirement.bom_line_id.source_cabinet_line_id
-        if origin.id not in expected or origin.id in seen:
-            return False
-        original = expected[origin.id]
-        if (_material_key(requirement.bom_line_id) != _material_key(original)
-                or not isfinite(requirement.quantity) or not isfinite(original.quantity)
-                or abs(requirement.quantity - original.quantity) > 0.000500001):
-            return False
-        seen.add(origin.id)
-    return seen == set(expected)
+from .sab_production_cost_review import (_material_coverage_differences, _material_key,
+                                        _cabinet_sources_complete)
 
 
 def _cabinet_progress(source, requirements):

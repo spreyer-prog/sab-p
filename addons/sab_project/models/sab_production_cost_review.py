@@ -54,6 +54,33 @@ def _material_coverage_differences(expected, disposed):
             if abs(source.get(key, 0.0) - demand.get(key, 0.0)) > 0.000500001]
 
 
+def _material_key(line):
+    product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
+    return product._name, product.id, line.unit
+
+
+def _cabinet_sources_complete(job, source, requirements, *, require_all=True):
+    """Every mapped source must have one verified demand; optionally require all."""
+    job.order_id.check_access('read')
+    source.check_access('read')
+    requirements.check_access('read')
+    expected = {line.id: line for line in source}
+    seen = set()
+    for requirement in requirements:
+        if not job.order_id._sab_cabinet_requirement_matches_source(job.bom_id, requirement):
+            return False
+        origin = requirement.bom_line_id.source_cabinet_line_id
+        if origin.id not in expected or origin.id in seen:
+            return False
+        original = expected[origin.id]
+        if (_material_key(requirement.bom_line_id) != _material_key(original)
+                or not isfinite(requirement.quantity) or not isfinite(original.quantity)
+                or abs(requirement.quantity - original.quantity) > 0.000500001):
+            return False
+        seen.add(origin.id)
+    return not require_all or seen == set(expected)
+
+
 class ProductionCostReview(models.Model):
     _inherit = 'sab.production.order'
 
@@ -116,7 +143,15 @@ class ProductionCostReview(models.Model):
         done = moves.filtered(lambda move: move.state == 'done')
         native_supported = 'value' in moves._fields and 'is_out' in moves._fields
         native_valued = native_supported and bool(done)
-        review = False
+        # Equal product totals alone do not prove that the correct cabinet
+        # positions were commissioned. Keep valid partial evidence, but reject
+        # duplicate, foreign or mismatched origins even when the totals agree.
+        package_ids = set(self.bom_id.sudo().sab_source_package_ids.ids)
+        required.mapped('bom_id').check_access('read')
+        source_review = (any(row.bom_id.id not in package_ids for row in required)
+                         or not _cabinet_sources_complete(self, source, required,
+                                                          require_all=not coverage))
+        review = source_review
         quantities = defaultdict(float)
         for move in done:
             requirement = move.sab_purchase_requirement_id
@@ -159,7 +194,7 @@ class ProductionCostReview(models.Model):
                 'moves': len(done),
                 'confirmed': len(confirmed), 'draft': len(entries - confirmed), 'hours': hours,
                 'labor': labor, 'ledger': ledger, 'native': native, 'review': review,
-                'coverage': coverage_rows}
+                'coverage': coverage_rows, 'source_review': source_review}
 
     @api.depends_context('uid', 'company')
     @api.depends('bom_id', 'state', 'step_ids')
@@ -187,6 +222,8 @@ class ProductionCostReview(models.Model):
                         _('Lohnkosten laut gebuchten Zeiten: %s') % (amount(data['labor']) if data['confirmed'] else unknown)]
                 if data['confirmed'] and data['labor'] is None:
                     rows.append(_('Lohnkosten nicht nachgewiesen: Mindestens eine gebuchte Zeit hat keinen positiven, gültigen Kostensatz oder Kostenbetrag. Stunden bleiben gebucht; Kostennachweis vor Einlagerung klären.'))
+                if data.get('source_review'):
+                    rows.append(_('Materialherkunft prüfen: Einkaufsbedarf ist nicht eindeutig einer verpflichtenden Einzelstücklistenposition dieses Verteilers zugeordnet. Keine vollständige Herstellkostenfreigabe.'))
                 if data['coverage']:
                     rows.append(_('Stückliste / Einkaufsbedarf: %s Artikel-/Einheitengruppen weichen ab. Keine vollständige Materialdeckung nachgewiesen.') % len(data['coverage']))
                     for item in data['coverage'][:10]:

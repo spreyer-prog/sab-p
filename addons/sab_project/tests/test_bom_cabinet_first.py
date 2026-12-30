@@ -1960,6 +1960,38 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIn(step.name, first.sab_current_step_label)
         self.assertNotEqual(first.sab_current_step_label, step.name)
 
+    def test_production_cost_requires_exact_cabinet_sources(self):
+        from unittest.mock import patch
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order()
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(
+            boms[0].action_create_production_order()['res_id'])
+        package = self.package(order, boms)
+        package.action_release_for_purchase()
+        requirement = package.purchase_requirement_ids.filtered(
+            lambda row: row.source_cabinet_bom_id == boms[0])
+        self.assertTrue(requirement)
+        valid = production._sab_production_cost_review()
+        self.assertFalse(valid['coverage'])
+        self.assertFalse(valid['source_review'])
+        self.assertFalse(valid['review'])
+        self.assertGreater(valid['open'], 0)
+        with patch.object(type(requirement), '_sab_check_bom_source',
+                          side_effect=ValidationError('SYN Herkunft nicht nachweisbar')):
+            invalid = production._sab_production_cost_review()
+            self.assertFalse(invalid['coverage'])  # Aggregate quantities still match.
+            self.assertTrue(invalid['source_review'])
+            self.assertTrue(invalid['review'])
+            self.assertIsNone(invalid['native'])
+            self.assertIsNone(invalid['ledger'])
+            production.invalidate_recordset(['sab_production_cost_overview'])
+            self.assertIn('Materialherkunft prüfen', production.sab_production_cost_overview)
+        production.invalidate_recordset(['sab_production_cost_overview'])
+        self.assertFalse(production._sab_production_cost_review()['source_review'])
+
     def test_production_wallboard_cabinet_dates(self):
         from datetime import timedelta
 
@@ -2950,6 +2982,22 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(production.sab_booking_output, 'Erstellen')
         self.assertEqual(production.sab_booking_route, 'Lagerlieferung')
         self.assertIn('0/3 geliefert', production.sab_booking_delivery_quantities)
+        # The synthetic output fixture deliberately bypasses actual source costs.
+        # Its booked stock evidence must not hide missing material and time proofs.
+        self.assertEqual(production.sab_booking_material, 'Bedarf prüfen')
+        self.assertEqual(production.sab_booking_time, 'Fehlt')
+        self.assertFalse(production.sab_booking_editable)
+        self.assertFalse(production.sab_booking_can_store)
+        self.assertIn('Nachbuchung gesperrt', production.sab_booking_note)
+        with patch.object(type(production), '_sab_production_cost_review',
+                          side_effect=ValidationError('SYN Kostennachweis unlesbar')):
+            production.invalidate_recordset()
+            self.assertEqual(production.sab_booking_material, 'Prüfen')
+            self.assertEqual(production.sab_booking_time, 'Prüfen')
+            self.assertEqual(production.sab_booking_output, 'Erstellen')
+            self.assertIn('0/3 geliefert', production.sab_booking_delivery_quantities)
+            self.assertFalse(production.sab_booking_editable)
+        production.invalidate_recordset()
         queue = self.env.ref('sab_project.view_sab_dispatch_booking_list')._get_combined_arch()
         self.assertTrue(queue.xpath('//field[@name="sab_finished_output_status"]'))
         self.assertTrue(queue.xpath('//field[@name="sab_booking_delivery_quantities"]'))

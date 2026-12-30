@@ -104,5 +104,41 @@ class FinishedCostReconciliation(unittest.TestCase):
                 self.assertIsNone(compare(80, bad, currency))
 
 
+
+class ExactCabinetSources(unittest.TestCase):
+    def test_equal_totals_do_not_prove_exact_source_membership(self):
+        class Records(list):
+            def check_access(self, mode):
+                assert mode == 'read'
+
+        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 and node.name in ('_material_key', '_cabinet_sources_complete')]
+        namespace = {'isfinite': isfinite}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SOURCE), 'exec'), namespace)
+        complete = namespace['_cabinet_sources_complete']
+        product = SimpleNamespace(_name='product.product', id=1)
+        a = SimpleNamespace(id=1, odoo_product_id=product, unit='pcs', quantity=3)
+        b = SimpleNamespace(id=2, odoo_product_id=product, unit='pcs', quantity=3)
+        order = SimpleNamespace(check_access=lambda mode: None,
+            _sab_cabinet_requirement_matches_source=lambda bom, req: req.valid)
+        job = SimpleNamespace(order_id=order, bom_id=1)
+
+        def req(origin, *, valid=True, quantity=3, unit='pcs', article=product):
+            line = SimpleNamespace(source_cabinet_line_id=origin, odoo_product_id=article, unit=unit)
+            return SimpleNamespace(bom_line_id=line, quantity=quantity, valid=valid)
+
+        source = Records([a, b])
+        self.assertTrue(complete(job, source, Records([req(a), req(b)])))
+        # The old article-only test accepts 3+3 units even with duplicate origin.
+        self.assertFalse(compare([(A, 3), (A, 3)], [(A, 3), (A, 3)]))
+        self.assertFalse(complete(job, source, Records([req(a), req(a)])))
+        self.assertTrue(complete(job, source, Records([req(a)]), require_all=False))
+        self.assertFalse(complete(job, source, Records([req(a)])))
+        for bad in (req(b, valid=False), req(b, quantity=4), req(b, quantity=float('nan')),
+                    req(b, unit='m'), req(b, article=SimpleNamespace(_name='product.product', id=2)),
+                    req(SimpleNamespace(id=3))):
+            with self.subTest(bad=bad):
+                self.assertFalse(complete(job, source, Records([req(a), bad]), require_all=False))
+
 if __name__ == '__main__':
     unittest.main()
