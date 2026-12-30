@@ -274,7 +274,53 @@ class SaleOrderCabinetEvaluation(models.Model):
         notice = _('Beauftragte Originalaufträge des Projekts. Dokumentierte zusätzliche NTG-Planzeiten sind separat ausgewiesen; offene und abweichende Nachträge sind nicht eingerechnet.')
         return orders, notice
 
-    def _sab_cabinet_ordered_ek(self, bom, receipt_rows=None):
+    def _sab_cabinet_unconfirmed_coverage(self, requirement, line):
+        """Display current demand separately from binding purchase evidence."""
+        detail = {'purchase': _('Keine verbindliche Bestellung'), 'article': '',
+                  'requirement': requirement.name, 'unit': '', 'ordered': None,
+                  'unit_net': None, 'ordered_value': None, 'received_value': None,
+                  'received': None, 'open': None, 'open_value': None,
+                  'required': None, 'physical': None, 'undisposed': None,
+                  'status': _('Zuordnung oder Bestellhistorie prüfen')}
+        try:
+            requirement._sab_check_bom_source()
+            product = requirement.odoo_product_id or requirement.product_id
+            if not product:
+                raise ValidationError(_('Artikelzuordnung prüfen.'))
+            product.check_access('read')
+            unit = dict(requirement._fields['unit']._description_selection(self.env)).get(requirement.unit)
+            if not unit:
+                raise ValidationError(_('Bedarfseinheit prüfen.'))
+            physical, missing = _purchase_coverage(
+                requirement.quantity, requirement.project_reserved_quantity,
+                requirement.commissioned_quantity, 0.0)
+            detail.update(article=product.display_name, unit=unit,
+                          required=requirement.quantity, physical=physical)
+            # Never present a cancelled/legacy/ambiguous purchasing history as
+            # a verified lack of commitments. The physical figures remain useful.
+            if requirement.purchase_order_line_id:
+                return detail
+            if line:
+                line.check_access('read')
+                line.order_id.check_access('read')
+                detail['purchase'] = line.order_id.name
+                if line.order_id.state not in ('draft', 'sent', 'to approve'):
+                    return detail
+                line._sab_check_persisted_material_allocations()
+                _ordered, received = _verified_native_requirement_quantities(
+                    requirement, line, round_quantity=False)
+                if abs(received) > 1e-9:
+                    return detail
+                detail['status'] = _('Bestellentwurf – noch nicht verbindlich')
+            else:
+                detail['status'] = (_('Lagergedeckt – keine Bestellung erforderlich')
+                                    if missing <= 1e-6 else _('Noch nicht verbindlich bestellt'))
+            detail['undisposed'] = missing
+        except (AccessError, ValidationError, ValueError, OverflowError):
+            pass
+        return detail
+
+    def _sab_cabinet_ordered_ek(self, bom, receipt_rows=None, pending_rows=None):
         """Confirmed net purchase amounts only. Never count an entire grouped PO line per UV."""
         if not bom:
             return None, False, True
@@ -298,6 +344,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                 uncertain = True
                 continue
             line = requirement.odoo_purchase_line_id
+            if pending_rows is not None and (not line or line.order_id.state not in ('purchase', 'done')):
+                pending_rows.append(self._sab_cabinet_unconfirmed_coverage(requirement, line))
             if not line or line.order_id.state == 'cancel':
                 # Stock-covered is not purchased; the actual material issues
                 # are displayed independently. No sum of different stock units.
@@ -514,17 +562,19 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'wiring': _sum_known([v / 60 for v in items.mapped('wiring_time_minutes')]),
                        'testing': _sum_known([v / 60 for v in items.mapped('testing_time_minutes')]),
                        'planned': _sum_known(items.mapped('total_hours')), 'ordered': None,
-                       'uncertain': False, 'incomplete': True, 'receipt_rows': [], 'actual': None, 'draft': None,
+                       'uncertain': False, 'incomplete': True, 'receipt_rows': [], 'pending_rows': [], 'actual': None, 'draft': None,
                        'issued': None, 'labor': None, 'state': _('Nicht begonnen'),
                        'actual_mechanical': None, 'actual_wiring': None, 'actual_testing': None,
                        'actual_other': None, 'cost_reconciliation': dict(status='not_booked')}
                 row['planned_with_ntg'] = _sum_known((row['planned'], row['ntg_planned']))
                 if order.state in ('sale', 'done'):
                     try:
-                        row['ordered'], row['uncertain'], row['incomplete'] = self._sab_cabinet_ordered_ek(bom, row['receipt_rows'])
+                        row['ordered'], row['uncertain'], row['incomplete'] = self._sab_cabinet_ordered_ek(
+                            bom, row['receipt_rows'], row['pending_rows'])
                     except (AccessError, ValidationError, ValueError):
                         row['ordered'], row['uncertain'] = None, True
                         row['receipt_rows'] = []
+                        row['pending_rows'] = []
                 if production:
                     try:
                         row.update(self._sab_cabinet_evaluation_dispatch_quantities(production))
@@ -737,7 +787,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                         pieces(row['delivered_qty']), pieces(row['reserved_delivery_qty']), pieces(row['open_delivery_qty']),
                         _money(row['stock_delta'], cost_currency), _money(row['delivered_delta'], cost_currency),
                         row['finance_review']))
-                    for detail in row['receipt_rows']:
+                    for detail in row['receipt_rows'] + row['pending_rows']:
                         def qty(key):
                             return _('Nicht erfasst') if detail[key] is None else '%.9g' % detail[key]
                         receipt_rows.append((label, detail['purchase'], detail['article'], detail['requirement'],
@@ -827,14 +877,14 @@ class SaleOrderCabinetEvaluation(models.Model):
                             _('Lieferentwürfe'), _('Offen inkl. Entwürfe'),
                             _('Lagerwertabweichung'), _('Rechnerische Lieferwertabweichung'),
                             _('Kaufmännischer Prüfstand')], finished_rows),
-                    _('Bestell-/Wareneingangsdetails je Verteiler und Bedarf'),
+                    _('Materialdeckung und Bestellnachweise je Verteiler und Bedarf'),
                     _table([_('Auftrag / Verteiler'), _('Bestellung'), _('Artikel'), _('Bedarf'),
-                            _('Einheit'), _('Bestellt'), _('Netto-EK je Bedarfseinheit'), _('Bestell-EK (Netto)'),
+                            _('Einheit'), _('Verbindlich bestellt'), _('Netto-EK je Bedarfseinheit'), _('Bestell-EK (Netto)'),
                             _('Netto erhalten'), _('Netto erhalten zum Bestellpreis (kein Entnahmewert)'),
-                            _('Offen'), _('Offener Bestellwert (Netto)'), _('Bedarf'),
+                            _('Offen (Bestellung)'), _('Offener Bestellwert (Netto)'), _('Bedarfsmenge'),
                             _('Physisch gedeckt (reserviert / kommissioniert)'), _('Noch zu disponieren'),
-                            _('Wareneingang')], receipt_rows) if receipt_rows else
-                        Markup('<p>%s</p>') % _('Keine bestätigten Bestellpositionen nachgewiesen.'),
+                            _('Beschaffungs-/Wareneingangsstatus')], receipt_rows) if receipt_rows else
+                        Markup('<p>%s</p>') % _('Keine eindeutigen Materialbedarfe oder Bestellpositionen nachgewiesen.'),
                     _('Fertigungszeiten Soll / Ist'),
                     _table([_('Auftrag / Verteiler'), _('Fertigung'), _('Soll Ursprung'), _('NTG genehmigt'),
                             _('Soll inkl. NTG'), _('Ist gebucht'), _('Abweichung inkl. NTG'),
@@ -845,6 +895,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % project_time_text('unassigned'),
                     _('Projektzeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs (nicht in Verteilersummen): %s') % project_time_text('outside'),
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

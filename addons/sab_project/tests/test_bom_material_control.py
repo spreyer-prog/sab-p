@@ -4658,6 +4658,28 @@ class TestMaterialControl(TransactionCase):
                           row['actual_mechanical'], row['actual_testing'], row['actual_other']),
                          (3, 0, 3, 0, 0, 0))
 
+    def test_cabinet_evaluation_unordered_and_stock_covered_demand(self):
+        self.receive(self.product, 6)
+        order = self.order().sudo()
+        package = self.package(order, self.cabinets(order))
+        package.action_release_for_purchase()
+        reqs = package.purchase_requirement_ids
+        self.assertEqual(len(reqs), 2)
+        self.assertEqual(sum(reqs.mapped('project_reserved_quantity')), 6)
+        self.assertFalse(reqs.odoo_purchase_line_id)
+        rows = order._sab_cabinet_evaluation_rows(order)
+        self.assertTrue(all(not row['receipt_rows'] for row in rows))
+        details = [detail for row in rows for detail in row['pending_rows']]
+        self.assertCountEqual(
+            [(detail['required'], detail['physical'], detail['undisposed']) for detail in details],
+            [(6, 6, 0), (6, 0, 6)])
+        self.assertTrue(all(detail['unit'] and detail['article'] and detail['ordered_value'] is None
+                            and detail['received_value'] is None and detail['open_value'] is None
+                            for detail in details))
+        self.assertTrue(any('Lagergedeckt' in detail['status'] for detail in details))
+        self.assertTrue(any('Noch nicht verbindlich bestellt' in detail['status'] for detail in details))
+        self.assertIn('Materialdeckung und Bestellnachweise', order.sab_cabinet_evaluation_html)
+
     def test_cabinet_evaluation_open_order_value_tracks_native_partial_receipt(self):
         from odoo import fields
         package, cabinets, original, purchase, _article = self._buyer_matrix_extra_fixture()
@@ -4665,6 +4687,12 @@ class TestMaterialControl(TransactionCase):
         before = order._sab_cabinet_evaluation_rows(order)
         self.assertEqual(len(before), 2)
         self.assertTrue(all(not row['receipt_rows'] and row['ordered'] is None and row['incomplete'] for row in before))
+        pending = [detail for row in before for detail in row['pending_rows']]
+        self.assertEqual(len(pending), 2)
+        self.assertTrue(all(detail['purchase'] == purchase.name and detail['required'] == 6
+                            and detail['physical'] == 0 and detail['undisposed'] == 6
+                            and detail['ordered_value'] is None and detail['open'] is None
+                            and 'nicht verbindlich' in detail['status'] for detail in pending))
         from odoo.addons.sab_project.models.sab_cabinet_evaluation import _purchase_variance_text
         self.assertIn('Noch nicht vergleichbar', _purchase_variance_text(before, order.company_id.currency_id))
         action = order.action_sab_cabinet_evaluation_requirements()
@@ -4683,6 +4711,7 @@ class TestMaterialControl(TransactionCase):
         def check(received, remaining):
             rows = order._sab_cabinet_evaluation_rows(order)
             self.assertEqual(len(rows), 2)
+            self.assertTrue(all(not row['pending_rows'] for row in rows))
             details = [detail for row in rows for detail in row['receipt_rows']]
             self.assertEqual(len(details), 2)
             self.assertTrue(all(detail['purchase'] == purchase.name for detail in details))
