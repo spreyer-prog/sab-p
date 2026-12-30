@@ -826,6 +826,12 @@ def exercise_production_from_evaluation(page, context, expect, evidence, fixture
     start = page.get_by_role('button', name='Fertigung starten', exact=True)
     expect(start).to_have_count(1)
     expect(start).to_be_visible()
+    material_status = page.locator('.o_field_widget[name="sab_material_availability_label"]:visible')
+    expect(material_status).to_have_text('0 %')
+    start.click()
+    expect(start).to_be_hidden()
+    expect(material_status).to_have_text('0 %')
+    page.screenshot(path=str(evidence / 'cabinet-production-started.png'), full_page=True)
     dialog = open_evaluation()
     dialog.locator('button[name="action_sab_cabinet_evaluation_productions"]').click()
     production = page.locator('.o_list_view tr.o_data_row').filter(has_text='UV3')
@@ -835,11 +841,11 @@ def exercise_production_from_evaluation(page, context, expect, evidence, fixture
         'model': 'sab.production.order', 'method': 'search_read',
         'args': [[['bom_id', '=', fixture['rows'][2]['bom']]]],
         'kwargs': {'fields': ['state', 'sab_material_availability_known', 'sab_material_availability_percent']}})
-    assert len(production_id) == 1 and production_id[0]['state'] == 'planned'
+    assert len(production_id) == 1 and production_id[0]['state'] == 'in_progress'
     assert production_id[0]['sab_material_availability_known']
     assert production_id[0]['sab_material_availability_percent'] == 0
     page.screenshot(path=str(evidence / 'cabinet-production-from-evaluation.png'), full_page=True)
-    print('LIVE_CABINET_PRODUCTION_FROM_EVALUATION_PASS: UV3 created via released BOM, no stock booked, 0% material')
+    print('LIVE_CABINET_PRODUCTION_FROM_EVALUATION_PASS: UV3 created and started via released BOM, no stock booked, 0% material')
 
 
 def run_browser(base, fixture_path, evidence):

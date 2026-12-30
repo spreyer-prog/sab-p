@@ -2157,15 +2157,20 @@ class ProductionOrderCabinetDelivery(models.Model):
         """Current allocated material of this cabinet, without purchase or stock writes."""
         order = self._sab_check_dispatch_navigation()
         self.env['sab.purchase.requirement'].check_access('read')
+        packages = self.bom_id.sudo().sab_source_package_ids.filtered(
+            lambda bom: bom.bom_scope == 'procurement' and bom.state == 'released'
+            and bom.purchase_release_state == 'released').with_env(self.env)
+        packages.check_access('read')
         return {'type': 'ir.actions.act_window',
                 'name': _('Materialbereitstellung – %s') % self.display_name,
                 'res_model': 'sab.purchase.requirement', 'view_mode': 'list', 'target': 'current',
                 'views': [(self.env.ref('sab_project.view_sab_production_material_readonly_list').id, 'list')],
                 'domain': [('project_id', '=', self.project_id.id), ('order_id', '=', order.id),
-                           ('source_cabinet_bom_id', '=', self.bom_id.id),
+                           ('source_cabinet_bom_id', '=', self.bom_id.id), ('bom_id', 'in', packages.ids),
                            ('bom_id.bom_scope', '=', 'procurement'), ('bom_id.state', '=', 'released'),
                            ('bom_id.purchase_release_state', '=', 'released'),
-                           ('state', '!=', 'cancel'), ('optional', '=', False)],
+                           ('state', '!=', 'cancel'), ('optional', '=', False),
+                           ('bom_line_id.sab_material_removed', '=', False)],
                 'context': {'allowed_company_ids': [order.company_id.id],
                             'create': False, 'edit': False, 'delete': False}}
 

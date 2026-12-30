@@ -1241,6 +1241,8 @@ class TestCabinetFirstBom(TransactionCase):
             lambda row: row.source_cabinet_bom_id == boms[0])
         self.assertTrue(expected)
         self.assertEqual(Requirement.search(action['domain']), expected)
+        self.assertIn(('bom_id', 'in', package.ids), action['domain'])
+        self.assertIn(('bom_line_id.sab_material_removed', '=', False), action['domain'])
         self.assertEqual(action['views'], [(self.env.ref(
             'sab_project.view_sab_production_material_readonly_list').id, 'list')])
         self.assertFalse(action['context']['create'])

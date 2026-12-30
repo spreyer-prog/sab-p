@@ -79,6 +79,7 @@
                         <field name="sab_cabinet_delivery_date" groups="project.group_project_manager"
                                placeholder="Projekttermin übernehmen" readonly="not sab_can_edit_delivery_date"/>
                         <field name="progress_percent" readonly="1"/>
+                        <field name="sab_material_availability_label" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_cabinet_name" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_ordered_quantity" groups="project.group_project_manager" readonly="1"/>
                         <field name="sab_dispatch_approved_quantity" groups="project.group_project_manager" readonly="1"/>
