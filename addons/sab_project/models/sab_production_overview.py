@@ -2,7 +2,7 @@
 from math import isfinite
 
 from odoo import api, fields, models, _
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 
 from .sab_procurement_progress import procurement_progress_percent
 from .sab_production_cost_review import _material_coverage_differences
@@ -11,6 +11,28 @@ from .sab_production_cost_review import _material_coverage_differences
 def _material_key(line):
     product = line.odoo_product_id or line.product_id.odoo_product_id or line.product_id
     return product._name, product.id, line.unit
+
+
+def _cabinet_sources_complete(job, source, requirements):
+    """Every mandatory source must have exactly one verified demand of its own."""
+    job.order_id.check_access('read')
+    source.check_access('read')
+    requirements.check_access('read')
+    expected = {line.id: line for line in source}
+    seen = set()
+    for requirement in requirements:
+        if not job.order_id._sab_cabinet_requirement_matches_source(job.bom_id, requirement):
+            return False
+        origin = requirement.bom_line_id.source_cabinet_line_id
+        if origin.id not in expected or origin.id in seen:
+            return False
+        original = expected[origin.id]
+        if (_material_key(requirement.bom_line_id) != _material_key(original)
+                or not isfinite(requirement.quantity) or not isfinite(original.quantity)
+                or abs(requirement.quantity - original.quantity) > 0.000500001):
+            return False
+        seen.add(origin.id)
+    return seen == set(expected)
 
 
 def _cabinet_progress(source, requirements):
@@ -27,7 +49,9 @@ def _cabinet_progress(source, requirements):
         # the prefetched movements avoids a global stock query per article and
         # does not require the project manager to have purchase order rights.
         reserved = issued = 0.0
-        for move in requirement.stock_movement_ids:
+        movements = requirement.sudo().stock_movement_ids.with_env(requirement.env)
+        movements.check_access('read')
+        for move in movements:
             if move.movement_type == 'reserve':
                 reserved += move.quantity
             elif move.movement_type == 'release':
@@ -88,12 +112,17 @@ class ProductionOverview(models.Model):
 
     @api.depends_context('uid', 'company', 'lang')
     @api.depends(
-        'bom_id.bom_scope', 'bom_id.line_ids.quantity', 'bom_id.line_ids.optional',
+        'order_id', 'project_id', 'bom_id.bom_scope', 'bom_id.line_ids.quantity', 'bom_id.line_ids.optional',
+        'bom_id.line_ids.product_id',
         'bom_id.line_ids.sab_material_removed', 'bom_id.line_ids.unit',
         'bom_id.line_ids.odoo_product_id', 'bom_id.line_ids.product_id.odoo_product_id',
         'bom_id.sab_source_package_ids.state', 'bom_id.sab_source_package_ids.bom_scope',
         'bom_id.sab_source_package_ids.purchase_release_state',
         'bom_id.sab_source_package_ids.purchase_requirement_ids.source_cabinet_bom_id',
+        'bom_id.sab_source_package_ids.purchase_requirement_ids.order_id',
+        'bom_id.sab_source_package_ids.purchase_requirement_ids.project_id',
+        'bom_id.sab_source_package_ids.purchase_requirement_ids.bom_line_id.source_cabinet_line_id',
+        'bom_id.sab_source_package_ids.purchase_requirement_ids.bom_line_id.product_id',
         'bom_id.sab_source_package_ids.purchase_requirement_ids.state',
         'bom_id.sab_source_package_ids.purchase_requirement_ids.quantity',
         'bom_id.sab_source_package_ids.purchase_requirement_ids.optional',
@@ -107,34 +136,44 @@ class ProductionOverview(models.Model):
         'bom_id.sab_source_package_ids.purchase_requirement_ids.stock_movement_ids.odoo_bridge_event',
     )
     def _compute_sab_material_availability(self):
-        packages = self.bom_id.sab_source_package_ids.filtered(
+        # Discover the complete related set, but read it only with the caller's rights.
+        packages = self.bom_id.sudo().sab_source_package_ids.filtered(
             lambda bom: bom.bom_scope == 'procurement' and bom.state == 'released'
             and bom.purchase_release_state == 'released')
-        by_cabinet = packages.purchase_requirement_ids.filtered(
+        grouped = packages.purchase_requirement_ids.filtered(
             lambda req: not req.optional and req.state != 'cancel'
             and not req.bom_line_id.sab_material_removed).grouped('source_cabinet_bom_id')
+        by_cabinet = {cabinet.id: rows for cabinet, rows in grouped.items()}
         for job in self:
             bom = job.bom_id
-            requirements = by_cabinet.get(bom)
             percent = None
-            if bom.bom_scope != 'cabinet':
-                label = _('Kein Verteilerbezug')
-            elif not (bom.sab_source_package_ids & packages):
-                label = _('Einkaufsfreigabe offen')
-            elif not requirements:
-                label = _('Kein Materialbedarf erfasst')
-            else:
-                label = _('Materialbedarf prüfen')
-                source = bom.line_ids.filtered(lambda line: not line.optional and not line.sab_material_removed)
-                if all(req.order_id == job.order_id and req.project_id == job.project_id
-                       and req.bom_id in bom.sab_source_package_ids and req.bom_id == req.bom_line_id.bom_id
-                       for req in requirements):
-                    try:
+            label = _('Materialbedarf prüfen')
+            try:
+                bom.check_access('read')
+                own_packages = (bom.sudo().sab_source_package_ids & packages).with_env(self.env)
+                own_packages.check_access('read')
+                requirements = by_cabinet.get(bom.id)
+                if bom.bom_scope != 'cabinet':
+                    label = _('Kein Verteilerbezug')
+                elif not own_packages:
+                    label = _('Einkaufsfreigabe offen')
+                elif not requirements:
+                    label = _('Kein Materialbedarf erfasst')
+                else:
+                    requirements = requirements.with_env(self.env)
+                    requirements.check_access('read')
+                    source = bom.sudo().line_ids.with_env(self.env)
+                    source.check_access('read')
+                    source = source.filtered(lambda line: not line.optional and not line.sab_material_removed)
+                    if (all(req.order_id == job.order_id and req.project_id == job.project_id
+                            and req.bom_id in own_packages and req.bom_id == req.bom_line_id.bom_id
+                            for req in requirements)
+                            and _cabinet_sources_complete(job, source, requirements)):
                         percent = _cabinet_progress(source, requirements)
-                    except AccessError:
-                        label = _('Materialstand nicht einsehbar')
-                    except ValueError:
-                        pass  # Invalid quantities or missing product identity.
+            except AccessError:
+                label = _('Materialstand nicht einsehbar')
+            except (ValidationError, ValueError, OverflowError):
+                pass  # Invalid quantities, missing product identity or source mismatch.
             job.sab_material_availability_known = percent is not None
             job.sab_material_availability_percent = percent or 0.0
             job.sab_material_availability_label = (

@@ -800,6 +800,45 @@ def exercise_quote_layout(page, expect, draft_id):
     print('LIVE_FREE_POSITION_PASS: H2 selection, description, quantity, EK, minutes and space restored')
 
 
+def exercise_production_from_evaluation(page, context, expect, evidence, fixture):
+    """Follow the actual order -> evaluation -> released UV -> production UI."""
+    def open_evaluation():
+        page.goto(f'/odoo/sale.order/{fixture["order"]}')
+        page.locator('a[name="sab_calculation"]').click()
+        page.locator('button[name="action_sab_cabinet_evaluation"]:visible').click()
+        dialog = page.locator('.modal:visible').last
+        html = dialog.locator('.o_field_widget[name="sab_cabinet_evaluation_html"]')
+        for name in ('UV1', 'UV2', 'UV3'):
+            expect(html).to_contain_text(name)
+        return dialog
+
+    page.set_viewport_size({'width': 1440, 'height': 1000})
+    dialog = open_evaluation()
+    page.screenshot(path=str(evidence / 'cabinet-evaluation.png'), full_page=True)
+    dialog.locator('button[name="action_sab_cabinet_evaluation_boms"]').click()
+    rows = page.locator('.o_list_view tr.o_data_row')
+    expect(rows).to_have_count(3)
+    uv3 = rows.filter(has_text='UV3')
+    expect(uv3).to_have_count(1)
+    uv3.locator('td[name="name"]').click()
+    page.locator('button[name="action_create_production_order"]:visible').click()
+    expect(page.locator('button[name="action_start"]:visible')).to_be_visible()
+    dialog = open_evaluation()
+    dialog.locator('button[name="action_sab_cabinet_evaluation_productions"]').click()
+    production = page.locator('.o_list_view tr.o_data_row').filter(has_text='UV3')
+    expect(production).to_have_count(1)
+    expect(production.locator('td[name="sab_material_availability_label"]')).to_have_text('0 %')
+    production_id = rpc(context.request, '/web/dataset/call_kw/sab.production.order/search_read', {
+        'model': 'sab.production.order', 'method': 'search_read',
+        'args': [[['bom_id', '=', fixture['rows'][2]['bom']]]],
+        'kwargs': {'fields': ['state', 'sab_material_availability_known', 'sab_material_availability_percent']}})
+    assert len(production_id) == 1 and production_id[0]['state'] == 'planned'
+    assert production_id[0]['sab_material_availability_known']
+    assert production_id[0]['sab_material_availability_percent'] == 0
+    page.screenshot(path=str(evidence / 'cabinet-production-from-evaluation.png'), full_page=True)
+    print('LIVE_CABINET_PRODUCTION_FROM_EVALUATION_PASS: UV3 created via released BOM, no stock booked, 0% material')
+
+
 def run_browser(base, fixture_path, evidence):
     require_disposable()
     base = local_url(base)
@@ -1105,6 +1144,7 @@ def run_browser(base, fixture_path, evidence):
             exercise_multi_add(page, context, expect, evidence, fixture, package, read, ADDITION_NAME)
             exercise_technical_matrix(page, context, expect, evidence, fixture)
             exercise_quote_layout(page, expect, fixture['quote_draft'])
+            exercise_production_from_evaluation(page, context, expect, evidence, fixture)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

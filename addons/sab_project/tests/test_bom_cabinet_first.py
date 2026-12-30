@@ -1936,6 +1936,19 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(first.sab_material_availability_percent, 50)
         Movement.create(dict(values, movement_type='reserve', quantity=3))
         self.assertEqual(first.sab_material_availability_percent, 100)
+        # A formally linked requirement with rejected provenance must not make
+        # the production list claim that all material is available.
+        from unittest.mock import patch
+        fields_to_refresh = ['sab_material_availability_percent',
+                             'sab_material_availability_known', 'sab_material_availability_label']
+        with patch.object(type(requirement), '_sab_check_bom_source',
+                          side_effect=ValidationError('SYN Herkunft nicht nachweisbar')):
+            first.invalidate_recordset(fields_to_refresh)
+            self.assertFalse(first.sab_material_availability_known)
+            self.assertNotEqual(first.sab_material_availability_label, '100 %')
+        first.invalidate_recordset(fields_to_refresh)
+        self.assertTrue(first.sab_material_availability_known)
+        self.assertEqual(first.sab_material_availability_percent, 100)
         self.assertEqual(second.sab_material_availability_percent, 0)
         first.action_start()
         step = first.step_ids[1]
