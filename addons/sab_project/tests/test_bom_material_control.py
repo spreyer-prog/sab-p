@@ -4749,6 +4749,37 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(any('Noch nicht verbindlich bestellt' in detail['status'] for detail in details))
         self.assertIn('Materialdeckung und Bestellnachweise', order.sab_cabinet_evaluation_html)
 
+    def test_cabinet_evaluation_rejects_unproven_stock_cost_summary(self):
+        self.receive(self.product, 6)
+        order = self.order().sudo()
+        package = self.package(order, self.cabinets(order))
+        package.action_release_for_purchase()
+        reqs = package.purchase_requirement_ids
+        self.assertEqual(len(reqs), 2)
+        self.assertEqual(sum(reqs.mapped('project_reserved_quantity')), 6)
+        self.assertFalse(reqs.odoo_purchase_line_id)
+        before = order._sab_cabinet_evaluation_rows(order)
+        covered = next(row for row in before if row['pending_rows'][0]['physical'] == 6)
+        self.assertEqual(covered['ordered'], 0.0)
+        self.assertFalse(covered['uncertain'])
+        self.assertFalse(covered['incomplete'])
+        # Simulate the real coverage verifier rejecting inconsistent evidence.
+        # No stock or purchase history is changed to manufacture this condition.
+        with patch('odoo.addons.sab_project.models.sab_cabinet_evaluation._purchase_coverage',
+                   side_effect=ValueError('SYN Lagerdeckung nicht nachweisbar')):
+            rows = order._sab_cabinet_evaluation_rows(order)
+            self.assertTrue(all(row['ordered'] is None and row['uncertain'] and row['incomplete']
+                                for row in rows))
+            self.assertTrue(all(detail['undisposed'] is None for row in rows
+                                for detail in row['pending_rows']))
+            # Consumers without detail lists must use the same proof.
+            for bom in reqs.source_cabinet_bom_id:
+                self.assertEqual(order._sab_cabinet_ordered_ek(bom), (None, True, True))
+            order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+            self.assertIn('Nicht erfasst (Zuordnung prüfen)', order.sab_cabinet_evaluation_html)
+        self.assertFalse(reqs.odoo_purchase_line_id)
+        self.assertEqual(sum(reqs.mapped('project_reserved_quantity')), 6)
+
     def test_cabinet_evaluation_open_order_value_tracks_native_partial_receipt(self):
         from odoo import fields
         package, cabinets, original, purchase, _article = self._buyer_matrix_extra_fixture()

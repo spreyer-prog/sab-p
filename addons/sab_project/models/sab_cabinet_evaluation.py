@@ -415,31 +415,26 @@ class SaleOrderCabinetEvaluation(models.Model):
                 uncertain = True
                 continue
             line = requirement.odoo_purchase_line_id
-            if pending_rows is not None and (not line or line.order_id.state not in ('purchase', 'done')):
-                pending_rows.append(self._sab_cabinet_unconfirmed_coverage(requirement, line))
-            if not line or line.order_id.state == 'cancel':
-                # Stock-covered is not purchased; the actual material issues
-                # are displayed independently. No sum of different stock units.
-                if requirement.purchase_order_line_id:
+            if not line or line.order_id.state not in ('purchase', 'done'):
+                # Use the same verified coverage for the cost summary and its
+                # detail table, even when the caller does not request details.
+                pending = self._sab_cabinet_unconfirmed_coverage(requirement, line)
+                if pending_rows is not None:
+                    pending_rows.append(pending)
+                missing = pending['undisposed']
+                if missing is None:
+                    # Cancelled/legacy orders or unproven stock cannot establish
+                    # zero purchase cost or a complete comparison.
                     uncertain = True
-                elif requirement.project_reserved_quantity + requirement.commissioned_quantity < requirement.quantity - 1e-6:
                     incomplete = True
-                else:
-                    # A fully covered requirement without an active purchase is a
-                    # known zero only after verifying the current material source.
-                    try:
-                        requirement._sab_check_bom_source()
-                    except (ValidationError, ValueError):
-                        uncertain = True
-                    else:
-                        if total is None:
-                            total = 0.0
+                elif line or missing > 1e-6:
+                    incomplete = True
+                elif total is None:
+                    # Fully verified physical coverage, without any active PO.
+                    total = 0.0
                 continue
             line.check_access('read')
             line.order_id.check_access('read')
-            if line.order_id.state not in ('purchase', 'done'):
-                incomplete = True
-                continue
             detail = {'purchase': line.order_id.name, 'article': line.product_id.display_name,
                       'requirement': requirement.name, 'unit': '', 'ordered': None,
                       'unit_net': None, 'ordered_value': None, 'received_value': None,
