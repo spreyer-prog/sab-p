@@ -645,8 +645,14 @@ def exercise_technical_matrix(page, context, expect, evidence, fixture):
     page.locator('#sab_tm_search').fill(ADDITION_NAME)
     page.locator('.sab_tm_results button').filter(has_text=ADDITION_NAME).click()
     expect(row).to_have_count(1)
+    # The next search must never be redirected by a deferred duplicate-row focus.
+    # This is the exact previously failing rapid selection sequence, without a sleep.
+    search = page.locator('#sab_tm_search')
+    search.fill(EXTRA_NAME)
+    expect(search).to_have_value(EXTRA_NAME)
+    expect(cells.nth(0).locator('input')).to_have_value('2')
+    expect(uv2_qty).to_have_value('3')
     # Exercise a genuinely empty cell as well as additions from prior steps.
-    page.locator('#sab_tm_search').fill(EXTRA_NAME)
     page.locator('.sab_tm_results button').filter(has_text=EXTRA_NAME).click()
     extra = grid.locator('tbody tr').filter(has_text=EXTRA_NAME)
     extra_usage = extra.locator('select.sab_tm_usage')

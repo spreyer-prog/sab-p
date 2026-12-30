@@ -110,7 +110,7 @@
                     <input type="search" class="form-control" id="sab_tm_search" t-ref="searchInput"
                            placeholder="Artikel oder Artikelnummer suchen …" autocomplete="off"
                            t-att-value="state.query" t-on-input="(ev) => this.search(ev.target.value)"
-                           t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>
+                           t-on-focus="cancelPendingRowFocus" t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>
                     <small t-if="purchasing" class="text-muted">Papierkorb oder Menge 0 entfernt den Artikel aus dem geöffneten Verteiler.</small>
                     <small t-elif="state.correction" class="text-muted">Papierkorb, Menge 0 oder ein leeres Feld entfernt die Zuordnung nur im geöffneten Verteiler.</small>
                     <small t-else="" class="text-muted">Papierkorb entfernt die ganze Zeile. Bei 0 oder leerem Feld in allen Verteilern entfällt die Zeile beim Speichern.</small>

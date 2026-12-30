@@ -180,16 +180,7 @@ export class TechnicalMatrix extends Component {
                 }
             },
         });
-        useEffect(() => {
-            if (!this.state.query && this.state.focusKey && this.grid.el) {
-                const row = Array.from(this.grid.el.rows).find((tr) =>
-                    tr.dataset.rowKey === this.state.focusKey);
-                const input = row?.querySelector("summary, input:not(:disabled)");
-                input?.scrollIntoView({ block: "center", inline: "nearest" });
-                input?.focus();
-                this.state.focusKey = null;
-            }
-        }, () => [this.state.focusKey]);
+        useEffect(() => this.applyPendingRowFocus(), () => [this.state.focusKey]);
         onWillDestroy(() => {
             this.searchGeneration = (this.searchGeneration || 0) + 1;
             clearTimeout(this.timer);
@@ -199,6 +190,26 @@ export class TechnicalMatrix extends Component {
                 this.setGrid(await this.rpc("grid"));
             }
         });
+    }
+
+    cancelPendingRowFocus() {
+        this.state.focusKey = null;
+    }
+
+    applyPendingRowFocus() {
+        const key = this.state.focusKey;
+        this.cancelPendingRowFocus();
+        const search = this.searchInput?.el;
+        // Focusing the search field precedes the input event. Never redirect
+        // that next keystroke into an editable quantity cell.
+        if (!key || this.state.query || !this.grid.el ||
+            (search && search.ownerDocument?.activeElement === search)) {
+            return;
+        }
+        const row = Array.from(this.grid.el.rows).find(tr => tr.dataset.rowKey === key);
+        const input = row?.querySelector("summary, input:not(:disabled)");
+        input?.scrollIntoView({ block: "center", inline: "nearest" });
+        input?.focus();
     }
 
     rpc(method, ...args) {
@@ -322,14 +333,16 @@ export class TechnicalMatrix extends Component {
 
     add(row) {
         const existing = this.state.rows.find((item) => item.key === row.key);
+        let focusKey = row.key;
         if (!existing) {
             this.state.rows.push(prepareRow(row, this.state.columns, this.purchasing ? null : this.state.correction));
         } else if ((existing.persisted || existing.previous) && isEmpty(existing, true)) {
             this.removeRow(existing);
         } else {
             this.notification.add(_t("Artikel bereits vorhanden. Mengen in der vorhandenen Zeile bearbeiten."), { type: "info" });
+            focusKey = null;
         }
-        this.state.focusKey = row.key;
+        this.state.focusKey = focusKey;
         this.search("");
     }
 

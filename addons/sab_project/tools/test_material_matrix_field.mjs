@@ -659,3 +659,47 @@ test("failed search has explicit retry state, not a false empty catalog", async 
     assert.equal(widget.state.searchError, false);
     assert.deepEqual([...widget.state.matches], ["D"]);
 });
+
+test("duplicate article selection in technical and buyer matrices leaves next search in control", () => {
+    const Matrix = technicalComponent();
+    const { BuyerMatrix } = buyerComponents();
+    for (const Kind of [Matrix, BuyerMatrix]) {
+        const matrix = new Kind();
+        const line = { id: 7, value: 2 };
+        const row = { key: "A", persisted: true, cells: [
+            { column: { id: 1 }, editable: true, lines: [line] },
+        ] };
+        matrix.state = { rows: [row], correction: { id: 1, can_add: true }, focusKey: "previous" };
+        const notices = [];
+        matrix.notification = { add: (...args) => notices.push(args) };
+        matrix.add({ key: "A" });
+        assert.equal(matrix.state.focusKey, null);
+        assert.equal(matrix.state.rows.length, 1);
+        assert.equal(line.value, 2);
+        assert.equal(notices.length, 1);
+    }
+});
+
+test("deferred row focus cannot steal the search field before its input event", () => {
+    const Matrix = technicalComponent();
+    const matrix = new Matrix();
+    const ownerDocument = {};
+    const search = { ownerDocument };
+    const quantity = { scrollIntoView() {}, focus() { ownerDocument.activeElement = quantity; } };
+    matrix.searchInput = { el: search };
+    matrix.grid = { el: { rows: [{ dataset: { rowKey: "A" }, querySelector: () => quantity }] } };
+    matrix.state = { focusKey: "A", query: "" };
+    ownerDocument.activeElement = search;
+    matrix.applyPendingRowFocus();
+    assert.equal(ownerDocument.activeElement, search);
+    assert.equal(matrix.state.focusKey, null);
+    matrix.state.focusKey = "A";
+    matrix.cancelPendingRowFocus();
+    matrix.applyPendingRowFocus();
+    assert.equal(ownerDocument.activeElement, search);
+    matrix.state.focusKey = "A";
+    ownerDocument.activeElement = {};
+    matrix.applyPendingRowFocus();
+    assert.equal(ownerDocument.activeElement, quantity);
+    assert.equal(matrix.state.focusKey, null);
+});

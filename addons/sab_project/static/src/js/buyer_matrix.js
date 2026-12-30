@@ -171,17 +171,19 @@ export class BuyerMatrix extends TechnicalMatrix {
         const line = cell.lines[0];
         if (line.id && !cell.editable) {
             this.notification.add(line.lockedReason || _t("Artikel bereits vorhanden. Für Mengenänderungen den Verteiler über das Schloss öffnen."), { type: "warning" });
+            this.cancelPendingRowFocus();
             this.search("");
             return;
         }
         if (line.id || line.value) {
             this.notification.add(_t("Artikel bereits vorhanden. Menge in der vorhandenen Zeile bearbeiten."), { type: "info" });
+            this.cancelPendingRowFocus();
         } else {
             cell.editable = true;
             row.locked = false;
             this.prepareAddition(line, match.article_id, match.price, match.supplier);
+            this.state.focusKey = row.key;
         }
-        this.state.focusKey = row.key;
         this.search("");
     }
 
