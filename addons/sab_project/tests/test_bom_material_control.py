@@ -4719,6 +4719,11 @@ class TestMaterialControl(TransactionCase):
             html = order.sab_cabinet_evaluation_html
             self.assertIn('nicht zugeordnete Projektpositionen', html)
             self.assertIn('Verteiler gesamt (zugeordnet)', html)
+            root = etree.HTML(str(html))
+            totals = root.xpath('//table/tbody/tr[td[1][normalize-space(.)="Verteiler gesamt (zugeordnet)"]]')
+            self.assertEqual(len(totals), 3)
+            self.assertTrue(all('Verteiler gesamt (zugeordnet)' == row.xpath('string(td[1])')
+                                for row in totals))
         self.assertEqual(len(package.purchase_requirement_ids), 2)
         self.assertFalse(reqs.odoo_purchase_line_id)
 
