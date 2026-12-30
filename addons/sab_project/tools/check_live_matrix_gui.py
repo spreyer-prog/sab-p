@@ -938,6 +938,19 @@ def exercise_direct_delivery_after_release(browser, base, expect, evidence, fixt
         assert not read(request, 'sale.order', [fixture['order']], ['invoice_ids'])[fixture['order']]['invoice_ids']
         page.screenshot(path=str(evidence / 'cabinet-direct-note-draft.png'), full_page=True)
         confirm.click()
+        confirmation = page.locator('.modal:visible').last
+        expect(confirmation).to_contain_text('Wurden alle aufgeführten Verteiler in diesen Mengen tatsächlich übergeben?')
+        assert deliveries() == notes and not output_moves()
+        confirmation.locator('button.btn-secondary:visible').click()
+        expect(confirmation).to_have_count(0)
+        expect(confirm).to_have_count(1)
+        assert deliveries() == notes and not output_moves()
+        confirm.click()
+        confirmation = page.locator('.modal:visible').last
+        expect(confirmation).to_contain_text('Wurden alle aufgeführten Verteiler in diesen Mengen tatsächlich übergeben?')
+        assert deliveries() == notes and not output_moves()
+        confirmation.locator('button.btn-primary:visible').click()
+        expect(confirmation).to_have_count(0)
         expect(confirm).to_have_count(0)
         after = deliveries()
         assert len(after) == 1 and after[0]['id'] == notes[0]['id']
