@@ -4658,6 +4658,51 @@ class TestMaterialControl(TransactionCase):
                           row['actual_mechanical'], row['actual_testing'], row['actual_other']),
                          (3, 0, 3, 0, 0, 0))
 
+    def test_cabinet_evaluation_complete_project_time_comparison(self):
+        self.item.additional_time_minutes = 60.0
+        order = self.order().sudo()
+        planned = order.sab_calculated_hours
+        self.assertGreater(planned, 0)
+        plan, status = order._sab_cabinet_evaluation_project_time_plan()
+        self.assertEqual(plan, planned)
+        self.assertIn('dokumentierter NTG', status)
+        cabinet = self.cabinets(order)[0]
+        cabinet.action_release()
+        job = self.env['sab.production.order'].sudo().browse(
+            cabinet.action_create_production_order()['res_id'])
+        step = job.step_ids.sorted('sequence')[0]
+        entries = self.env['sab.time.entry'].sudo()
+        entries.create({'name': 'SYN Verteilerzeit', 'project_id': order.sab_project_id.id,
+                        'production_step_id': step.id, 'activity_type': 'wiring',
+                        'hours': 3, 'hourly_cost': 80}).action_confirm()
+        entries.create({'name': 'SYN Projektzeit ohne Verteiler', 'project_id': order.sab_project_id.id,
+                        'activity_type': 'engineering', 'hours': 2, 'hourly_cost': 80}).action_confirm()
+        entries.create({'name': 'SYN Offene Projektzeit', 'project_id': order.sab_project_id.id,
+                        'activity_type': 'engineering', 'hours': 1, 'hourly_cost': 80})
+        rows = order._sab_cabinet_evaluation_rows(order)
+        self.assertEqual(sum(row['actual'] or 0 for row in rows), 3)
+        gaps = order._sab_cabinet_evaluation_project_time_gaps(rows)
+        self.assertEqual(gaps['unassigned'], (2, 1))
+        self.assertEqual(gaps['total'], (5, 1))
+        order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+        root = etree.HTML(str(order.sab_cabinet_evaluation_html))
+        comparison, = root.xpath('//p[contains(normalize-space(.), "Projektzeit gesamt – Soll / Ist")]')
+        content = comparison.xpath('string(.)')
+        for value in ('%.2f h' % planned, '5.00 h', '1.00 h', '%+.2f h' % (5 - planned),
+                      '%+.1f %%' % (100 * (5 - planned) / planned)):
+            self.assertIn(value, content)
+        # An unclear contractual basis never produces a misleading project comparison.
+        with patch('odoo.addons.sab_project.models.sab_cabinet_evaluation._contract_basis',
+                   return_value=(0.0, 'review')):
+            self.assertIsNone(order._sab_cabinet_evaluation_project_time_plan()[0])
+            order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+            root = etree.HTML(str(order.sab_cabinet_evaluation_html))
+            comparison, = root.xpath('//p[contains(normalize-space(.), "Projektzeit gesamt – Soll / Ist")]')
+            content = comparison.xpath('string(.)')
+            self.assertIn('Soll inkl. NTG: Nicht erfasst', content)
+            self.assertIn('Ist gebucht: 5.00 h', content)
+            self.assertIn('Abweichung: Nicht erfasst', content)
+
     def test_cabinet_evaluation_shows_technical_material_before_procurement(self):
         order = self.order().sudo()
         cabinets = self.cabinets(order)

@@ -10,7 +10,7 @@ from .sab_odoo_purchase_project_status import (
     _verified_native_requirement_quantities, _reconciled_native_requirement_quantities,
 )
 from .sab_receipt_cost import check_receipt_company_currency, project_purchase_net_cost
-from .sab_project_controlling import _contract_basis
+from .sab_project_controlling import _contract_basis, _contract_hours
 from .sab_finished_output import _read_reviewed_output_costs, _finished_cost_reconciliation_text
 from .sab_production_cost_review import _confirmed_labor_cost
 from .sab_cabinet_delivery import _cabinet_history_totals, _direct_dispatch_product_valid
@@ -765,6 +765,19 @@ class SaleOrderCabinetEvaluation(models.Model):
                 result[kind] = (None, None)
         return result
 
+    def _sab_cabinet_evaluation_project_time_plan(self):
+        """Independent project plan, not a sum of the visible cabinet rows."""
+        self.ensure_one()
+        self._sab_check_cabinet_evaluation()
+        if self.state not in ('sale', 'done'):
+            return None, _('Nur beauftragte Auftragsstände sind vergleichbar.')
+        _amount, status = _contract_basis(self.sab_project_id)
+        planned = _contract_hours(self.sab_project_id, status)
+        if planned is None or status not in ('confirmed', 'open'):
+            return None, _('Verbindliche Projekt-Sollzeit nicht eindeutig nachgewiesen.')
+        return planned, (_('Offene Nachträge sind nicht im Projekt-Soll enthalten.')
+                         if status == 'open' else _('Verbindlicher Auftragsstand einschließlich dokumentierter NTG.'))
+
     def action_sab_cabinet_evaluation_project_times(self):
         self.ensure_one()
         self._sab_check_cabinet_evaluation()
@@ -936,6 +949,12 @@ class SaleOrderCabinetEvaluation(models.Model):
                         pair_total('mechanical'), pair_total('wiring'), pair_total('testing'),
                         hours_total('actual_other'), hours_total('draft'), '', ''))
                 time_gaps = order._sab_cabinet_evaluation_project_time_gaps(rows)
+                project_plan, project_plan_status = order._sab_cabinet_evaluation_project_time_plan()
+                project_actual, project_draft = time_gaps['total']
+                project_time_comparison = Markup('<p><strong>%s</strong> %s: %s · %s: %s · %s: %s · %s: %s. %s</p>') % (
+                    _('Projektzeit gesamt – Soll / Ist'), _('Soll inkl. NTG'), hours(project_plan),
+                    _('Ist gebucht'), hours(project_actual), _('Offene Zeit'), hours(project_draft),
+                    _('Abweichung'), delta_values(project_plan, project_actual), project_plan_status)
                 def project_time_text(kind):
                     booked, pending = time_gaps[kind]
                     return _('%(booked)s gebucht / %(open)s offen') % {
@@ -952,7 +971,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                       'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
                     gap_table)
                 order.sab_cabinet_evaluation_html = Markup(
-                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p><p>%s</p>') % (
+                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p>%s<p>%s</p>') % (
                     notice, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Bestell-EK minus Material-Soll (kein Verbrauchsvergleich)'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
@@ -982,6 +1001,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % project_time_text('unassigned'),
                     _('Projektzeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs (nicht in Verteilersummen): %s') % project_time_text('outside'),
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
+                    project_time_comparison,
                     _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Auch technisch vorhandene Stücklistenpositionen ohne Einkaufsbedarfszuordnung erscheinen mit ihrer Bedarfsmenge. Ohne diese Zuordnung bleiben physische Deckung und offene Disposition unbekannt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')
