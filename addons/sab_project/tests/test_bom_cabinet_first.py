@@ -2872,6 +2872,40 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(last_picking.state, 'done')
         self.assertEqual(sum(Quant.search([('product_id','=',finished.id),('location_id','=',source.id),('owner_id','=',False)]).mapped('quantity')), 3)
 
+    def test_sab_dispatch_queue_checks_actual_direct_route(self):
+        from ..models.sab_cabinet_delivery import _cabinet_delivery_type_eligible
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_manager'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1',))
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(boms.action_create_production_order()['res_id'])
+        production.step_ids.sorted('sequence')[0].action_done()
+        production.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+        production.action_mark_done()
+        production.action_sab_release_for_dispatch()
+        picking_type = order.warehouse_id.out_type_id
+        self.assertTrue(_cabinet_delivery_type_eligible(picking_type, order.company_id))
+        self.assertEqual(production.sab_booking_route, 'Direkt möglich')
+        self.assertEqual(production.sab_booking_output, 'Erstellen')
+        # A genuine internal sublocation is not the supported warehouse root.
+        alternative = self.env['stock.location'].create({
+            'name': 'SYN abweichende Versandquelle', 'usage': 'internal',
+            'location_id': order.warehouse_id.lot_stock_id.id, 'company_id': order.company_id.id})
+        picking_type.default_location_src_id = alternative
+        self.assertFalse(_cabinet_delivery_type_eligible(picking_type, order.company_id))
+        self.assertEqual(production.sab_booking_route, 'Lieferweg prüfen')
+        self.assertEqual(production.sab_booking_output, 'Lieferweg prüfen')
+        self.assertIn('0/1 geliefert', production.sab_booking_delivery_quantities)
+        self.assertIn('1 offen (Lieferweg prüfen)', production.sab_booking_delivery_quantities)
+        self.assertFalse(production._sab_finished_output_move())
+        self.assertFalse(self.env['stock.picking'].search([('sab_dispatch_order_id', '=', order.id)]))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            production.action_sab_dispatch_document()
+        picking_type.default_location_src_id = order.warehouse_id.lot_stock_id
+        self.assertEqual(production.sab_booking_route, 'Direkt möglich')
+        self.assertEqual(production.sab_booking_output, 'Erstellen')
+
     def test_sab_finished_output_single_native_booking(self):
         from unittest.mock import patch
         from odoo.exceptions import AccessError

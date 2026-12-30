@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 LOGIN = 'sab_gui_ci_engineer'
 BUYER_LOGIN = 'sab_gui_ci_buyer'
 APPROVER_LOGIN = 'sab_gui_ci_approver'
+DISPATCH_LOGIN = 'sab_gui_ci_dispatch'
 SUPPLIER_NAME = 'SAB GUI synthetic supplier'
 REPLACEMENT_NAME = 'SAB GUI replacement B'
 ADDITION_NAME = 'SAB GUI additional C'
@@ -47,6 +48,14 @@ def seed(env):
             'base.group_user', 'project.group_project_manager', 'sales_team.group_sale_manager')])],
     })
     assert not engineer.has_group('base.group_system')
+    dispatch = env['res.users'].create({
+        'name': 'SAB GUI synthetic dispatch manager', 'login': DISPATCH_LOGIN,
+        'password': os.environ['SAB_GUI_TEST_PASSWORD'], 'lang': 'en_US',
+        'group_ids': [Command.set([env.ref(x).id for x in (
+            'base.group_user', 'project.group_project_manager', 'sales_team.group_sale_manager',
+            'stock.group_stock_manager', 'sab_project.group_sab_warehouse')])],
+    })
+    assert not dispatch.has_group('base.group_system')
     buyer = env['res.users'].create({
         'name': 'SAB GUI synthetic buyer', 'login': BUYER_LOGIN,
         'password': os.environ['SAB_GUI_TEST_PASSWORD'], 'lang': 'en_US',
@@ -133,7 +142,7 @@ def seed(env):
     line.create({'order_id': draft.id, 'line_type': 'cabinet_end', 'sequence': 30})
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
-        'approver_uid': approver.id, 'quote_draft': draft.id,
+        'approver_uid': approver.id, 'dispatch_uid': dispatch.id, 'quote_draft': draft.id,
         'technical_queue': env.ref('sab_project.action_sab_technical_queue').id,
         'wallboard': env.ref('sab_project.action_sab_production_wallboard').id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
@@ -879,6 +888,80 @@ def exercise_production_from_evaluation(page, context, expect, evidence, fixture
     assert released['sab_dispatch_approved_at'] and released['sab_dispatch_approved_quantity'] == 1
     page.screenshot(path=str(evidence / 'cabinet-production-released.png'), full_page=True)
     print('LIVE_CABINET_PRODUCTION_FINISH_RELEASE_PASS: actual steps, completion and explicit physical release')
+    return production_id[0]['id']
+
+
+def exercise_direct_delivery_after_release(browser, base, expect, evidence, fixture, production_id):
+    """Use a separate, non-administrative logistics role on the disposable fixture."""
+    require_disposable()
+    context = browser.new_context(base_url=local_url(base), viewport={'width': 1440, 'height': 1000})
+    page = context.new_page()
+    page.set_default_timeout(30000)
+    try:
+        session = rpc(context.request, '/web/session/authenticate', {
+            'db': 'sab_ci', 'login': DISPATCH_LOGIN, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
+        assert session['uid'] == fixture['dispatch_uid']
+        request = context.request
+        def deliveries():
+            return rpc(request, '/web/dataset/call_kw/stock.picking/search_read', {
+                'model': 'stock.picking', 'method': 'search_read',
+                'args': [[['sab_dispatch_order_id', '=', fixture['order']]]],
+                'kwargs': {'fields': ['state', 'sab_direct_dispatch', 'sab_dispatch_booked_at', 'move_ids']}})
+        def output_moves():
+            return rpc(request, '/web/dataset/call_kw/stock.move/search_read', {
+                'model': 'stock.move', 'method': 'search_read',
+                'args': [[['sab_finished_production_id', '=', production_id]]],
+                'kwargs': {'fields': ['id']}})
+        assert not deliveries() and not output_moves()
+        page.goto(f'/odoo/sab.production.order/{production_id}')
+        store = page.locator('button[name="action_sab_open_finished_output"]:visible')
+        expect(store).to_have_count(1)
+        store.click()
+        dialog = page.locator('.modal:visible').last
+        expect(dialog.locator('.o_field_widget[name="cost_status"]:visible')).not_to_be_empty()
+        expect(dialog.locator('button[name="action_book"]:visible')).to_have_count(0)
+        expect(dialog.locator('button[name="action_sab_open_cost_material"]:visible')).to_have_count(1)
+        expect(dialog.locator('button[name="action_sab_open_cost_times"]:visible')).to_have_count(1)
+        page.screenshot(path=str(evidence / 'cabinet-output-cost-hold.png'), full_page=True)
+        dialog.get_by_role('button', name='Abbrechen', exact=True).click()
+        expect(dialog).to_have_count(0)
+        assert not deliveries() and not output_moves()
+        # A single released cabinet opens an actual direct note, but does not
+        # confirm physical delivery and does not create an invoice.
+        page.locator('button[name="action_sab_dispatch_document"]:visible').click()
+        confirm = page.locator('button[name="action_sab_confirm_direct_delivery"]:visible')
+        expect(confirm).to_have_count(1)
+        notes = deliveries()
+        assert len(notes) == 1 and notes[0]['state'] == 'draft'
+        assert notes[0]['sab_direct_dispatch'] and not notes[0]['sab_dispatch_booked_at']
+        assert not output_moves()
+        assert not read(request, 'sale.order', [fixture['order']], ['invoice_ids'])[fixture['order']]['invoice_ids']
+        page.screenshot(path=str(evidence / 'cabinet-direct-note-draft.png'), full_page=True)
+        confirm.click()
+        expect(confirm).to_have_count(0)
+        after = deliveries()
+        assert len(after) == 1 and after[0]['id'] == notes[0]['id']
+        assert after[0]['state'] == 'done' and after[0]['sab_dispatch_booked_at']
+        moves = read(request, 'stock.move', after[0]['move_ids'],
+                     ['state', 'sab_dispatch_production_id', 'product_uom_qty', 'quantity', 'product_id'])
+        assert len(moves) == 1
+        move = next(iter(moves.values()))
+        assert move['state'] == 'done' and move['sab_dispatch_production_id'][0] == production_id
+        assert move['quantity'] == move['product_uom_qty'] == 1
+        product_id = move['product_id'][0]
+        product = read(request, 'product.product', [product_id], ['is_storable'])[product_id]
+        assert not product['is_storable'] and not output_moves()
+        assert not read(request, 'sale.order', [fixture['order']], ['invoice_ids'])[fixture['order']]['invoice_ids']
+        page.screenshot(path=str(evidence / 'cabinet-direct-note-confirmed.png'), full_page=True)
+        page.goto(f'/odoo/sab.production.order/{production_id}')
+        expect(page.locator('.o_field_widget[name="sab_booking_output"]:visible')).to_contain_text('Geliefert')
+        expect(page.locator('button[name="action_sab_open_finished_output"]:visible')).to_have_count(0)
+        print('LIVE_CABINET_DIRECT_DELIVERY_PASS: cost hold, draft, explicit dispatch, no stock output or invoice')
+    except Exception:
+        page.screenshot(path=str(evidence / 'cabinet-direct-delivery-failure.png'), full_page=True)
+        raise
+    finally:
+        context.close()
 
 
 def run_browser(base, fixture_path, evidence):
@@ -1186,7 +1269,8 @@ def run_browser(base, fixture_path, evidence):
             exercise_multi_add(page, context, expect, evidence, fixture, package, read, ADDITION_NAME)
             exercise_technical_matrix(page, context, expect, evidence, fixture)
             exercise_quote_layout(page, expect, fixture['quote_draft'])
-            exercise_production_from_evaluation(page, context, expect, evidence, fixture)
+            production_id = exercise_production_from_evaluation(page, context, expect, evidence, fixture)
+            exercise_direct_delivery_after_release(browser, base, expect, evidence, fixture, production_id)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

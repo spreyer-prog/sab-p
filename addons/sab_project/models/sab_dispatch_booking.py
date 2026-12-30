@@ -4,7 +4,10 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.tools.misc import formatLang
 
 from .sab_production_dispatch import dispatch_state
-from .sab_cabinet_delivery import _cabinet_selection_totals, _has_unlinked_customer_delivery, _cabinet_stock_route_jobs
+from .sab_cabinet_delivery import (
+    _cabinet_selection_totals, _has_unlinked_customer_delivery, _cabinet_stock_route_jobs,
+    _cabinet_delivery_type_eligible, _cabinet_delivery_route_snapshot,
+)
 
 
 _BOOKING = dict(compute='_compute_sab_dispatch_booking', compute_sudo=False,
@@ -63,6 +66,8 @@ class DispatchBooking(models.Model):
 
     @api.depends_context('uid', 'company', 'lang')
     @api.depends('sab_dispatch_state', 'project_id.active', 'sab_finished_output_move_id',
+                 'order_id.warehouse_id.delivery_steps', 'order_id.warehouse_id.out_type_id.active',
+                 'order_id.warehouse_id.out_type_id.default_location_src_id',
                  'bom_id.sab_source_package_ids.purchase_requirement_ids.stock_movement_ids.quantity',
                  'bom_id.sab_source_package_ids.purchase_requirement_ids.state',
                  'bom_id.sab_source_package_ids.purchase_release_state',
@@ -182,13 +187,19 @@ class DispatchBooking(models.Model):
         direct = bool(moves.filtered(lambda move: move.state != 'cancel' and move.picking_id.sab_direct_dispatch))
         if stocked and direct:
             return _('Belege prüfen'), False, _('Lieferweg prüfen')
-        route = _('Lagerlieferung') if stocked else (_('Direktlieferung') if direct else _('Direkt möglich'))
-        quantities = _('%(delivered)s/%(approved)s geliefert · %(reserved)s vorbereitet · %(open)s auswählbar') % {
+        eligible = _cabinet_delivery_type_eligible(self.order_id.warehouse_id.out_type_id, self.order_id.company_id)
+        route, _direct_qty = _cabinet_delivery_route_snapshot(
+            'released', stocked, direct, approved, remaining, False, eligible)
+        route_blocked = not stocked and not eligible and bool(remaining)
+        quantities = (_('%(delivered)s/%(approved)s geliefert · %(reserved)s vorbereitet · %(open)s offen (Lieferweg prüfen)')
+                      if route_blocked else _('%(delivered)s/%(approved)s geliefert · %(reserved)s vorbereitet · %(open)s auswählbar')) % {
             'delivered': delivered, 'approved': approved, 'reserved': reserved, 'open': remaining}
         if moves.filtered(lambda m: m.origin_returned_move_id and m.state not in ('done', 'cancel')):
             return _('Rücknahme offen'), quantities, route
         if reserved:
             return (_('Teillieferung / Entwurf') if delivered else _('Entwurf')), quantities, route
+        if route_blocked:
+            return _('Lieferweg prüfen'), quantities, route
         if delivered:
             return (_('Teillieferung') if remaining else _('Geliefert')), quantities, route
         return (_('Erstellen') if remaining else _('Belege prüfen')), quantities, route
