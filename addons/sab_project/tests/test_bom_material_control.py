@@ -4859,6 +4859,22 @@ class TestMaterialControl(TransactionCase):
             entry.action_book()
             self.env.invalidate_all()
             check(received, remaining)
+        # Missing commercial price evidence must not hide a verified receipt
+        # quantity or turn a missing purchase price into a zero cost.
+        with patch('odoo.addons.sab_project.models.sab_cabinet_evaluation.project_purchase_net_cost',
+                   side_effect=ValidationError('SYN EK nicht eindeutig')):
+            rows = order._sab_cabinet_evaluation_rows(order)
+            details = [detail for row in rows for detail in row['receipt_rows']]
+            self.assertEqual(len(details), 2)
+            self.assertTrue(all(detail['ordered'] == 6 and detail['received'] == 6
+                                and detail['open'] == 0 and detail['undisposed'] == 0
+                                and detail['unit'] and 'EK-Nachweis fehlt' in detail['status']
+                                for detail in details))
+            self.assertTrue(all(detail[key] is None for detail in details
+                                for key in ('unit_net', 'ordered_value', 'received_value', 'open_value')))
+            self.assertTrue(all(row['ordered'] is None and row['uncertain'] for row in rows))
+            order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+            self.assertIn('EK-Nachweis fehlt', order.sab_cabinet_evaluation_html)
         self.assertFalse(purchase.invoice_ids)
 
     def test_buyer_matrix_new_demand_after_issued_order(self):

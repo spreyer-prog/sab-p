@@ -446,7 +446,8 @@ class SaleOrderCabinetEvaluation(models.Model):
             try:
                 requirement._sab_check_bom_source()
                 line._sab_check_persisted_material_allocations()
-                check_receipt_company_currency(line, bom.order_id.company_id)
+                if line.order_id.company_id != bom.order_id.company_id:
+                    raise ValidationError(_('Bestellfirma nicht eindeutig.'))
                 ordered, _received = _verified_native_requirement_quantities(requirement, line, round_quantity=False)
                 # A legacy combined minimum-stock share is not reliably the
                 # cabinet's cost. Do not silently charge it to the project.
@@ -454,6 +455,15 @@ class SaleOrderCabinetEvaluation(models.Model):
                         or ordered > requirement.quantity + 1e-6 or requirement.sab_native_quantity_issue
                         or ordered <= 0):
                     raise ValidationError(_('Bestellanteil für Lagerauffüllung oder Menge nicht eindeutig.'))
+                unit = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
+                detail.update(unit=unit.display_name, ordered=ordered, required=requirement.quantity)
+            except (ValidationError, ValueError):
+                uncertain = True
+                incomplete = True
+                continue
+            net = None
+            try:
+                check_receipt_company_currency(line, bom.order_id.company_id)
                 net = project_purchase_net_cost(line, requirement)
                 amount = ordered * net
                 if not isfinite(amount) or amount < 0:
@@ -461,14 +471,14 @@ class SaleOrderCabinetEvaluation(models.Model):
                 combined = amount if total is None else total + amount
                 if not isfinite(combined):
                     raise ValidationError(_('Ungültige Summe der Bestell-EK.'))
-                unit = requirement._sab_check_stock_uoms(line.product_uom_id, line.product_id.uom_id)
                 total = combined
-                # Commercial purchase evidence is independent of receipt reconciliation.
-                detail.update(unit=unit.display_name, ordered=ordered,
-                              unit_net=net, ordered_value=amount, required=requirement.quantity)
-            except (ValidationError, ValueError):
+                detail.update(unit_net=net, ordered_value=amount)
+            except (ValidationError, ValueError, OverflowError):
+                # A missing monetary proof does not invalidate independently
+                # verified material quantities. Never invent a zero price.
+                net = None
                 uncertain = True
-                continue
+                detail['status'] = _('EK-Nachweis fehlt; Wareneingang prüfen')
             try:
                 # Coverage uses the same reconciled native receipt history as
                 # the operational receipt entry; received units may already
@@ -477,12 +487,16 @@ class SaleOrderCabinetEvaluation(models.Model):
                     requirement, line, round_quantity=False)
                 if abs(checked_ordered - ordered) > max(1e-9, abs(ordered) * 1e-12):
                     raise ValidationError(_('Bestellmengen stimmen nicht überein.'))
-                remaining, open_value = _open_purchase_balance(ordered, received, net)
-                received_value = _purchase_received_value(received, net)
-                detail.update(received=received, received_value=received_value,
-                              open=remaining, open_value=open_value,
-                              status=(_('Überlieferung') if received > ordered + 1e-9 else
-                                      _('Offen') if remaining > 1e-9 else _('Vollständig geliefert')))
+                remaining = max(ordered - received, 0.0)
+                status = (_('Überlieferung') if received > ordered + 1e-9 else
+                          _('Offen') if remaining > 1e-9 else _('Vollständig geliefert'))
+                detail.update(received=received, open=remaining, status=status)
+                if net is not None:
+                    _remaining, open_value = _open_purchase_balance(ordered, received, net)
+                    received_value = _purchase_received_value(received, net)
+                    detail.update(received_value=received_value, open_value=open_value)
+                else:
+                    detail['status'] += ' / ' + _('EK-Nachweis fehlt')
                 physical, undisposed = _purchase_coverage(
                     requirement.quantity, requirement.project_reserved_quantity,
                     requirement.commissioned_quantity, remaining)
@@ -493,6 +507,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                 # The verified order EK remains valid, but do not claim
                 # complete coverage without a reconciled receipt and stock basis.
                 incomplete = True
+                detail['status'] += ' / ' + _('Mengen- oder Deckungsnachweis prüfen')
         return total, uncertain, incomplete
 
     def _sab_documented_cabinet_plan(self, order, cabinets):
