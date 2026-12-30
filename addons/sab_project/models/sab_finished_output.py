@@ -551,24 +551,42 @@ class CabinetDeliveryFinishedOutput(models.TransientModel):
     _inherit = 'sab.cabinet.delivery.wizard'
 
     def _sab_select_delivery_picking_type(self, *, preserve=False):
-        """Use the native output's warehouse for a fixed stored cabinet."""
+        """Use a common native output warehouse for fixed or collective delivery."""
         self.ensure_one()
         selected = self.picking_type_id
         super()._sab_select_delivery_picking_type(preserve=preserve)
-        # Never overwrite an explicit selection on refresh, including the
-        # base method's rejection of a selection which is no longer eligible.
-        if (preserve and selected) or not self.production_fixed_id:
+        # Do not silently replace an explicit warehouse, including an invalid
+        # selection cleared by the base method.
+        if preserve and selected:
             return
-        output = self.production_fixed_id._sab_finished_output_move()
-        if not output:
+        productions = self.production_fixed_id
+        if not productions:
+            if not self.order_id or not self._eligible_delivery_picking_types():
+                return
+            # Use the same current selection rules as the actual delivery
+            # overview. Closed, unstarted and reviewed rows cannot choose
+            # a warehouse for the remaining shippable cabinets.
+            production_ids = [command[2]['production_id']
+                for command in self._line_commands()
+                if command[0] == 0 and command[2].get('production_id')
+                and command[2].get('available_quantity') and not command[2].get('review')]
+            productions = self.env['sab.production.order'].browse(production_ids)
+        outputs = [output for production in productions
+                   if (output := production._sab_finished_output_move())]
+        if not outputs:
             return
-        # For a stored cabinet, do not default to an unrelated warehouse.
-        # The existing stock-readiness check remains binding at reservation.
+        # With actual stored cabinets, never default to an unrelated warehouse.
+        # Multiple source locations require an explicit choice and the existing
+        # native stock-readiness check remains binding at reservation.
         self.picking_type_id = False
-        if len(output) != 1 or output.state != 'done' or output.company_id != self.order_id.company_id:
+        if any(len(output) != 1 or output.state != 'done'
+               or output.company_id != self.order_id.company_id for output in outputs):
+            return
+        sources = {output.location_dest_id.id for output in outputs}
+        if len(sources) != 1:
             return
         matching = self._eligible_delivery_picking_types().filtered(
-            lambda picking_type: picking_type.default_location_src_id == output.location_dest_id)
+            lambda picking_type: picking_type.default_location_src_id.id in sources)
         if len(matching) == 1:
             self.picking_type_id = matching
 

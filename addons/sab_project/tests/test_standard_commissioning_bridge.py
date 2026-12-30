@@ -490,6 +490,21 @@ class TestSabStandardCommissioningBridge(TransactionCase):
             selection.picking_type_id = False
             selection.action_reload_cabinets()
             self.assertEqual(selection.picking_type_id, warehouse.out_type_id)
+            # The order-wide collective entry must also choose the actual
+            # native storage location, not leave the operator with no source.
+            collective = self.env['sab.cabinet.delivery.wizard'].browse(
+                production.order_id.action_sab_create_order_cabinet_delivery()['res_id'])
+            self.assertFalse(collective.production_fixed_id)
+            self.assertEqual(collective.picking_type_id, warehouse.out_type_id)
+            own = collective.line_ids.filtered(lambda row: row.production_id == production)
+            self.assertEqual(own.product_id, output.product_id)
+            self.assertFalse(any(collective.line_ids.mapped('quantity')))
+            collective.picking_type_id = secondary.out_type_id
+            collective.action_reload_cabinets()
+            self.assertEqual(collective.picking_type_id, secondary.out_type_id)
+            collective.picking_type_id = False
+            collective.action_reload_cabinets()
+            self.assertEqual(collective.picking_type_id, warehouse.out_type_id)
             raise ValidationError('SYN rollback warehouse selection')
         delivery = self.env['sab.cabinet.delivery.wizard'].browse(
             production.action_sab_prepare_cabinet_delivery()['res_id'])
