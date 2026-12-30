@@ -765,6 +765,68 @@ class SaleOrderCabinetEvaluation(models.Model):
                 result[kind] = (None, None)
         return result
 
+    def _sab_cabinet_evaluation_project_material(self, scope, rows, gaps):
+        """Independent original material plan, including LV without cabinet assignment."""
+        self.ensure_one()
+        self._sab_check_cabinet_evaluation()
+        unknown = _('Nicht erfasst')
+        result = dict(material=None, auxiliary=None, unassigned_material=None,
+                      unassigned_auxiliary=None, ordered_text=unknown, variance=unknown,
+                      status=_('Verbindliche projektweite Angebotsbasis nicht eindeutig nachgewiesen.'))
+        if self.state not in ('sale', 'done'):
+            result['status'] = _('Nur beauftragte Auftragsstände sind vergleichbar.')
+            return result
+        _amount, status = _contract_basis(self.sab_project_id)
+        if status not in ('confirmed', 'open'):
+            return result
+        currency = self.company_id.currency_id
+        try:
+            orders = self.sab_project_id.sudo().sab_sale_order_ids.with_env(self.env)
+            orders.check_access('read')
+            originals = orders.filtered(lambda order: order.state in ('sale', 'done')
+                                        and not order.sab_purchase_ntg_review)
+            if not originals or set(originals.ids) != set(scope.ids):
+                return result
+            material, auxiliary, unassigned_material, unassigned_auxiliary = [], [], [], []
+            for order in originals:
+                if order.company_id != self.company_id or order.currency_id != currency:
+                    return result
+                lines = order.sudo().sab_calculation_line_ids.with_env(self.env)
+                lines.check_access('read')
+                items = lines.filtered(lambda line: line.line_type == 'item')
+                if not items:
+                    return result
+                cabinets = lines.filtered(lambda line: line.line_type == 'cabinet')
+                for item in items:
+                    values = (item.material_purchase_total, item.auxiliary_purchase_total)
+                    if any(type(value) not in (int, float) or not isfinite(value) or value < 0
+                           for value in values):
+                        return result
+                    material.append(values[0])
+                    auxiliary.append(values[1])
+                    if item.parent_cabinet_id not in cabinets:
+                        unassigned_material.append(values[0])
+                        unassigned_auxiliary.append(values[1])
+            totals = tuple(_sum_known(values) for values in
+                           (material, auxiliary, unassigned_material, unassigned_auxiliary))
+            if any(value is None for value in totals):
+                return result
+            result.update(material=totals[0], auxiliary=totals[1],
+                          unassigned_material=totals[2], unassigned_auxiliary=totals[3],
+                          status=_('Ursprüngliche beauftragte Kalkulation einschließlich nicht zugeordneter LV-Positionen; zusätzliche NTG nicht im ursprünglichen Soll.'))
+            if not rows or any(row['cost_currency'] != currency or row['currency'] != currency for row in rows):
+                result['variance'] = _('Nicht vergleichbar (Verteilerumfang oder Währung)')
+                return result
+            result['ordered_text'] = _ordered_purchase_total_text(rows, currency)
+            cabinet_plan = _sum_known(row['material'] for row in rows)
+            if gaps or unassigned_material or cabinet_plan is None or not currency.is_zero(totals[0] - cabinet_plan):
+                result['variance'] = _('Nicht vergleichbar (Projektmaterial nicht vollständig zugeordnet)')
+            else:
+                result['variance'] = self._sab_cabinet_project_variance(rows, currency, gaps)
+        except (AccessError, ValidationError, TypeError, ValueError, OverflowError):
+            return result
+        return result
+
     def _sab_cabinet_evaluation_project_time_plan(self):
         """Independent project plan, not a sum of the visible cabinet rows."""
         self.ensure_one()
@@ -895,6 +957,17 @@ class SaleOrderCabinetEvaluation(models.Model):
                         hours(row['planned_with_ntg']), hours(row['actual']), delta(row), pair(row, 'mechanical'), pair(row, 'wiring'), pair(row, 'testing'),
                         hours(row['actual_other']), hours(row['draft']), row['ntg_status'], row['ntg_reference']))
                 gaps = order._sab_cabinet_evaluation_gaps(scope)
+                project_material = order._sab_cabinet_evaluation_project_material(scope, rows, gaps)
+                project_currency = order.company_id.currency_id
+                project_material_comparison = Markup('<p><strong>%s</strong> %s: %s · %s: %s · %s: %s / %s · %s: %s · %s: %s. %s</p>') % (
+                    _('Projektmaterial gesamt – ursprüngliches Soll / Bestellnachweis'),
+                    _('Material-EK Soll'), _money(project_material['material'], project_currency),
+                    _('Hilfsmaterial Soll'), _money(project_material['auxiliary'], project_currency),
+                    _('Davon ohne Verteiler (Material / Hilfsmaterial)'),
+                    _money(project_material['unassigned_material'], project_currency),
+                    _money(project_material['unassigned_auxiliary'], project_currency),
+                    _('Nachgewiesener Bestell-EK der Verteiler'), project_material['ordered_text'],
+                    _('Projektweiter Bestell-EK-Vergleich'), project_material['variance'], project_material['status'])
                 total_label = _('Verteiler gesamt (zugeordnet)') if gaps else _('Verteiler gesamt')
                 if gaps:
                     notice += ' ' + _('Nicht zugeordnete Projektpositionen separat prüfen; '
@@ -971,8 +1044,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                       'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
                     gap_table)
                 order.sab_cabinet_evaluation_html = Markup(
-                    '<p>%s</p><h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p>%s<p>%s</p>') % (
-                    notice, _('Material und Hilfsmaterial (Netto)'),
+                    '<p>%s</p>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p>%s<p>%s</p>') % (
+                    notice, project_material_comparison, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
                             _('Bestell-EK Ist'), _('Bestell-EK minus Material-Soll (kein Verbrauchsvergleich)'), _('Hilfsmaterial Soll'), _('Hilfsmaterial Ist (separat bestätigt)'), _('Weitere bestätigte Herstellkosten'),
                             _('Gebuchter Materialwert'), _('Gebuchte Lohnkosten'), _('Eingelagerter Herstellwert (ursprünglich)'), _('Nativer Einlagerungsbewegungswert gesamt'),

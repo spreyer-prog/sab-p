@@ -4658,6 +4658,34 @@ class TestMaterialControl(TransactionCase):
                           row['actual_mechanical'], row['actual_testing'], row['actual_other']),
                          (3, 0, 3, 0, 0, 0))
 
+    def test_cabinet_evaluation_project_material_includes_unassigned_lv(self):
+        order = self.order().sudo()
+        lv = self.env['sale.order'].sudo().create({'partner_id': self.partner.id,
+            'sab_project_id': self.project.id, 'sab_calculation_source': 'lv',
+            'sab_calculation_line_ids': [Command.create({'calculation_item_id': self.item.id,
+                'quantity': 2, 'lv_position': '1.1.1'})]})
+        lv.action_sab_release_offer()
+        lv.write({'state': 'sale'})
+        scope, _notice = order._sab_cabinet_evaluation_orders()
+        self.assertEqual(set(scope.ids), {order.id, lv.id})
+        rows = order._sab_cabinet_evaluation_rows(scope)
+        gaps = order._sab_cabinet_evaluation_gaps(scope)
+        planned = order._sab_cabinet_evaluation_project_material(scope, rows, gaps)
+        self.assertEqual(planned['material'], 160)
+        self.assertEqual(planned['unassigned_material'], 40)
+        self.assertEqual(planned['auxiliary'], sum((order | lv).sab_calculation_line_ids.mapped('auxiliary_purchase_total')))
+        self.assertEqual(planned['unassigned_auxiliary'], sum(lv.sab_calculation_line_ids.mapped('auxiliary_purchase_total')))
+        self.assertEqual(sum(row['material'] for row in rows), 120)
+        self.assertIn('nicht vollständig zugeordnet', planned['variance'])
+        root = etree.HTML(str(order.sab_cabinet_evaluation_html))
+        paragraph, = root.xpath('//p[contains(normalize-space(.), "Projektmaterial gesamt – ursprüngliches Soll / Bestellnachweis")]')
+        self.assertIn('Projektweiter Bestell-EK-Vergleich: Nicht vergleichbar', paragraph.xpath('string(.)'))
+        # Never turn the selected order into a complete project when scope is partial.
+        self.assertIsNone(order._sab_cabinet_evaluation_project_material(order, rows, gaps)['material'])
+        with patch('odoo.addons.sab_project.models.sab_cabinet_evaluation._contract_basis',
+                   return_value=(0.0, 'review')):
+            self.assertIsNone(order._sab_cabinet_evaluation_project_material(scope, rows, gaps)['material'])
+
     def test_cabinet_evaluation_complete_project_time_comparison(self):
         self.item.additional_time_minutes = 60.0
         order = self.order().sudo()
