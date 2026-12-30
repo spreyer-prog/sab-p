@@ -4658,6 +4658,38 @@ class TestMaterialControl(TransactionCase):
                           row['actual_mechanical'], row['actual_testing'], row['actual_other']),
                          (3, 0, 3, 0, 0, 0))
 
+    def test_cabinet_evaluation_shows_technical_material_before_procurement(self):
+        order = self.order().sudo()
+        cabinets = self.cabinets(order)
+        self.assertEqual(len(cabinets), 2)
+        rows = order._sab_cabinet_evaluation_rows(order)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row['incomplete'] and row['ordered'] is None
+                            and not row['receipt_rows'] for row in rows))
+        details = [detail for row in rows for detail in row['pending_rows']]
+        self.assertEqual(len(details), 2)
+        self.assertTrue(all(detail['required'] == 6 and detail['article'] and detail['unit']
+                            and detail['physical'] is None and detail['undisposed'] is None
+                            and detail['ordered_value'] is None
+                            and 'Technikentwurf' in detail['status'] for detail in details))
+        action = order.action_sab_cabinet_evaluation_boms()
+        self.assertEqual(action['res_model'], 'sab.project.bom')
+        self.assertCountEqual(action['domain'][0][2], cabinets.ids)
+        self.assertFalse(action['context']['create'])
+        self.assertFalse(action['context']['edit'])
+        self.assertFalse(cabinets.mapped('purchase_requirement_ids'))
+        self.assertIn('Technikentwurf', order.sab_cabinet_evaluation_html)
+        # Releasing only one cabinet must neither hide nor double count the other.
+        package = self.package(order, cabinets[:1])
+        package.action_release_for_purchase()
+        rows = order._sab_cabinet_evaluation_rows(order)
+        details = [detail for row in rows for detail in row['pending_rows']]
+        self.assertEqual(len(details), 2)
+        self.assertEqual(sum('Technikentwurf' in detail['status'] for detail in details), 1)
+        self.assertEqual(sum('Noch nicht verbindlich bestellt' in detail['status']
+                             for detail in details), 1)
+        self.assertEqual(len(package.purchase_requirement_ids), 1)
+
     def test_cabinet_evaluation_unordered_and_stock_covered_demand(self):
         self.receive(self.product, 6)
         order = self.order().sudo()

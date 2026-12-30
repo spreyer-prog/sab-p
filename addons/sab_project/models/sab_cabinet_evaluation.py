@@ -227,6 +227,26 @@ class SaleOrderCabinetEvaluation(models.Model):
                 'domain': [('id', 'in', productions.ids)], 'target': 'current',
                 'context': {'create': False, 'delete': False}}
 
+    def action_sab_cabinet_evaluation_boms(self):
+        """Navigate to the real technical sources without generating any records."""
+        self.ensure_one()
+        orders, _notice = self._sab_cabinet_evaluation_orders()
+        orders = orders.filtered(lambda order: order.state in ('sale', 'done'))
+        if any(order.company_id != self.env.company or order.sab_project_id != self.sab_project_id
+               for order in orders):
+            raise ValidationError(_('Stücklisten gehören nicht zum ausgewerteten Projekt der aktiven Firma.'))
+        boms = self.env['sab.project.bom'].sudo().search([
+            ('order_id', 'in', orders.ids), ('project_id', '=', self.sab_project_id.id),
+            ('bom_scope', '=', 'cabinet'),
+        ]).with_env(self.env)
+        boms.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Einzelstücklisten zum Materialabgleich'),
+                'res_model': 'sab.project.bom', 'view_mode': 'list,form',
+                'views': [(self.env.ref('sab_project.view_sab_project_bom_list').id, 'list'),
+                          (self.env.ref('sab_project.view_sab_project_bom_form').id, 'form')],
+                'domain': [('id', 'in', boms.ids)], 'target': 'current',
+                'context': {'create': False, 'edit': False, 'delete': False}}
+
     def action_sab_cabinet_evaluation_requirements(self):
         """Open the actual procurement sources, including not-yet-ordered demand."""
         self.ensure_one()
@@ -320,6 +340,34 @@ class SaleOrderCabinetEvaluation(models.Model):
             pass
         return detail
 
+    def _sab_cabinet_unlinked_material(self, bom, line):
+        """Show actual cabinet material even before a procurement requirement exists."""
+        detail = {'purchase': _('Keine Bedarfszuordnung'), 'article': '',
+                  'requirement': '%s / %s' % (bom.name, line.sequence), 'unit': '',
+                  'ordered': None, 'unit_net': None, 'ordered_value': None,
+                  'received_value': None, 'received': None, 'open': None,
+                  'open_value': None, 'required': None, 'physical': None,
+                  'undisposed': None, 'status': _('Einkaufsbedarf fehlt / Zuordnung prüfen')}
+        try:
+            line.check_access('read')
+            if line.bom_id != bom or not isfinite(line.quantity) or line.quantity < 0:
+                raise ValidationError(_('Stücklistenposition prüfen.'))
+            product = line.odoo_product_id or line.product_id
+            if not product:
+                raise ValidationError(_('Artikelzuordnung prüfen.'))
+            product.check_access('read')
+            unit = dict(line._fields['unit']._description_selection(self.env)).get(line.unit)
+            if not unit:
+                raise ValidationError(_('Bedarfseinheit prüfen.'))
+            detail.update(article=product.display_name, unit=unit, required=line.quantity)
+            if not bom.sab_handover_package_id:
+                detail['status'] = (_('Technikentwurf – noch keine Bedarfszuordnung')
+                                    if bom.state == 'draft' else
+                                    _('Technisch freigegeben – noch keine Bedarfszuordnung'))
+        except (AccessError, ValidationError, ValueError, OverflowError):
+            pass
+        return detail
+
     def _sab_cabinet_ordered_ek(self, bom, receipt_rows=None, pending_rows=None):
         """Confirmed net purchase amounts only. Never count an entire grouped PO line per UV."""
         if not bom:
@@ -336,7 +384,11 @@ class SaleOrderCabinetEvaluation(models.Model):
         covered_ids = reqs.bom_line_id.source_cabinet_line_id
         uncertain = bool(reqs and (set(required.ids) != set(covered_ids.ids)
                                   or len(reqs) != len(covered_ids)))
-        incomplete = not reqs
+        missing_sources = required - covered_ids
+        incomplete = not reqs or bool(missing_sources)
+        if pending_rows is not None:
+            for source in missing_sources:
+                pending_rows.append(self._sab_cabinet_unlinked_material(bom, source))
         total = None
         for requirement in reqs:
             if (requirement.order_id != bom.order_id or requirement.project_id != bom.project_id
@@ -895,6 +947,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projektzeiten ohne Verteilerzuordnung (nicht in Verteilersummen): %s') % project_time_text('unassigned'),
                     _('Projektzeiten an Fertigungsaufträgen außerhalb des ausgewerteten Verteilerumfangs (nicht in Verteilersummen): %s') % project_time_text('outside'),
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
-                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                    _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Auch technisch vorhandene Stücklistenpositionen ohne Einkaufsbedarfszuordnung erscheinen mit ihrer Bedarfsmenge. Ohne diese Zuordnung bleiben physische Deckung und offene Disposition unbekannt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte und ihre Abweichungen bleiben auf den Ursprungsstand bezogen; NTG-Planzeiten sind nicht nach Arbeitsart aufgeteilt. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')
