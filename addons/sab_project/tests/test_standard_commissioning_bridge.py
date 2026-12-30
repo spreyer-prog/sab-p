@@ -473,10 +473,28 @@ class TestSabStandardCommissioningBridge(TransactionCase):
         self.assertEqual(self.product.odoo_product_id.with_context(
             location=warehouse.lot_stock_id.id).qty_available, 0.0)
         production.action_sab_release_for_dispatch()
+        with self.assertRaisesRegex(ValidationError, 'SYN rollback warehouse selection'), self.env.cr.savepoint():
+            secondary = self.env['stock.warehouse'].create({
+                'name': 'SYN zweites Auslieferungslager', 'code': 'SYNW2',
+                'company_id': production.order_id.company_id.id,
+                'delivery_steps': 'ship_only'})
+            selection = self.env['sab.cabinet.delivery.wizard'].browse(
+                production.action_sab_prepare_cabinet_delivery()['res_id'])
+            self.assertIn(secondary.out_type_id, selection.eligible_picking_type_ids)
+            self.assertEqual(selection.picking_type_id, warehouse.out_type_id)
+            self.assertEqual(selection.line_ids.product_id, output.product_id)
+            self.assertFalse(any(selection.line_ids.mapped('quantity')))
+            selection.picking_type_id = secondary.out_type_id
+            selection.action_reload_cabinets()
+            self.assertEqual(selection.picking_type_id, secondary.out_type_id)
+            selection.picking_type_id = False
+            selection.action_reload_cabinets()
+            self.assertEqual(selection.picking_type_id, warehouse.out_type_id)
+            raise ValidationError('SYN rollback warehouse selection')
         delivery = self.env['sab.cabinet.delivery.wizard'].browse(
             production.action_sab_prepare_cabinet_delivery()['res_id'])
         self.assertEqual(delivery.line_ids.product_id, output.product_id)
-        delivery.picking_type_id = warehouse.out_type_id
+        self.assertEqual(delivery.picking_type_id, warehouse.out_type_id)
         delivery.line_ids.quantity = output.quantity
         picking = self.env['stock.picking'].browse(delivery.action_create_delivery_draft()['res_id'])
         self.assertEqual(picking.move_ids.product_id, output.product_id)

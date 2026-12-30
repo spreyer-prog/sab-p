@@ -550,6 +550,28 @@ class FinishedOutputWizard(models.TransientModel):
 class CabinetDeliveryFinishedOutput(models.TransientModel):
     _inherit = 'sab.cabinet.delivery.wizard'
 
+    def _sab_select_delivery_picking_type(self, *, preserve=False):
+        """Use the native output's warehouse for a fixed stored cabinet."""
+        self.ensure_one()
+        selected = self.picking_type_id
+        super()._sab_select_delivery_picking_type(preserve=preserve)
+        # Never overwrite an explicit selection on refresh, including the
+        # base method's rejection of a selection which is no longer eligible.
+        if (preserve and selected) or not self.production_fixed_id:
+            return
+        output = self.production_fixed_id._sab_finished_output_move()
+        if not output:
+            return
+        # For a stored cabinet, do not default to an unrelated warehouse.
+        # The existing stock-readiness check remains binding at reservation.
+        self.picking_type_id = False
+        if len(output) != 1 or output.state != 'done' or output.company_id != self.order_id.company_id:
+            return
+        matching = self._eligible_delivery_picking_types().filtered(
+            lambda picking_type: picking_type.default_location_src_id == output.location_dest_id)
+        if len(matching) == 1:
+            self.picking_type_id = matching
+
     def _eligible_finished_products(self, production):
         products = super()._eligible_finished_products(production)
         if not products or not production:
