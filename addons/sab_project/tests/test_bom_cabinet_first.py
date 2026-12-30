@@ -2875,7 +2875,7 @@ class TestCabinetFirstBom(TransactionCase):
     def test_sab_finished_output_single_native_booking(self):
         from unittest.mock import patch
         from odoo.exceptions import AccessError
-        for xmlid in ('project.group_project_manager', 'stock.group_stock_manager'):
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_manager', 'sab_project.group_sab_warehouse'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
         order = self.order(names=('UV1', 'UV2'), quantities=(3, 1))
         boms = self.cabinets(order)
@@ -2903,6 +2903,19 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertIn('sab_can_open_finished_output', buttons[0].get('invisible'))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             production._sab_book_finished_output(category, 300.0, 'SYN fehlendes Material')
+        Wizard = self.env['sab.finished.output.wizard'].with_context(default_production_id=production.id)
+        preview = Wizard.create(Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status']))
+        self.assertFalse(preview.direct_known)
+        self.assertEqual(preview.action_sab_open_cost_material(), production.action_sab_view_dispatch_material())
+        self.assertEqual(preview.action_sab_open_cost_commissioning(), production.action_sab_view_dispatch_commissioning())
+        self.assertEqual(preview.action_sab_open_cost_times(), production.action_sab_view_dispatch_time_entries())
+        material = preview.action_sab_open_cost_material_booking()
+        self.assertEqual(material['res_id'], production.id)
+        self.assertEqual(material['res_model'], production._name)
+        times = preview.action_sab_open_cost_time_booking()
+        self.assertEqual(times['res_model'], 'sab.dispatch.time.wizard')
+        self.assertEqual(self.env[times['res_model']].browse(times['res_id']).production_id, production)
+        self.assertFalse(production._sab_finished_output_move())
         # Exercise the actual native output accounting and quant path independently
         # of the separately tested material-source prerequisite.
         source = self.env['stock.location'].create({
@@ -2948,6 +2961,9 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(move.location_id, source)
         self.assertEqual(move.location_dest_id, order.warehouse_id.lot_stock_id)
         self.assertFalse(move.is_inventory)
+        for followup in (preview.action_sab_open_cost_material_booking, preview.action_sab_open_cost_time_booking):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                followup()
         self.assertFalse(other._sab_finished_output_move())
         quants = self.env['stock.quant'].search([
             ('product_id', '=', move.product_id.id), ('location_id', '=', move.location_dest_id.id)])

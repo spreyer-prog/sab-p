@@ -846,6 +846,39 @@ def exercise_production_from_evaluation(page, context, expect, evidence, fixture
     assert production_id[0]['sab_material_availability_percent'] == 0
     page.screenshot(path=str(evidence / 'cabinet-production-from-evaluation.png'), full_page=True)
     print('LIVE_CABINET_PRODUCTION_FROM_EVALUATION_PASS: UV3 created and started via released BOM, no stock booked, 0% material')
+    # Complete the same synthetic production through the real work-step and
+    # header buttons. No receipt, delivery or time booking is implied by this.
+    page.goto(f'/odoo/sab.production.order/{production_id[0]["id"]}')
+    finish = page.get_by_role('button', name='Fertigungsauftrag abschließen', exact=True)
+    expect(finish).to_be_visible()
+    steps = page.locator('.o_field_widget[name="step_ids"] button[name="action_done"]:visible')
+    expect(steps.first).to_be_visible()
+    count = steps.count()
+    for remaining in range(count, 0, -1):
+        expect(steps).to_have_count(remaining)
+        steps.first.click()
+        expect(steps).to_have_count(remaining - 1)
+    finish.click()
+    expect(finish).to_be_hidden()
+    release = page.get_by_role('button', name='Zur Auslieferung freigeben', exact=True)
+    expect(release).to_be_visible()
+    expect(page.locator('.o_field_widget[name="sab_material_availability_label"]:visible')).to_have_text('0 %')
+    finished = read(context.request, 'sab.production.order', [production_id[0]['id']],
+                    ['state', 'finished_at', 'sab_dispatch_state', 'sab_dispatch_approved_at'])[production_id[0]['id']]
+    assert finished['state'] == 'done' and finished['finished_at']
+    assert finished['sab_dispatch_state'] == 'ready' and not finished['sab_dispatch_approved_at']
+    page.screenshot(path=str(evidence / 'cabinet-production-finished.png'), full_page=True)
+    release.click()
+    confirmation = page.locator('.modal:visible').last
+    expect(confirmation).to_contain_text('tatsächliche Auslieferung separat bestätigen')
+    confirmation.locator('button.btn-primary:visible').click()
+    expect(release).to_be_hidden()
+    released = read(context.request, 'sab.production.order', [production_id[0]['id']],
+                    ['state', 'sab_dispatch_state', 'sab_dispatch_approved_at', 'sab_dispatch_approved_quantity'])[production_id[0]['id']]
+    assert released['state'] == 'done' and released['sab_dispatch_state'] == 'released'
+    assert released['sab_dispatch_approved_at'] and released['sab_dispatch_approved_quantity'] == 1
+    page.screenshot(path=str(evidence / 'cabinet-production-released.png'), full_page=True)
+    print('LIVE_CABINET_PRODUCTION_FINISH_RELEASE_PASS: actual steps, completion and explicit physical release')
 
 
 def run_browser(base, fixture_path, evidence):

@@ -446,6 +446,8 @@ class FinishedOutputWizard(models.TransientModel):
     direct_value = fields.Monetary(string='Gebuchtes Material und Lohn', readonly=True, currency_field='currency_id')
     direct_known = fields.Boolean(readonly=True)
     cost_status = fields.Char(string='Kostenprüfung', readonly=True)
+    followup_editable = fields.Boolean(related='production_id.sab_booking_editable', readonly=True, compute_sudo=False)
+    followup_warehouse = fields.Boolean(related='production_id.sab_booking_warehouse', readonly=True, compute_sudo=False)
     auxiliary_value = fields.Monetary(string='Zusätzlicher belegter Hilfsmaterial-EK', currency_field='currency_id')
     other_value = fields.Monetary(string='Weitere zurechenbare Herstellkosten', currency_field='currency_id')
     value = fields.Monetary(string='Herstellwert gesamt', compute='_compute_value', currency_field='currency_id')
@@ -502,11 +504,27 @@ class FinishedOutputWizard(models.TransientModel):
                 except (ValidationError, ValueError, TypeError, OverflowError):
                     pass
 
-    def action_sab_open_cost_times(self):
+    def _sab_cost_followup_production(self):
         self.ensure_one()
         self.check_access('read')
-        self.production_id._sab_check_finished_output_role()
-        return self.production_id.action_sab_view_dispatch_time_entries()
+        production = self.production_id
+        production._sab_check_finished_output_role()
+        return production
+
+    def action_sab_open_cost_times(self):
+        return self._sab_cost_followup_production().action_sab_view_dispatch_time_entries()
+
+    def action_sab_open_cost_material(self):
+        return self._sab_cost_followup_production().action_sab_view_dispatch_material()
+
+    def action_sab_open_cost_commissioning(self):
+        return self._sab_cost_followup_production().action_sab_view_dispatch_commissioning()
+
+    def action_sab_open_cost_material_booking(self):
+        return self._sab_cost_followup_production().action_sab_dispatch_material()
+
+    def action_sab_open_cost_time_booking(self):
+        return self._sab_cost_followup_production().action_sab_dispatch_time()
 
     def action_refresh_costs(self):
         self.ensure_one()

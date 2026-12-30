@@ -30,7 +30,16 @@
                     <field name="direct_known" invisible="1" force_save="1"/>
                     <field name="cost_status" readonly="1" force_save="1"/>
                     <button name="action_refresh_costs" type="object" string="Gebuchte Kosten aktualisieren" class="btn-secondary"/>
-                    <button name="action_sab_open_cost_times" type="object" string="Zeitbuchungen und Lohnkostennachweise prüfen" class="btn-secondary"/>
+                    <field name="followup_editable" invisible="1"/>
+                    <field name="followup_warehouse" invisible="1"/>
+                    <div class="d-flex flex-wrap gap-2" colspan="2">
+                        <button name="action_sab_open_cost_material" type="object" string="Materialbereitstellung prüfen" class="btn-secondary"/>
+                        <button name="action_sab_open_cost_commissioning" type="object" string="Kommissionierbewegungen prüfen" class="btn-secondary"/>
+                        <button name="action_sab_open_cost_times" type="object" string="Zeitbuchungen und Lohnkostennachweise prüfen" class="btn-secondary"/>
+                        <button name="action_sab_open_cost_material_booking" type="object" string="Material nachholen" class="btn-secondary" invisible="not followup_editable or not followup_warehouse"/>
+                        <button name="action_sab_open_cost_time_booking" type="object" string="Zeit nachtragen" class="btn-secondary" invisible="not followup_editable"/>
+                    </div>
+                    <div class="text-muted" colspan="2">Nach einer Nachbuchung diesen Dialog erneut öffnen oder die gebuchten Kosten aktualisieren und die Zusatzkosten erneut bestätigen.</div>
                     <field name="direct_value" invisible="not direct_known" force_save="1"/>
                     <field name="auxiliary_value"/>
                     <field name="other_value"/>
