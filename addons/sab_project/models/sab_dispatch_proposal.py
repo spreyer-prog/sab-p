@@ -82,14 +82,14 @@ def _sent_revision(review):
     mails = review.sab_ntg_dispatch_mail_ids
     if not log and not mails:
         return False
-    scope = review._sab_ntg_offer_fingerprint()
+    scopes = review._sab_ntg_offer_scopes()
     for entry in reversed(log):
-        if entry['scope'] == scope and entry.get('reference') and entry.get('date'):
-            return entry['date'], 'extern', scope
+        if entry['scope'] in scopes and entry.get('reference') and entry.get('date'):
+            return entry['date'], 'extern', entry['scope']
     for mail in mails.sorted('id', reverse=True):
-        if (mail.state == 'sent' and mail.date and not mail.sab_ntg_test and mail.sab_ntg_scope == scope
+        if (mail.state == 'sent' and mail.date and not mail.sab_ntg_test and mail.sab_ntg_scope in scopes
                 and mail.sab_ntg_envelope == mail._sab_ntg_envelope_digest()):
-            return fields.Date.to_string(mail.date), 'Odoo', scope
+            return fields.Date.to_string(mail.date), 'Odoo', mail.sab_ntg_scope
     return False
 
 

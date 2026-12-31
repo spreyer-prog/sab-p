@@ -1494,6 +1494,46 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(invoice.amount_untaxed, checked.contract_net, places=2)
         invoice.action_sab_book_ntg_final()
         self.assertEqual(invoice.state, 'posted')
+        self.env.invalidate_all()
+        self.assertEqual(review.sab_overview_dispatch, 'external')
+
+    def test_supplement_proof_tracks_contact_not_accounting_updates(self):
+        from ..models.sab_dispatch_proposal import _sent_revision
+
+        _order, _cabinet, review, _source = self._single_dispatch_supplement()
+        wizard = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
+        wizard.reference = 'SYN Kundenversand vor Rechnungsbuchung'
+        wizard.action_record()
+        proof = _sent_revision(review)
+        self.assertTrue(proof and proof[2].startswith('v2:'))
+        review.partner_id.write({'customer_rank': review.partner_id.customer_rank + 1})
+        self.env.invalidate_all()
+        self.assertEqual(_sent_revision(review), proof)
+        self.assertEqual(review.sab_overview_dispatch, 'external')
+        review.partner_id.write({'street': 'SYN Neue Straße 2', 'email': 'neu@example.invalid'})
+        self.env.invalidate_all()
+        self.assertFalse(_sent_revision(review))
+        self.assertEqual(review.sab_overview_dispatch, 'changed')
+
+    def test_supplement_legacy_proof_still_checked(self):
+        from ..models.sab_dispatch_proposal import _sent_revision
+
+        _order, _cabinet, review, _source = self._single_dispatch_supplement()
+        current = review._sab_ntg_offer_fingerprint()
+        legacy = review._sab_ntg_offer_fingerprint(legacy=True)
+        self.assertNotEqual(legacy, current)
+        with patch.object(type(review), '_sab_ntg_offer_fingerprint', return_value=legacy):
+            wizard = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
+            wizard.reference = 'SYN Alter Versandnachweis'
+            wizard.action_record()
+        self.env.invalidate_all()
+        self.assertEqual(_sent_revision(review)[2], legacy)
+        self.assertEqual(review.sab_overview_dispatch, 'external')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.action_sab_ntg_external()
+        review.client_order_ref = 'SYN Geänderte Kundenreferenz'
+        self.env.invalidate_all()
+        self.assertFalse(_sent_revision(review))
 
     def _uv66_invoice_fixture(self, *, increase=False):
         """One approved revision contains work for both cabinets. No finished-goods stock."""
@@ -2601,6 +2641,10 @@ class TestMaterialControl(TransactionCase):
             stale.action_send()
         self.assertEqual(review.sab_overview_dispatch, 'test')
         self.assertEqual(review.read(approval), approved)
+        self.assertTrue(mail.sab_ntg_scope.startswith('v2:'))
+        review.partner_id.write({'customer_rank': review.partner_id.customer_rank + 1})
+        self.env.invalidate_all()
+        self.assertEqual(review.sab_overview_dispatch, 'test')
         self.assertEqual(existing_material(), baseline)
         self.assertEqual((order.state, review.state, review.sab_offer_release_state), ('sale', 'draft', 'draft'))
         self.assertFalse(order.invoice_ids or review.invoice_ids)

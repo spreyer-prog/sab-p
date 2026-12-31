@@ -31,6 +31,14 @@ def _routing(review):
     return test, address
 
 
+def _offer_contact_data(partner):
+    # Posting a first invoice can update customer_rank and write_date. Only
+    # changes to the customer, the address or the recipient affect this offer.
+    return (partner.id, partner.name, partner.ref, partner.street, partner.street2,
+            partner.zip, partner.city, partner.state_id.id, partner.country_id.id,
+            partner.phone, partner.email, partner.vat, partner.lang)
+
+
 def _offer_line_data(line):
     return (line.line_type, line.description, line.lv_position, line.schematic_reference,
             line.quantity, line.unit_recommended_net_price, line.recommended_net_price)
@@ -82,6 +90,7 @@ class NtgOfferOrder(models.Model):
         return super().write(vals)
 
     @api.depends('state', 'sab_purchase_ntg_review', 'sab_calculation_line_ids.write_date',
+                 'partner_id.write_date', 'partner_id.commercial_partner_id.write_date',
                  'sab_purchase_ntg_source_ids.write_date', 'sab_offer_net_total', 'sab_ntg_external_log',
                  'sab_ntg_dispatch_mail_ids.state', 'sab_ntg_dispatch_mail_ids.sab_ntg_scope',
                  'sab_ntg_dispatch_mail_ids.sab_ntg_test', 'sab_calculation_line_ids.description')
@@ -103,22 +112,22 @@ class NtgOfferOrder(models.Model):
             stored = review._origin.sudo()
             history = stored.sab_ntg_external_log or []
             mails = stored.sab_ntg_dispatch_mail_ids.sorted('id', reverse=True)
-            scope = stored._sab_ntg_offer_fingerprint() if history or mails else False
-            external = next((e for e in reversed(history) if e['scope'] == scope), None)
+            scopes = stored._sab_ntg_offer_scopes() if history or mails else ()
+            external = next((e for e in reversed(history) if e['scope'] in scopes), None)
             queued = mails.filtered(lambda m: m.state == 'outgoing')[:1]
-            sent = mails.filtered(lambda m: m.state == 'sent' and m.sab_ntg_scope == scope)[:1]
+            sent = mails.filtered(lambda m: m.state == 'sent' and m.sab_ntg_scope in scopes)[:1]
             last = queued or sent or mails[:1]
             if external:
                 review.sab_ntg_external_summary = _('Extern versendet am %(day)s · %(ref)s · erfasst von %(author)s',
                     day=external['date'], ref=external['reference'], author=external['author'])
             if queued:
                 status = 'outgoing'
-                review.sab_ntg_queued_changed = queued.sab_ntg_scope != scope
+                review.sab_ntg_queued_changed = queued.sab_ntg_scope not in scopes
             elif external:
                 status = 'external'
             elif sent:
                 status = 'sent'
-            elif last and last.sab_ntg_scope == scope and last.state in ('cancel', 'exception'):
+            elif last and last.sab_ntg_scope in scopes and last.state in ('cancel', 'exception'):
                 status = last.state
             else:
                 status = 'changed' if history or mails else 'draft'
@@ -143,8 +152,11 @@ class NtgOfferOrder(models.Model):
         Mail = self.env['mail.mail'].sudo()
         if Mail.search_count(domain + [('state', '=', 'outgoing')], limit=1):
             raise ValidationError(_('Das Angebot ist bereits im Postausgang. Bitte den Status aktualisieren.'))
-        external = [e for e in self.sudo().sab_ntg_external_log or [] if e['scope'] == scope]
-        sent = Mail.search(domain + [('state', '=', 'sent'), ('sab_ntg_scope', '=', scope)], order='id desc')
+        scopes = self.sudo()._sab_ntg_offer_scopes()
+        if scope not in scopes:
+            raise ValidationError(_('Angebot oder Empfänger geändert. Bitte Versand erneut vorbereiten.'))
+        external = [e for e in self.sudo().sab_ntg_external_log or [] if e['scope'] in scopes]
+        sent = Mail.search(domain + [('state', '=', 'sent'), ('sab_ntg_scope', 'in', scopes)], order='id desc')
         if not (resend or previous_dispatch):
             if external:
                 raise ValidationError(_('Für diesen Angebotsstand ist bereits ein externer Versand dokumentiert.'))
@@ -225,12 +237,21 @@ class NtgOfferOrder(models.Model):
                           if r['quantity'] == r['material_quantity'] else 'Einh.' for r in rows},
                 'net': self.currency_id.round(sum(r['net'] for r in rows))}
 
-    def _sab_ntg_offer_fingerprint(self):
+    def _sab_ntg_offer_scopes(self):
+        # Keep the original proof intact. A historical timestamp-based proof
+        # counts only when the old comparison still matches exactly.
+        return (self._sab_ntg_offer_fingerprint(), self._sab_ntg_offer_fingerprint(legacy=True))
+
+    def _sab_ntg_offer_fingerprint(self, *, legacy=False):
         self.ensure_one()
         template = self.env['sab.offer.print.template'].effective_template(self.company_id)
-        return _digest(self.id, self.sab_offer_reference, self.name, self.date_order, self.company_id.id,
-            self.currency_id.id, self.partner_id.id, self.partner_id.write_date,
-            self.partner_id.commercial_partner_id.write_date, self.user_id.id,
+        contact = self.partner_id
+        commercial = contact.commercial_partner_id
+        return ('' if legacy else 'v2:') + _digest(
+            self.id, self.sab_offer_reference, self.name, self.date_order, self.company_id.id,
+            self.currency_id.id, contact.id,
+            contact.write_date if legacy else _offer_contact_data(contact),
+            commercial.write_date if legacy else _offer_contact_data(commercial), self.user_id.id,
             self.sab_revision_of_id.id, self.client_order_ref, self.sab_project_id.name,
             template.id, template.write_date, self.sab_object_discount_percent, self.sab_transport_cost,
             self.sab_vat_rate, self.sab_offer_net_total, self.sab_offer_gross_total, self.sab_service_description,
@@ -493,7 +514,7 @@ class MailNtgOffer(models.Model):
                 or self.headers or self.auto_delete or len(self.attachment_ids) != 1
                 or self.attachment_ids.res_model != 'sale.order' or self.attachment_ids.res_id != review.id
                 or self.sab_ntg_envelope != self._sab_ntg_envelope_digest()
-                or self.sab_ntg_scope != review._sab_ntg_offer_fingerprint()
+                or self.sab_ntg_scope not in review._sab_ntg_offer_scopes()
                 or _routing(review) != (self.sab_ntg_test, self.email_to)):
             raise ValidationError(_('Angebot oder E-Mail geändert. Bitte Versand erneut vorbereiten.'))
         variants = super()._prepare_outgoing_list(mail_server, doc_to_followers)

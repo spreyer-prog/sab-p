@@ -53,6 +53,9 @@ def _dispatch_evidence(order):
     state = order.sab_ntg_offer_mail_status
     if state == 'sent' and order.sab_ntg_offer_test:
         return 'test', False
+    if state == 'changed' and any(m.sab_ntg_test and m.state == 'sent'
+                                  for m in order.sudo().sab_ntg_dispatch_mail_ids):
+        return 'prior_test', False
     return {'outgoing': 'outgoing', 'changed': 'changed', 'exception': 'failed',
             'cancel': 'failed'}.get(state, 'unproven'), False
 
@@ -75,6 +78,7 @@ class SaleOrderOfferOverview(models.Model):
     sab_overview_dispatch = fields.Selection([
         ('sent', 'Versendet'), ('external', 'Extern versendet'), ('test', 'Nur Testversand'),
         ('outgoing', 'Im Postausgang'), ('changed', 'Stand geändert'), ('failed', 'Versand fehlgeschlagen'),
+        ('prior_test', 'Früherer Testversand · Stand prüfen'),
         ('unproven', 'Nicht belegt'), ('cancelled', 'Storniert')],
         string='Kundenversand', compute='_compute_sab_overview_dispatch')
     sab_overview_dispatched_date = fields.Date(string='Versendet am', compute='_compute_sab_overview_dispatch')
