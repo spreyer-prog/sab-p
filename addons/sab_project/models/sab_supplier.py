@@ -63,10 +63,24 @@ class SabSupplier(models.Model):
         company = self.env.company
         # Do not inherit caller-supplied defaults (lines, project, state, route).
         Purchase = self.env['purchase.order'].with_context({}, allowed_company_ids=[company.id])
+        # The native purchase_stock field is required at INSERT time. Its fallback
+        # can also be a warehouse-less receipt type, unusable for SAB-P stock.
+        receipt_id = Purchase.default_get(['picking_type_id']).get('picking_type_id')
+        receipt = Purchase.env['stock.picking.type'].browse(receipt_id).exists()
+        warehouse = receipt.warehouse_id
+        if (not receipt or not receipt.active or receipt.code != 'incoming'
+                or not warehouse or not warehouse.active or warehouse.company_id != company
+                or receipt.default_location_dest_id != warehouse.lot_stock_id):
+            raise ValidationError(_(
+                'Für die Firma „%s“ fehlt ein direkter Wareneingang ins eigene Lager. '
+                'Bitte unter Lager → Konfiguration → Lagerhäuser das Lager und den '
+                'einstufigen Wareneingang prüfen. Es wurde keine Bestellung angelegt.'
+            ) % company.display_name)
         with self.env.cr.savepoint():
             order = Purchase.create({
                 **values,
                 'company_id': company.id,
+                'picking_type_id': receipt.id,
                 'sab_is_suite_order': True,
                 'state': 'draft',
                 'user_id': self.env.user.id,

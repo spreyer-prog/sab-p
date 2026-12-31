@@ -26,6 +26,19 @@ def new_test_company(batch):
         'street': 'Prüfstraße 1', 'email': 'sender@example.invalid',
         'phone': '+49 228 000000', 'vat': 'DE123456788',
     })
+    # A company created without a localisation can have no stock routes.
+    # This is material stock only. Direct cabinet delivery needs no stock entry.
+    warehouses = data['stock.warehouse'].with_context(active_test=False)
+    if not warehouses.search_count([('company_id', '=', company.id)]):
+        warehouses.create({
+            'name': 'SAB-P Test EUR Material', 'code': 'SBEUR', 'company_id': company.id,
+        })
+    receipt_id = data['purchase.order'].default_get(['picking_type_id']).get('picking_type_id')
+    receipt = data['stock.picking.type'].browse(receipt_id).exists()
+    if (not receipt or not receipt.active or receipt.code != 'incoming'
+            or receipt.warehouse_id.company_id != company
+            or receipt.default_location_dest_id != receipt.warehouse_id.lot_stock_id):
+        raise RuntimeError('No direct material receipt available for the new EUR test company')
     tax_domain = [('company_id', '=', company.id), ('amount_type', '=', 'percent'),
                   ('type_tax_use', '=', 'sale'), ('amount', '=', 19)]
     if not data['account.tax'].search_count(tax_domain):

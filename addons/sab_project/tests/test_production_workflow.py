@@ -100,7 +100,34 @@ class TestSabProductionWorkflow(TransactionCase):
         self.project.sab_delivery_date = False
         check_dates(False, False, late)
 
+    def _set_work_areas(self, archived):
+        from ..models.sab_production_order import DEFAULT_PRODUCTION_STEPS
+        for seq, _name, xmlid in DEFAULT_PRODUCTION_STEPS:
+            self.env.ref(xmlid).active = seq not in archived
+
+    def test_compact_areas_keep_every_operation_and_qualification(self):
+        self._set_work_areas({20, 30, 40, 50, 80})
+        self.bom.state = "released"
+        job = self.env["sab.production.order"].create({"name": "FA Kompakt", "bom_id": self.bom.id})
+        steps = job.step_ids.sorted("sequence")
+        self.assertEqual(steps.mapped("sequence"), list(range(10, 81, 10)))
+        self.assertEqual([step.work_area_id.code for step in steps],
+                         ["mechanical_fabrication"] * 4 + ["electrical"] * 2 + ["testing"] * 2)
+        self.assertTrue(all(step.work_area_id.active for step in steps))
+        self.assertFalse(self.env.ref("sab_project.sab_work_area_final_inspection").active)
+        _user, employee = self._legacy_employee("mechanical")
+        steps[1].write({"responsible_employee_id": employee.id})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            steps[-1].write({"responsible_employee_id": employee.id})
+
+    def test_incomplete_areas_require_configuration(self):
+        self._set_work_areas({80})
+        self.bom.state = "released"
+        with self.assertRaisesRegex(ValidationError, "Endkontrolle"):
+            self.env["sab.production.order"].create({"name": "FA gesperrt", "bom_id": self.bom.id})
+
     def test_default_steps_receive_work_areas(self):
+        self._set_work_areas(set())
         self.bom.state = "released"
         production = self.env["sab.production.order"].create({"name": "FA Bereiche", "bom_id": self.bom.id})
         steps = production.step_ids.sorted("sequence")

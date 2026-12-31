@@ -71,6 +71,19 @@ class TestSabOrderDashboard(TransactionCase):
             self.assertEqual(order.sab_order_dispatch_state, "pending")
             self.assertFalse(order.sab_order_sent_at)
 
+    def test_free_order_missing_incoming_type_stops_before_create(self):
+        vendor = self.env['sab.supplier'].create({'name': 'SYN Lieferant ohne Lagereingang'})
+        Purchase = self.env['purchase.order']
+        # Reproduce an unconfigured company without archiving real warehouse settings.
+        with (
+            patch.object(type(Purchase), 'default_get', return_value={'picking_type_id': False}),
+            patch.object(type(Purchase), 'create') as create,
+        ):
+            with self.assertRaisesRegex(ValidationError, 'fehlt ein direkter Wareneingang') as error:
+                vendor.with_user(self.buyer).action_sab_create_free_purchase_order()
+            self.assertIn(self.buyer.company_id.display_name, str(error.exception))
+            create.assert_not_called()
+
     def test_vendor_missing_opens_editor_before_approval_and_never_queues(self):
         vendor = self.env["sab.supplier"].create({"name": "SYN Lieferant ohne Kontaktdaten"})
         action = vendor.with_user(self.buyer).action_sab_create_free_purchase_order()

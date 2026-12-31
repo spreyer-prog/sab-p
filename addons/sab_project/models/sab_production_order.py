@@ -276,12 +276,32 @@ class SabProductionOrder(models.Model):
             steps = record.step_ids.filtered(lambda step: step.state != "skipped")
             record.progress_percent = len(steps.filtered(lambda step: step.state == "done")) * 100.0 / len(steps) if steps else 0.0
 
+    @api.model
+    def _sab_default_step_areas(self):
+        # The compact setup retains all eight operations, including final inspection.
+        # Only the three corresponding active departments may receive them.
+        areas = {seq: self.env.ref(xmlid, raise_if_not_found=False)
+                 for seq, _name, xmlid in DEFAULT_PRODUCTION_STEPS}
+        compact = {20: 10, 30: 10, 40: 10, 50: 60, 80: 70}
+        if (all(areas.values())
+                and {seq for seq, area in areas.items() if not area.active} == set(compact)):
+            for seq, department in compact.items():
+                areas[seq] = areas[department]
+        for seq, name, _xmlid in DEFAULT_PRODUCTION_STEPS:
+            if not areas[seq] or not areas[seq].active:
+                raise ValidationError(_(
+                    "Für den Arbeitsschritt „%s“ fehlt ein aktiver Arbeitsbereich. "
+                    "Bitte die Arbeitsbereiche der Fertigung prüfen."
+                ) % name)
+        return areas
+
     @api.model_create_multi
     def create(self, vals_list):
         if (any(APPROVAL_FIELDS.intersection(vals) for vals in vals_list)
                 or any("default_" + name in self.env.context for name in APPROVAL_FIELDS)):
             raise ValidationError(_("Auslieferungsfreigaben werden ausschließlich über die Freigabeaktion erteilt."))
         prepared = []
+        areas = None
         for incoming in vals_list:
             vals = dict(incoming)
             bom_id = vals.get("bom_id")
@@ -292,11 +312,11 @@ class SabProductionOrder(models.Model):
                 if bom.state != "released":
                     raise ValidationError(_("Ein Fertigungsauftrag darf nur aus einer freigegebenen Stückliste erstellt werden."))
             if not vals.get("step_ids"):
-                commands = []
-                for sequence, name, work_area_xmlid in DEFAULT_PRODUCTION_STEPS:
-                    work_area = self.env.ref(work_area_xmlid, raise_if_not_found=False)
-                    commands.append((0, 0, {"sequence": sequence, "name": name, "work_area_id": work_area.id if work_area else False}))
-                vals["step_ids"] = commands
+                areas = areas or self._sab_default_step_areas()
+                vals["step_ids"] = [
+                    (0, 0, {"sequence": seq, "name": name, "work_area_id": areas[seq].id})
+                    for seq, name, _xmlid in DEFAULT_PRODUCTION_STEPS
+                ]
             prepared.append(vals)
         productions = super().create(prepared)
         productions.filtered("sab_cabinet_delivery_date")._sab_editable_delivery_ids(enforce=True)
