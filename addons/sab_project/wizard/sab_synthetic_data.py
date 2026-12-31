@@ -97,13 +97,19 @@ def seed_development_database(batch):
                 or price.purchase_price <= 0):
             raise UserError("DATANORM-Zuordnung oder Testpreis fehlt.")
 
+    if fresh:
+        add_synthetic_material(batch, list(data["items"].values()))
     item = data["items"]["SABP-SYN Klemme 1"]
-    if not item.product_line_ids:
-        if not fresh:
-            # A manual import may intentionally consist of untouched shells.
-            item = env["sab.calculation.item"].create({
-                "name": "SABP-SYN Musterbaugruppe", "quotation_text": "SABP-SYN Klemme 1",
-            })
+    material = item.product_line_ids.filtered(lambda line: not line.is_auto_montage_time)
+    if (len(material) != 1 or material.odoo_product_id != data["products"]["SABP-SYN-A01"]
+            or material.quantity != 2 or material.unit != "pcs" or item.legacy_time_minutes != 3):
+        if fresh:
+            raise UserError("Das Testmaterial fehlt in der Kalkulation.")
+        # Never change an earlier, possibly hand-edited, import.
+        item = env["sab.calculation.item"].create({
+            "name": "SABP-SYN Musterbaugruppe", "quotation_text": "SABP-SYN Klemme 1",
+            "legacy_time_minutes": 3, "mechanical_factor": 25, "wiring_factor": 50, "testing_factor": 25,
+        })
         env["sab.calculation.item.line"].create({
             "calculation_item_id": item.id, "odoo_product_id": data["products"]["SABP-SYN-A01"].id,
             "quantity": 2, "unit": "pcs",
@@ -130,4 +136,31 @@ def seed_development_database(batch):
         orders |= order
     if len(orders) != 2 or any(order.state != "draft" for order in orders):
         raise UserError("Die beiden Musterangebote wurden nicht als Entwurf angelegt.")
+    for line in orders.sab_calculation_line_ids.filtered("calculation_item_id"):
+        parts = line.component_snapshot_ids
+        if (len(parts) != 1 or parts.odoo_product_id != data["products"]["SABP-SYN-A01"]
+                or parts.quantity_per_unit != 2 or line.unit_material_purchase <= 0):
+            raise UserError("Materialzuordnung oder EK im Musterangebot fehlt.")
     return project, orders
+
+
+def add_synthetic_material(batch, items):
+    """Complete only the empty material sections of the three new synthetic items."""
+    from odoo.exceptions import UserError
+
+    if not batch._can_load_test_data():
+        raise UserError("Diese Datenbank ist für Testdaten gesperrt.")
+    by_name = {item.name: item for item in items}
+    for number, unit in enumerate(("pcs", "m", "kg"), 1):
+        item = by_name[f"SABP-SYN Klemme {number}"]
+        if (item.legacy_source_sheet != "SABP-SYN" or item.legacy_time_minutes != 3
+                or len(item.product_line_ids) != 1 or not item.product_line_ids.is_auto_montage_time):
+            raise UserError("Die Musterkalkulation wurde bereits geändert.")
+        article = batch.env["product.product"].search([
+            ("sab_manufacturer_article_number", "=", f"SABP-SYN-A0{number}"),
+        ]).ensure_one()
+        item.write({"mechanical_factor": 25, "wiring_factor": 50, "testing_factor": 25})
+        batch.env["sab.calculation.item.line"].create({
+            "calculation_item_id": item.id, "odoo_product_id": article.id,
+            "quantity": 2, "unit": unit, "sequence": 20,
+        })

@@ -19,6 +19,12 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
     if seed:
         lv, order, main = seed
         lv.action_sab_release_offer()
+        self.assertEqual(lv.sab_offer_release_state, 'released')
+        # Both drafts predate the first LV release. Apply the now established position.
+        for line in order.sab_calculation_line_ids.filtered('calculation_item_id'):
+            if not line.lv_position:
+                line.write({'lv_position': lv.sab_calculation_line_ids.lv_position})
+            self.assertEqual(line.lv_position, '01.01.03')
         order.write({'client_order_ref': 'SYN-AUTOMATISCHER-IMPORT'})
     else:
         if direct_dispatch:
@@ -57,7 +63,7 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
         self.assertEqual(cabinets.line_ids.odoo_product_id, main.odoo_product_id)
     else:
         main = self.supplier_product(self.product)
-    unit_cost = main.purchase_price
+    unit_cost = main.net_purchase_price
     if not seed:
         self.assertEqual(unit_cost, 10)
     addition = self.env['sab.supplier.product'].create({

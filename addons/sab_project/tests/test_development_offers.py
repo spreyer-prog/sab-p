@@ -40,7 +40,13 @@ class TestDevelopmentOffers(TransactionCase):
             ('supplier_id.supplier_number', '=', 'SABP-SYN-L01'),
             ('supplier_article_number', '=', 'SABP-SYN-A01'),
         ]).ensure_one()
-        self.assertEqual(self.item.product_line_ids.odoo_product_id, main.odoo_product_id)
+        material = self.item.product_line_ids.filtered(lambda line: not line.is_auto_montage_time)
+        self.assertEqual(material.ensure_one().odoo_product_id, main.odoo_product_id)
+        self.assertEqual(material.quantity, 2)
+        for line in offers.sab_calculation_line_ids.filtered('calculation_item_id'):
+            self.assertEqual(line.unit_total_minutes, 3)
+            self.assertEqual(line.component_snapshot_ids.ensure_one().odoo_product_id, main.odoo_product_id)
+            self.assertAlmostEqual(line.unit_material_purchase, 2 * main.net_purchase_price, places=2)
         self.assertGreater(main.purchase_price, 0)
         self.replacement = self.env['sab.product'].create({
             'name': 'SABP-SYN Zusatzteil', 'price_mode': 'fixed', 'fixed_purchase_price': 17,
