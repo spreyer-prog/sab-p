@@ -87,8 +87,6 @@
                             class="btn-primary" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
                     <button name="action_sab_merge_selected_orders" type="object" string="Nach Lieferant zusammenfassen"
                             groups="sab_project.group_sab_purchasing,base.group_system"/>
-                    <button name="action_sab_prepare_supplier_inquiries" type="object" string="Anfragen vorbereiten"
-                            groups="sab_project.group_sab_purchasing,base.group_system"/>
                 </header>
                 <field name="state" column_invisible="True"/>
                 <field name="sab_dashboard_closed" column_invisible="True"/>

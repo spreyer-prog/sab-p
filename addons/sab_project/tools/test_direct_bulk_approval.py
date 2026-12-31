@@ -131,3 +131,18 @@ class TestDirectBulkApproval(unittest.TestCase):
         self.assertEqual(mail.get("groups"), "sab_project.group_sab_purchasing,base.group_system")
         self.assertEqual(mail.get("invisible"), "not can_mail")
         self.assertTrue(mail.get("confirm"))
+
+    def test_optional_inquiry_is_direct_form_action(self):
+        bulk = ElementTree.parse(VIEW)
+        dashboard = ElementTree.parse(ROOT / "views" / "sab_order_dashboard_views.xml")
+        for arch in (bulk, dashboard):
+            self.assertFalse(arch.findall(".//header/button[@name='action_sab_prepare_supplier_inquiries']"))
+            self.assertTrue(arch.findall(".//header/button[@name='action_sab_choose_order']"))
+            self.assertTrue(arch.findall(".//header/button[@name='action_sab_merge_selected_orders']"))
+        inquiry, = bulk.findall(".//button[@name='action_sab_send_supplier_inquiry']")
+        self.assertEqual(inquiry.get("type"), "object")
+        self.assertEqual(inquiry.get("class"), "btn-secondary")
+        self.assertEqual(inquiry.get("string"), "Angebotsanfrage (optional)")
+        self.assertEqual(inquiry.get("groups"), "sab_project.group_sab_purchasing,base.group_system")
+        self.assertEqual(inquiry.get("invisible"),
+                         "not sab_is_suite_order or not (context.get('sab_order_dashboard') or context.get('sab_supplier_inquiry_mode')) or state not in ('draft','sent')")

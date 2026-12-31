@@ -306,9 +306,11 @@ class TestSabStandardPurchaseApproval(TransactionCase):
 
     def test_composer_rechecks_after_open_and_rejects_mass_mail(self):
         order = self._create_sab_purchase_order()
-        buyer = order.with_user(self.purchasing_user)
-        action = buyer.action_rfq_send()
+        buyer = order.with_user(self.purchasing_user).with_context(sab_order_dashboard=True)
+        action = buyer.action_sab_send_supplier_inquiry()
         self.assertEqual(action['res_model'], 'mail.compose.message')
+        self.assertEqual(order.state, 'draft')
+        self.assertFalse(order.sab_order_sent_at or order.sab_order_mail_id)
         composer = self.env['mail.compose.message'].with_user(self.purchasing_user).with_context(
             **action['context']).create({})
         # Complete deferred template/attachment computation while the order is
