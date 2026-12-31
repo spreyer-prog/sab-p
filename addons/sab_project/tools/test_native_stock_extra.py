@@ -117,6 +117,23 @@ class TestFreeStockExtra(unittest.TestCase):
         self.assertEqual(derive(env, {'article_id': 1, 'price_unit': 12})['price_unit'], 12)
         self.assertEqual(derive(env, {'quantity': 3}), {'quantity': 3})
 
+    def test_new_extra_zero_price_requires_explicit_confirmation(self):
+        check = context['_check_extra_unit_price']
+        with self.assertRaisesRegex(ValidationError, 'Nullpreis'):
+            check(0, False)
+        check(0, True)
+        check(17.5, False)
+        for price in (-1, math.nan, math.inf, -math.inf):
+            with self.subTest(price=price), self.assertRaises(ValidationError):
+                check(price, True)
+        write = context['_stock_extra_write_values']
+        env = {'sab.supplier.product': NS(browse=lambda i: NS(net_purchase_price={1:0,2:17.5}[i]))}
+        self.assertEqual(write(env, {'article_id':1}), {'article_id':1,'price_unit':0,'zero_price_confirmed':False})
+        self.assertEqual(write(env, {'catalog_product_id':2}), {'catalog_product_id':2,'zero_price_confirmed':False})
+        self.assertEqual(write(env, {'price_unit':0}), {'price_unit':0,'zero_price_confirmed':False})
+        self.assertEqual(write(env, {'price_unit':0,'zero_price_confirmed':True}), {'price_unit':0,'zero_price_confirmed':True})
+        self.assertEqual(write(env, {'quantity':3}), {'quantity':3})
+
     def test_free_stock_net_cost_valid_and_invalid_terms(self):
         cost = context['_free_stock_net_cost']
         for price, discount, expected in ((25, 0, 25), (25, 20, 20), (25, 100, 0),

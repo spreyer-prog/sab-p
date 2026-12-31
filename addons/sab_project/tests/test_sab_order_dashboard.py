@@ -158,11 +158,27 @@ class TestSabOrderDashboard(TransactionCase):
         with self.assertRaisesRegex(ValidationError, 'Materialverwendung'), self.env.cr.savepoint():
             extra.action_add()
         self.assertFalse(order.order_line)
-        extra.usage = 'stock'
+        extra.write({'usage': 'stock', 'price_unit': 0.0})
+        with self.assertRaisesRegex(ValidationError, 'Nullpreis'), self.env.cr.savepoint():
+            extra.action_add()
+        self.assertFalse(order.order_line or extra.completed)
+        extra.zero_price_confirmed = True
+        extra.price_unit = 17.5
+        self.assertFalse(extra.zero_price_confirmed)
         extra.action_add()
         self.assertEqual(order.order_line.product_id.id, product.id)
         self.assertEqual(order.order_line.price_unit, 17.5)
         self.assertEqual(order.state, 'draft')
+        zero = env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        zero.write({'article_id': article.id, 'usage': 'stock', 'price_unit': 0.0})
+        zero.zero_price_confirmed = True
+        zero.action_add()
+        zero.action_add()
+        self.assertEqual(len(order.order_line), 2)
+        self.assertEqual(zero.result_line_id.price_unit, 0.0)
+        self.assertEqual(zero.result_line_id.product_id, product)
+        self.assertFalse(zero.result_line_id.sab_purchase_requirement_id)
+        self.assertFalse(order.picking_ids or order.invoice_ids)
 
     def test_development_never_falls_back_to_real_vendor(self):
         order = self._order()

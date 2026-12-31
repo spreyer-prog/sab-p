@@ -119,6 +119,7 @@ class PurchaseCatalog(models.TransientModel):
     @api.onchange("catalog_product_id")
     def _onchange_catalog_product_id(self):
         self.new_supplier_number = False
+        self.zero_price_confirmed = False
         self.confirm_primary = self.confirm_alternative = False
         matches = self.catalog_article_ids
         self.article_id = matches if len(matches) == 1 else False
@@ -160,4 +161,5 @@ class PurchaseCatalog(models.TransientModel):
         values = line._prepare_assignment(company)
         values["preferred"] = mode == "primary"
         article = line._create_assignment(company, values)
-        self.write({"article_id": article.id, "price_unit": self.price_unit})
+        self.write({"article_id": article.id, "price_unit": self.price_unit,
+                    "zero_price_confirmed": self.zero_price_confirmed})

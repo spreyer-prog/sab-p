@@ -94,6 +94,20 @@ def _stock_extra_price_values(env, vals):
     return dict(vals, price_unit=(article.net_purchase_price or 0.0) if article else 0.0)
 
 
+def _stock_extra_write_values(env, vals):
+    vals = _stock_extra_price_values(env, vals)
+    if {"article_id", "catalog_product_id", "price_unit"}.intersection(vals) and "zero_price_confirmed" not in vals:
+        return dict(vals, zero_price_confirmed=False)
+    return vals
+
+
+def _check_extra_unit_price(price, zero_confirmed):
+    if not isfinite(price) or price < 0:
+        raise ValidationError(_("Ungültiger Einkaufspreis für Zusatzmaterial."))
+    if price == 0 and not zero_confirmed:
+        raise ValidationError(_("Netto-EK fehlt oder ist 0. Bitte Preis eingeben oder den tatsächlichen Nullpreis ausdrücklich bestätigen."))
+
+
 def _material_usage_scope(order):
     """Only actual SAB-P material sourcing; leave unrelated native orders alone."""
     return bool(order.sab_is_suite_order and (
@@ -498,6 +512,8 @@ class SabNativeStockExtra(models.TransientModel):
     reason = fields.Char(string="Begründung")
     quantity = fields.Float(string="Zusätzliche Bestellmenge", required=True, default=1, digits=(16, 3))
     price_unit = fields.Float(string="Netto-EK je Einheit", required=True, default=0.0, digits=(16, 4))
+    zero_price_confirmed = fields.Boolean(string="Tatsächlichen Nullpreis bestätigen", copy=False,
+        help="Nur bei bewusst kostenfreier Lieferung setzen, nicht bei unbekanntem Einkaufspreis.")
     requested_delivery_at = fields.Datetime(string="Gewünschter Liefertermin", copy=False,
         help="Leer lassen: Lieferzeit des Lieferantenartikels verwenden. Ein ausdrücklich gewählter Termin wird exakt übernommen.")
     result_line_id = fields.Many2one("purchase.order.line", readonly=True, copy=False, ondelete="set null")
@@ -536,7 +552,13 @@ class SabNativeStockExtra(models.TransientModel):
 
     @api.onchange("article_id")
     def _onchange_article_id(self):
+        self.zero_price_confirmed = False
         self.price_unit = self.article_id.net_purchase_price or 0.0
+
+    @api.onchange("price_unit")
+    def _onchange_price_unit(self):
+        if self.price_unit != 0:
+            self.zero_price_confirmed = False
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -552,7 +574,7 @@ class SabNativeStockExtra(models.TransientModel):
     def write(self, vals):
         if {"result_line_id", "result_requirement_id", "completed", "order_id", "source_package_id", "supplier_id"}.intersection(vals):
             raise ValidationError(_("Bestellbezug und Ergebnis dürfen nicht verändert werden."))
-        return super().write(_stock_extra_price_values(self.env, vals))
+        return super().write(_stock_extra_write_values(self.env, vals))
 
     def action_add(self):
         self.ensure_one()
@@ -585,6 +607,9 @@ class SabNativeStockExtra(models.TransientModel):
         if self.supplier_id != order.sab_supplier_id:
             raise ValidationError(_("Lieferant geändert. Bitte „Artikel ergänzen“ erneut öffnen."))
         _check_extra_order_material_identity(order)
+        # Do not let the wizard's default zero price create a supplier link,
+        # a project demand or a native order line without explicit confirmation.
+        _check_extra_unit_price(self.price_unit, self.zero_price_confirmed)
         # A new supplier link and the draft line must succeed or roll back together.
         with self.env.cr.savepoint():
             if self.usage in ("project_internal", "project_ntg"):
@@ -611,8 +636,7 @@ class SabNativeStockExtra(models.TransientModel):
         article, product = self.article_id, self.product_id
         number = _check_stock_source(order, article, product)
         quantity = _exact_quantity(self.quantity)
-        if not isfinite(self.price_unit) or self.price_unit < 0:
-            raise ValidationError(_("Ungültiger Einkaufspreis für Lagerzusatz."))
+        _check_extra_unit_price(self.price_unit, self.zero_price_confirmed)
         # Cooperate with shared minimum-stock planning and native receipt writers.
         if not self.catalog_product_id:
             acquire_company_product_gates(self.env.cr, [(order.company_id.id, product.id)])
@@ -671,8 +695,7 @@ class SabNativeStockExtra(models.TransientModel):
         product.check_access("read")
         _check_extra_article(self.env, source.company_id, article, product)
         quantity = _exact_quantity(self.quantity)
-        if not isfinite(self.price_unit) or self.price_unit < 0:
-            raise ValidationError(_("Ungültiger Einkaufspreis für Zusatzmaterial."))
+        _check_extra_unit_price(self.price_unit, self.zero_price_confirmed)
         acquire_company_product_gates(self.env.cr, [(source.company_id.id, product.id)])
         with self.env.cr.savepoint():
             requirement = self._sab_add_project_material_requirement(

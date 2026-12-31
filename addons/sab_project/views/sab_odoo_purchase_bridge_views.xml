@@ -739,6 +739,10 @@
                     <field name="reason" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed"/>
                     <field name="quantity" readonly="completed"/>
                     <field name="price_unit" readonly="completed"/>
+                    <div class="alert alert-warning" role="alert" colspan="2" invisible="price_unit != 0 or (not article_id and not catalog_product_id)">
+                        Netto-EK fehlt oder ist 0. Bitte Preis eingeben oder einen tatsächlichen Nullpreis ausdrücklich bestätigen.
+                    </div>
+                    <field name="zero_price_confirmed" readonly="completed" invisible="price_unit != 0 or (not article_id and not catalog_product_id)"/>
                     <field name="requested_delivery_at" invisible="not order_id" readonly="completed"
                            placeholder="Standard gemäß Lieferantenartikel"/>
                     <div class="text-muted" colspan="2" invisible="not order_id or requested_delivery_at">Ohne Eingabe gilt die hinterlegte Lieferzeit des Lieferantenartikels.</div>

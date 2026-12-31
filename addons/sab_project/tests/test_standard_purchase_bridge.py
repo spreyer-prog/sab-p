@@ -3836,6 +3836,11 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             wizard.action_add()
         self.assertFalse(order.order_line or articles.search(domain))
         wizard.confirm_alternative = True
+        wizard.price_unit = 0.0
+        with self.assertRaisesRegex(ValidationError, 'Nullpreis'), self.env.cr.savepoint():
+            wizard.action_add()
+        self.assertFalse(order.order_line or articles.search(domain) or wizard.completed)
+        wizard.price_unit = 12.3456
         wizard.action_add()
         linked = articles.search(domain)
         self.assertEqual(len(linked), 1)

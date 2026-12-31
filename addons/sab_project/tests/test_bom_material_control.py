@@ -765,6 +765,14 @@ class TestMaterialControl(TransactionCase):
         wizard.write({'package_usage': 'project_internal', 'cabinet_id': cabinets[0].id,
                       'article_id': article.id, 'quantity': 2, 'price_unit': 10,
                       'reason': 'SYN interner Mehrbedarf ohne Bestellung'})
+        wizard.price_unit = 0.0
+        with self.assertRaisesRegex(ValidationError, 'Nullpreis'), self.env.cr.savepoint():
+            wizard.action_add()
+        self.assertEqual(package.purchase_requirement_ids, original)
+        self.assertEqual(package.sab_material_current_ek, current)
+        self.assertEqual(len(package.sab_material_change_ids), old_audit)
+        self.assertFalse(wizard.completed)
+        wizard.price_unit = 10
         wizard.action_add()
         wizard.action_add()
         internal = wizard.result_requirement_id
