@@ -183,6 +183,12 @@
         </div>
     </template>
 
+    <template id="sab_invoice_offer_language" inherit_id="account.report_invoice" priority="900">
+        <xpath expr="//t[@t-set='lang']" position="after">
+            <t t-set="lang" t-value="o._sab_offer_invoice_language(lang)"/>
+        </xpath>
+    </template>
+
     <!-- Resolve after the standard account, sales and localization extensions.
          Their original table remains available to other inherited views. -->
     <template id="sab_invoice_as_offer" inherit_id="account.report_invoice_document" priority="900">

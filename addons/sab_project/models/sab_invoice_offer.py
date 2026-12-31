@@ -22,7 +22,7 @@ def _offer_layout(order, docs, parts, net):
         return False
     currency = order.currency_id
     reviews = order.env['sale.order']
-    for sale, *_ in parts:
+    for sale, *_amounts in parts:
         if len(sale) != 1 or sale.currency_id != currency:
             return False
         if sale.order_id != order:
@@ -162,6 +162,17 @@ class InvoiceOffer(models.Model):
         for move in self:
             layout = move._sab_offer_invoice_layout()
             move.sab_offer_invoice_preview = _render_preview(move, layout) if layout else False
+
+    def _sab_offer_invoice_language(self, default):
+        """Use German for German recipients of the German SAB-P offer, even in a US demo company."""
+        self.ensure_one()
+        if self.move_type == 'out_invoice' and self.partner_id.country_id.code == 'DE':
+            move = self.sudo()
+            if (move.sab_invoice_cabinet_picking_id or move.sab_purchase_ntg_final_origin_id
+                    or move.sab_purchase_ntg_draft_review_id):
+                if 'de_DE' in dict(self.env['res.lang'].get_installed()):
+                    return 'de_DE'
+        return default
 
     def _sab_offer_invoice_layout(self):
         self.ensure_one()
