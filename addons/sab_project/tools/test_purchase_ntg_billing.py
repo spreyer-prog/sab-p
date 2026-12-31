@@ -1,5 +1,7 @@
 """Isolated checks of the actual billing guard helpers, not an Odoo runtime."""
 import ast
+import builtins
+from contextvars import ContextVar
 from math import isfinite
 from pathlib import Path
 from runpy import run_path
@@ -19,7 +21,28 @@ def compare(a, b, precision_rounding):
 class ValidationError(Exception):
     pass
 
-context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text, 'isfinite': isfinite}
+# Isolated imports only for the two newly used service boundaries. The actual
+# posting token guard and the quantity/net closure guard are still executed.
+_DELIVERY_POSTING = ContextVar('test_delivery_posting', default=None)
+
+
+def _import_billing_dependency(name, globals=None, locals=None, fromlist=(), level=0):
+    if level == 1 and name == 'sab_delivery_invoice':
+        return NS(_POSTING=_DELIVERY_POSTING)
+    if level == 1 and name == 'sab_purchase_ntg_overview':
+        return NS(_review_overview_status=lambda review, order: review.test_overview_status)
+    return builtins.__import__(name, globals, locals, fromlist, level)
+
+
+class PendingMoves(list):
+    def __getattr__(self, name):
+        if len(self) != 1:
+            raise AttributeError(name)
+        return getattr(self[0], name)
+
+
+context = {'float_compare': compare, 'ValidationError': ValidationError, '_': lambda text: text, 'isfinite': isfinite,
+           '__builtins__': dict(vars(builtins), __import__=_import_billing_dependency)}
 context.update({key: value for key, value in run_path(str(path.with_name('sab_purchase_ntg_scope.py'))).items()
                 if key in ('review_has_active_material', 'nonbilling_scope_aligned', 'invoice_customer_matches')})
 context['effective_no_bill_snapshot'] = run_path(
@@ -47,7 +70,10 @@ class TestPurchaseNtgBilling(unittest.TestCase):
     def setUp(self):
         self.uom = Unit()
         self.currency = Currency()
-        self.pending = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=1)
+        self.pending = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=1,
+                          env=NS(cr=object(), uid=23), sab_invoice_cabinet_picking_id=False,
+                          sab_purchase_ntg_final_origin_id=False, sab_purchase_ntg_draft_review_id=False,
+                          sab_purchase_ntg_correction_of_id=False)
         self.posted = NS(move_type='out_invoice', state='posted', payment_state='not_paid', id=2)
         self.refund = NS(move_type='out_refund', state='posted', payment_state='not_paid', id=3)
         self.draft = NS(move_type='out_invoice', state='draft', payment_state='not_paid', id=4)
@@ -513,8 +539,9 @@ class TestPurchaseNtgBilling(unittest.TestCase):
         review.sab_purchase_ntg_review = False
         self.assertFalse(pending(order))
 
-    def check_review_billing(self, *, state='cancel', review=True, source=None):
-        rows = [NS(sab_purchase_ntg_review=review, state=state,
+    def check_review_billing(self, *, state='cancel', review=True, source=None,
+                             delivery_status=None, authorized=False):
+        rows = [NS(sab_purchase_ntg_review=review, state=state, test_overview_status=delivery_status or 'open',
                    sab_purchase_ntg_source_ids=[source] if source else [])] if review is not None else []
         def no_direct_delivery(domain, limit):
             self.assertIn(('sab_dispatch_order_id', '=', 15), domain)
@@ -524,7 +551,52 @@ class TestPurchaseNtgBilling(unittest.TestCase):
             return 0
         pickings = NS(sudo=lambda: NS(search_count=no_direct_delivery))
         order = NS(id=15, env={'stock.picking': pickings}, order_line=[self.line], sab_purchase_ntg_review_ids=rows)
-        return context['_check_original_purchase_ntg_billing'](order, [self.pending])
+        if delivery_status is not None:
+            self.pending.sab_invoice_cabinet_picking_id = NS(sab_dispatch_order_id=order)
+        scope = (self.pending.env.cr, self.pending.env.uid, self.pending.id) if authorized else None
+        token = _DELIVERY_POSTING.set(scope)
+        try:
+            return context['_check_original_purchase_ntg_billing'](order, PendingMoves([self.pending]))
+        finally:
+            _DELIVERY_POSTING.reset(token)
+
+    def test_checked_delivery_can_close_documented_review(self):
+        self.add(self.pending, 10)
+        self.check_review_billing(state='sale', delivery_status='documented', authorized=True)
+
+    def test_checked_delivery_cannot_close_open_review(self):
+        self.add(self.pending, 10)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'):
+            self.check_review_billing(state='draft', delivery_status='open', authorized=True)
+
+    def test_unchecked_delivery_cannot_close_documented_review(self):
+        self.add(self.pending, 10)
+        with self.assertRaisesRegex(ValidationError, 'Schlussrechnung gesperrt'):
+            self.check_review_billing(state='sale', delivery_status='documented')
+
+    def test_delivery_authorization_is_exact_and_scoped(self):
+        check = context['_is_authorized_delivery_booking']
+        self.pending.sab_invoice_cabinet_picking_id = NS(id=5)
+        moves = PendingMoves([self.pending])
+        self.assertFalse(check(moves))
+        token = _DELIVERY_POSTING.set((self.pending.env.cr, self.pending.env.uid, self.pending.id))
+        try:
+            self.assertTrue(check(moves))
+            self.assertFalse(check(PendingMoves()))
+            self.assertFalse(check(PendingMoves([self.pending, self.pending])))
+            for field, value in [('move_type', 'out_refund'), ('sab_invoice_cabinet_picking_id', False),
+                                 ('sab_purchase_ntg_final_origin_id', True), ('sab_purchase_ntg_draft_review_id', True),
+                                 ('sab_purchase_ntg_correction_of_id', True), ('id', 2)]:
+                with self.subTest(field=field):
+                    original = getattr(self.pending, field)
+                    setattr(self.pending, field, value)
+                    try:
+                        self.assertFalse(check(moves))
+                    finally:
+                        setattr(self.pending, field, original)
+        finally:
+            _DELIVERY_POSTING.reset(token)
+        self.assertFalse(check(moves))
 
     def test_resolved_review_excess_quantity(self):
         self.add(self.posted, 4)

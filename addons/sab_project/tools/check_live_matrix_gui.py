@@ -1434,6 +1434,7 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         commission = read(request, 'stock.move', [data['commission_move']], ['state', 'quantity'])[data['commission_move']]
         assert commission['state'] == 'done' and commission['quantity'] == data['material_quantity']
         expect(page.locator('button[name="action_sab_invoice_picking"]:visible')).to_have_count(0)
+        expect(page.locator('button[name="action_sab_dispatch_proposal"]:visible')).to_have_count(0)
         page.screenshot(path=str(evidence / 'stored-delivery-booked.png'), full_page=True)
         print('LIVE_STORED_DELIVERY_PASS: material and labor value, one native receipt, reserve and deliver, no automatic invoice')
     except Exception:
@@ -1451,23 +1452,45 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         request = context.request
         page.goto(production_url)
         page.locator('button[name="action_sab_dispatch_document"]:visible').click()
-        create = page.locator('button[name="action_sab_invoice_picking"]:visible')
+        create = page.locator('button[name="action_sab_dispatch_proposal"]:visible')
         expect(create).to_have_count(1)
         assert not invoices(request)
         create.click()
+        proposal = page.locator('.modal:visible').filter(has=page.locator('.o_field_widget[name="delivery_names"]'))
+        expect(proposal).to_have_count(1)
+        assert not invoices(request)
+        # No real customer email was sent by this disposable fixture.
+        # The new proposal must explicitly require commercial confirmation.
+        reason = 'Synthetic CI: no customer dispatch; contractual delivery amount verified'
+        reason_field = proposal.locator('.o_field_widget[name="reason"] textarea:visible')
+        expect(reason_field).to_have_count(1)
+        prepare = proposal.locator('button[name="action_prepare"]:visible')
+        expect(prepare).to_have_count(0)
+        reason_field.fill(reason)
+        proposal.locator('.o_field_widget[name="confirmed"] input[type="checkbox"]').check()
+        expect(prepare).to_have_count(1)
+        page.screenshot(path=str(evidence / 'stored-delivery-invoice-proposal.png'), full_page=True)
+        prepare.click()
+        expect(proposal).to_have_count(0)
         post = page.locator('button[name="action_post"]:visible')
         expect(post).to_have_count(1)
         ids = invoices(request)
         assert len(ids) == 1
-        fields = ['state', 'amount_untaxed', 'sab_invoice_cabinet_picking_id', 'delivery_date']
+        fields = ['state', 'amount_untaxed', 'sab_invoice_cabinet_picking_id', 'delivery_date',
+                  'sab_dispatch_proposal_proof']
         draft = read(request, 'account.move', ids, fields)[ids[0]]
         assert draft['state'] == 'draft' and draft['sab_invoice_cabinet_picking_id'][0] == delivered[0]['id']
         assert draft['delivery_date'] and abs(draft['amount_untaxed'] - data['net']) < 0.01
+        proof = draft['sab_dispatch_proposal_proof']
+        assert proof['picking_id'] == delivered[0]['id'] and proof['uid'] == data['billing_uid']
+        assert proof['reason'] == reason and proof['scope']
+        assert abs(proof['net'] - data['net']) < 0.01 and not proof['final']
         page.screenshot(path=str(evidence / 'stored-delivery-invoice-draft.png'), full_page=True)
         post.click()
         expect(post).to_have_count(0)
         posted = read(request, 'account.move', ids, fields)[ids[0]]
         assert posted['state'] == 'posted' and posted['amount_untaxed'] == draft['amount_untaxed']
+        assert posted['sab_dispatch_proposal_proof'] == proof
         page.screenshot(path=str(evidence / 'stored-delivery-invoice-posted.png'), full_page=True)
         page.goto(production_url)
         page.locator('button[name="action_sab_dispatch_document"]:visible').click()
