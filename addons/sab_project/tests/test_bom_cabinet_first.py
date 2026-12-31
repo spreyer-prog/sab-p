@@ -431,6 +431,7 @@ class TestCabinetFirstBom(TransactionCase):
 
     def test_technical_ntg_commercial_review_without_sending(self):
         from odoo.exceptions import AccessError
+        from odoo.tools.safe_eval import safe_eval
 
         def user(login, *groups):
             return self.env['res.users'].with_context(no_reset_password=True).create({
@@ -477,7 +478,28 @@ class TestCabinetFirstBom(TransactionCase):
                         record.action_sab_ntg_commercial()
                     continue
                 direct, = technical.xpath('.//' + button + '[not(ancestor::list)]')
-                self.assertEqual(direct.get('invisible'), 'not sab_purchase_ntg_review')
+                # The dispatch view adds a terminal-state guard to the existing
+                # commercial button. Check effective visibility, not formatting
+                # of the composed modifier; the parent also hides empty drafts.
+                header, = arch.xpath('//header/' + button)
+                base_scope = dict(sab_purchase_ntg_review=True, state='draft',
+                                  sab_purchase_ntg_approved_at=False,
+                                  sab_purchase_ntg_no_bill_at=False, sab_ntg_empty_draft=False)
+                for overrides, hidden in (
+                    ({}, False),
+                    ({'sab_purchase_ntg_review': False}, True),
+                    ({'state': 'sale'}, True),
+                    ({'state': 'cancel'}, True),
+                    ({'sab_purchase_ntg_approved_at': '2026-12-31 10:00:00'}, True),
+                    ({'sab_purchase_ntg_no_bill_at': '2026-12-31 10:00:00'}, True),
+                    ({'sab_ntg_empty_draft': True}, True),
+                ):
+                    scope = dict(base_scope, **overrides)
+                    page_hidden = any(bool(safe_eval(node.get('invisible', 'False'), dict(scope)))
+                                      for node in (direct, direct.getparent()))
+                    header_hidden = bool(safe_eval(header.get('invisible', 'False'), dict(scope)))
+                    self.assertEqual(page_hidden, hidden, overrides)
+                    self.assertEqual(header_hidden, hidden, overrides)
                 self.assertEqual(len(technical.xpath(
                     ".//field[@name='sab_purchase_ntg_review_ids']/list/" + button)), 1)
                 action = record.action_sab_ntg_commercial()
