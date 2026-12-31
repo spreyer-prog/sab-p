@@ -228,6 +228,26 @@ class PurchaseOrderDashboard(models.Model):
         self.check_access('read')
 
     @api.model
+    def _sab_worklist_order_package_ids(self, query):
+        """Find packages through readable, actually linked native order lines."""
+        try:
+            orders = self.search([('sab_is_suite_order', '=', True),
+                                  ('company_id', 'in', self.env.companies.ids),
+                                  ('name', 'ilike', query)])
+            if not orders:
+                return []
+            lines = self.env['purchase.order.line'].search([('order_id', 'in', orders.ids)])
+            if not lines:
+                return []
+            demands = self.env['sab.purchase.requirement'].search([
+                ('state', '!=', 'cancel'), ('odoo_purchase_line_id', 'in', lines.ids),
+                ('bom_id.sab_handed_over', '=', True),
+            ])
+            return demands.mapped('bom_id').ids
+        except AccessError:
+            return []
+
+    @api.model
     def sab_procurement_worklist(self, offset=0, query='', sort='newest'):
         """Independent, read-only work queue above the native order list."""
         self._sab_check_procurement_worklist_access()
@@ -247,8 +267,10 @@ class PurchaseOrderDashboard(models.Model):
                 ]).ids
             except AccessError:
                 pass
-            domain += ['|', '|', ('procurement_reference', 'ilike', query),
-                       ('name', 'ilike', query), ('project_id', 'in', project_ids)]
+            order_package_ids = self._sab_worklist_order_package_ids(query)
+            domain += ['|', '|', '|', ('procurement_reference', 'ilike', query),
+                       ('name', 'ilike', query), ('project_id', 'in', project_ids),
+                       ('id', 'in', order_package_ids)]
         page_size = 20
         total = packages.search_count(domain)
         offset = offset if type(offset) is int else 0

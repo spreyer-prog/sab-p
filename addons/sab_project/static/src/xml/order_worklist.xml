@@ -17,7 +17,7 @@
             <form class="d-flex align-items-center flex-wrap gap-2 mb-2" t-on-submit.prevent="applyWorklistFilters">
                 <label for="sab_worklist_query" class="visually-hidden">Arbeitsvorrat durchsuchen</label>
                 <input id="sab_worklist_query" type="search" class="form-control form-control-sm w-auto"
-                       placeholder="Projekt / MA-Nr. / Stückliste" maxlength="120" t-model="state.queryInput"/>
+                       placeholder="Projekt / MA-Nr. / Stückliste / Bestell-Nr." maxlength="120" t-model="state.queryInput"/>
                 <label for="sab_worklist_sort" class="visually-hidden">Arbeitsvorrat sortieren</label>
                 <select id="sab_worklist_sort" class="form-select form-select-sm w-auto" t-model="state.sortInput">
                     <option value="newest">Neueste Freigabe zuerst</option>
@@ -102,6 +102,14 @@
                             class="btn btn-sm" t-att-class="tab.active ? 'btn-primary' : 'btn-outline-secondary'"
                             t-att-aria-pressed="tab.active ? 'true' : 'false'"
                             t-on-click="() => this.selectStatus(tab.name)" t-esc="tab.description"/>
+                </div>
+                <div t-if="exceptionTabs.length" class="d-flex align-items-center flex-wrap gap-1" role="group"
+                     aria-label="Zusätzliche Lieferfilter">
+                    <span class="text-muted small">Zusatzfilter:</span>
+                    <button t-foreach="exceptionTabs" t-as="tab" t-key="tab.name" type="button"
+                            class="btn btn-sm" t-att-class="tab.isActive ? 'btn-primary' : 'btn-outline-secondary'"
+                            t-att-aria-pressed="tab.isActive ? 'true' : 'false'"
+                            t-on-click="() => this.toggleException(tab.name)" t-esc="tab.description"/>
                 </div>
             </div>
         </section>

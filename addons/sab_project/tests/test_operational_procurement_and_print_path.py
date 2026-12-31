@@ -305,6 +305,24 @@ class TestSabOperationalProcurementAndPrintPath(TransactionCase):
             "id": purchase_orders.id, "name": purchase_orders.name,
             "status": purchase_orders.sab_dashboard_order_status,
         }])
+        self.assertIn(package.id, [row['id'] for row in order_queue.sab_procurement_worklist(
+            query=purchase_orders.name)['rows']])
+        buyer_queue = order_queue.with_user(self.purchasing_user)
+        self.assertIn(package.id, [row['id'] for row in buyer_queue.sab_procurement_worklist(
+            query=purchase_orders.name)['rows']])
+        # A hidden purchase order OR hidden line must never be discoverable via the upper queue.
+        for model, records in (('purchase.order', purchase_orders), ('purchase.order.line', product_lines)):
+            with self.assertRaisesRegex(RuntimeError, 'rollback synthetic order search rule'), self.env.cr.savepoint():
+                self.env['ir.rule'].create({
+                    'name': 'SYN Worklist search visibility',
+                    'model_id': self.env['ir.model']._get_id(model),
+                    'domain_force': "[('id', 'not in', %r)]" % records.ids,
+                    'perm_read': True, 'perm_write': False, 'perm_create': False, 'perm_unlink': False,
+                })
+                self.assertFalse(records.with_user(self.purchasing_user).has_access('read'))
+                self.assertNotIn(package.id, [row['id'] for row in buyer_queue.sab_procurement_worklist(
+                    query=purchase_orders.name)['rows']])
+                raise RuntimeError('rollback synthetic order search rule')
         direct = package.action_sab_open_linked_orders(purchase_orders.id)
         self.assertEqual(direct["res_id"], purchase_orders.id)
         self.assertEqual(direct["views"], [(False, "form")])

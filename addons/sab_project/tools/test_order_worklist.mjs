@@ -105,3 +105,37 @@ test("old periodic worklist response cannot overwrite a new search", async () =>
     assert.equal(w.state.rows[0].id, 9);
     assert.equal(w.state.offset, 0);
 });
+
+
+test("open orders and prepared orders are directly selectable, advanced active status stays visible", () => {
+    const component = new scope.Worklist();
+    component.env = { searchModel: fixture(["pending"]) };
+    component.state = { statusRevision: 0, rows: [{ id: 7 }], offset: 20 };
+    assert.equal(component.statusTabs.find(tab => tab.active).name, "pending");
+    assert.ok(component.statusTabs.some(tab => tab.name === "prepared"));
+    assert.ok(component.statusTabs.some(tab => tab.name === "open_orders"));
+    component.selectStatus("open_orders");
+    assert.equal(component.statusTabs.find(tab => tab.active).name, "open_orders");
+    assert.deepEqual(activeNames(component.env.searchModel), ["open_orders"]);
+    assert.equal(component.state.offset, 20);
+    assert.deepEqual(component.state.rows, [{ id: 7 }]);
+});
+test("additional delivery filters are visible and separately reversible", () => {
+    const component = new scope.Worklist();
+    component.env = { searchModel: fixture(["active_work", "late", "group_supplier"]) };
+    component.state = { statusRevision: 0, rows: [{ id: 7 }], offset: 20 };
+    component.selectStatus("open_orders");
+    assert.equal(component.exceptionTabs.find(tab => tab.name === "late").isActive, true);
+    assert.deepEqual(activeNames(component.env.searchModel), ["group_supplier", "late", "open_orders"]);
+    component.toggleException("late");
+    component.toggleException("missing");
+    assert.deepEqual(activeNames(component.env.searchModel), ["group_supplier", "missing", "open_orders"]);
+    component.selectStatus("all");
+    assert.deepEqual(activeNames(component.env.searchModel), ["group_supplier", "missing"]);
+    assert.equal(component.statusTabs.find(tab => tab.active).description, "Alle Bestellstatus");
+    component.toggleException("missing");
+    component.toggleException("group_supplier");
+    assert.deepEqual(activeNames(component.env.searchModel), ["group_supplier"]);
+    assert.equal(component.state.offset, 20);
+    assert.deepEqual(component.state.rows, [{ id: 7 }]);
+});

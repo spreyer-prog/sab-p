@@ -10,6 +10,8 @@ import { listView } from "@web/views/list/list_view";
 
 const STATUS_FILTERS = ["active_work","drafts","prepared","pending","failed","open_orders","not_delivered","partial","completed","cancelled"];
 
+const EXCEPTION_FILTERS = ["late", "missing"];
+
 export function selectOrderStatus(searchModel,target) {
     const items = searchModel.getSearchItems(item =>
         item.type === "filter" && STATUS_FILTERS.includes(item.name));
@@ -92,13 +94,28 @@ export class SabProcurementWorklist extends Component {
             item.type === "filter" && STATUS_FILTERS.includes(item.name));
         if (!items.length) return [];
         const active = items.filter(item => item.isActive);
-        const tabs = [{ name: "all", description: _t("Alle Bestellungen"), active: !active.length }];
-        for (const name of ["active_work", "drafts", "not_delivered", "partial", "completed", "cancelled"]) {
+        const tabs = [{ name: "all", description: _t("Alle Bestellstatus"), active: !active.length }];
+        const primary = ["active_work", "drafts", "prepared", "open_orders", "not_delivered", "partial", "completed", "cancelled"];
+        const names = [...primary, ...active.map(item => item.name).filter(name => !primary.includes(name))];
+        for (const name of names) {
             const item = items.find(row => row.name === name);
             if (item) tabs.push({ name, description: item.description,
                 active: active.length === 1 && item.isActive });
         }
         return tabs;
+    }
+
+    get exceptionTabs() {
+        void this.state.statusRevision;
+        return this.env.searchModel.getSearchItems(item =>
+            item.type === "filter" && EXCEPTION_FILTERS.includes(item.name));
+    }
+
+    toggleException(name) {
+        const item = this.exceptionTabs.find(row => row.name === name);
+        if (!item) return;
+        this.env.searchModel.toggleSearchItem(item.id);
+        this.state.statusRevision++;
     }
 
     selectStatus(name) {
