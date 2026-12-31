@@ -18,6 +18,9 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
     first_name, second_name = ('UV 5', 'UV 7') if direct_dispatch else ('UV1', 'UV2')
     if seed:
         lv, order, main = seed
+        # The two pre-existing drafts were created before prepare_xrechnung()
+        # provided German company/customer addresses inside this transaction.
+        (lv | order)._compute_fiscal_position_id()
         lv.action_sab_release_offer()
         self.assertEqual(lv.sab_offer_release_state, 'released')
         # Both drafts predate the first LV release. Apply the now established position.
@@ -228,6 +231,8 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
     final = self.env['account.move'].browse(action['res_id'])
     self.assertEqual(final.invoice_line_ids.sale_line_ids, contract | supplement)
     self.assertAlmostEqual(final.amount_untaxed, original_net + review.sab_purchase_ntg_approved_net, places=2)
+    if seed:
+        self.assertEqual(final.fiscal_position_id, order.fiscal_position_id)
     final.action_sab_book_ntg_final()
     self.assertEqual(final.state, 'posted')
     self.assertEqual(final.action_sab_book_ntg_final()['res_id'], final.id)
