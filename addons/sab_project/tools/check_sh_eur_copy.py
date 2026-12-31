@@ -60,7 +60,10 @@ def check_eur_copy(source, copy):
                 or invoice.journal_id.company_id != company or any(not line.account_id for line in invoice.line_ids)
                 or currency.compare_amounts(net, source.amount_untaxed)
                 or currency.compare_amounts(tax, net * copy.sab_vat_rate / 100)
-                or currency.compare_amounts(gross, net + tax)):
+                or currency.compare_amounts(gross, net + tax)
+                or currency.compare_amounts(gross, invoice.amount_residual)
+                or [(r.quantity, r.price_unit) for r in invoice.invoice_line_ids]
+                != [(line.product_uom_qty, line.price_unit) for line in sales]):
             raise RuntimeError(f'Native EUR totals do not reconcile: {net}, {tax}, {gross}')
     finally:
         checkpoint.close(rollback=True)
@@ -83,7 +86,7 @@ def check_eur_copy(source, copy):
     übernommen. Mehrmengen und Nachträge sind im Nettobetrag enthalten. Der ursprüngliche Testbeleg %s
     bleibt unverändert. Es wurde keine zweite Rechnung gebucht.</p></body></html>""") % (
         cabinet, layout['delivery'], layout['offer'], copy.name, table, summary, source.name)
-    pdf = data['ir.actions.report']._run_wkhtmltopdf([str(html).encode('utf-8')])
+    pdf = data['ir.actions.report']._run_wkhtmltopdf([str(html)])
     print('SAB_EUR_PREVIEW', copy.name, cabinet, len(items), net, tax, gross, currency.name, len(pdf))
     return pdf
 
