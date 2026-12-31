@@ -21,7 +21,7 @@ def load_methods():
     methods = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                and node.name in ('_check_extra_order_material_identity', '_check_extra_usage',
                                  '_check_project_extra_target', '_extra_delivery_at',
-                                 '_consolidate_added_free_stock_line')]
+                                 '_consolidate_added_free_stock_line', '_check_extra_unit_price')]
     methods += [node for cls in tree.body if isinstance(cls, ast.ClassDef)
                 and cls.name == 'SabNativeStockExtra' for node in cls.body
                 if isinstance(node, ast.FunctionDef) and node.name in (
@@ -157,6 +157,7 @@ class Wizard(Parent):
         self.article_id = NS(id=5, delivery_time_days=0)
         self.product_id = NS(id=6, uom_id=NS(id=7))
         self.price_unit = 25.0
+        self.zero_price_confirmed = False
         self.quantity = 3.0
         self.requested_delivery_at = False
         self.completed = False
@@ -313,6 +314,30 @@ class DraftAdditionProvenanceTests(unittest.TestCase):
                         self.assertIn((target, 'write', False), wizard.access_checks)
                         self.assertIn((target, 'write', True), wizard.access_checks)
                     self.assertIn(('project', 'read', True), wizard.access_checks)
+
+    def test_price_confirmation_before_draft_mutation(self):
+        for usage in ('stock', 'project_internal', 'project_ntg'):
+            for price, confirmed in ((0.0, False), (-1.0, True),
+                                     (float('nan'), True), (float('inf'), True)):
+                with self.subTest(usage=usage, price=price, confirmed=confirmed):
+                    wizard = self.setup_wizard(usage)
+                    wizard.price_unit = price
+                    wizard.zero_price_confirmed = confirmed
+                    with self.assertRaises(ValidationError):
+                        wizard.action_add()
+                    self.assertEqual(wizard.order_id.creations, 0)
+                    self.assertEqual(len(wizard.order_id.order_line), 1)
+                    self.assertFalse(wizard.completed or wizard.result_line_id)
+                    self.assertFalse(wizard.order_id.sab_project_ids or
+                                     wizard.order_id.sab_procurement_bom_ids)
+            with self.subTest(usage=usage, confirmed_zero=True):
+                wizard = self.setup_wizard(usage)
+                wizard.price_unit = 0.0
+                wizard.zero_price_confirmed = True
+                wizard.action_add()
+                wizard.action_add()
+                self.assertTrue(wizard.completed)
+                self.assertEqual(wizard.order_id.creations, 1)
 
     def test_package_usage_is_rejected_on_native_order(self):
         wizard = self.setup_wizard('stock')
