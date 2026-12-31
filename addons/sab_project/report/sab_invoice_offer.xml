@@ -186,18 +186,21 @@
     <template id="sab_invoice_offer_language" inherit_id="account.report_invoice" priority="900">
         <xpath expr="//t[@t-set='lang']" position="after">
             <t t-set="lang" t-value="o._sab_offer_invoice_language(lang)"/>
+            <t t-set="sab_invoice_layout" t-value="o.with_context(lang=lang)._sab_offer_invoice_layout() if o.move_type == 'out_invoice' and o._get_name_invoice_report() == 'account.report_invoice_document' else False"/>
+        </xpath>
+        <xpath expr="//t[@t-call='account.report_invoice_document']" position="before">
+            <t t-if="sab_invoice_layout" t-call="sab_project.sab_invoice_as_offer" t-lang="lang"/>
+        </xpath>
+        <xpath expr="//t[@t-call='account.report_invoice_document']" position="attributes">
+            <attribute name="t-if" add="not sab_invoice_layout" separator=" and "/>
         </xpath>
     </template>
 
-    <!-- Resolve after the standard account, sales and localization extensions.
-         Their original table remains available to other inherited views. -->
-    <template id="sab_invoice_as_offer" inherit_id="account.report_invoice_document" priority="900">
-        <xpath expr="//t[@t-call='web.external_layout']" position="before">
-            <t t-set="sab_invoice_layout"
-               t-value="o.with_context(lang=lang)._sab_offer_invoice_layout() if o.move_type == 'out_invoice' else False"/>
-        </xpath>
+    <!-- Use an independent child of the standard report. The UBL/CII primary
+         template must still find its own web.external_layout in the original. -->
+    <template id="sab_invoice_as_offer" inherit_id="account.report_invoice_document" primary="True" priority="900">
         <xpath expr="//t[@t-call='web.external_layout']" position="attributes">
-            <attribute name="t-call">{{'sab_project.sab_invoice_offer_layout' if sab_invoice_layout else 'web.external_layout'}}</attribute>
+            <attribute name="t-call">sab_project.sab_invoice_offer_layout</attribute>
         </xpath>
         <xpath expr="//div[@id='informations']" position="replace">
             <t t-set="sab_invoice_details">$0</t>
