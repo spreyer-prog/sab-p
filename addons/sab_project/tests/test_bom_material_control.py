@@ -6953,6 +6953,23 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(last.action_sab_open_existing_delivery_final()['res_id'], final.id)
         with self.assertRaises(ValidationError):
             last.action_sab_open_existing_delivery_invoice()
+        from odoo.tools.safe_eval import safe_eval
+        view = self.env['stock.picking'].get_view(
+            view_id=self.env.ref('sab_project.view_sab_cabinet_delivery_picking_form').id,
+            view_type='form')
+        arch = etree.fromstring(view['arch'].encode())
+        direct, = arch.xpath('//header/button[@name="action_sab_invoice_picking"]')
+        closing, = arch.xpath('//header/button[@name="action_sab_invoice_delivered_order"]')
+        for document in (partial, last):
+            flags = {'state': document.state, 'return_id': bool(document.return_id),
+                     'sab_dispatch_order_id': document.sab_dispatch_order_id.id,
+                     'sab_ntg_can_invoice': document.sab_ntg_can_invoice,
+                     'sab_delivery_invoice_state': document.sab_delivery_invoice_state,
+                     'sab_delivery_invoice_id': document.sab_delivery_invoice_id.id,
+                     'sab_delivery_final_invoice_id': document.sab_delivery_final_invoice_id.id}
+            self.assertTrue(safe_eval(closing.get('invisible'), flags))
+            self.assertTrue(safe_eval(direct.get('invisible'), dict(flags,
+                sab_ntg_can_invoice=False, sab_delivery_invoice_state='review', sab_delivery_invoice_id=False)))
         self.assertEqual((order | review).invoice_ids, first_bill | final)
         if freight:
             self.assertEqual(freight_line.invoice_lines.move_id, final)

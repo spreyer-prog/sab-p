@@ -34,6 +34,77 @@ def local_url(raw):
     return raw.rstrip('/')
 
 
+def prepare_fixture(env, partner):
+    # Match the existing native XRechnung fixture, but only in the disposable GUI DB.
+    address = {'country_id': env.ref('base.de').id, 'state_id': False, 'city': 'Bonn', 'zip': '53111'}
+    env.company.partner_id.write({**address, 'street': 'Prüfstraße 1',
+        'email': 'sender@example.invalid', 'phone': '+49 228 000000', 'vat': 'DE123456788'})
+    partner.write({**address, 'street': 'Prüfstraße 2', 'email': 'buyer@example.invalid',
+        'ref': 'SYN-GUI-UV-STORED', 'invoice_edi_format': 'xrechnung', 'invoice_sending_method': 'manual'})
+    tax = env['account.tax'].search([('company_id', '=', env.company.id),
+        ('amount_type', '=', 'percent'), ('type_tax_use', '=', 'sale'), ('amount', '=', 19)], limit=1)
+    if not tax:
+        group = env['account.tax.group'].create({'name': 'SYN GUI USt 19 %', 'company_id': env.company.id})
+        env['account.tax'].create({'name': 'SYN GUI USt 19 %', 'company_id': env.company.id,
+            'tax_group_id': group.id, 'amount_type': 'percent', 'type_tax_use': 'sale', 'amount': 19})
+
+def exercise_xrechnung(page, request, expect, evidence, invoice_id):
+    """Use native Generate with no delivery channel, then read the exact generated XML."""
+    from decimal import Decimal
+    from xml.etree import ElementTree as ET
+
+    fields = ['state', 'name', 'invoice_date', 'delivery_date', 'amount_untaxed', 'amount_tax',
+              'amount_total', 'amount_residual', 'ubl_cii_xml_id']
+    before = read(request, 'account.move', [invoice_id], fields)[invoice_id]
+    assert before['state'] == 'posted' and not before['ubl_cii_xml_id']
+    send = page.locator('button[name="action_invoice_sent"]:visible')
+    expect(send).to_have_count(1)
+    send.click()
+    dialog = page.locator('.modal:visible').last
+    generate = dialog.locator('button[name="action_send_and_print"]:visible')
+    # The partner preference is manual, not e-mail. Fail closed if any channel is selected.
+    expect(dialog.locator('.o_field_widget[name="sending_method_checkboxes"] input:checked')).to_have_count(0)
+    expect(dialog.locator('.o_field_widget[name="extra_edi_checkboxes"] input:checked')).to_have_count(0)
+    expect(generate).to_have_text('Generate')
+    page.screenshot(path=str(evidence / 'stored-delivery-xrechnung-generate.png'), full_page=True)
+    generate.click()
+    expect(dialog).to_have_count(0, timeout=60000)
+    after = read(request, 'account.move', [invoice_id], fields)[invoice_id]
+    assert after['ubl_cii_xml_id'] and after['state'] == 'posted'
+    assert all(after[key] == before[key] for key in fields if key != 'ubl_cii_xml_id')
+    attachment_id = after['ubl_cii_xml_id'][0]
+    attachment = read(request, 'ir.attachment', [attachment_id], ['name', 'res_model', 'res_id'])[attachment_id]
+    assert attachment['res_model'] == 'account.move' and attachment['res_id'] == invoice_id
+    assert attachment['name'].endswith('_xrechnung.xml')
+    response = request.get(f'/web/content/{attachment_id}?download=true')
+    assert response.ok
+    raw = response.body()
+    root = ET.fromstring(raw)
+    ns = {'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
+          'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2'}
+    assert root.tag == '{urn:oasis:names:specification:ubl:schema:xsd:Invoice-2}Invoice'
+    def value(path):
+        node = root.find(path, ns)
+        assert node is not None and node.text, path
+        return node.text
+    assert value('cbc:CustomizationID') == 'urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0'
+    assert value('cbc:ID') == before['name']
+    assert value('cbc:IssueDate') == before['invoice_date']
+    assert value('cac:Delivery/cbc:ActualDeliveryDate') == before['delivery_date']
+    assert value('cbc:BuyerReference') == 'SYN-GUI-UV-STORED'
+    assert before['amount_tax'] > 0
+    for path, key in [('cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount', 'amount_untaxed'),
+                      ('cac:TaxTotal/cbc:TaxAmount', 'amount_tax'),
+                      ('cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount', 'amount_total'),
+                      ('cac:LegalMonetaryTotal/cbc:PayableAmount', 'amount_residual')]:
+        assert Decimal(value(path)) == Decimal(str(before[key])), (path, before[key])
+    assert len(root.findall('cac:InvoiceLine', ns)) == 1
+    assert 'UV-STORED-GUI' in value('cac:InvoiceLine/cac:Item/cbc:Description')
+    (evidence / 'stored-delivery-xrechnung.xml').write_bytes(raw)
+    page.screenshot(path=str(evidence / 'stored-delivery-xrechnung-generated.png'), full_page=True)
+    print('LIVE_STORED_DELIVERY_XRECHNUNG_PASS: native GUI generation, linked XML and invoice totals')
+
+
 def seed_stored_delivery(env, engineer, dispatch):
     """Independent, priced native fixture. No synthetic cost overrides or mail."""
     require_disposable()
@@ -75,6 +146,7 @@ def seed_stored_delivery(env, engineer, dispatch):
         'name': 'SAB GUI synthetic valued output', 'property_cost_method': 'average',
         'property_valuation': 'periodic'})
     partner = env['res.partner'].create({'name': 'SAB GUI synthetic output customer'})
+    prepare_fixture(env, partner)
     supplier = env['sab.supplier'].create({'name': 'SAB GUI synthetic output vendor'})
     project = env['project.project'].create({'name': 'SAB GUI synthetic stored delivery',
         'partner_id': partner.id, 'user_id': engineer.id})
@@ -1245,6 +1317,8 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         expect(page.locator('.o_form_view:visible')).to_have_count(1)
         assert invoices(request) == ids
         print('LIVE_STORED_DELIVERY_INVOICE_PASS: explicit draft and post, same document reopened, no duplicate invoice')
+        exercise_xrechnung(page, request, expect, evidence, ids[0])
+        assert invoices(request) == ids
     except Exception:
         page.screenshot(path=str(evidence / 'stored-delivery-invoice-failure.png'), full_page=True)
         raise
