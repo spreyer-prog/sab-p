@@ -9,34 +9,39 @@ from odoo.exceptions import ValidationError
 from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
 
-def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False):
+def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, seed=None):
     """The first UV gets an extra. Both go through receiving and production."""
     for xmlid in ('project.group_project_manager', 'stock.group_stock_manager', 'account.group_account_invoice'):
         self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
     prepare_xrechnung(self, self.partner)
 
     first_name, second_name = ('UV 5', 'UV 7') if direct_dispatch else ('UV1', 'UV2')
-    if direct_dispatch:
-        lv = self.env['sale.order'].create({
-            'partner_id': self.partner.id, 'sab_project_id': self.project.id, 'sab_calculation_source': 'lv',
-            'sab_calculation_line_ids': [Command.create({
-                'calculation_item_id': self.item.id, 'quantity': 6, 'lv_position': '01.01.03'})],
-        })
+    if seed:
+        lv, order, main = seed
         lv.action_sab_release_offer()
-        self.assertEqual(lv.sab_offer_release_state, 'released')
+        order.write({'client_order_ref': 'SYN-AUTOMATISCHER-IMPORT'})
+    else:
+        if direct_dispatch:
+            lv = self.env['sale.order'].create({
+                'partner_id': self.partner.id, 'sab_project_id': self.project.id, 'sab_calculation_source': 'lv',
+                'sab_calculation_line_ids': [Command.create({
+                    'calculation_item_id': self.item.id, 'quantity': 6, 'lv_position': '01.01.03'})],
+            })
+            lv.action_sab_release_offer()
+            self.assertEqual(lv.sab_offer_release_state, 'released')
 
-    # 2 cabinets, each with 3 assemblies of 2 parts. Confirm through the sales action.
-    order = self.env['sale.order'].create({
-        'partner_id': self.partner.id, 'sab_project_id': self.project.id,
-        'sab_calculation_source': 'schematic', 'sab_additional_order_factor': 1.2,
-        'client_order_ref': f'SYN-KUNDENAUFTRAG-{first_name}-{second_name}',
-    })
-    for offset, label in ((0, first_name), (100, second_name)):
-        self.env['sab.offer.calculation.line'].create([
-            {'order_id': order.id, 'line_type': 'cabinet', 'description': label, 'sequence': offset + 10},
-            {'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': offset + 20},
-            {'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': offset + 30},
-        ])
+        # 2 cabinets, each with 3 assemblies of 2 parts. Confirm through the sales action.
+        order = self.env['sale.order'].create({
+            'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_calculation_source': 'schematic', 'sab_additional_order_factor': 1.2,
+            'client_order_ref': f'SYN-KUNDENAUFTRAG-{first_name}-{second_name}',
+        })
+        for offset, label in ((0, first_name), (100, second_name)):
+            self.env['sab.offer.calculation.line'].create([
+                {'order_id': order.id, 'line_type': 'cabinet', 'description': label, 'sequence': offset + 10},
+                {'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': offset + 20},
+                {'order_id': order.id, 'line_type': 'cabinet_end', 'sequence': offset + 30},
+            ])
     order.action_sab_release_offer()
     order.action_confirm()
     self.assertEqual(order.state, 'sale')
@@ -48,16 +53,22 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False):
     if direct_dispatch:
         self.assertEqual(set(cabinets.mapped('line_ids.sab_lv_position')), {'01.01.03'})
     first = cabinets.filtered(lambda b: b.cabinet_line_id.description == first_name)
-    main = self.supplier_product(self.product)
+    if seed:
+        self.assertEqual(cabinets.line_ids.odoo_product_id, main.odoo_product_id)
+    else:
+        main = self.supplier_product(self.product)
+    unit_cost = main.purchase_price
+    if not seed:
+        self.assertEqual(unit_cost, 10)
     addition = self.env['sab.supplier.product'].create({
         'supplier_id': main.supplier_id.id, 'product_id': self.replacement.id,
         'supplier_article_number': f'SYN-{first_name}-NTG', 'purchase_price': 17,
     })
-    cabinets.line_ids.write({'supplier_product_id': main.id, 'unit_purchase_price': 10})
+    cabinets.line_ids.write({'supplier_product_id': main.id, 'unit_purchase_price': unit_cost})
     package = self.package(order, cabinets)
     package.action_release_for_purchase()
     baseline = (package.sab_material_calculated_ek, package.sab_material_technical_ek)
-    self.assertEqual(baseline, (120, 120))
+    self.assertEqual(baseline, (12 * unit_cost, 12 * unit_cost))
 
     # Additional material belongs to the first cabinet and one accepted revision.
     extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
@@ -81,7 +92,7 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False):
     review.action_sab_purchase_ntg_approve_customer()
     self.assertEqual(order.amount_untaxed, original_net)
     self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
-    self.assertEqual(package.sab_material_current_ek, 154)
+    self.assertEqual(package.sab_material_current_ek, 12 * unit_cost + 34)
 
     demands = package.purchase_requirement_ids
     self.assertEqual(sorted(demands.mapped('quantity')), [2, 6, 6])
@@ -98,7 +109,7 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False):
         entry = self.env['sab.receipt.entry'].browse(purchase.action_sab_receipt_entry()['res_id'])
         entry.delivery_note = 'SYN-TEILLIEFERUNG-%s' % sequence
         for line in entry.line_ids.filtered(lambda l: l.open_qty > 0):
-            line.delivery_qty = qty if line.product_id == self.product.odoo_product_id else line.open_qty
+            line.delivery_qty = qty if line.product_id == main.odoo_product_id else line.open_qty
         entry.action_book()
         self.env.invalidate_all()
         self.assertAlmostEqual(sum(demands.mapped('project_reserved_quantity')), 6 if sequence == 1 else 14)

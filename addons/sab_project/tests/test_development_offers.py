@@ -1,0 +1,48 @@
+"""Opt-in acceptance test of the two editable offers, on an untouched DEV seed only."""
+from odoo.tests import tagged
+from odoo.tests.common import TransactionCase
+
+from . import test_bom_material_control as materials
+from .quote_to_xrechnung import run_quote_to_commissioned_output_xrechnung
+
+
+@tagged('-standard', 'sab_dev_seed')
+class TestDevelopmentOffers(TransactionCase):
+    cabinets = materials.TestMaterialControl.cabinets
+    package = materials.TestMaterialControl.package
+    _ntg_invoice_accounts = materials.TestMaterialControl._ntg_invoice_accounts
+
+    def test_imported_article_to_xrechnung(self):
+        batch = self.env['sab.batch.import'].sudo()
+        self.assertTrue(batch._sab_is_test_database())
+        key = 'sab_project.dev.synthetic_bootstrap_v1'
+        marker = self.env['ir.config_parameter'].sudo().get_param(key)
+        self.assertTrue(marker)
+        self.assertFalse(batch._sab_load_build_data())
+        project_id, offer_ids = marker.split(':')
+        self.project = self.env['project.project'].browse(int(project_id)).exists().ensure_one()
+        self.partner = self.project.partner_id
+        self.assertEqual(self.partner.ref, 'SABP-SYN-K03')
+        offers = self.env['sale.order'].browse([int(i) for i in offer_ids.split(',')]).exists()
+        self.assertEqual(len(offers), 2)
+        self.assertEqual(offers.sab_project_id, self.project)
+        self.assertEqual(offers.partner_id, self.partner)
+        self.assertEqual(set(offers.mapped('state')), {'draft'})
+        self.assertEqual(set(offers.mapped('sab_offer_release_state')), {'draft'})
+        self.assertFalse(offers.invoice_ids)
+        lv = offers.filtered(lambda o: o.sab_calculation_source == 'lv').ensure_one()
+        order = (offers - lv).ensure_one()
+        self.assertEqual(order.sab_calculation_source, 'schematic')
+        self.assertEqual(lv.sab_calculation_line_ids.quantity, 6)
+        self.assertEqual(lv.sab_calculation_line_ids.lv_position, '01.01.03')
+        self.item = offers.sab_calculation_line_ids.calculation_item_id.ensure_one()
+        main = self.env['sab.supplier.product'].search([
+            ('supplier_id.supplier_number', '=', 'SABP-SYN-L01'),
+            ('supplier_article_number', '=', 'SABP-SYN-A01'),
+        ]).ensure_one()
+        self.assertEqual(self.item.product_line_ids.odoo_product_id, main.odoo_product_id)
+        self.assertGreater(main.purchase_price, 0)
+        self.replacement = self.env['sab.product'].create({
+            'name': 'SABP-SYN Zusatzteil', 'price_mode': 'fixed', 'fixed_purchase_price': 17,
+        })
+        run_quote_to_commissioned_output_xrechnung(self, direct_dispatch=True, seed=(lv, order, main))

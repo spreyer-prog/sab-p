@@ -88,3 +88,4 @@ from . import test_sab_material_stock_plan
 from . import test_sab_prepick
 from . import test_sab_warehouse_recovery
 from . import test_free_offer_position
+from . import test_development_offers
