@@ -741,9 +741,40 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         self.assertFalse(order.sab_receipt_recovery_needed)
 
     def test_purchase_receipt_overview_tracks_net_quantity(self):
-        receipt = self._create_receipt()
+        from ast import literal_eval
+        from lxml import etree
+
+        receipt = self._create_receipt(dispatched=False)
         order = receipt.move_ids.purchase_line_id.order_id
         line = order.order_line
+        buyer_purchase = self.env["purchase.order"].with_user(self.purchasing_user)
+        search = etree.fromstring(buyer_purchase.get_view(
+            view_id=self.env.ref("sab_project.view_sab_order_dashboard_search").id,
+            view_type="search",
+        )["arch"].encode())
+
+        def matches(name):
+            domain = literal_eval(search.find("./filter[@name='%s']" % name).get("domain"))
+            return bool(buyer_purchase.search([("id", "=", order.id), *domain]))
+
+        self.assertEqual(search.find("./filter[@name='late']").getnext().tag, "separator")
+        self.assertTrue(matches("prepared"))
+        for state in ("pending", "failed"):
+            order._sab_dispatch_write({"sab_order_dispatch_state": state, "sab_order_sent_at": False})
+            self.assertTrue(matches(state))
+            self.assertFalse(matches("prepared"))
+        order._sab_dispatch_write({"sab_order_dispatch_state": "sent", "sab_order_sent_at": fields.Datetime.now()})
+        self.assertTrue(matches("open_orders"))
+        self.assertTrue(matches("not_delivered"))
+        self.assertFalse(matches("quantity_issue"))
+        self.assertFalse(matches("prepared"))
+        dashboard = etree.fromstring(buyer_purchase.get_view(
+            view_id=self.env.ref("sab_project.view_sab_order_dashboard_list").id,
+            view_type="list",
+        )["arch"].encode())
+        button = dashboard.xpath("//button[@name='action_sab_receipt_overview']")
+        self.assertEqual(len(button), 1)
+        self.assertNotIn("sab_receipt_has_quantity_issue", button[0].get("invisible"))
         self.assertEqual(line.sab_receipt_open_qty, 2.0)
         self.assertEqual(line.sab_receipt_line_status, "open")
         action = order.with_user(self.purchasing_user).action_sab_receipt_overview()
@@ -758,6 +789,8 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         receipt.with_user(self.warehouse_user).button_validate()
         self.assertEqual(line.sab_receipt_open_qty, 1.0)
         self.assertEqual(line.sab_receipt_line_status, "partial")
+        self.assertTrue(matches("partial"))
+        self.assertFalse(matches("not_delivered"))
         pending = order.picking_ids.filtered(lambda p: p.state not in ("done", "cancel"))
         self.assertEqual(len(pending), 1)
         pending.write({
@@ -768,6 +801,13 @@ class TestSabStandardReceiptSecurity(TransactionCase):
         pending.with_user(self.warehouse_user).button_validate()
         self.assertEqual(line.sab_receipt_open_qty, 0.0)
         self.assertEqual(line.sab_receipt_line_status, "full")
+        self.assertTrue(matches("completed"))
+        self.assertFalse(matches("partial"))
+        buyer_order = order.with_user(self.purchasing_user)
+        all_action = buyer_order.action_sab_receipt_overview()
+        open_action = buyer_order.action_sab_dashboard_open_lines()
+        self.assertEqual(buyer_order.env["purchase.order.line"].search(all_action["domain"]), line)
+        self.assertFalse(buyer_order.env["purchase.order.line"].search(open_action["domain"]))
         self.assertFalse(order.invoice_ids)
 
     def test_receipt_overview_opens_only_current_incoming_picking(self):

@@ -8,7 +8,7 @@ import { deserializeDateTime, formatDateTime } from "@web/core/l10n/dates";
 import { ListController } from "@web/views/list/list_controller";
 import { listView } from "@web/views/list/list_view";
 
-const STATUS_FILTERS = ["active_work","drafts","prepared","pending","failed","open_orders","not_delivered","partial","completed","cancelled"];
+const STATUS_FILTERS = ["active_work","drafts","prepared","pending","failed","open_orders","not_delivered","partial","quantity_issue","completed","cancelled"];
 
 const EXCEPTION_FILTERS = ["late", "missing"];
 
@@ -95,7 +95,7 @@ export class SabProcurementWorklist extends Component {
         if (!items.length) return [];
         const active = items.filter(item => item.isActive);
         const tabs = [{ name: "all", description: _t("Alle Bestellstatus"), active: !active.length }];
-        const primary = ["active_work", "drafts", "prepared", "open_orders", "not_delivered", "partial", "completed", "cancelled"];
+        const primary = ["active_work", "drafts", "prepared", "pending", "failed", "open_orders", "not_delivered", "partial", "quantity_issue", "completed", "cancelled"];
         const names = [...primary, ...active.map(item => item.name).filter(name => !primary.includes(name))];
         for (const name of names) {
             const item = items.find(row => row.name === name);

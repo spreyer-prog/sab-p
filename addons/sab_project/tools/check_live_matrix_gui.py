@@ -241,6 +241,136 @@ def seed_stored_delivery(env, engineer, dispatch):
             'commission_move': commission.move_ids.id, 'material_quantity': 6.0}
 
 
+def seed_receipt_workflow(env):
+    """Independent two-article receipt, only in the disposable GUI fixture."""
+    require_disposable()
+    assert env.cr.dbname == 'sab_ci'
+    from odoo import fields
+    from odoo.fields import Command
+    vendor = env['res.partner'].create({'name': 'SAB GUI synthetic receipt vendor',
+        'email': 'receipt-vendor@example.invalid', 'supplier_rank': 1})
+    products = env['product.product'].create([
+        {'name': name, 'type': 'consu', 'is_storable': True, 'purchase_ok': True,
+         'sale_ok': False, 'purchase_method': 'receive'}
+        for name in ('SAB GUI receipt article A', 'SAB GUI receipt article B')])
+    order = env['purchase.order'].create({'partner_id': vendor.id, 'sab_is_suite_order': True,
+        'order_line': [Command.create({'product_id': product.id, 'name': product.name,
+            'product_qty': quantity, 'product_uom_id': product.uom_id.id,
+            'price_unit': 20, 'date_planned': fields.Datetime.now()})
+            for product, quantity in zip(products, (2, 3))]})
+    order.button_confirm()
+    if order.state == 'to approve':
+        order.button_approve()
+    # Only the test fixture simulates vendor dispatch. No SMTP or customer mail.
+    order._sab_dispatch_write({'sab_order_dispatch_state': 'sent',
+        'sab_order_sent_at': fields.Datetime.now()})
+    picking = order.picking_ids.filtered(lambda p: p.picking_type_id.code == 'incoming' and p.state != 'cancel')
+    assert order.state == 'purchase' and len(picking) == 1 and not order.invoice_ids
+    lines = [order.order_line.filtered(lambda line: line.product_id == p).id for p in products]
+    return {'order': order.id, 'name': order.name, 'picking': picking.name,
+        'lines': lines, 'products': products.mapped('name'),
+        'dashboard': env.ref('sab_project.action_sab_order_dashboard').id,
+        'receipts': env.ref('sab_project.action_sab_standard_receipts').id}
+
+
+def exercise_receipt_workflow(browser, base, expect, evidence, fixture):
+    """Read-only buyer and separate warehouse: real partial and remaining receipt."""
+    require_disposable()
+    data = fixture['receipt_workflow']
+    buyer = browser.new_context(base_url=local_url(base), viewport={'width': 1600, 'height': 1000})
+    warehouse = browser.new_context(base_url=local_url(base), viewport={'width': 1600, 'height': 1000})
+    buyer_page, page = buyer.new_page(), warehouse.new_page()
+    buyer_page.set_default_timeout(30000)
+    page.set_default_timeout(30000)
+    try:
+        for ctx, login, uid in ((buyer, BUYER_LOGIN, fixture['buyer_uid']),
+                                (warehouse, DISPATCH_LOGIN, fixture['dispatch_uid'])):
+            session = rpc(ctx.request, '/web/session/authenticate', {
+                'db': 'sab_ci', 'login': login, 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
+            assert session['uid'] == uid
+
+        def quantities(received, opened, status):
+            rows = read(buyer.request, 'purchase.order.line', data['lines'],
+                ['product_qty', 'qty_received', 'sab_receipt_open_qty', 'sab_receipt_line_status'])
+            assert [rows[i]['product_qty'] for i in data['lines']] == [2, 3]
+            assert [rows[i]['qty_received'] for i in data['lines']] == received
+            assert [rows[i]['sab_receipt_open_qty'] for i in data['lines']] == opened
+            order = read(buyer.request, 'purchase.order', [data['order']],
+                ['state', 'invoice_ids', 'sab_dashboard_status_code'])[data['order']]
+            assert order['state'] == 'purchase' and not order['invoice_ids']
+            assert order['sab_dashboard_status_code'] == status
+
+        def dashboard_row():
+            return buyer_page.locator('tr.o_data_row').filter(
+                has=buyer_page.get_by_text(data['name'], exact=True))
+
+        def open_overview():
+            row = dashboard_row()
+            expect(row).to_have_count(1)
+            row.locator('button[name="action_sab_receipt_overview"]:visible').click()
+            for product in data['products']:
+                expect(buyer_page.locator('tr.o_data_row').filter(has_text=product)).to_have_count(1)
+            expect(buyer_page.locator('button[name="action_sab_receipt_entry"]:visible')).to_have_count(0)
+
+        def open_receipt(name):
+            page.goto(f'/odoo/action-{data["receipts"]}')
+            row = page.locator('tr.o_data_row').filter(has=page.get_by_text(name, exact=True))
+            expect(row).to_have_count(1)
+            row.locator('td[name="name"]').click()
+            dialog = page.locator('.modal:visible').last
+            expect(dialog.locator('button[name="action_book_full"]:visible')).to_have_count(1)
+            return dialog
+
+        def book(dialog, method):
+            dialog.locator(f'button[name="{method}"]:visible').click()
+            confirm = page.locator('.modal:visible').last
+            confirm.locator('button.btn-primary:visible').click()
+            expect(page.locator('.modal:visible')).to_have_count(0)
+
+        quantities([0, 0], [2, 3], 'ordered')
+        buyer_page.goto(f'/odoo/action-{data["dashboard"]}')
+        open_overview()
+        buyer_page.screenshot(path=str(evidence / 'receipt-buyer-overview.png'), full_page=True)
+        dialog = open_receipt(data['picking'])
+        expect(dialog.locator('tr.o_data_row')).to_have_count(2)
+        dialog.locator('.o_field_widget[name="delivery_note"] input').fill('SYN-GUI-RECEIPT-1')
+        row = dialog.locator('tr.o_data_row').filter(has_text=data['products'][1])
+        cell = row.locator('td[name="delivery_qty"]')
+        cell.click()
+        cell.locator('input').fill('1')
+        cell.locator('input').press('Tab')
+        expect(dialog.locator('button[name="action_book_partial"]:visible')).to_have_count(1)
+        expect(dialog.locator('button[name="action_book_full"]:visible')).to_have_count(0)
+        page.screenshot(path=str(evidence / 'receipt-partial-before-booking.png'), full_page=True)
+        book(dialog, 'action_book_partial')
+        quantities([2, 1], [0, 2], 'partial')
+        remaining = rpc(warehouse.request, '/web/dataset/call_kw/stock.picking/search_read', {
+            'model': 'stock.picking', 'method': 'search_read',
+            'args': [[['origin', '=', data['name']], ['picking_type_code', '=', 'incoming'],
+                      ['state', 'not in', ['done', 'cancel']]]], 'kwargs': {'fields': ['name']}})
+        assert len(remaining) == 1 and remaining[0]['name'] != data['picking']
+        dialog = open_receipt(remaining[0]['name'])
+        expect(dialog.locator('tr.o_data_row')).to_have_count(1)
+        expect(dialog).not_to_contain_text(data['products'][0])
+        expect(dialog.locator('tr.o_data_row').filter(has_text=data['products'][1])).to_have_count(1)
+        dialog.locator('.o_field_widget[name="delivery_note"] input').fill('SYN-GUI-RECEIPT-2')
+        page.screenshot(path=str(evidence / 'receipt-rest-before-booking.png'), full_page=True)
+        book(dialog, 'action_book_full')
+        quantities([2, 3], [0, 0], 'completed')
+        buyer_page.goto(f'/odoo/action-{data["dashboard"]}')
+        buyer_page.get_by_role('button', name='Vollständig geliefert', exact=True).click()
+        open_overview()
+        buyer_page.screenshot(path=str(evidence / 'receipt-buyer-completed-overview.png'), full_page=True)
+        print('LIVE_RECEIPT_WORKFLOW_PASS: buyer overview, separate warehouse partial and rest, closed row excluded, no invoice')
+    except Exception:
+        page.screenshot(path=str(evidence / 'receipt-warehouse-failure.png'), full_page=True)
+        buyer_page.screenshot(path=str(evidence / 'receipt-buyer-failure.png'), full_page=True)
+        raise
+    finally:
+        buyer.close()
+        warehouse.close()
+
+
 def seed(env):
     require_disposable()
     if env.cr.dbname != 'sab_ci':
@@ -348,9 +478,11 @@ def seed(env):
     line.create({'order_id': draft.id, 'calculation_item_id': draft_item.id, 'quantity': 1, 'sequence': 20})
     line.create({'order_id': draft.id, 'line_type': 'cabinet_end', 'sequence': 30})
     stored_delivery = seed_stored_delivery(env, engineer, dispatch)
+    receipt_workflow = seed_receipt_workflow(env)
     env.cr.commit()  # only the isolated fixture, never a business database
     print(MARKER + json.dumps({'uid': engineer.id, 'buyer_uid': buyer.id, 'order': order.id, 'project': project.id, 'rows': rows,
         'approver_uid': approver.id, 'dispatch_uid': dispatch.id, 'quote_draft': draft.id, 'stored_delivery': stored_delivery,
+        'receipt_workflow': receipt_workflow,
         'technical_queue': env.ref('sab_project.action_sab_technical_queue').id,
         'wallboard': env.ref('sab_project.action_sab_production_wallboard').id,
         'replacement': replacement.id, 'replacement_key': replacement_key,
@@ -1634,6 +1766,7 @@ def run_browser(base, fixture_path, evidence):
             production_id = exercise_production_from_evaluation(page, context, expect, evidence, fixture)
             exercise_direct_delivery_after_release(browser, base, expect, evidence, fixture, production_id)
             exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixture)
+            exercise_receipt_workflow(browser, base, expect, evidence, fixture)
         except Exception:
             page.screenshot(path=str(evidence / 'matrix-gui-failure.png'), full_page=True)
             raise

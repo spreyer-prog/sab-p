@@ -12,7 +12,7 @@ const scope = {
 };
 vm.runInNewContext(source + "\nthis.Select = selectOrderStatus; this.Worklist = SabProcurementWorklist;", scope);
 const names = ["active_work", "drafts", "prepared", "pending", "failed", "open_orders",
-    "not_delivered", "partial", "completed", "cancelled", "late", "missing", "group_supplier"];
+    "not_delivered", "partial", "quantity_issue", "completed", "cancelled", "late", "missing", "group_supplier"];
 
 function fixture(active) {
     const items = names.map((name, id) => ({ name, id, description: name,
@@ -137,5 +137,17 @@ test("additional delivery filters are visible and separately reversible", () => 
     component.toggleException("group_supplier");
     assert.deepEqual(activeNames(component.env.searchModel), ["group_supplier"]);
     assert.equal(component.state.offset, 20);
+    assert.deepEqual(component.state.rows, [{ id: 7 }]);
+});
+
+
+test("quantity clarification is a separate status and preserves additional delivery filters", () => {
+    const component = new scope.Worklist();
+    component.env = { searchModel: fixture(["partial", "late"]) };
+    component.state = { statusRevision: 0, rows: [{ id: 7 }], offset: 20 };
+    component.selectStatus("quantity_issue");
+    assert.deepEqual(activeNames(component.env.searchModel), ["late", "quantity_issue"]);
+    assert.equal(component.statusTabs.find(tab => tab.active).name, "quantity_issue");
+    assert.ok(component.statusTabs.some(tab => tab.name === "failed"));
     assert.deepEqual(component.state.rows, [{ id: 7 }]);
 });
