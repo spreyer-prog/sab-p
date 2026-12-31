@@ -46,9 +46,14 @@ class SabStockMovementOdooBridge(models.Model):
         readonly=True, copy=False,
     )
 
+    sab_receipt_currency_id = fields.Many2one(
+        'res.currency', string='Buchungswährung Wareneingang', readonly=True,
+        copy=False, ondelete='restrict',
+    )
+
     @api.model_create_multi
     def create(self, vals_list):
-        protected = {"sab_receipt_allocation_known", "sab_receipt_project_quantity"}
+        protected = {"sab_receipt_allocation_known", "sab_receipt_project_quantity", "sab_receipt_currency_id"}
         if (any(protected.intersection(vals) for vals in vals_list)
                 or any("default_" + name in self.env.context for name in protected)):
             raise ValidationError(_("Die Wareneingangszuordnung wird ausschließlich bei der Buchung ermittelt."))
@@ -63,14 +68,18 @@ class SabStockMovementOdooBridge(models.Model):
             raise ValidationError(_("Die Zuordnung darf nur beim neuen Wareneingang festgeschrieben werden."))
         if not math.isfinite(quantity) or quantity < 0 or quantity > self.quantity + 1e-9:
             raise ValidationError(_("Ungültige Projektmenge des Wareneingangs."))
+        currency = self.odoo_stock_move_id.company_id.currency_id
+        if not currency:
+            raise ValidationError(_("Buchungswährung des Wareneingangs fehlt."))
         return super().write({
             "sab_receipt_allocation_known": True,
             "sab_receipt_project_quantity": min(quantity, self.quantity),
+            "sab_receipt_currency_id": currency.id,
         })
 
     def write(self, vals):
         if {"odoo_stock_move_id", "odoo_bridge_event", "sab_receipt_allocation_known",
-                "sab_receipt_project_quantity"}.intersection(vals):
+                "sab_receipt_project_quantity", "sab_receipt_currency_id"}.intersection(vals):
             raise ValidationError(
                 "Die technische Verbindung zu einer Odoo-Lagerbewegung darf "
                 "nach der Buchung nicht verändert werden."

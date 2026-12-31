@@ -2271,6 +2271,28 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         ])
         self.assertEqual(sum(moves.mapped('quantity')), 2)
         self.assertFalse(moves.mapped('project_id'))
+        self.assertEqual(len(moves), 2)
+        currency = self.env.company.currency_id
+        self.assertEqual(moves.mapped('sab_receipt_currency_id'), currency)
+        self.assertEqual(set(moves.mapped('unit_cost')), {25.0})
+        self.assertEqual(sum(moves.mapped('total_value')), 50.0)
+        assignments = order.picking_ids.mapped('sab_receipt_assignment_list_ids.line_ids')
+        self.assertEqual(len(assignments), 2)
+        for row in assignments:
+            self.assertEqual(row.sab_ledger_unit_cost, '%s 25.0000' % currency.name)
+            self.assertEqual(row.sab_ledger_value, '%s 25.0000' % currency.name)
+            self.assertIn('Journal nachgewiesen', row.sab_ledger_status)
+        from odoo.tests.common import new_test_user
+        from odoo.exceptions import AccessError
+        warehouse_only = new_test_user(self.env, login='syn_free_value_warehouse',
+                                       groups='base.group_user,sab_project.group_sab_warehouse',
+                                       company_id=self.env.company.id,
+                                       company_ids=[Command.set([self.env.company.id])])
+        with self.assertRaises(AccessError):
+            assignments.with_user(warehouse_only).with_context(
+                allowed_company_ids=[self.env.company.id]).read(['sab_ledger_value'])
+        with self.assertRaises(ValidationError):
+            moves.write({'sab_receipt_currency_id': False})
 
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form

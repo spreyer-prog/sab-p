@@ -32,6 +32,9 @@
                         <field name="generated_at"/>
                         <field name="printer_name"/>
                     </group>
+                    <div class="alert alert-info" role="status" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system">
+                        Gebuchte Journalwerte sind SAB-P-Spiegelwerte des Zugangs. Der aktuelle native Lagerwert kann davon abweichen; dies ist kein Nachweis einer Finanzbuchung. Historische Zugänge ohne festgeschriebene Währung bleiben ungeklärt.
+                    </div>
                     <field name="line_ids" nolabel="1">
                         <list create="0" delete="0">
                             <field name="product_id"/>
@@ -39,11 +42,15 @@
                             <field name="project_id"/>
                             <field name="source_cabinet_bom_id"/>
                             <field name="procurement_bom_id" optional="show"/>
-                            <field name="quantity_received" sum="Geliefert"/>
-                            <field name="quantity_project" sum="Projektmenge"/>
-                            <field name="quantity_free_stock" sum="Freier Lagerbestand"/>
+                            <field name="quantity_received"/>
+                            <field name="quantity_project"/>
+                            <field name="quantity_free_stock"/>
                             <field name="uom_id"/>
                             <field name="destination_location_id"/>
+                            <field name="sab_ledger_status" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
+                            <field name="sab_ledger_unit_cost" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
+                            <field name="sab_ledger_value" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
+                            <field name="sab_native_value" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
                         </list>
                     </field>
                 </sheet>

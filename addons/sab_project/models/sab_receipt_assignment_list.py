@@ -1,9 +1,36 @@
 import math
 
 from odoo import Command, api, fields, models, _
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 
 from .sab_stock_booking_boundary import completed_move_ids, newly_completed_moves
+
+
+def _receipt_journal_matches(row, receipts, unit):
+    """Use only the booked mirror and its frozen allocation, not today's supplier price."""
+    if not unit or len(receipts) != 1:
+        return False
+    receipt = receipts[0]
+    if (receipt.movement_type != 'receipt' or receipt.odoo_bridge_event != 'receipt'
+            or receipt.odoo_stock_move_id != row.stock_move_id
+            or receipt.odoo_product_id != row.product_id
+            or receipt.purchase_requirement_id != row.purchase_requirement_id
+            or receipt.project_id != row.project_id or receipt.unit != unit
+            or not receipt.sab_receipt_allocation_known):
+        return False
+    values = (receipt.quantity, receipt.sab_receipt_project_quantity,
+              receipt.unit_cost, receipt.total_value, row.quantity_received,
+              row.quantity_project, row.quantity_free_stock)
+    if any(not math.isfinite(value) or value < 0 for value in values):
+        return False
+    tolerance = 0.000500001
+    return (receipt.quantity > 0 and row.quantity_received > 0
+            and abs(receipt.quantity - row.quantity_received) <= tolerance
+            and abs(receipt.sab_receipt_project_quantity - row.quantity_project) <= tolerance
+            and abs(receipt.quantity - receipt.sab_receipt_project_quantity
+                    - row.quantity_free_stock) <= tolerance
+            and receipt.sab_receipt_project_quantity <= receipt.quantity + tolerance
+            and abs(receipt.total_value - receipt.quantity * receipt.unit_cost) <= 0.000050001)
 
 
 class SabReceiptAssignmentList(models.Model):
@@ -157,6 +184,59 @@ class SabReceiptAssignmentListLine(models.Model):
         readonly=True,
         ondelete="set null",
     )
+
+
+    sab_ledger_status = fields.Char(string="Bewertungsnachweis", compute="_compute_sab_ledger_values",
+                                    compute_sudo=False, groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system")
+    sab_ledger_unit_cost = fields.Char(string="Gebuchter Journal-EK / Einheit", compute="_compute_sab_ledger_values",
+                                       compute_sudo=False, groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system")
+    sab_ledger_value = fields.Char(string="Gebuchter Journalwert", compute="_compute_sab_ledger_values",
+                                   compute_sudo=False, groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system")
+    sab_native_value = fields.Char(string="Aktueller nativer Lagerwert", compute="_compute_sab_ledger_values",
+                                   compute_sudo=False, groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system")
+
+    @api.depends_context('uid', 'company')
+    @api.depends('stock_move_id', 'stock_move_id.state', 'purchase_order_id', 'product_id',
+                 'purchase_requirement_id', 'project_id', 'uom_id', 'quantity_received',
+                 'quantity_project', 'quantity_free_stock')
+    def _compute_sab_ledger_values(self):
+        units = {self.env.ref(xmlid).id: unit for unit, xmlid in (
+            ('pcs', 'uom.product_uom_unit'), ('m', 'uom.product_uom_meter'), ('kg', 'uom.product_uom_kgm'))}
+        for row in self:
+            row.sab_ledger_status = _("Kein eindeutiger Buchungsnachweis")
+            row.sab_ledger_unit_cost = row.sab_ledger_value = row.sab_native_value = '—'
+            try:
+                move, order = row.stock_move_id, row.purchase_order_id
+                row.assignment_list_id.check_access('read')
+                move.check_access('read')
+                order.check_access('read')
+                if (not move or not order or move.company_id != self.env.company
+                        or order.company_id != move.company_id or not order.sab_is_suite_order
+                        or move.state != 'done' or move.picking_id != row.assignment_list_id.picking_id
+                        or move.purchase_line_id.order_id != order or move.product_id != row.product_id
+                        or move.origin_returned_move_id or move.location_id.usage != 'supplier'
+                        or move.location_dest_id.usage not in ('internal', 'transit')):
+                    continue
+                receipts = self.env['sab.stock.movement'].search([
+                    ('odoo_stock_move_id', '=', move.id), ('odoo_bridge_event', '=', 'receipt')], limit=2)
+                if not _receipt_journal_matches(row, receipts, units.get(row.uom_id.id)):
+                    continue
+                receipt = receipts[0]
+                currency = receipt.sab_receipt_currency_id
+                if not currency:
+                    row.sab_ledger_status = _("Journal vorhanden; Buchungswährung nicht nachgewiesen")
+                    continue
+                row.sab_ledger_status = _("Journal nachgewiesen")
+                row.sab_ledger_unit_cost = '%s %.4f' % (currency.name, receipt.unit_cost)
+                row.sab_ledger_value = '%s %.4f' % (currency.name, receipt.total_value)
+                if ('value' in move._fields and currency == move.company_id.currency_id
+                        and math.isfinite(move.value) and move.value >= 0):
+                    row.sab_native_value = '%s %.4f' % (currency.name, move.value)
+                    if not move.value and receipt.total_value > 0:
+                        row.sab_ledger_status = _("Journal nachgewiesen; nativer Lagerwert 0 – prüfen")
+            except AccessError:
+                # No elevated access to the order, move, journal or valuation.
+                continue
 
 
 class StockPickingSabReceiptAssignment(models.Model):
