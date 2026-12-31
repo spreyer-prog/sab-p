@@ -31,10 +31,7 @@
                         <label for="additional_time_minutes" string="Zusatzzeit je Artikel (min)"/>
                         <field name="additional_time_minutes" class="border rounded px-2 py-1" style="width: 12rem;"/>
                         <label for="sab_total_time_check" string="Gesamtzeit je Artikel (min)"/>
-                        <field name="total_time_minutes" id="sab_total_time_check" readonly="1" class="fw-bold" decoration-danger="total_time_minutes &gt; 480"/>
-                    </div>
-                    <div class="alert alert-warning" role="alert" invisible="total_time_minutes &lt;= 480">
-                        Mehr als acht Stunden je Stück. Bitte Montagezeit, Zusatzzeit und Dezimalkomma prüfen.
+                        <field name="total_time_minutes" id="sab_total_time_check" readonly="1" class="fw-bold"/>
                     </div>
                     <div class="text-muted mb-1">
                         Die Zusatzzeit wird zur Montagezeit addiert. Ohne Montagezeit gelten die berechneten Produktzeiten zuzüglich Zusatzzeit.

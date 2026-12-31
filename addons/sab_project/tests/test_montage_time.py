@@ -41,7 +41,12 @@ class TestSabMontageTime(TransactionCase):
         item = self._item(5)
         item.additional_time_minutes = 56565
         self.assertEqual(item.total_time_minutes, 56570)
-        original = self._quote(item).sab_calculation_line_ids
+        quote = self._quote(item)
+        self.assertFalse(quote.sab_offer_amount_check)
+        view = self.env.ref("sab_project.view_sab_calculation_item_montage_time")
+        self.assertNotIn("acht Stunden", view.arch_db)
+        self.assertNotIn("total_time_minutes &gt; 480", view.arch_db)
+        original = quote.sab_calculation_line_ids
         vk = original.unit_recommended_net_price
         self.assertEqual(original.unit_total_minutes, 56570)
         item.additional_time_minutes = 0
