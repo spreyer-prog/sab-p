@@ -12,7 +12,7 @@ def _number(value):
 
 def _money(value, currency):
     amount = f"{value:,.{currency.decimal_places}f}".translate(_SEPARATORS)
-    return f"{amount} {currency.name}"
+    return f"{amount} {'€' if currency.name == 'EUR' else currency.name}"
 
 
 class SaleOrder(models.Model):

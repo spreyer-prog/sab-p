@@ -1,5 +1,26 @@
+from markupsafe import Markup
+
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError
+
+
+class SabReportMoney(models.AbstractModel):
+    """SAB customer documents only. No conversion or relabelling of saved amounts."""
+    _name = 'ir.qweb.field.sab_money'
+    _inherit = 'ir.qweb.field.monetary'
+    _description = 'SAB-P Betrag mit nachgestellter Währung'
+
+    @api.model
+    def value_to_html(self, value, options):
+        currency = options['display_currency']
+        currency.ensure_one()
+        amount = currency.round(value) or 0.0
+        number = f"{amount:,.{currency.decimal_places}f}".translate(str.maketrans(",.", ".,"))
+        unit = '€' if currency.name == 'EUR' else currency.name
+        size = len(number) + len(unit)
+        extra = ' sab-price-xl' if size > 18 else ' sab-price-lg' if size > 15 else ''
+        return Markup('<span class="sab-cash%s"><span class="oe_currency_value">%s</span>'
+                      '&#160;<span class="sab-currency">%s</span></span>') % (extra, number, unit)
 
 
 class SabOfferPrintTemplate(models.Model):

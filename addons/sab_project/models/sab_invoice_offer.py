@@ -22,7 +22,8 @@ def _offer_layout(order, docs, parts, net):
         return False
     currency = order.currency_id
     reviews = order.env['sale.order']
-    for sale, *_amounts in parts:
+    base_net = extra_net = freight_net = 0.0
+    for sale, _qty, amount, *_rest in parts:
         if len(sale) != 1 or sale.currency_id != currency:
             return False
         if sale.order_id != order:
@@ -31,6 +32,11 @@ def _offer_layout(order, docs, parts, net):
                     or not review.sab_purchase_ntg_approved_at):
                 return False
             reviews |= review
+            extra_net += amount
+        elif sale.sab_generated_freight:
+            freight_net += amount
+        else:
+            base_net += amount
     reviews = reviews.sorted(lambda rec: (rec.sab_purchase_ntg_approved_at, rec.id))
     entries = {entry['calculation_line_id']: entry for review in reviews
                for entry in (review.sab_purchase_ntg_approved_snapshot or {}).get('lines', [])}
@@ -78,7 +84,7 @@ def _offer_layout(order, docs, parts, net):
                     or source.calculation_item_id.name or '',
                     position=positions[key], unit=unit, quantity=qty, amount=amount,
                     unit_price=unit_price, discount=discount, taxes=tax_text,
-                    ntg=bool(entry and not increase), increase=qty if increase else 0,
+                    ntg=bool((entry and not increase) or source.is_ntg), increase=qty if increase else 0,
                     base_quantity=entry['base_quantity'] if increase else 0)
         identity = (sale.product_id.id, sale.product_uom_id.id, unit_price, discount, tuple(sorted(taxes.ids)))
         buckets[key].append((source, item, identity))
@@ -116,7 +122,12 @@ def _offer_layout(order, docs, parts, net):
     rows.extend(freight)
     if currency.compare_amounts(sum(row['amount'] for row in rows if row['kind'] == 'item'), net):
         return False
+    if currency.compare_amounts(base_net + extra_net + freight_net, net):
+        return False
     return dict(rows=rows, order=order.sab_offer_reference or order.name,
+                base_net=currency.round(base_net), extra_net=currency.round(extra_net),
+                freight_net=currency.round(freight_net), net=currency.round(net),
+                offer_vat=order.sab_vat_rate,
                 offer=', '.join(rec.sab_offer_reference or rec.name for rec in (reviews or order)),
                 project=order.sab_project_id.name or '', delivery=', '.join(docs.mapped('name')))
 
@@ -128,7 +139,7 @@ def _render_preview(record, layout):
 
 def proposal_preview(docs, parts, expected):
     """The proposal already checked the delivery scope. Aggregate shares exactly as in the draft."""
-    sections = []
+    sections, headings = [], []
     total = 0
     for order in docs.sab_dispatch_order_id.sorted('id'):
         selected = docs.filtered(lambda doc: doc.sab_dispatch_order_id == order)
@@ -143,10 +154,14 @@ def proposal_preview(docs, parts, expected):
         net = order.currency_id.round(sum(value[2] for value in values))
         layout = _offer_layout(order.sudo(), selected.sudo(), values, net)
         if not layout:
-            return False
+            return False, False
+        headings.append(order.env['ir.qweb']._render('sab_project.sab_invoice_delivery_totals',
+                                                      {'o': order, 'layout': layout}))
         sections.append(_render_preview(order, layout))
         total += net
-    return Markup('').join(sections) if not docs.sab_dispatch_order_id.currency_id.compare_amounts(total, expected) else False
+    if docs.sab_dispatch_order_id.currency_id.compare_amounts(total, expected):
+        return False, False
+    return Markup('').join(sections), Markup('').join(headings)
 
 
 class InvoiceOffer(models.Model):
@@ -156,7 +171,7 @@ class InvoiceOffer(models.Model):
 
     @api.depends('invoice_line_ids.sale_line_ids', 'invoice_line_ids.price_subtotal',
                  'invoice_line_ids.quantity', 'invoice_line_ids.price_unit', 'invoice_line_ids.discount',
-                 'invoice_line_ids.tax_ids', 'amount_untaxed', 'currency_id', 'state')
+                 'invoice_line_ids.tax_ids', 'amount_untaxed', 'amount_tax', 'amount_total', 'currency_id', 'state')
     @api.depends_context('lang', 'uid')
     def _compute_sab_offer_preview(self):
         for move in self:

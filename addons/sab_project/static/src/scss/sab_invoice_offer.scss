@@ -2,9 +2,8 @@
     overflow-x: auto;
     font-variant-numeric: tabular-nums;
 
-    .sab-offer-reference { font-size: 1.05rem; padding: 0 0 .65rem; }
     .sab-offer-items {
-        width: 100%; min-width: 700px;
+        width: 100%; min-width: 745px;
         border-collapse: collapse;
         color: inherit;
         th, td { padding: .5rem; vertical-align: top; }
@@ -12,11 +11,38 @@
         td { border-bottom: 1px solid var(--border-color); }
         .cabinet, .section { background: rgba(120, 139, 158, .16); font-weight: 600; }
         .cabinet td { border-block: 1px solid var(--border-color); }
+        .sab-ntg-ref { text-align: center; white-space: nowrap; }
         .sab-price { text-align: right; white-space: nowrap; }
         .sab-description { white-space: pre-line; overflow-wrap: anywhere; }
         .sab-new-ntg td { background: rgba(12, 161, 154, .07); }
         .sab-new-ntg td:first-child { border-inline-start: 3px solid #148c85; }
-        .sab-ntg-mark { display: inline-block; font-weight: 600; margin-right: .4rem; }
+        .sab-ntg-mark { display: block; opacity: .8; font-size: .9em; margin-top: .18rem; }
         .sab-caption { display: block; opacity: .8; font-weight: normal; }
+    }
+
+    .sab-preview-totals {
+        margin: .65rem 0 0 auto;
+        td { padding: .3rem .5rem; }
+        td:last-child { padding-left: 2rem; text-align: right; white-space: nowrap; }
+        tr:last-child { font-weight: bold; border-top: 1px solid currentColor; }
+    }
+}
+
+.o_field_widget[name="sab_offer_invoice_preview"],
+.o_field_widget[name="sab_delivery_overview"] {
+    .sab-bill-overview {
+        font-variant-numeric: tabular-nums;
+        border-block: 1px solid var(--border-color);
+        background-color: rgba(15, 145, 137, .07);
+        margin: 0 0 .75rem; padding: .7rem .8rem;
+    }
+    .sab-bill-heading, .sab-bill-amounts { display: flex; flex-wrap: wrap; gap: .45rem 1.5rem; }
+    .sab-bill-heading { justify-content: space-between; font-size: 1.05rem; }
+    .sab-bill-amounts {
+        margin-top: .45rem;
+        div { font-size: .92em; }
+        strong { display: block; font-size: 1.1rem; white-space: nowrap; }
+        .sab-bill-total { margin-left: auto; text-align: right; }
+        .sab-bill-total strong { font-size: 1.23rem; }
     }
 }

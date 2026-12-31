@@ -1631,6 +1631,8 @@ class TestMaterialControl(TransactionCase):
                 self.assertNotIn('SAB-CALC', table.text_content())
                 for other in {'UV 5', 'UV 66'} - set(cabinets):
                     self.assertNotIn(other, table.text_content())
+                self.assertEqual([x.text_content().strip() for x in table.xpath('.//th')],
+                                 ['Pos.', 'Menge', 'Einh.', 'NTG', 'Bezeichnung', 'Einzelpreis', 'Gesamtpreis'])
                 rendered = table.xpath('.//tbody/tr[td]')
                 self.assertGreaterEqual(len(rendered), len(expected))
                 for element, line in zip(rendered, expected):
@@ -1639,11 +1641,16 @@ class TestMaterialControl(TransactionCase):
                     if line.line_type == 'cabinet':
                         self.assertIn('cabinet', element.classes)
                         continue
-                    self.assertEqual(len(cells), 6)
+                    self.assertEqual(len(cells), 7)
+                    suffix = '€' if invoice.currency_id.name == 'EUR' else invoice.currency_id.name
+                    for cell in cells[-2:]:
+                        self.assertTrue(cell.text_content().strip().endswith(suffix))
+                    self.assertIn(line.description, cells[4].text_content())
                     self.assertAlmostEqual(float(cells[1].text_content().strip().replace(',', '.')),
                                            line.quantity, places=3)
                     if line.sab_purchase_ntg_material_line_id:
-                        self.assertEqual(cells[0].text_content().strip(), line.lv_position)
+                        self.assertFalse(cells[0].text_content().strip())
+                        self.assertEqual(cells[3].text_content().strip(), line.lv_position)
                 if invoice.invoice_line_ids.sale_line_ids.sab_calculation_source_line_id.filtered('sab_increase_material_id'):
                     # The partial bill in this fixture has no freight. A separate 0.5 row would double count it.
                     self.assertEqual(len(rendered), 3)
@@ -1678,6 +1685,40 @@ class TestMaterialControl(TransactionCase):
                 self.assertIn(note.name, rendered)
         self.assertEqual(order.invoice_ids, invoices)
 
+    def test_verified_delivery_opens_complete_draft(self):
+        from .material_xrechnung import prepare_xrechnung
+
+        prepare_xrechnung(self, self.partner)
+        self.env.ref('stock.group_stock_manager').write({'user_ids': [Command.link(self.env.user.id)]})
+        order, cabinet, revision, _source = self._single_dispatch_supplement(names=('UV 66',))
+        income = self._ntg_invoice_accounts(order)
+        lines = (order | revision).order_line.filtered(lambda line: not line.display_type)
+        lines.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
+            'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        external = self.env['sab.ntg.offer.external'].browse(revision.action_sab_ntg_external()['res_id'])
+        external.reference = 'SYN Prüfbeleg Versand'
+        external.action_record()
+        revision.write({'sab_purchase_ntg_approval_reference': 'SYN bestätigtes Gesamtangebot'})
+        revision.action_sab_purchase_ntg_approve_customer()
+        job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+        for step in job.step_ids.sorted('sequence'):
+            step.action_done()
+        job.action_mark_done()
+        job.action_sab_release_for_dispatch()
+        picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+        picking.action_sab_confirm_direct_delivery()
+        action = picking.action_sab_bill_delivery()
+        self.assertEqual(action['res_model'], 'account.move')
+        draft = self.env['account.move'].browse(action['res_id'])
+        self.assertEqual(draft.state, 'draft')
+        self.assertEqual(draft.invoice_line_ids.sale_line_ids, lines)
+        layout = draft._sab_offer_invoice_layout()
+        self.assertAlmostEqual(layout['base_net'], order.amount_untaxed, places=2)
+        self.assertAlmostEqual(layout['extra_net'], revision.sab_purchase_ntg_approved_net, places=2)
+        self.assertAlmostEqual(draft.amount_untaxed, revision.sab_offer_net_total, places=2)
+        self.assertEqual(picking.action_sab_bill_delivery()['res_model'], 'sab.dispatch.proposal')
+        self.assertEqual(picking.sab_billing_document_id, draft)
+
     def test_uv66_delivery_ntg_then_final(self):
         """A single picking bills its own base, extra and quantity delta. Only UV 5 and freight remain."""
         from odoo import fields
@@ -1693,6 +1734,10 @@ class TestMaterialControl(TransactionCase):
             order.action_sab_prepare_ntg_final_draft()
         proposal, bill = self._uv66_prepare_invoice(p1.action_sab_dispatch_proposal(), final=False, expected=first_net)
         self.assertIn('UV 66', proposal.summary)
+        self.assertIn('UV 66', proposal.sab_delivery_overview)
+        self.assertNotIn('UV 5', proposal.sab_delivery_overview)
+        self.assertIn('Hauptauftrag netto', proposal.sab_delivery_overview)
+        self.assertTrue(proposal.review_warnings)
         self.assertIn('sab-offer-items', proposal.sab_offer_invoice_preview)
         self.assertIn('UV 66', proposal.sab_offer_invoice_preview)
         self.assertNotIn('UV 5', proposal.sab_offer_invoice_preview)
@@ -2424,6 +2469,12 @@ class TestMaterialControl(TransactionCase):
         ntg_row, = table.xpath(".//tr[@class='sab-new-ntg']")
         self.assertIn(line.lv_position, ntg_row.text_content())
         self.assertIn('SYN Nachtrag UV1', ntg_row.text_content())
+        cells = ntg_row.xpath('./td')
+        self.assertEqual(len(cells), 7)
+        self.assertFalse(cells[0].text_content().strip())
+        self.assertEqual(cells[3].text_content().strip(), line.lv_position)
+        self.assertIn('SYN Nachtrag UV1', cells[4].text_content())
+        self.assertEqual(table.xpath('ancestor::div[@class="article"]/@data-oe-id'), [str(review.id)])
 
         lines = (order | review).order_line.read(['order_id', 'product_uom_qty', 'price_unit'])
         token = review.access_token

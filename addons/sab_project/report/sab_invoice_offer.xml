@@ -1,15 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- Internal breakdown only. Each component is counted once, even after merging increases. -->
+    <template id="sab_invoice_delivery_totals">
+        <t t-set="money" t-value="{'widget':'sab_money','display_currency':o.currency_id}"/>
+        <div class="sab-bill-overview">
+            <div class="sab-bill-heading">
+                <strong>
+                    <t t-out="layout['offer']"/>
+                    <t t-if="layout['delivery']"> · <t t-out="layout['delivery']"/></t>
+                </strong>
+                <span t-out="', '.join(r['description'] for r in layout['rows'] if r['kind'] == 'cabinet')"/>
+            </div>
+            <div class="sab-bill-amounts">
+                <div>Hauptauftrag netto<strong t-out="layout['base_net']" t-options="money"/></div>
+                <div>Mehrmengen und Nachträge<strong t-out="layout['extra_net']" t-options="money"/></div>
+                <div t-if="layout['freight_net']">Fracht<strong t-out="layout['freight_net']" t-options="money"/></div>
+                <div class="sab-bill-total">Rechnungsbetrag netto<strong t-out="layout['net']" t-options="money"/></div>
+            </div>
+        </div>
+    </template>
+
     <!-- Shared by the proposal, invoice form, PDF and HTML report. Amounts already
          reflect the actual invoice lines. The template never recalculates a price. -->
     <template id="sab_invoice_offer_positions">
         <t t-set="currency" t-value="o.currency_id"/>
-        <t t-set="money" t-value="{'widget': 'monetary', 'display_currency': currency}"/>
+        <t t-set="money" t-value="{'widget': 'sab_money', 'display_currency': currency}"/>
         <div class="sab-invoice-offer-lines">
-            <div t-if="sab_preview" class="sab-offer-reference">
-                <strong t-out="layout['offer']"/>
-                <span t-if="layout['delivery']"> · <t t-out="layout['delivery']"/></span>
-            </div>
+            <t t-if="sab_preview and o._name == 'account.move'" t-call="sab_project.sab_invoice_delivery_totals"/>
+            <t t-if="not sab_preview" t-call="sab_project.sab_customer_grid_style"/>
             <style t-if="not sab_preview">
                 .sab-invoice-offer-lines .sab-offer-items {
                     width: 100%; border-collapse: collapse; table-layout: fixed;
@@ -37,26 +55,12 @@
                 .sab-invoice-offer-lines .sab-offer-items .sab-new-ntg td:first-child {
                     border-left: 1mm solid #075867; font-weight: bold;
                 }
-                .sab-invoice-offer-lines .sab-ntg-mark {
-                    display: inline-block; color: #075867; border: 1px solid #075867;
-                    font-size: 8pt; padding: 0 1mm; margin-right: 1mm;
-                }
                 .sab-invoice-offer-lines .sab-caption { display: block; font-size: 8pt; font-weight: normal; color: #41494e; }
                 .sab-invoice-offer-lines .sab-price { text-align: right !important; white-space: nowrap; }
-                .sab-invoice-offer-lines .sab-wide-price { font-size: 7pt; }
                 .sab-invoice-offer-lines .sab-description { white-space: pre-line; }
             </style>
             <table class="sab-offer-items" name="sab_invoice_offer_positions">
-                <thead>
-                    <tr>
-                        <th style="width:10%;" class="text-start">Pos.</th>
-                        <th style="width:10%;" class="text-end">Menge</th>
-                        <th style="width:8%;" class="text-start">Einh.</th>
-                        <th style="width:42%;" class="text-start">Bezeichnung</th>
-                        <th style="width:15%;" class="text-end">Einzelpreis</th>
-                        <th style="width:15%;" class="text-end">Gesamtpreis</th>
-                    </tr>
-                </thead>
+                <t t-call="sab_project.sab_customer_grid_head"/>
                 <tbody>
                     <t t-foreach="layout['rows']" t-as="row">
                         <tr t-if="row['kind'] in ('cabinet', 'section')" t-att-class="row['kind']">
@@ -65,47 +69,59 @@
                                 <span t-if="row['kind'] == 'section' and row['quantity']" t-out="row['quantity']"/>
                             </td>
                             <td></td>
+                            <td></td>
                             <td>
                                 <span t-out="row['description']"/>
                                 <small t-if="row['deliveries']" class="sab-caption" t-out="row['deliveries']"/>
                             </td>
                             <td></td>
-                            <td t-attf-class="sab-price {{'sab-wide-price' if abs(row['amount']) &gt;= 1000000 else ''}}">
+                            <td class="sab-price">
                                 <span t-out="row['amount']" t-options="money"/>
                             </td>
                         </tr>
                         <tr t-elif="row['kind'] == 'item'" t-att-class="'sab-new-ntg' if row['ntg'] or row['increase'] else False">
-                            <td><span t-out="row['position']"/></td>
-                            <td class="text-end">
-                                <span t-out="row['quantity']" t-options="{'widget': 'float', 'precision': 3 if row['ntg'] or row['increase'] or round(row['quantity'], 2) != row['quantity'] else 2}"/>
-                            </td>
-                            <td><span t-out="row['unit']"/></td>
+                            <t t-call="sab_project.sab_customer_grid_cells">
+                                <t t-set="ref" t-value="row['position']"/>
+                                <t t-set="qty" t-value="row['quantity']"/>
+                                <t t-set="unit" t-value="row['unit']"/>
+                                <t t-set="is_ntg" t-value="row['ntg']"/>
+                            </t>
                             <td>
-                                <strong t-if="row['ntg'] and not row['increase']" class="sab-ntg-mark">NTG neu</strong>
+                                <span class="sab-description" t-out="row['description']"/>
                                 <div t-if="row['increase']" class="sab-ntg-mark">
                                     Mehrmenge +<span t-out="row['increase']" t-options="{'widget':'float','precision':3}"/>
                                     <span t-out="row['unit']"/> zum bisherigen Einzelpreis
                                     (bisher <span t-out="row['base_quantity']" t-options="{'widget':'float','precision':3}"/>)
                                 </div>
-                                <span class="sab-description" t-out="row['description']"/>
                                 <small t-if="row['deliveries']" class="sab-caption" t-out="row['deliveries']"/>
                                 <small t-if="row['discount']" class="sab-caption">Nachlass <span t-out="row['discount']" t-options="{'widget':'float','precision':2}"/> %</small>
                                 <small t-if="row['taxes']" class="sab-caption" t-out="row['taxes']"/>
                             </td>
-                            <td t-attf-class="sab-price {{'sab-wide-price' if abs(row['unit_price']) &gt;= 1000000 else ''}}">
+                            <td class="sab-price">
                                 <span t-out="row['unit_price']" t-options="money"/>
                             </td>
-                            <td t-attf-class="sab-price {{'sab-wide-price' if abs(row['amount']) &gt;= 1000000 else ''}}">
+                            <td class="sab-price">
                                 <span t-out="row['amount']" t-options="money"/>
                             </td>
                         </tr>
                         <tr t-elif="row['kind'] == 'info'">
-                            <td></td><td></td><td></td>
+                            <td></td><td></td><td></td><td></td>
                             <td colspan="3"><em class="sab-description" t-out="row['description']"/></td>
                         </tr>
                     </t>
                 </tbody>
             </table>
+            <t t-if="sab_preview and o._name == 'account.move'">
+                <table class="sab-preview-totals">
+                    <tr><td>Netto</td><td t-out="o.amount_untaxed" t-options="money"/></tr>
+                    <tr><td>Steuer</td><td t-out="o.amount_tax" t-options="money"/></tr>
+                    <tr><td>Gesamt</td><td t-out="o.amount_total" t-options="money"/></tr>
+                </table>
+                <div class="alert alert-warning mt-2" role="alert"
+                     t-if="o.state == 'draft' and currency.compare_amounts(o.amount_untaxed * layout['offer_vat'] / 100, o.amount_tax)">
+                    Steuerbetrag weicht vom Angebot mit <t t-out="('%g' % layout['offer_vat']).replace('.', ',')"/> % ab. Vor dem Buchen prüfen.
+                </div>
+            </t>
         </div>
     </template>
 
@@ -196,9 +212,40 @@
         </xpath>
     </template>
 
+    <!-- Retain native tax computations and labels, scope the amount format to SAB invoices. -->
+    <template id="sab_invoice_tax_totals" inherit_id="account.document_tax_totals" primary="True">
+        <xpath expr="//tr[hasclass('o_subtotal')]//span[@t-options]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':currency}</attribute>
+        </xpath>
+        <xpath expr="(//tr[hasclass('o_taxes')]//span[@t-options])[1]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':currency}</attribute>
+        </xpath>
+        <xpath expr="(//tr[hasclass('o_taxes')]//span[@t-options])[2]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':currency}</attribute>
+        </xpath>
+        <xpath expr="(//tr[hasclass('o_taxes')]//span[@t-options])[3]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':currency}</attribute>
+        </xpath>
+        <xpath expr="//span[contains(@t-out, 'cash_rounding_base_amount_currency')]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':currency}</attribute>
+        </xpath>
+        <xpath expr="//strong[contains(@t-out, 'total_amount_currency')]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':currency}</attribute>
+        </xpath>
+    </template>
+
     <!-- Use an independent child of the standard report. The UBL/CII primary
          template must still find its own web.external_layout in the original. -->
     <template id="sab_invoice_as_offer" inherit_id="account.report_invoice_document" primary="True" priority="900">
+        <xpath expr="//t[@t-call='account.document_tax_totals']" position="attributes">
+            <attribute name="t-call">sab_project.sab_invoice_tax_totals</attribute>
+        </xpath>
+        <xpath expr="//div[@id='total']//span[@t-options and contains(@t-out, 'payment_vals')]" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':o.currency_id}</attribute>
+        </xpath>
+        <xpath expr="//div[@id='total']//span[@t-field='o.amount_residual']" position="attributes">
+            <attribute name="t-options">{'widget':'sab_money','display_currency':o.currency_id}</attribute>
+        </xpath>
         <xpath expr="//t[@t-call='web.external_layout']" position="attributes">
             <attribute name="t-call">sab_project.sab_invoice_offer_layout</attribute>
         </xpath>

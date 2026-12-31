@@ -7,6 +7,7 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .sab_invoice_offer import proposal_preview
+from .sab_offer_amount_check import _money
 from .sab_delivery_invoice import _exact_delivery_share, _pending_ntg_outside_delivery
 from .sab_offer_calculation_group import checked_freight_line
 from .sab_production_dispatch import dispatch_quantity
@@ -158,6 +159,16 @@ class DispatchProposalPicking(models.Model):
             docs = linked._sab_invoice_deliveries().with_env(self.env)
         return self.env['sab.dispatch.proposal']._open(docs)
 
+    def action_sab_bill_delivery(self):
+        """One click for an unambiguous shipment. Always leave posting to accounting."""
+        self.ensure_one()
+        action = self.action_sab_dispatch_proposal()
+        proposal = self.env['sab.dispatch.proposal'].browse(action['res_id'])
+        if (proposal.blocked or proposal.requires_confirmation or not proposal.sab_offer_invoice_preview
+                or self._sab_active_invoice_links()):
+            return action
+        return proposal.action_prepare()
+
     def action_sab_invoice_selection(self):
         if not self or len(self) != len(set(self.ids)):
             raise ValidationError(_('Bitte offene Lieferscheine genau einmal auswählen.'))
@@ -166,6 +177,8 @@ class DispatchProposalPicking(models.Model):
             doc._sab_delivery_invoice_navigation_order()
             if doc.sab_billing_status != 'open':
                 raise ValidationError(_('%s ist nicht offen. Bitte nur offene Lieferscheine auswählen.') % doc.name)
+        if len(self) == 1:
+            return self.action_sab_bill_delivery()
         return self.env['sab.dispatch.proposal']._open(self)
 
     def action_sab_final_proposal(self):
@@ -190,6 +203,8 @@ class DispatchProposalPicking(models.Model):
             for i, doc in enumerate(docs):
                 row = doc._sab_dispatch_proposal_values(lock=lock and i == 0, preview=preview)
                 row['summary'] = '%s · %s\n%s' % (doc.name, order.name, row['summary'])
+                if row['review_warnings']:
+                    row['review_warnings'] = '%s · %s' % (doc.name, row['review_warnings'])
                 if row['blocked']:
                     row['blocked'] = '%s · %s' % (doc.name, row['blocked'])
                 values.append(row)
@@ -200,6 +215,7 @@ class DispatchProposalPicking(models.Model):
                     contract_net=currency.round(sum(v['contract_net'] for v in values)),
                     summary='\n\n'.join(v['summary'] for v in values),
                     blocked='\n'.join(v['blocked'] for v in values if v['blocked']) or False,
+                    review_warnings='\n'.join(v['review_warnings'] for v in values if v['review_warnings']) or False,
                     requires_confirmation=any(v['requires_confirmation'] for v in values),
                     scope=_digest('selection', [(v['picking_id'], v['scope']) for v in values]))
 
@@ -223,6 +239,9 @@ class DispatchProposalPicking(models.Model):
         reviews.with_env(self.env).check_access('read')
         origin = order.sudo()
         currency = order.currency_id
+        def money(amount):
+            return _money(amount, currency)
+
         existing = self._sab_active_invoice_links()
         if not final and (len(existing) > 1 or (existing and existing.state != 'draft')
                           or origin.sab_purchase_ntg_final_move_ids.filtered(lambda m: m.state != 'cancel')):
@@ -274,12 +293,12 @@ class DispatchProposalPicking(models.Model):
                     additions[row['cabinet_origin_id']] += amount
                     cabinet = headers.browse(row['cabinet_origin_id'])
                     notes.append(_('%(uv)s · %(ref)s · %(pos)s · %(net)s', uv=cabinet.description,
-                                   ref=review.name, pos=row['lv_position'], net=currency.format(amount)))
+                                   ref=review.name, pos=row['lv_position'], net=money(amount)))
                     minutes = row.get('minutes_per_unit') or 0
                     if minutes > 480:
                         warnings.append(_('%(uv)s · %(pos)s · %(minutes)s Minuten je Einheit. '
                                           'Mehr als acht Stunden. Zeit und Preis vor der Abrechnung prüfen.',
-                                          uv=cabinet.description, pos=row['lv_position'], minutes=minutes))
+                                          uv=cabinet.description, pos=row['lv_position'], minutes=('%g' % minutes).replace('.', ',')))
                 if selected and not sent:
                     warnings.append(_('%s ist beauftragt, der Kundenversand ist nicht belegt.') % review.name)
                 continue
@@ -298,7 +317,7 @@ class DispatchProposalPicking(models.Model):
                     if not cabinet:
                         raise ValidationError(_('Der Nachtrag gehört nicht zu diesem Auftrag.'))
                     notes.append(_('%(uv)s · %(pos)s · offen %(net)s vor Nachlass, nicht beauftragt.',
-                                   uv=cabinet.description, pos=row['lv_position'], net=currency.format(row['net'])))
+                                   uv=cabinet.description, pos=row['lv_position'], net=money(row['net'])))
                 evidence.append(pending)
             if status == 'open' and _pending_ntg_outside_delivery(review, origin, pending, headers, delivered):
                 pending_elsewhere = True
@@ -383,10 +402,10 @@ class DispatchProposalPicking(models.Model):
                                    uv=header.description, shipped=shipped, approved=approved))
             net = currency.round(basis + delta)
             if currency.compare_amounts(price, net):
-                warnings.append(_('%s · Differenz Angebot zu Auftrag %s.') % (header.description, currency.format(price - net)))
+                warnings.append(_('%s · Differenz Angebot zu Auftrag %s.') % (header.description, money(price - net)))
             notes.append(_('%(uv)s · %(ref)s · Angebot %(price)s · Auftrag %(basis)s + beauftragte Nachträge %(delta)s = %(net)s',
-                           uv=header.description, ref=revision.name, price=currency.format(price), basis=currency.format(basis),
-                           delta=currency.format(delta), net=currency.format(net)))
+                           uv=header.description, ref=revision.name, price=money(price), basis=money(basis),
+                           delta=money(delta), net=money(net)))
             evidence.append((header.id, header.description, revision.id, original.ids, price, net))
             totals.append(net)
             proposed.append(price)
@@ -408,7 +427,7 @@ class DispatchProposalPicking(models.Model):
                     totals.append(amount)
                     notes.append((_('Verbindliche Fracht in der geprüften Schlussrechnung (vor Verrechnung): %s')
                                   if final else _('Fracht zum letzten vollständig gebuchten Lieferschein: %s'))
-                                 % currency.format(amount))
+                                 % money(amount))
                     evidence.append(('freight', freight.id, amount))
                 else:
                     notes.append(_('Fracht gehört zum letzten vollständig gebuchten Lieferschein.'))
@@ -435,7 +454,7 @@ class DispatchProposalPicking(models.Model):
                     slips = bill.sudo()._sab_invoice_deliveries().with_env(self.env)
                     slips.check_access('read')
                     notes.append('%s · %s · %s' % (bill.name, ', '.join(slips.mapped('name')) or order.name,
-                                 currency.format(bill.amount_untaxed * (-1 if bill.move_type == 'out_refund' else 1))))
+                                 money(bill.amount_untaxed * (-1 if bill.move_type == 'out_refund' else 1))))
                 # Only posted evidence: creating the checked draft must not change its own scope.
                 evidence.append(('verified-final-net', history_posted, history_delta,
                     [(m.id, m.move_type, m.amount_untaxed) for m in
@@ -447,6 +466,7 @@ class DispatchProposalPicking(models.Model):
                     proposal_net=currency.round(sum(proposed)), contract_net=contract_net,
                     history_known=history_known, history_posted=history_posted, history_delta=history_delta,
                     summary='\n'.join(notes + warnings), blocked='\n'.join(blockers) or False,
+                    review_warnings='\n'.join(warnings) or False,
                     requires_confirmation=bool(warnings), scope=_digest(self.id, order.id, self.date_done,
                         self.move_ids.ids, source.id, final, evidence, bool(warnings), bool(blockers)))
 
@@ -460,8 +480,10 @@ class DispatchProposal(models.TransientModel):
     selection_ids = fields.Json(readonly=True)
     delivery_names = fields.Text(string='Lieferscheine', readonly=True)
     settled = fields.Boolean(readonly=True)
+    sab_delivery_overview = fields.Html(string='Abrechnungsumfang', readonly=True)
     sab_offer_invoice_preview = fields.Html(string='Rechnungspositionen', readonly=True)
     summary = fields.Text(readonly=True)
+    review_warnings = fields.Text(readonly=True)
     blocked = fields.Text(readonly=True)
     final = fields.Boolean(readonly=True)
     proposal_net = fields.Monetary(string='Angebotsstand netto', readonly=True)
@@ -490,7 +512,8 @@ class DispatchProposal(models.TransientModel):
         parts = [] if not final else None
         values = picking._sab_selection_values(final=final, preview=parts)
         if parts and not values['blocked']:
-            values['sab_offer_invoice_preview'] = proposal_preview(picking, parts, values['contract_net'])
+            values['sab_offer_invoice_preview'], values['sab_delivery_overview'] = proposal_preview(
+                picking, parts, values['contract_net'])
         settled = final and values['history_known'] and picking.sab_dispatch_order_id.currency_id.is_zero(
             values['history_delta']) and bool(values['history_posted'])
         wizard = super(DispatchProposal, clean).create(dict(

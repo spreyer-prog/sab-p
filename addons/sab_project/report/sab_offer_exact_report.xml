@@ -1,8 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- Same column grid for quotations, proposals and their customer invoices. -->
+    <template id="sab_customer_grid_head">
+        <thead>
+            <tr>
+                <th style="width:7%;" class="text-start">Pos.</th>
+                <th style="width:9%;" class="text-end">Menge</th>
+                <th style="width:6%;" class="text-start">Einh.</th>
+                <th style="width:9%;" class="text-center">NTG</th>
+                <th style="width:34%;" class="text-start">Bezeichnung</th>
+                <th style="width:17%;" class="text-end">Einzelpreis</th>
+                <th style="width:18%;" class="text-end">Gesamtpreis</th>
+            </tr>
+        </thead>
+    </template>
+
+    <template id="sab_customer_grid_cells">
+        <!-- Keep true LV references in Pos., with technical identifiers only in NTG. -->
+        <t t-set="ntg_ref" t-value="str(ref or '').strip().upper().startswith('NTG ')"/>
+        <td><span t-if="not ntg_ref" t-out="ref"/></td>
+        <td class="text-end"><span t-out="qty" t-options="{'widget':'float','precision':3 if round(qty, 2) != qty else 2}"/></td>
+        <td><span t-out="unit"/></td>
+        <td class="sab-ntg-ref">
+            <strong t-if="ntg_ref or is_ntg" t-out="ref if ntg_ref else 'NTG'"/>
+        </td>
+    </template>
+
+    <template id="sab_customer_grid_style">
+        <style>
+            .sab-offer-items { width:100%; table-layout:fixed; border-collapse:collapse; }
+            .sab-offer-items, .sab-offer-total { font-variant-numeric:tabular-nums; }
+            .sab-offer-items th, .sab-offer-items td { box-sizing:border-box; word-wrap:break-word; }
+            .sab-offer-items tr, .sab-offer-total { page-break-inside:avoid; }
+            .sab-offer-items .cabinet, .sab-offer-items .section { page-break-after:avoid; }
+            .sab-offer-items th { text-align:left; }
+            .sab-offer-items .text-end { text-align:right !important; }
+            .sab-offer-items .text-center, .sab-offer-items .sab-ntg-ref { text-align:center; }
+            .sab-offer-items .sab-ntg-ref { color:#075867; font-size:8.5pt; }
+            .sab-offer-items .sab-ntg-mark { display:block; font-size:7.8pt; line-height:1.22; margin-top:.5mm; color:#075867; }
+            .sab-offer-items td.sab-price, .sab-offer-total td.text-end,
+            .sab-invoice-offer #total .o_total_table td.text-end {
+                text-align:right !important; white-space:nowrap; padding-right:1mm !important;
+                padding-left:1mm !important; font-size:8.7pt;
+            }
+            .sab-cash { display:inline-block; white-space:nowrap; font-family:Arial, Helvetica, sans-serif; }
+            .sab-cash.sab-price-lg { font-size:7.6pt; }
+            .sab-cash.sab-price-xl { font-size:6.4pt; }
+        </style>
+    </template>
+
     <template id="report_sab_offer_exact">
         <t t-call="web.html_container">
             <t t-foreach="docs" t-as="o">
+                <!-- article selects Odoo's UTF-8 web.minimal_layout for each PDF body. -->
+                <div class="article" t-att-data-oe-model="o._name" t-att-data-oe-id="o.id" t-att-data-oe-lang="o.env.lang">
+                <t t-call="sab_project.sab_customer_grid_style"/>
+                <t t-set="money" t-value="{'widget':'sab_money','display_currency':o.currency_id}"/>
                 <t t-set="ntg_offer" t-value="o._sab_ntg_offer_data() if o.sab_purchase_ntg_review else False"/>
                 <t t-set="template" t-value="o.env['sab.offer.print.template'].browse(o.env.context.get('sab_offer_print_template_id')).exists() or o.env['sab.offer.print.template'].effective_template(o.company_id)"/>
                 <t t-set="customer" t-value="o.partner_id.commercial_partner_id"/>
@@ -25,15 +78,16 @@
                     .sab-offer-items th { border-bottom: 1.2px solid #000; padding: 1.5mm 1mm; font-size: 8pt; }
                     .sab-offer-items td { padding: 1.1mm 1mm; vertical-align: top; }
                     .sab-offer-items .section td { border-top: 1px solid #000; border-bottom: 1px solid #000; font-weight: bold; padding-top: 2mm; padding-bottom: 2mm; }
-                    .sab-offer-items .cabinet td { border: 1px solid #000; font-weight: bold; text-align: center; padding: 2mm; }
+                    .sab-offer-items .cabinet td { border: 1px solid #000; font-weight: bold; text-align: center; padding: 2mm 1mm; }
                     .sab-offer-ntg-note { border-left: 1mm solid #075867; padding: 1.5mm 3mm; margin-top: 3mm; }
                     .sab-offer-items .sab-new-ntg td { background: #eaf5f5; }
                     .sab-offer-items .sab-new-ntg td:first-child { border-left: 1mm solid #075867; font-weight: bold; }
-                    .sab-ntg-mark { display: inline-block; color: #075867; border: 1px solid #075867; font-size: 8pt; padding: 0 1mm; margin-right: 1mm; }
                     .sab-offer-total { width: 48%; margin-left: auto; margin-top: 5mm; border-collapse: collapse; }
                     .sab-offer-total.sab-ntg-total { width: 62%; page-break-inside: avoid; }
                     .sab-offer-total .sab-ntg-share { color: #075867; font-weight: bold; }
                     .sab-offer-total td { padding: 1mm 0; }
+                    .sab-offer-total td.text-end { width:36mm; vertical-align:bottom; }
+                    .sab-offer .sab-offer-items td, .sab-offer .sab-offer-items th { line-height:1.25; }
                     .sab-offer-total .grand td { border-top: 1px solid #000; font-weight: bold; }
                     .sab-offer-condition { display: table; width: 100%; margin-top: 4mm; page-break-inside: avoid; }
                     .sab-offer-condition .label { display: table-cell; width: 25%; font-weight: bold; vertical-align: top; padding-right: 4mm; }
@@ -108,22 +162,13 @@
                         <div t-if="template and template.intro_html" t-field="template.intro_html"/>
                         <div t-if="ntg_offer" class="sab-offer-ntg-note">
                             Dieses Gesamtangebot enthält den bisherigen Hauptauftrag und die gekennzeichneten Änderungen.
-                            <t t-if="ntg_offer['line_ids']">Neue Leistungen sind mit <strong>„NTG neu“</strong> gekennzeichnet.</t>
+                            <t t-if="ntg_offer['line_ids']">Neue Leistungen sind in der Spalte <strong>NTG</strong> nummeriert.</t>
                             <t t-if="ntg_offer['increases']">Bei Mehrmengen gilt der bisherige Einzelpreis.</t>
                         </div>
                     </div>
 
                     <table class="sab-offer-items">
-                        <thead>
-                            <tr>
-                                <th style="width:10%;" class="text-start">Pos.</th>
-                                <th style="width:10%;" class="text-end">Menge</th>
-                                <th style="width:8%;" class="text-start">Einh.</th>
-                                <th style="width:44%;" class="text-start">Bezeichnung</th>
-                                <th style="width:14%;" class="text-end">Einzelpreis</th>
-                                <th style="width:14%;" class="text-end">Gesamtpreis</th>
-                            </tr>
-                        </thead>
+                        <t t-call="sab_project.sab_customer_grid_head"/>
                         <tbody>
                             <t t-if="o.sab_calculation_line_ids">
                                 <t t-set="position" t-value="0"/>
@@ -133,10 +178,11 @@
                                             <td></td>
                                             <td class="text-end"><span t-out="line.quantity if line.line_type == 'section' else ''"/></td>
                                             <td></td>
+                                            <td></td>
                                             <td><span t-out="line.description"/></td>
                                             <td></td>
-                                            <td class="text-end nowrap">
-                                                <span t-out="line.cabinet_total if line.line_type == 'cabinet' else line.section_total" t-options="{'widget':'monetary','display_currency':o.currency_id}"/>
+                                            <td class="sab-price">
+                                                <span t-out="line.cabinet_total if line.line_type == 'cabinet' else line.section_total" t-options="money"/>
                                             </td>
                                         </tr>
                                     </t>
@@ -145,25 +191,26 @@
                                         <t t-set="new_ntg" t-value="ntg_offer and line.id in ntg_offer['line_ids']"/>
                                         <t t-set="increase" t-value="ntg_offer and ntg_offer['increases'].get(line.id)"/>
                                         <tr t-att-class="'sab-new-ntg' if new_ntg or increase else False">
-                                            <td><span t-out="line.lv_position or line.schematic_reference or position"/></td>
-                                            <td class="text-end"><span t-out="line.quantity" t-options="{'widget':'float','precision':3 if new_ntg or increase else 2}"/></td>
-                                            <td t-if="new_ntg or increase"><span t-out="ntg_offer['units'][line.id]"/></td>
-                                            <td t-else="">St.</td>
+                                            <t t-call="sab_project.sab_customer_grid_cells">
+                                                <t t-set="ref" t-value="line.lv_position or line.schematic_reference or position"/>
+                                                <t t-set="is_ntg" t-value="new_ntg or line.is_ntg"/>
+                                                <t t-set="qty" t-value="line.quantity"/>
+                                                <t t-set="unit" t-value="ntg_offer['units'][line.id] if new_ntg or increase else 'St.'"/>
+                                            </t>
                                             <td>
-                                                <strong t-if="new_ntg" class="sab-ntg-mark">NTG neu</strong>
+                                                <span t-out="line.description or (line.calculation_item_id and line.calculation_item_id.name) or ''"/>
                                                 <div t-if="increase" class="sab-ntg-mark">
                                                     Mehrmenge +<span t-out="increase['quantity']" t-options="{'widget':'float','precision':3}"/>
                                                     <span t-out="ntg_offer['units'][line.id]"/>
                                                     zum bisherigen Einzelpreis (bisher <span t-out="increase['base_quantity']" t-options="{'widget':'float','precision':3}"/>)
                                                 </div>
-                                                <span t-out="line.description or (line.calculation_item_id and line.calculation_item_id.name) or ''"/>
                                             </td>
-                                            <td class="text-end nowrap"><span t-out="line.unit_recommended_net_price" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
-                                            <td class="text-end nowrap"><span t-out="line.recommended_net_price" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
+                                            <td class="sab-price"><span t-out="line.unit_recommended_net_price" t-options="money"/></td>
+                                            <td class="sab-price"><span t-out="line.recommended_net_price" t-options="money"/></td>
                                         </tr>
                                     </t>
                                     <tr t-elif="line.line_type == 'info'">
-                                        <td></td><td></td><td></td><td colspan="3"><em t-out="line.description"/></td>
+                                        <td></td><td></td><td></td><td></td><td colspan="3"><em t-out="line.description"/></td>
                                     </tr>
                                 </t>
                             </t>
@@ -172,9 +219,10 @@
                                     <td><span t-out="line_index + 1"/></td>
                                     <td class="text-end"><span t-out="line.product_uom_qty"/></td>
                                     <td><span t-out="line.product_uom_id.name or ''"/></td>
+                                    <td></td>
                                     <td><span t-field="line.name"/></td>
-                                    <td class="text-end nowrap"><span t-field="line.price_unit" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
-                                    <td class="text-end nowrap"><span t-field="line.price_subtotal" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
+                                    <td class="sab-price"><span t-field="line.price_unit" t-options="money"/></td>
+                                    <td class="sab-price"><span t-field="line.price_subtotal" t-options="money"/></td>
                                 </tr>
                             </t>
                         </tbody>
@@ -184,28 +232,28 @@
                         <t t-if="ntg_offer">
                             <tr t-if="o.sab_object_discount_amount or o.sab_transport_cost">
                                 <td>Alle Positionen netto</td>
-                                <td class="text-end"><span t-out="o.sab_offer_subtotal" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
+                                <td class="text-end"><span t-out="o.sab_offer_subtotal" t-options="money"/></td>
                             </tr>
                             <tr class="sab-ntg-share">
                                 <td><t t-if="ntg_offer['increases']">Davon Mehrmengen<t t-if="ntg_offer['line_ids']"> und neue Nachträge</t> netto</t><t t-else="">Neue Nachträge netto</t> <small t-if="o.sab_object_discount_amount">(enthalten, vor Objektnachlass)</small><small t-else="">(enthalten)</small></td>
-                                <td class="text-end"><span t-out="ntg_offer['net']" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
+                                <td class="text-end"><span t-out="ntg_offer['net']" t-options="money"/></td>
                             </tr>
                             <tr t-if="o.sab_object_discount_amount">
                                 <td>Objektnachlass</td>
-                                <td class="text-end"><span t-out="-o.sab_object_discount_amount" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
+                                <td class="text-end"><span t-out="-o.sab_object_discount_amount" t-options="money"/></td>
                             </tr>
                             <tr t-if="o.sab_transport_cost">
                                 <td>Transportkosten</td>
-                                <td class="text-end"><span t-out="o.sab_transport_cost" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td>
+                                <td class="text-end"><span t-out="o.sab_transport_cost" t-options="money"/></td>
                             </tr>
-                            <tr><td>Gesamtnetto</td><td class="text-end"><span t-out="o.sab_offer_net_total" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td></tr>
+                            <tr><td>Gesamtnetto</td><td class="text-end"><span t-out="o.sab_offer_net_total" t-options="money"/></td></tr>
                         </t>
                         <t t-else="">
-                            <tr><td>Nettobetrag:</td><td class="text-end"><span t-out="o.sab_offer_net_total if o.sab_calculation_line_ids else o.amount_untaxed" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td></tr>
-                            <tr t-if="o.sab_transport_cost"><td>Transportkosten:</td><td class="text-end"><span t-out="o.sab_transport_cost" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td></tr>
+                            <tr><td>Nettobetrag:</td><td class="text-end"><span t-out="o.sab_offer_net_total if o.sab_calculation_line_ids else o.amount_untaxed" t-options="money"/></td></tr>
+                            <tr t-if="o.sab_transport_cost"><td>Transportkosten:</td><td class="text-end"><span t-out="o.sab_transport_cost" t-options="money"/></td></tr>
                         </t>
-                        <tr><td>zuzüglich MwSt. <span t-out="o.sab_vat_rate"/> %:</td><td class="text-end"><span t-out="o.sab_offer_vat_total if o.sab_calculation_line_ids else o.amount_tax" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td></tr>
-                        <tr class="grand"><td>Gesamtbetrag:</td><td class="text-end"><span t-out="o.sab_offer_gross_total if o.sab_calculation_line_ids else o.amount_total" t-options="{'widget':'monetary','display_currency':o.currency_id}"/></td></tr>
+                        <tr><td>zuzüglich MwSt. <span t-out="('%g' % o.sab_vat_rate).replace('.', ',')"/> %:</td><td class="text-end"><span t-out="o.sab_offer_vat_total if o.sab_calculation_line_ids else o.amount_tax" t-options="money"/></td></tr>
+                        <tr class="grand"><td>Gesamtbetrag:</td><td class="text-end"><span t-out="o.sab_offer_gross_total if o.sab_calculation_line_ids else o.amount_total" t-options="money"/></td></tr>
                     </table>
 
                     <div class="sab-offer-condition" t-if="(template and template.scope_html) or o.sab_service_description">
@@ -253,6 +301,7 @@
                         <h2>Allgemeine Verkaufsbedingungen</h2>
                         <div t-field="template.terms_html"/>
                     </div>
+                </div>
                 </div>
             </t>
         </t>

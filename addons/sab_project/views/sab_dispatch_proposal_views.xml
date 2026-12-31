@@ -10,49 +10,54 @@
                 <field name="currency_id" invisible="1"/>
                 <field name="requires_confirmation" invisible="1"/>
                 <field name="history_known" invisible="1"/>
-                <group>
-                    <field name="delivery_names" string="Lieferscheine" readonly="1" class="text-break"/>
-                </group>
-                <div class="alert alert-info" role="status" invisible="settled">
-                    <strong invisible="final">Ausgewählte Lieferscheine mit zugehörigen Nachträgen</strong>
-                    <strong invisible="not final">Schlussrechnung für den gesamten Auftrag einschließlich beauftragter Nachträge</strong>
-                    <div invisible="final">Die Auswahl ergibt einen Rechnungsentwurf pro Auftrag.</div>
-                    <div invisible="not final">Bereits abgerechnete Beträge sind berücksichtigt.</div>
-                    <div>Die Buchung erfolgt erst nach gesonderter Prüfung.</div>
+                <div class="d-flex flex-wrap gap-2 mb-2 align-items-baseline">
+                    <strong invisible="final">Verteiler laut Lieferschein</strong>
+                    <strong invisible="not final or settled">Schlussrechnung</strong>
+                    <strong invisible="not settled">Schlussaufstellung</strong>
+                    <field name="delivery_names" nolabel="1" readonly="1" class="oe_inline text-break"/>
                 </div>
-                <div class="alert alert-info" role="status" invisible="not settled or blocked">
-                    <strong>Schlussaufstellung für den Gesamtauftrag</strong>
-                    <div>Der rechnerische Restbetrag ist null. Der Ausdruck erzeugt keine neue Rechnung und keine Buchung.</div>
+                <div class="alert alert-warning" role="alert" invisible="not blocked">
+                    <field name="blocked" nolabel="1" class="w-100"/>
                 </div>
-                <field name="summary" nolabel="1" class="w-100"/>
-                <group col="4">
-                    <field name="proposal_net"/>
-                    <field name="contract_net"/>
+                <div class="alert alert-info py-2" role="status" invisible="not final or blocked">
+                    <div invisible="settled">Bereits abgerechnete Beträge sind berücksichtigt.</div>
+                    <div invisible="not settled">Der Restbetrag ist null. Der Ausdruck erzeugt keine neue Rechnung.</div>
+                </div>
+                <field name="sab_delivery_overview" nolabel="1" readonly="1" class="w-100" invisible="not sab_delivery_overview"/>
+                <div class="alert alert-warning py-2 mb-2" role="alert" invisible="not requires_confirmation or blocked">
+                    <strong>Abweichungen vor dem Fortfahren prüfen</strong>
+                    <field name="review_warnings" nolabel="1" readonly="1" class="w-100"/>
+                </div>
+                <group invisible="not requires_confirmation or blocked">
+                    <field name="reason" string="Prüfvermerk" placeholder="Welche Unterlagen und Abweichungen wurden geprüft?"/>
+                    <field name="confirmed" string="Abweichungen geprüft und beauftragten Umfang bestätigt"/>
                 </group>
+                <notebook>
+                    <page name="sab_delivery_items" string="Rechnungspositionen" invisible="not sab_offer_invoice_preview">
+                        <field name="sab_offer_invoice_preview" nolabel="1" readonly="1" class="w-100"/>
+                    </page>
+                    <page name="sab_delivery_evidence" string="Angebotsvergleich und Versand">
+                        <group col="4">
+                            <field name="proposal_net" string="Vergleichsangebot netto"/>
+                            <field name="contract_net" string="Beauftragt inkl. Nachträge netto"/>
+                        </group>
+                        <field name="summary" nolabel="1" class="w-100"/>
+                    </page>
+                </notebook>
                 <group invisible="not final or not history_known" col="4">
                     <field name="history_posted"/>
                     <field name="history_delta"/>
                 </group>
-                <div class="text-muted" invisible="not final or not history_known">
-                    Der Vertragsabgleich zeigt den noch abzurechnenden Betrag. Offene Zahlungen ergeben sich aus den Rechnungsbelegen.
-                </div>
                 <div class="alert alert-warning" role="status" invisible="not final or history_known or blocked">
                     Bereits abgerechnete Beträge sind nicht eindeutig nachgewiesen. Kein Restbetrag wird angenommen.
                 </div>
-                <div class="alert alert-warning" role="alert" invisible="not blocked">
-                    <field name="blocked" nolabel="1"/>
-                </div>
-                <group invisible="not requires_confirmation or blocked">
-                    <field name="reason" placeholder="Abweichungen und geprüfte Unterlagen angeben"/>
-                    <field name="confirmed"/>
-                </group>
                 <footer>
                     <button name="action_prepare" type="object" string="Rechnungsentwurf öffnen"
                             class="btn-primary" groups="account.group_account_invoice,base.group_system"
-                            invisible="settled or blocked or (requires_confirmation and (not confirmed or not reason))"/>
+                            invisible="settled or blocked"/>
                     <button name="action_prepare" type="object" string="Schlussaufstellung drucken"
                             class="btn-primary" groups="account.group_account_invoice,base.group_system"
-                            invisible="not settled or blocked or (requires_confirmation and (not confirmed or not reason))"/>
+                            invisible="not settled or blocked"/>
                     <button string="Schließen" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>
@@ -65,7 +70,7 @@
         <field name="arch" type="xml">
             <xpath expr="//header/button[@name='action_sab_view_cabinet_returns']" position="before">
                 <field name="sab_dispatch_proposal_required" invisible="1" groups="account.group_account_invoice,base.group_system"/>
-                <button name="action_sab_dispatch_proposal" type="object" string="Lieferschein abrechnen"
+                <button name="action_sab_bill_delivery" type="object" string="Lieferschein abrechnen"
                         class="btn-primary" groups="account.group_account_invoice,base.group_system"
                         invisible="state != 'done' or return_id or not sab_dispatch_order_id or sab_billing_status != 'open'"/>
                 <button name="action_sab_dispatch_proposal" type="object" string="Entwurf prüfen"

@@ -483,8 +483,18 @@ class DeliveryInvoice(models.Model):
         delivery_day = max(dates.values())
         rows = self.env['sale.order.line'].browse(list(expected))
         rows.check_access('read')
+        # Keep the native journal/EDI rows linked separately, in the same order as
+        # the customer offer. Put increases immediately after their base position.
+        def offer_sequence(line):
+            source = line.sab_calculation_source_line_id
+            base = source.sab_purchase_ntg_origin_line_id or source
+            cabinet = base.parent_cabinet_id
+            cabinet = cabinet.sab_purchase_ntg_origin_line_id or cabinet
+            return (bool(line.sab_generated_freight), cabinet.sequence or 0, cabinet.id or 0,
+                    base.sequence or 0, base.id or 0, bool(source.sab_increase_material_id), line.id)
+
         prepared = {}
-        for n, line in enumerate(rows, 1):
+        for n, line in enumerate(rows.sorted(offer_sequence), 1):
             qty, net = expected[line.id][1:]
             kwargs = {}
             if line.order_id.sab_purchase_ntg_review:
