@@ -10,6 +10,18 @@ if (os.environ.get('ODOO_STAGE') not in ('dev', 'development')
     raise RuntimeError('Only the disposable SAB-P development branch is allowed')
 logging.getLogger('odoo.addons.sab_project.tests.quote_to_xrechnung').setLevel(logging.INFO)
 tests = [
+    'TestMaterialControl.test_native_purchase_extra_ntg_review_workflow',
+    'TestMaterialControl.test_ntg_supplier_change_after_approved_quantity_increase',
+    'TestSabOrderDashboard.test_buyer_corrects_contact_and_finds_supplier_type',
+    'TestSabStandardPurchaseBridge.test_free_stock_dashboard_dispatch_to_two_receipts',
+    'TestSabStandardPurchaseBridge.test_explicit_free_stock_extra_native_receipt_and_return',
+    'TestMaterialControl.test_cabinet_evaluation_complete_project_time_comparison',
+    'TestMaterialControl.test_cabinet_evaluation_open_order_value_tracks_native_partial_receipt',
+    'TestMaterialControl.test_cabinet_evaluation_unordered_and_stock_covered_demand',
+    'TestMaterialControl.test_cabinet_evaluation_project_material_includes_unassigned_lv',
+    'TestMaterialControl.test_cabinet_evaluation_readable_zero_time_and_unassigned_cabinet',
+    'TestMaterialControl.test_native_purchase_ntg_multiple_same_material_components',
+    'TestSabSecurityPermissions.test_cost_evidence_has_no_direct_user_access',
     'TestMaterialControl.test_native_purchase_ntg_mail_offer_without_billing',
     'TestMaterialControl.test_verified_delivery_opens_complete_draft',
     'TestMaterialControl.test_uv66_delivery_ntg_then_final',

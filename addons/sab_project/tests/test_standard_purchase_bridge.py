@@ -2211,6 +2211,67 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             self.assertEqual(sum(free.mapped('quantity_free_stock')), expected)
         self.assertFalse(target.invoice_ids)
 
+    def test_free_stock_dashboard_dispatch_to_two_receipts(self):
+        """A project-free order leaves the dashboard through its actual dispatch callback."""
+        from unittest.mock import patch
+        from ..models.sab_vendor_contact import DEV_KEY, _development
+
+        self.supplier.partner_id.write({
+            'street': 'Testweg 1', 'zip': '12345', 'city': 'Teststadt',
+            'country_id': self.env.ref('base.de').id,
+            'property_supplier_payment_term_id': self.env.ref('account.account_payment_term_immediate').id,
+        })
+        inbox = self.supplier.partner_id.email
+        if _development(self.env):
+            inbox = 'sandbox@example.invalid'
+            self.env['ir.config_parameter'].sudo().set_param(DEV_KEY, inbox)
+        self.env.user.sudo().email = 'buyer@example.invalid'
+        order = self.env['purchase.order'].browse(self.supplier.action_sab_create_free_purchase_order()['res_id'])
+        add = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        self.assertFalse(add.usage)
+        add.write({'article_id': self.supplier_product.id, 'usage': 'stock', 'quantity': 2, 'price_unit': 25})
+        add.action_add()
+        self.assertEqual(order.sab_dashboard_usage_code, 'stock')
+        self.assertFalse(order.sab_project_ids or order.sab_procurement_bom_ids)
+        self.assertAlmostEqual(order.amount_untaxed, 50.0, places=2)
+        choice = order.with_context(sab_order_dashboard=True).action_sab_choose_order()
+        wizard = self.env[choice['res_model']].browse(choice['res_id'])
+        # Use the normal order validation, outbox, attachment binding and status callback.
+        # Neither an SMTP request nor a direct write to the order's sent flag is needed.
+        with (
+            patch.object(type(self.env['ir.actions.report']), '_render_qweb_pdf',
+                         return_value=(b'%PDF-1.4 SYN', 'pdf')),
+            patch.object(type(self.env['mail.mail']), 'send_after_commit') as outbox,
+        ):
+            wizard.action_mail()
+            outbox.assert_called_once()
+            self.assertEqual(order.sab_dashboard_status_code, 'pending')
+            self.assertFalse(order.sab_order_sent_at)
+            mail = order.sudo().sab_order_mail_id
+            self.assertEqual(mail._prepare_outgoing_list()[0]['email_to_normalized'], [inbox])
+            mail.write({'state': 'sent'})
+            mail._postprocess_sent_message([], [inbox])
+            self.assertEqual(order.sab_dashboard_status_code, 'ordered')
+            self.assertTrue(order.sab_order_sent_at)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_mail()
+            outbox.assert_called_once()
+
+        for idx, status in enumerate(('partial', 'completed'), 1):
+            receipt = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+            self.assertEqual(receipt.line_ids.open_qty, 3 - idx)
+            receipt.delivery_note = 'SYN-WE-LAGER-%s' % idx
+            receipt.line_ids.delivery_qty = 1
+            receipt.action_book()
+            self.assertEqual(order.order_line.qty_received, idx)
+            self.assertEqual(order.sab_dashboard_status_code, status)
+            self.assertFalse(order.sab_project_ids or order.sab_procurement_bom_ids or order.invoice_ids)
+        moves = self.env['sab.stock.movement'].sudo().search([
+            ('odoo_stock_move_id', 'in', order.order_line.move_ids.ids), ('odoo_bridge_event', '=', 'receipt'),
+        ])
+        self.assertEqual(sum(moves.mapped('quantity')), 2)
+        self.assertFalse(moves.mapped('project_id'))
+
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields

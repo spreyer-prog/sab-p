@@ -19,7 +19,13 @@ def new_test_company(batch):
     if data.company != company or data.company.currency_id != euro:
         raise RuntimeError('Expected the new company in EUR')
     de = data.ref('base.de')
-    data.company.partner_id.write({'country_id': de.id, 'state_id': False})
+    # Synthetic sender for the new, isolated EUR sandbox only. Existing companies
+    # and real addresses must never be overwritten by a module update.
+    data.company.partner_id.write({
+        'country_id': de.id, 'state_id': False, 'city': 'Bonn', 'zip': '53111',
+        'street': 'Prüfstraße 1', 'email': 'sender@example.invalid',
+        'phone': '+49 228 000000', 'vat': 'DE123456788',
+    })
     tax_domain = [('company_id', '=', company.id), ('amount_type', '=', 'percent'),
                   ('type_tax_use', '=', 'sale'), ('amount', '=', 19)]
     if not data['account.tax'].search_count(tax_domain):

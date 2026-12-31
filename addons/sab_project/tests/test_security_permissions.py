@@ -42,6 +42,17 @@ class TestSabSecurityPermissions(TransactionCase):
         self.assertFalse(self.env["sab.time.entry"].with_user(self.release_user).has_access("read"))
         self.assertFalse(self.env["sab.employee.feedback"].with_user(self.release_user).has_access("read"))
 
+    def test_cost_evidence_has_no_direct_user_access(self):
+        # Only the checked workflows may read or record this evidence with sudo.
+        for model in ("sab.labor.cost.evidence", "sab.direct.cost.evidence", "sab.finished.finance.review"):
+            acl = self.env.ref("sab_project.access_%s_internal" % model.replace(".", "_")).sudo()
+            self.assertEqual(acl.model_id.model, model)
+            for user in (self.normal_user, self.env.ref("base.user_admin")):
+                records = self.env[model].with_user(user)
+                for mode in ("read", "write", "create", "unlink"):
+                    with self.subTest(model=model, uid=user.id, mode=mode):
+                        self.assertFalse(records.has_access(mode))
+
     def test_employee_can_read_only_own_profile(self):
         self.assertTrue(self.normal_profile.with_user(self.normal_user).has_access("read"))
         self.assertFalse(self.other_profile.with_user(self.normal_user).has_access("read"))
