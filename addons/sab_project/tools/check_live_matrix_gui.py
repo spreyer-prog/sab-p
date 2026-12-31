@@ -1436,6 +1436,7 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         commission = read(request, 'stock.move', [data['commission_move']], ['state', 'quantity'])[data['commission_move']]
         assert commission['state'] == 'done' and commission['quantity'] == data['material_quantity']
         expect(page.locator('button[name="action_sab_invoice_picking"]:visible')).to_have_count(0)
+        expect(page.locator('button[name="action_sab_bill_delivery"]:visible')).to_have_count(0)
         expect(page.locator('button[name="action_sab_dispatch_proposal"]:visible')).to_have_count(0)
         page.screenshot(path=str(evidence / 'stored-delivery-booked.png'), full_page=True)
         print('LIVE_STORED_DELIVERY_PASS: material and labor value, one native receipt, reserve and deliver, no automatic invoice')
@@ -1454,8 +1455,9 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         request = context.request
         page.goto(production_url)
         page.locator('button[name="action_sab_dispatch_document"]:visible').click()
-        create = page.locator('button[name="action_sab_dispatch_proposal"]:visible')
+        create = page.locator('button[name="action_sab_bill_delivery"]:visible')
         expect(create).to_have_count(1)
+        expect(page.locator('button[name="action_sab_dispatch_proposal"]:visible')).to_have_count(0)
         assert not invoices(request)
         create.click()
         proposal = page.locator('.modal:visible').filter(has=page.locator('.o_field_widget[name="delivery_names"]'))
@@ -1467,7 +1469,16 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         reason_field = proposal.locator('.o_field_widget[name="reason"] textarea:visible')
         expect(reason_field).to_have_count(1)
         prepare = proposal.locator('button[name="action_prepare"]:visible')
-        expect(prepare).to_have_count(0)
+        # The current view keeps Prepare visible; the server must reject
+        # submission without a reason and explicit confirmation.
+        expect(prepare).to_have_count(1)
+        prepare.click()
+        rejection = page.locator('.modal:visible').filter(has_text='Bitte Abweichungen prüfen, begründen und bestätigen.')
+        expect(rejection).to_have_count(1)
+        assert not invoices(request)
+        rejection.locator('button.btn-primary:visible').click()
+        expect(rejection).to_have_count(0)
+        expect(proposal).to_have_count(1)
         reason_field.fill(reason)
         proposal.locator('.o_field_widget[name="confirmed"] input[type="checkbox"]').check()
         expect(prepare).to_have_count(1)
@@ -1497,6 +1508,7 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         page.goto(production_url)
         page.locator('button[name="action_sab_dispatch_document"]:visible').click()
         expect(create).to_have_count(0)
+        expect(page.locator('button[name="action_sab_dispatch_proposal"]:visible')).to_have_count(0)
         page.locator('button[name="action_sab_open_existing_delivery_invoice"]:visible').click()
         expect(page.locator('.o_form_view:visible')).to_have_count(1)
         assert invoices(request) == ids
