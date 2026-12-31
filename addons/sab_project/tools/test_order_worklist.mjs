@@ -151,3 +151,61 @@ test("quantity clarification is a separate status and preserves additional deliv
     assert.ok(component.statusTabs.some(tab => tab.name === "failed"));
     assert.deepEqual(component.state.rows, [{ id: 7 }]);
 });
+
+
+test("combined refresh reloads real order model and preserves independent search filters", async () => {
+    const w = worklistFixture();
+    let loads = 0;
+    w.env = { model: { load: async () => { loads++; } },
+        searchModel: fixture(["active_work", "late"]) };
+    await w.applyWorklistFilters();
+    await w.refreshAll();
+    assert.equal(loads, 1);
+    assert.deepEqual(Array.from(w.calls[1][2]), [0, "MA-123", "oldest"]);
+    assert.deepEqual(activeNames(w.env.searchModel), ["active_work", "late"]);
+    assert.equal(w.state.ordersError, false);
+    assert.equal(w.state.reloadingOrders, false);
+});
+test("failed order reload is visible without losing the updated upper queue; retry clears warning", async () => {
+    const w = worklistFixture();
+    w.env = { model: { load: async () => { throw Error("offline"); } } };
+    await w.refreshAll();
+    assert.equal(w.state.rows[0].id, 9);
+    assert.equal(w.state.ordersError, true);
+    assert.equal(w.state.reloadingOrders, false);
+    w.env.model.load = async () => {};
+    await w.refreshAll();
+    assert.equal(w.state.ordersError, false);
+});
+test("combined refresh does not overlap another refresh or run after unmount", async () => {
+    const w = worklistFixture();
+    let loads = 0, release;
+    w.env = { model: { load: () => { loads++; return new Promise(resolve => { release = resolve; }); } } };
+    const pending = w.refreshAll();
+    await w.refreshAll();
+    assert.equal(loads, 1);
+    release();
+    await pending;
+    w.active = false;
+    await w.refreshAll();
+    assert.equal(loads, 1);
+});
+test("returning from a worklist dialog reloads both real orders and independent upper queue", async () => {
+    const w = worklistFixture();
+    let close, loads = 0;
+    w.env = { model: { load: async () => { loads++; } } };
+    const original = w.orm.call;
+    w.orm.call = async (...args) => args[0] === "sab.project.bom" ? { target: "new" } : original(...args);
+    w.action = { doAction: async (_action, options) => { close = options.onClose; } };
+    await w.openPackage(7);
+    assert.equal(loads, 0);
+    const previous = w.calls.length;
+    await close();
+    assert.equal(loads, 1);
+    assert.equal(w.calls.length, previous + 1);
+    await close({ noReload: true });
+    assert.equal(loads, 1);
+    w.active = false;
+    await close();
+    assert.equal(loads, 1);
+});

@@ -30,7 +30,8 @@ export class SabProcurementWorklist extends Component {
         this.orm = useService("orm");
         this.action = useService("action");
         this.state = useState({ rows: [], total: 0, offset: 0, page_size: 20,
-            loading: true, error: false, opening: false, statusRevision: 0,
+            loading: true, error: false, opening: false, reloadingOrders: false,
+            ordersError: false, statusRevision: 0,
             query: "", sort: "newest", queryInput: "", sortInput: "newest" });
         useBus(this.env.searchModel, "update", () => { this.state.statusRevision++; });
         this.generation = 0;
@@ -39,7 +40,7 @@ export class SabProcurementWorklist extends Component {
             this.active = true;
             this.refresh();
             this.timer = setInterval(() => {
-                if (!this.state.loading && !this.state.opening) {
+                if (!this.state.loading && !this.state.opening && !this.state.reloadingOrders) {
                     this.refresh(this.state.offset, false);
                 }
             }, 30000);
@@ -66,6 +67,27 @@ export class SabProcurementWorklist extends Component {
             }
         } finally {
             if (this.active && generation === this.generation) this.state.loading = false;
+        }
+    }
+
+    async refreshOrders() {
+        try {
+            // ListController publishes its native relational model via useSubEnv.
+            // Use the same reload as native view buttons, not a new action/search.
+            await this.env.model.load();
+            if (this.active) this.state.ordersError = false;
+        } catch {
+            if (this.active) this.state.ordersError = true;
+        }
+    }
+
+    async refreshAll() {
+        if (!this.active || this.state.reloadingOrders) return;
+        this.state.reloadingOrders = true;
+        try {
+            await Promise.all([this.refresh(), this.refreshOrders()]);
+        } finally {
+            if (this.active) this.state.reloadingOrders = false;
         }
     }
 
@@ -133,14 +155,20 @@ export class SabProcurementWorklist extends Component {
     async openAction(id, method, context = {}, args = []) {
         if (this.state.opening) return;
         this.state.opening = true;
+        let closed = false;
         try {
             const action = await this.orm.call("sab.project.bom", method, [[id], ...args],
                 { context: { ...this.props.context, ...context } });
-            if (this.active) await this.action.doAction(action);
+            if (this.active) await this.action.doAction(action, {
+                onClose: info => {
+                    closed = true;
+                    if (this.active) return info?.noReload ? this.refresh() : this.refreshAll();
+                },
+            });
         } finally {
             if (this.active) {
                 this.state.opening = false;
-                this.refresh();
+                if (!closed) this.refresh();
             }
         }
     }

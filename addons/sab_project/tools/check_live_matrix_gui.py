@@ -304,6 +304,14 @@ def exercise_receipt_workflow(browser, base, expect, evidence, fixture):
             return buyer_page.locator('tr.o_data_row').filter(
                 has=buyer_page.get_by_text(data['name'], exact=True))
 
+        def refresh_dashboard():
+            refresh = buyer_page.get_by_role('button', name='Alles aktualisieren', exact=True)
+            expect(refresh).to_be_enabled()
+            refresh.click()
+            expect(refresh).to_be_enabled()
+            expect(buyer_page.get_by_role('button', name='Offene Vorgänge', exact=True)).to_have_attribute('aria-pressed', 'true')
+            expect(buyer_page.locator('#sab_worklist_query')).to_have_value('SYN-GUI-KEEP')
+
         def open_overview():
             row = dashboard_row()
             expect(row).to_have_count(1)
@@ -338,6 +346,11 @@ def exercise_receipt_workflow(browser, base, expect, evidence, fixture):
         buyer_page.goto(f'/odoo/action-{data["dashboard"]}')
         open_overview()
         buyer_page.screenshot(path=str(evidence / 'receipt-buyer-overview.png'), full_page=True)
+        buyer_page.goto(f'/odoo/action-{data["dashboard"]}')
+        expect(dashboard_row()).to_have_count(1)
+        buyer_page.locator('#sab_worklist_query').fill('SYN-GUI-KEEP')
+        buyer_page.locator('.o_sab_procurement_worklist form').get_by_role('button', name='Suchen', exact=True).click()
+        expect(buyer_page.locator('.o_sab_procurement_worklist')).to_contain_text('Keine Treffer im offenen Arbeitsvorrat')
         dialog = open_receipt(data['picking'])
         expect(dialog.locator('tr.o_data_row')).to_have_count(2)
         dialog.locator('.o_field_widget[name="delivery_note"] input').fill('SYN-GUI-RECEIPT-1')
@@ -351,6 +364,10 @@ def exercise_receipt_workflow(browser, base, expect, evidence, fixture):
         page.screenshot(path=str(evidence / 'receipt-partial-before-booking.png'), full_page=True)
         book(dialog, 'action_book_partial')
         quantities([2, 1], [0, 2], 'partial')
+        refresh_dashboard()
+        expect(dashboard_row().locator('td[name="sab_dashboard_full_lines"]')).to_have_text('1')
+        expect(dashboard_row().locator('td[name="sab_dashboard_open_lines"]')).to_have_text('1')
+        buyer_page.screenshot(path=str(evidence / 'receipt-buyer-refreshed-partial.png'), full_page=True)
         remaining = rpc(warehouse.request, '/web/dataset/call_kw/stock.picking/search_read', {
             'model': 'stock.picking', 'method': 'search_read',
             'args': [[['origin', '=', data['name']], ['picking_type_code', '=', 'incoming'],
@@ -364,8 +381,11 @@ def exercise_receipt_workflow(browser, base, expect, evidence, fixture):
         page.screenshot(path=str(evidence / 'receipt-rest-before-booking.png'), full_page=True)
         book(dialog, 'action_book_full')
         quantities([2, 3], [0, 0], 'completed')
-        buyer_page.goto(f'/odoo/action-{data["dashboard"]}')
+        refresh_dashboard()
+        expect(dashboard_row()).to_have_count(0)
         buyer_page.get_by_role('button', name='Vollständig geliefert', exact=True).click()
+        expect(buyer_page.locator('#sab_worklist_query')).to_have_value('SYN-GUI-KEEP')
+        print('LIVE_ORDER_DASHBOARD_REFRESH_PASS: separate warehouse bookings update native order list without clearing the upper search')
         open_overview()
         buyer_page.screenshot(path=str(evidence / 'receipt-buyer-completed-overview.png'), full_page=True)
         print('LIVE_RECEIPT_WORKFLOW_PASS: buyer overview, separate warehouse partial and rest, closed row excluded, no invoice')

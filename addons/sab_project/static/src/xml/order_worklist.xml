@@ -11,8 +11,9 @@
             <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
                 <h5 class="mb-0">Freigegebene Stücklisten – Einkaufsbedarf offen</h5>
                 <span t-if="!state.error and !state.loading" class="text-muted" t-esc="state.total"/>
-                <button class="btn btn-sm btn-secondary ms-auto" t-on-click="() => this.refresh()"
-                        t-att-disabled="state.loading or state.opening">Aktualisieren</button>
+                <button type="button" class="btn btn-sm btn-secondary ms-auto" t-on-click="refreshAll"
+                        title="Stücklisten und native Bestellliste mit bestehenden Filtern neu laden"
+                        t-att-disabled="state.loading or state.opening or state.reloadingOrders">Alles aktualisieren</button>
             </div>
             <form class="d-flex align-items-center flex-wrap gap-2 mb-2" t-on-submit.prevent="applyWorklistFilters">
                 <label for="sab_worklist_query" class="visually-hidden">Arbeitsvorrat durchsuchen</label>
@@ -93,6 +94,9 @@
                 <span t-esc="state.offset + 1"/>–<span t-esc="state.offset + state.rows.length"/> / <span t-esc="state.total"/>
                 <button class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.offset + state.page_size >= state.total"
                         t-on-click="nextPage">Weiter</button>
+            </div>
+            <div t-if="state.ordersError" class="alert alert-warning mt-2 mb-1" role="alert">
+                Bestellliste konnte nicht aktualisiert werden. Die angezeigten Bestellstände können veraltet sein. Bitte erneut „Alles aktualisieren“ wählen.
             </div>
             <div class="d-flex align-items-center flex-wrap gap-2 mt-3">
                 <h6 class="mb-0 me-2">Bestellungen</h6>
