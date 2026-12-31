@@ -29,3 +29,16 @@ class SabXRechnungCustomer(models.AbstractModel):
         if any(line.company_id == invoice.company_id and line.sab_generated_from_calculation
                for line in lines):
             nodes[:] = [node for node in nodes if node not in empty]
+
+    def _ubl_add_line_price_node(self, vals, in_foreign_currency=True):
+        result = super()._ubl_add_line_price_node(vals, in_foreign_currency=in_foreign_currency)
+        base = vals['line_vals']['base_line']
+        unit = base.get('_sab_contract_unit')
+        if unit is not None:
+            # UBL otherwise derives a fictitious EP by dividing rounded line
+            # amounts by the quantity. Both currencies here are necessarily EUR.
+            from odoo.addons.account_edi_ubl_cii.models.account_edi_ubl import FloatFmt
+            node = vals['line_node']['cac:Price']['cbc:PriceAmount']
+            if node['currencyID'] == 'EUR' and base['currency_id'].name == 'EUR':
+                node['_text'] = FloatFmt(unit, min_dp=2, max_dp=10)
+        return result

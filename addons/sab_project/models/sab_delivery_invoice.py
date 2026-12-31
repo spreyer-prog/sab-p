@@ -554,6 +554,39 @@ class DeliveryInvoice(models.Model):
                     'views': [(False, 'form')], 'target': 'current', 'context': {'create': False}}
 
 
+def _prepare_eur_test_basis(document, base):
+    """Use the printed line net for global VAT in the dedicated EUR sandbox.
+
+    Scale only the temporary tax input. Preserve the actual agreed unit price
+    separately so that electronic invoices match the offer and the line net.
+    """
+    if (not document.env['sab.batch.import']._sab_is_test_database()
+            or document.company_id.name != 'SAB-P Test EUR' or document.currency_id.name != 'EUR'
+            or document.company_id.currency_id != document.currency_id
+            or document.company_id.tax_calculation_rounding_method != 'round_globally'
+            or base.get('special_type') or base.get('manual_total_excluded_currency') is not None
+            or base.get('manual_tax_amounts') or base['discount'] or base['quantity'] <= 0):
+        return
+    tax = base['tax_ids']
+    if (len(tax) == 1 and tax.amount_type == 'percent' and not tax.price_include
+            and tax.amount == 19 and tax.type_tax_use == 'sale' and base['price_unit'] > 0):
+        raw = base['quantity'] * base['price_unit']
+        net = document.currency_id.round(raw)
+        if abs(net - raw) > 1e-8:
+            base['_sab_contract_unit'] = base['price_unit']
+            base['price_unit'] = net / base['quantity']
+
+
+class SaleOrderLine(models.Model):
+    _inherit = 'sale.order.line'
+
+    def _prepare_base_line_for_taxes_computation(self, **kwargs):
+        base = super()._prepare_base_line_for_taxes_computation(**kwargs)
+        if self.sab_generated_from_calculation:
+            _prepare_eur_test_basis(self.order_id, base)
+        return base
+
+
 class CabinetInvoiceMove(models.Model):
     _inherit = 'account.move'
 
@@ -564,27 +597,9 @@ class CabinetInvoiceMove(models.Model):
         string='Lieferscheine der Sammelrechnung', readonly=True, copy=False, check_company=True)
 
     def _prepare_product_base_line_for_taxes_computation(self, product_line):
-        """Use the printed line net for global VAT in the dedicated EUR sandbox.
-
-        Do not change the contractual unit price, quantity, or tax totals by hand.
-        Only the transient basis for a simple tax-exclusive percentage is scaled.
-        """
         base = super()._prepare_product_base_line_for_taxes_computation(product_line)
-        if (self.move_type != 'out_invoice' or not self.env['sab.batch.import']._sab_is_test_database()
-                or self.company_id.name != 'SAB-P Test EUR' or self.currency_id.name != 'EUR'
-                or self.company_id.currency_id != self.currency_id
-                or self.company_id.tax_calculation_rounding_method != 'round_globally'
-                or self.invoice_cash_rounding_id or base.get('special_type')
-                or base.get('manual_total_excluded_currency') is not None
-                or base.get('manual_tax_amounts') or base['discount'] or base['quantity'] <= 0):
-            return base
-        tax = base['tax_ids']
-        if (len(tax) == 1 and tax.amount_type == 'percent' and not tax.price_include
-                and tax.amount == 19 and tax.type_tax_use == 'sale' and base['price_unit'] > 0):
-            raw = base['quantity'] * base['price_unit']
-            net = self.currency_id.round(raw)
-            if abs(net - raw) > 1e-8:
-                base['price_unit'] = net / base['quantity']
+        if self.move_type == 'out_invoice' and not self.invoice_cash_rounding_id:
+            _prepare_eur_test_basis(self, base)
         return base
 
     def _sab_invoice_deliveries(self):
