@@ -2482,9 +2482,9 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(review.sab_purchase_ntg_approved_at or review.sab_purchase_ntg_no_bill_at)
         self.assertFalse(order.invoice_ids or review.invoice_ids or package.purchase_requirement_ids.odoo_purchase_line_id)
 
-        # The preceding test changed a cached configuration parameter inside a rolled-back
-        # savepoint. Re-read the current test address, as a new HTTP request would.
-        self.env.registry.clear_cache()
+        # Savepoint rollback restores the database. Odoo 19 keeps ir.config_parameter
+        # in the separate stable cache, including the deliberately wrong test address.
+        self.env.registry.clear_cache('stable')
         self.assertEqual(self.env['ir.config_parameter'].sudo().get_param(
             'sab_project.development_order_recipient'), recipient)
         # A development message is not customer evidence. Only a documented
