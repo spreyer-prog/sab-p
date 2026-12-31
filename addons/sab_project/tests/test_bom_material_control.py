@@ -6697,6 +6697,24 @@ class TestMaterialControl(TransactionCase):
         from .quote_to_xrechnung import run_quote_to_commissioned_output_xrechnung
         run_quote_to_commissioned_output_xrechnung(self, direct_dispatch=True)
 
+    def test_eur_lv_to_direct_dispatch_xrechnung(self):
+        # A fresh Odoo.sh instance normally uses the US demo company. Never
+        # change its currency or journal settings to run the German scenario.
+        company = self.env['res.company'].create({
+            'name': 'SYN Prüfbetrieb EUR', 'currency_id': self.env.ref('base.EUR').id,
+        })
+        self.env.user.sudo().write({'company_ids': [Command.link(company.id)]})
+        self.env = self.env(context=dict(self.env.context, allowed_company_ids=company.ids))
+        self.assertEqual(self.env.company.currency_id.name, 'EUR')
+        self.partner = self.env['res.partner'].create({'name': 'SYN Musterkunde EUR'})
+        self.project = self.env['project.project'].create({
+            'name': 'SYN Schaltplan EUR', 'partner_id': self.partner.id, 'company_id': company.id,
+        })
+        self.product = self.product.with_env(self.env)
+        self.replacement = self.replacement.with_env(self.env)
+        self.item = self.item.with_env(self.env)
+        self.test_lv_to_direct_dispatch_xrechnung()
+
     def test_ntg_partial_multi_cabinet_delivery_to_posted_final(self):
         self._check_ntg_partial_multi_cabinet_delivery_to_posted_final()
 

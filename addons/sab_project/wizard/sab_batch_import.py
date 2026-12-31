@@ -42,6 +42,16 @@ class SabBatchImport(models.TransientModel):
             and self.env.user.has_group("project.group_project_manager")
         )
 
+    def _register_hook(self):
+        # Odoo.sh may upgrade a temporary copy before starting the active DEV
+        # registry. Recheck there, even when the version hasn't changed.
+        result = super()._register_hook()
+        if self.env.cr.dbname.startswith("spreyer-prog-sab-p-agent-leitfaden-gesamtstand-"):
+            _logger.info("SAB-P DEV registration: stage=%s, eligible=%s",
+                         os.environ.get("ODOO_STAGE"), self._sab_is_test_database())
+            self._sab_load_build_data()
+        return result
+
     @api.model
     def _sab_load_build_data(self):
         """Bootstrap this one development branch after its security and master data."""
@@ -63,8 +73,11 @@ class SabBatchImport(models.TransientModel):
             with self.env.cr.savepoint():
                 from .sab_synthetic_data import seed_development_database
 
+                # Reserve the unique marker before importing. If any step fails,
+                # this reservation rolls back together with all imported rows.
+                marker = params.create({"key": key, "value": "initializing"})
                 project, offers = seed_development_database(batch)
-                params.set_param(key, "%s:%s" % (project.id, ",".join(map(str, offers.ids))))
+                marker.value = "%s:%s" % (project.id, ",".join(map(str, offers.ids)))
                 _logger.info("SAB-P DEV test data ready: project %s, offers %s",
                              project.sab_project_reference, offers.mapped("sab_offer_reference"))
         except Exception:

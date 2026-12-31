@@ -11,6 +11,7 @@ if (os.environ.get('ODOO_STAGE') not in ('dev', 'development')
 logging.getLogger('odoo.addons.sab_project.tests.quote_to_xrechnung').setLevel(logging.INFO)
 tests = [
     'TestMaterialControl.test_lv_to_direct_dispatch_xrechnung',
+    'TestMaterialControl.test_eur_lv_to_direct_dispatch_xrechnung',
     'TestMaterialControl.test_quote_to_commissioned_output_xrechnung',
     'TestMaterialControl.test_direct_cabinet_proposal_to_xrechnung',
     'TestMaterialControl.test_ntg_partial_direct_delivery_with_freight_to_posted_final',
@@ -21,6 +22,9 @@ tests = [
     'TestCabinetFirstBom.test_final_inspection_records_each_check_and_prints_per_instance',
     'TestSabStandardPurchaseBridge.test_receipt_entry_preserves_project_requirement_on_partial_and_rest',
     'TestSabOrderDashboard.test_separate_supplier_pdfs_and_no_duplicate_dispatch',
+    'TestSabOrderDashboard.test_development_never_falls_back_to_real_vendor',
+    'TestSabOrderDashboard.test_vendor_missing_opens_editor_before_approval_and_never_queues',
+    'TestSabOrderDashboard.test_order_choice_manual_approval_is_not_a_dispatch',
     'TestSabStandardReceiptSecurity.test_receipt_entry_mixed_partial_rest_and_duplicate',
 ]
 print('SAB_DEV_BEGIN', env.cr.dbname, env['ir.module.module'].search([('name', '=', 'sab_project')]).latest_version,

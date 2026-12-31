@@ -10,6 +10,13 @@ class TestSabOrderDashboard(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # On Odoo.sh DEV missing test routing intentionally opens the contact
+        # editor before PDF rendering. Configure a non-routable test inbox only
+        # in this TransactionCase. Never disable the vendor protection.
+        from ..models.sab_vendor_contact import DEV_KEY, _development
+        cls.dev_inbox = "sandbox@example.invalid" if _development(cls.env) else False
+        if cls.dev_inbox:
+            cls.env["ir.config_parameter"].sudo().set_param(DEV_KEY, cls.dev_inbox)
         cls.vendor = cls.env["res.partner"].create({
             "name": "Bestellung Test", "email": "vendor@example.invalid", "supplier_rank": 1,
             "street": "Testweg 1", "zip": "12345", "city": "Teststadt",
@@ -91,7 +98,7 @@ class TestSabOrderDashboard(TransactionCase):
         editor.action_save()
         self.assertEqual(order.payment_term_id, term)
         self.assertEqual(vendor.partner_id.email, "syn@example.invalid")
-        self.assertEqual(buyer._sab_dispatch_recipient(), "syn@example.invalid")
+        self.assertEqual(buyer._sab_dispatch_recipient(), self.dev_inbox or "syn@example.invalid")
         self.assertFalse(buyer.sab_vendor_missing)
         next_id = vendor.with_user(self.buyer).action_sab_create_free_purchase_order()["res_id"]
         self.assertEqual(order.browse(next_id).payment_term_id, term)
@@ -201,9 +208,10 @@ class TestSabOrderDashboard(TransactionCase):
                 buyer.action_sab_order_and_send()
             good, bad = orders
             mail = good.sab_order_mail_id
-            self.assertEqual(mail._prepare_outgoing_list()[0]["email_to_normalized"], [self.vendor.email])
+            expected = self.dev_inbox or self.vendor.email
+            self.assertEqual(mail._prepare_outgoing_list()[0]["email_to_normalized"], [expected])
             mail.write({"state": "sent"})
-            mail._postprocess_sent_message([], [self.vendor.email])
+            mail._postprocess_sent_message([], [expected])
             self.assertTrue(good.sab_order_sent_at)
             self.assertEqual(good.sab_order_dispatch_state, "sent")
             with self.assertRaises(ValidationError):
