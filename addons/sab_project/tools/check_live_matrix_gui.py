@@ -767,7 +767,9 @@ def apply_supplier_from_matrix(page, expect, evidence):
     assignment.locator('button[name="action_apply_and_review_material"]:visible').click()
     review = page.locator('.modal:visible:not(.o_inactive_modal)').filter(
         has=page.locator('.o_field_widget[name="technical_ek"]'))
-    expect(review).to_have_count(1)
+    # The real assignment RPC alone took 4.970 s in CI job 163874240350;
+    # the review view must then load. Wait for the exact dialog, not a sleep.
+    expect(review).to_have_count(1, timeout=20000)
     expect(review.locator('.o_field_widget[name="base_ek"]:visible')).to_contain_text(re.compile(r'60[.,]00'))
     expect(review.locator('.o_field_widget[name="technical_ek"]:visible')).to_contain_text(re.compile(r'90[.,]00'))
     expect(review.locator('.o_field_widget[name="offer_delta_ek"]:visible')).to_contain_text(re.compile(r'20[.,]00'))
