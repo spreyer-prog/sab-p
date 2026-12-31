@@ -75,6 +75,10 @@ from .models import sab_xrechnung_customer
 from .models import sab_dispatch_booking
 from .models import sab_dispatch_material
 from .models import sab_dispatch_time
+from .models import sab_invoice_offer
 from .models import sab_dispatch_proposal
 from .models import sab_offer_price_alert
 from .models import sab_delivery_statement
+
+from .models import sab_offer_amount_check
+from .models import sab_offer_overview

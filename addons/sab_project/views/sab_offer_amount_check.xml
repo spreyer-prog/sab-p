@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="sab_sale_order_form_amount_check" model="ir.ui.view">
+        <field name="name">sale.order.form.sab.amount.check</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sab_project.sab_sale_order_form_inherit"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='sab_offer_price_alert']" position="after">
+                <field name="sab_offer_amount_check" nolabel="1" readonly="1"
+                       groups="sales_team.group_sale_salesman,project.group_project_manager,base.group_system"
+                       class="o_sab_offer_amount_check alert alert-warning w-100" role="alert"
+                       invisible="not sab_offer_amount_check"/>
+            </xpath>
+            <xpath expr="//field[@name='sab_calculation_line_ids']/list/field[@name='unit_recommended_net_price']" position="attributes">
+                <attribute name="width">178px</attribute>
+            </xpath>
+            <xpath expr="//field[@name='sab_calculation_line_ids']/list/field[@name='recommended_net_price']" position="attributes">
+                <attribute name="width">178px</attribute>
+            </xpath>
+        </field>
+    </record>
+</odoo>

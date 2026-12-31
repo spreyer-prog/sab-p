@@ -6,6 +6,7 @@ from collections import defaultdict
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
+from .sab_invoice_offer import proposal_preview
 from .sab_delivery_invoice import _exact_delivery_share, _pending_ntg_outside_delivery
 from .sab_offer_calculation_group import checked_freight_line
 from .sab_production_dispatch import dispatch_quantity
@@ -171,7 +172,7 @@ class DispatchProposalPicking(models.Model):
         self.ensure_one()
         return self.env['sab.dispatch.proposal']._open(self, final=True)
 
-    def _sab_selection_values(self, *, lock=False, final=False):
+    def _sab_selection_values(self, *, lock=False, final=False, preview=None):
         if not self or len(self) != len(set(self.ids)) or (final and len(self) != 1):
             raise ValidationError(_('Ungültige Lieferscheinauswahl.'))
         self.check_access('read')
@@ -182,12 +183,12 @@ class DispatchProposalPicking(models.Model):
         if len(orders.sab_project_id) != 1 or len(orders.currency_id) != 1:
             raise ValidationError(_('Bitte Lieferscheine des gleichen Projekts in einer Währung auswählen.'))
         if len(self) == 1:
-            return self._sab_dispatch_proposal_values(lock=lock, final=final)
+            return self._sab_dispatch_proposal_values(lock=lock, final=final, preview=preview)
         values = []
         for order in orders:
             docs = self.filtered(lambda doc: doc.sab_dispatch_order_id == order)
             for i, doc in enumerate(docs):
-                row = doc._sab_dispatch_proposal_values(lock=lock and i == 0)
+                row = doc._sab_dispatch_proposal_values(lock=lock and i == 0, preview=preview)
                 row['summary'] = '%s · %s\n%s' % (doc.name, order.name, row['summary'])
                 if row['blocked']:
                     row['blocked'] = '%s · %s' % (doc.name, row['blocked'])
@@ -202,7 +203,7 @@ class DispatchProposalPicking(models.Model):
                     requires_confirmation=any(v['requires_confirmation'] for v in values),
                     scope=_digest('selection', [(v['picking_id'], v['scope']) for v in values]))
 
-    def _sab_dispatch_proposal_values(self, *, lock=False, final=False):
+    def _sab_dispatch_proposal_values(self, *, lock=False, final=False, preview=None):
         self.ensure_one()
         self.check_access('read')
         order = self.sab_dispatch_order_id
@@ -268,6 +269,8 @@ class DispatchProposalPicking(models.Model):
                         continue
                     selected = True
                     amount = row['net'] if final else parts[line.id][2]
+                    if preview is not None and not final:
+                        preview.append((self.id, line.id, parts[line.id][1], amount))
                     additions[row['cabinet_origin_id']] += amount
                     cabinet = headers.browse(row['cabinet_origin_id'])
                     notes.append(_('%(uv)s · %(ref)s · %(pos)s · %(net)s', uv=cabinet.description,
@@ -366,6 +369,13 @@ class DispatchProposalPicking(models.Model):
             price = currency.round(offer.cabinet_total * (1 - revision.sab_object_discount_percent / 100))
             if not final:
                 approved, shipped = delivered_counts[header.id]
+                if preview is not None:
+                    for line in original:
+                        qty, amount = line.product_uom_qty, line.price_subtotal
+                        if shipped != approved:
+                            qty, amount = _exact_delivery_share(qty, amount, approved, shipped,
+                                                                line.product_uom_id.rounding, currency.rounding)
+                        preview.append((self.id, line.id, qty, amount))
                 if shipped != approved:
                     basis, price = _direct_proposal_share(original, approved, shipped, price, currency)
                     evidence.append(('partial', header.id, approved, shipped))
@@ -392,6 +402,8 @@ class DispatchProposalPicking(models.Model):
             else:
                 amount = currency.round(freight.price_subtotal)
                 if freight_due:
+                    if preview is not None and not final:
+                        preview.append((self.id, freight.id, freight.product_uom_qty, amount))
                     proposed.append(amount)
                     totals.append(amount)
                     notes.append((_('Verbindliche Fracht in der geprüften Schlussrechnung (vor Verrechnung): %s')
@@ -448,6 +460,7 @@ class DispatchProposal(models.TransientModel):
     selection_ids = fields.Json(readonly=True)
     delivery_names = fields.Text(string='Lieferscheine', readonly=True)
     settled = fields.Boolean(readonly=True)
+    sab_offer_invoice_preview = fields.Html(string='Rechnungspositionen', readonly=True)
     summary = fields.Text(readonly=True)
     blocked = fields.Text(readonly=True)
     final = fields.Boolean(readonly=True)
@@ -474,7 +487,10 @@ class DispatchProposal(models.TransientModel):
     def _open(self, picking, *, final=False):
         clean = self.with_context({}, allowed_company_ids=self.env.company.ids, lang=self.env.lang)
         picking = picking.with_env(clean.env).sorted('id')
-        values = picking._sab_selection_values(final=final)
+        parts = [] if not final else None
+        values = picking._sab_selection_values(final=final, preview=parts)
+        if parts and not values['blocked']:
+            values['sab_offer_invoice_preview'] = proposal_preview(picking, parts, values['contract_net'])
         settled = final and values['history_known'] and picking.sab_dispatch_order_id.currency_id.is_zero(
             values['history_delta']) and bool(values['history_posted'])
         wizard = super(DispatchProposal, clean).create(dict(

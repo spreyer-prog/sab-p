@@ -1593,6 +1593,62 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(len(filters), 1)
         return self.env['stock.picking'].search(action['domain'] + literal_eval(filters[0].get('domain')))
 
+    def _assert_uv66_offer_layout(self, invoice, revision, cabinets):
+        """Check the selected part of the customer revision in the form and the normal invoice report."""
+        from lxml import html
+
+        source = revision.sab_calculation_line_ids.sorted(lambda line: (line.sequence, line.id))
+        expected = source.filtered(lambda line:
+            (line.line_type == 'cabinet' and line.description in cabinets)
+            or (line.line_type == 'item' and line.parent_cabinet_id.description in cabinets))
+        self.assertEqual(len(expected), 3 * len(cabinets))  # Header, base (including extra quantity), NTG.
+        layout = invoice._sab_offer_invoice_layout()
+        self.assertTrue(layout)
+        rows = layout['rows']
+        self.assertEqual([row['description'] for row in rows if row['kind'] == 'cabinet'], list(cabinets))
+        self.assertEqual([row['description'] for row in rows[:len(expected)]], expected.mapped('description'))
+        for row, line in zip(rows, expected):
+            self.assertEqual(row['kind'], line.line_type)
+            if line.line_type == 'cabinet':
+                self.assertAlmostEqual(row['amount'], line.cabinet_total, places=2)
+                continue
+            self.assertEqual(row['quantity'], line.quantity)
+            self.assertAlmostEqual(row['unit_price'], line.unit_recommended_net_price, places=2)
+            self.assertAlmostEqual(row['amount'], line.recommended_net_price, places=2)
+            if line.sab_purchase_ntg_material_line_id:
+                self.assertTrue(row['ntg'])
+                self.assertEqual(row['position'], line.lv_position)
+            if line.sab_increase_material_id:
+                self.assertEqual((row['base_quantity'], row['increase'], row['quantity']), (3, 0.5, 3.5))
+        content, kind = self.env['ir.actions.report']._render_qweb_html('account.account_invoices', invoice.ids)
+        self.assertEqual(kind, 'html')
+        for label, document in [('preview', invoice.sab_offer_invoice_preview), ('invoice', content)]:
+            with self.subTest(view=label, state=invoice.state, cabinets=cabinets):
+                root = html.fromstring(document)
+                tables = root.xpath("//table[contains(concat(' ', normalize-space(@class), ' '), ' sab-offer-items ')]")
+                self.assertEqual(len(tables), 1)
+                table = tables[0]
+                self.assertNotIn('SAB-CALC', table.text_content())
+                for other in {'UV 5', 'UV 66'} - set(cabinets):
+                    self.assertNotIn(other, table.text_content())
+                rendered = table.xpath('.//tbody/tr[td]')
+                self.assertGreaterEqual(len(rendered), len(expected))
+                for element, line in zip(rendered, expected):
+                    cells = element.xpath('./td')
+                    self.assertIn(line.description, ' '.join(element.text_content().split()))
+                    if line.line_type == 'cabinet':
+                        self.assertIn('cabinet', element.classes)
+                        continue
+                    self.assertEqual(len(cells), 6)
+                    self.assertAlmostEqual(float(cells[1].text_content().strip().replace(',', '.')),
+                                           line.quantity, places=3)
+                    if line.sab_purchase_ntg_material_line_id:
+                        self.assertEqual(cells[0].text_content().strip(), line.lv_position)
+                if invoice.invoice_line_ids.sale_line_ids.sab_calculation_source_line_id.filtered('sab_increase_material_id'):
+                    # The partial bill in this fixture has no freight. A separate 0.5 row would double count it.
+                    self.assertEqual(len(rendered), 3)
+        return content
+
     def _assert_uv66_statement(self, order, expected):
         """One row per invoice, even if several delivery notes share it."""
         from lxml import html
@@ -1637,6 +1693,9 @@ class TestMaterialControl(TransactionCase):
             order.action_sab_prepare_ntg_final_draft()
         proposal, bill = self._uv66_prepare_invoice(p1.action_sab_dispatch_proposal(), final=False, expected=first_net)
         self.assertIn('UV 66', proposal.summary)
+        self.assertIn('sab-offer-items', proposal.sab_offer_invoice_preview)
+        self.assertIn('UV 66', proposal.sab_offer_invoice_preview)
+        self.assertNotIn('UV 5', proposal.sab_offer_invoice_preview)
         self.assertEqual((p1.sab_billing_status, p1.sab_billing_document_id), ('draft', bill))
         self.assertEqual(bill.sab_invoice_cabinet_picking_id, p1)
         self.assertEqual(bill.delivery_date, p1._sab_booked_delivery_day())
@@ -1645,6 +1704,7 @@ class TestMaterialControl(TransactionCase):
         increased = first_rows.filtered(lambda l: l.sab_calculation_source_line_id.sab_increase_material_id)
         self.assertEqual(increased.product_uom_qty, 3.5)
         self.assertEqual(increased.invoice_lines.quantity, 0.5)
+        self._assert_uv66_offer_layout(bill, revision, ('UV 66',))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             increased.invoice_lines.quantity = 3.5
             bill.action_post()
@@ -1652,6 +1712,9 @@ class TestMaterialControl(TransactionCase):
         bill.action_post()
         self.assertEqual(bill.state, 'posted')
         self.assertEqual((p1.sab_billing_status, p1.sab_billing_document_id), ('posted', bill))
+        self._assert_uv66_offer_layout(bill, revision, ('UV 66',))
+        self.assertEqual(increased.invoice_lines.quantity, 0.5)
+        self.assertEqual(first_rows.filtered(lambda line: line.order_id == order).invoice_lines.quantity, 3)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             order.action_sab_print_settled_deliveries()
         assert_xrechnung(self, bill)
@@ -1675,8 +1738,7 @@ class TestMaterialControl(TransactionCase):
         prior = balance._sab_prior_delivery_statement()
         self.assertAlmostEqual(prior['net'], bill.amount_untaxed, places=2)
         self.assertAlmostEqual(prior['gross'], bill.amount_total, places=2)
-        content, kind = self.env['ir.actions.report']._render_qweb_html('account.account_invoices', balance.ids)
-        self.assertEqual(kind, 'html')
+        content = self._assert_uv66_offer_layout(balance, revision, ('UV 5',))
         self.assertIn(p1.name.encode(), content)
         self.assertIn(bill.name.encode(), content)
         self.assertEqual([(row['move'], row['deliveries']) for row in prior['rows']], [(bill, p1)])
@@ -1759,6 +1821,8 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual((picking.sab_billing_status, picking.sab_billing_document_id), ('draft', bill))
         bill.action_post()
         self.assertEqual(bill.state, 'posted')
+        # UV 5 precedes UV 66 on the revised offer, despite being the second delivery.
+        self._assert_uv66_offer_layout(bill, revision, ('UV 5', 'UV 66'))
         for picking in (p1, p2):
             self.assertEqual((picking.sab_billing_status, picking.sab_billing_document_id), ('posted', bill))
             self.assertEqual(picking.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
@@ -2417,6 +2481,59 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(order.sab_purchase_ntg_pending_billing)
         self.assertFalse(review.sab_purchase_ntg_approved_at or review.sab_purchase_ntg_no_bill_at)
         self.assertFalse(order.invoice_ids or review.invoice_ids or package.purchase_requirement_ids.odoo_purchase_line_id)
+
+        # A development message is not customer evidence. Only a documented
+        # approval enables the explicit, confirmed repeat of this very PDF.
+        mail.state = 'sent'
+        self.assertEqual(review.sab_overview_dispatch, 'test')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.with_user(sender).action_sab_resend_ntg_offer()
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenbestellung UV1'})
+        review.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(review.sab_overview_role, 'approved')
+        self.assertEqual(order.sab_overview_role, 'main')
+        self.assertEqual(review.sab_overview_origin, order.sab_offer_reference or order.name)
+        self.assertEqual(review.sab_overview_cabinets, 'UV1')
+        self.assertFalse(order.sab_overview_current)
+        self.assertTrue(review.sab_overview_current)
+        self.assertAlmostEqual(review.sab_overview_amount, order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
+        approval = ['sab_purchase_ntg_approved_at', 'sab_purchase_ntg_approved_by_id',
+                    'sab_purchase_ntg_approved_snapshot', 'sab_purchase_ntg_approved_net']
+        approved = review.read(approval)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            review.with_user(sender).action_sab_send_ntg_offer()
+
+        def reopen():
+            action = review.with_user(sender).action_sab_resend_ntg_offer()
+            return self.env[action['res_model']].with_user(sender).browse(action['res_id'])
+
+        repeat, stale = reopen(), reopen()
+        self.assertEqual(b64decode(repeat.pdf_file), pdf)
+        self.assertEqual(repeat.recipient, recipient)
+        self.assertFalse(repeat.confirm_resend)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            repeat.write({'previous_dispatch': False})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            repeat.action_send()
+        self.assertEqual(Mail.search(domain) - before, mail)
+        repeat.confirm_resend = True
+        repeat.action_send()
+        queued = (Mail.search(domain) - before - mail).ensure_one()
+        self.assertEqual((queued.state, queued.email_to, queued.attachment_ids.raw), ('outgoing', recipient, pdf))
+        self.assertTrue(queued.sab_ntg_test and queued.sab_ntg_previous_dispatch)
+        self.assertEqual(queued.sab_ntg_scope, mail.sab_ntg_scope)
+        self.assertEqual(mail.state, 'sent')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            reopen()
+        queued.state = 'sent'
+        stale.confirm_resend = True
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            stale.action_send()
+        self.assertEqual(review.sab_overview_dispatch, 'test')
+        self.assertEqual(review.read(approval), approved)
+        self.assertEqual(existing_material(), baseline)
+        self.assertEqual((order.state, review.state, review.sab_offer_release_state), ('sale', 'draft', 'draft'))
+        self.assertFalse(order.invoice_ids or review.invoice_ids)
 
     def test_native_purchase_ntg_multiple_same_material_components(self):
         order = self.order(names=('UV1',), sab_additional_order_factor=1.2)

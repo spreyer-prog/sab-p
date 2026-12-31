@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="sab_invoice_offer_form" model="ir.ui.view">
+        <field name="name">account.move.form.sab.offer</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="priority">85</field>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='invoice_tab']" position="before">
+                <page name="sab_offer_customer_invoice" string="Rechnung wie Angebot"
+                      invisible="not sab_offer_invoice_preview">
+                    <field name="sab_offer_invoice_preview" nolabel="1" readonly="1" class="w-100"/>
+                    <group class="oe_subtotal_footer ms-auto">
+                        <field name="amount_untaxed" string="Netto" readonly="1"/>
+                        <field name="amount_tax" string="Steuer" readonly="1"/>
+                        <field name="amount_total" string="Gesamt" readonly="1" class="oe_subtotal_footer_separator"/>
+                    </group>
+                </page>
+            </xpath>
+        </field>
+    </record>
+    <record id="sab_dispatch_proposal_offer_form" model="ir.ui.view">
+        <field name="name">sab.dispatch.proposal.form.offer</field>
+        <field name="model">sab.dispatch.proposal</field>
+        <field name="inherit_id" ref="sab_project.view_sab_dispatch_proposal_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='summary']" position="before">
+                <field name="sab_offer_invoice_preview" nolabel="1" readonly="1" class="w-100"
+                       invisible="not sab_offer_invoice_preview"/>
+                <div invisible="not sab_offer_invoice_preview" class="mt-3 mb-1">
+                    <strong>Interne Prüfung von Auftrag, Versand und Abweichungen</strong>
+                </div>
+            </xpath>
+        </field>
+    </record>
+</odoo>

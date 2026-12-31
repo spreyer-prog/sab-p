@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Shared by the proposal, invoice form, PDF and HTML report. Amounts already
+         reflect the actual invoice lines. The template never recalculates a price. -->
+    <template id="sab_invoice_offer_positions">
+        <t t-set="currency" t-value="o.currency_id"/>
+        <t t-set="money" t-value="{'widget': 'monetary', 'display_currency': currency}"/>
+        <div class="sab-invoice-offer-lines">
+            <div t-if="sab_preview" class="sab-offer-reference">
+                <strong t-out="layout['offer']"/>
+                <span t-if="layout['delivery']"> · <t t-out="layout['delivery']"/></span>
+            </div>
+            <style t-if="not sab_preview">
+                .sab-invoice-offer-lines .sab-offer-items {
+                    width: 100%; border-collapse: collapse; table-layout: fixed;
+                    font-family: Arial, Helvetica, sans-serif; font-size: 9.2pt;
+                    color: #111; background: white; line-height: 1.35;
+                }
+                .sab-invoice-offer-lines .sab-offer-items thead { display: table-header-group; }
+                .sab-invoice-offer-lines .sab-offer-items tr { page-break-inside: avoid; }
+                .sab-invoice-offer-lines .sab-offer-items th {
+                    border: 0; border-bottom: 1.2px solid #000; padding: 1.5mm 1mm;
+                    font-size: 8pt; font-weight: bold; color: #111; background: white;
+                }
+                .sab-invoice-offer-lines .sab-offer-items td {
+                    border: 0; padding: 1.1mm 1mm; vertical-align: top; word-wrap: break-word;
+                }
+                .sab-invoice-offer-lines .section, .sab-invoice-offer-lines .cabinet { page-break-after: avoid; }
+                .sab-invoice-offer-lines .sab-offer-items .section td {
+                    border-top: 1px solid #000; border-bottom: 1px solid #000;
+                    font-weight: bold; padding: 2mm 1mm;
+                }
+                .sab-invoice-offer-lines .sab-offer-items .cabinet td {
+                    border: 1px solid #000; font-weight: bold; text-align: center; padding: 2mm 1mm;
+                }
+                .sab-invoice-offer-lines .sab-offer-items .sab-new-ntg td { background: #eaf5f5; }
+                .sab-invoice-offer-lines .sab-offer-items .sab-new-ntg td:first-child {
+                    border-left: 1mm solid #075867; font-weight: bold;
+                }
+                .sab-invoice-offer-lines .sab-ntg-mark {
+                    display: inline-block; color: #075867; border: 1px solid #075867;
+                    font-size: 8pt; padding: 0 1mm; margin-right: 1mm;
+                }
+                .sab-invoice-offer-lines .sab-caption { display: block; font-size: 8pt; font-weight: normal; color: #41494e; }
+                .sab-invoice-offer-lines .sab-price { text-align: right !important; white-space: nowrap; }
+                .sab-invoice-offer-lines .sab-wide-price { font-size: 7pt; }
+                .sab-invoice-offer-lines .sab-description { white-space: pre-line; }
+            </style>
+            <table class="sab-offer-items" name="sab_invoice_offer_positions">
+                <thead>
+                    <tr>
+                        <th style="width:10%;" class="text-start">Pos.</th>
+                        <th style="width:10%;" class="text-end">Menge</th>
+                        <th style="width:8%;" class="text-start">Einh.</th>
+                        <th style="width:42%;" class="text-start">Bezeichnung</th>
+                        <th style="width:15%;" class="text-end">Einzelpreis</th>
+                        <th style="width:15%;" class="text-end">Gesamtpreis</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <t t-foreach="layout['rows']" t-as="row">
+                        <tr t-if="row['kind'] in ('cabinet', 'section')" t-att-class="row['kind']">
+                            <td></td>
+                            <td class="text-end">
+                                <span t-if="row['kind'] == 'section' and row['quantity']" t-out="row['quantity']"/>
+                            </td>
+                            <td></td>
+                            <td>
+                                <span t-out="row['description']"/>
+                                <small t-if="row['deliveries']" class="sab-caption" t-out="row['deliveries']"/>
+                            </td>
+                            <td></td>
+                            <td t-attf-class="sab-price {{'sab-wide-price' if abs(row['amount']) &gt;= 1000000 else ''}}">
+                                <span t-out="row['amount']" t-options="money"/>
+                            </td>
+                        </tr>
+                        <tr t-elif="row['kind'] == 'item'" t-att-class="'sab-new-ntg' if row['ntg'] or row['increase'] else False">
+                            <td><span t-out="row['position']"/></td>
+                            <td class="text-end">
+                                <span t-out="row['quantity']" t-options="{'widget': 'float', 'precision': 3 if row['ntg'] or row['increase'] or round(row['quantity'], 2) != row['quantity'] else 2}"/>
+                            </td>
+                            <td><span t-out="row['unit']"/></td>
+                            <td>
+                                <strong t-if="row['ntg'] and not row['increase']" class="sab-ntg-mark">NTG neu</strong>
+                                <div t-if="row['increase']" class="sab-ntg-mark">
+                                    Mehrmenge +<span t-out="row['increase']" t-options="{'widget':'float','precision':3}"/>
+                                    <span t-out="row['unit']"/> zum bisherigen Einzelpreis
+                                    (bisher <span t-out="row['base_quantity']" t-options="{'widget':'float','precision':3}"/>)
+                                </div>
+                                <span class="sab-description" t-out="row['description']"/>
+                                <small t-if="row['deliveries']" class="sab-caption" t-out="row['deliveries']"/>
+                                <small t-if="row['discount']" class="sab-caption">Nachlass <span t-out="row['discount']" t-options="{'widget':'float','precision':2}"/> %</small>
+                                <small t-if="row['taxes']" class="sab-caption" t-out="row['taxes']"/>
+                            </td>
+                            <td t-attf-class="sab-price {{'sab-wide-price' if abs(row['unit_price']) &gt;= 1000000 else ''}}">
+                                <span t-out="row['unit_price']" t-options="money"/>
+                            </td>
+                            <td t-attf-class="sab-price {{'sab-wide-price' if abs(row['amount']) &gt;= 1000000 else ''}}">
+                                <span t-out="row['amount']" t-options="money"/>
+                            </td>
+                        </tr>
+                        <tr t-elif="row['kind'] == 'info'">
+                            <td></td><td></td><td></td>
+                            <td colspan="3"><em class="sab-description" t-out="row['description']"/></td>
+                        </tr>
+                    </t>
+                </tbody>
+            </table>
+        </div>
+    </template>
+
+    <!-- Keep Odoo's article identity for multi-invoice PDF splitting and attachments.
+         Preserve the invoice address, fiscal data and any extra information provided
+         by the installed localizations, including the actual payment and tax blocks. -->
+    <template id="sab_invoice_offer_layout">
+        <t t-set="company" t-value="o.company_id.sudo()"/>
+        <div t-attf-class="header o_company_#{company.id}_layout" style="font:9.2pt Arial, Helvetica, sans-serif; color:#111; line-height:1.28;">
+            <div style="width:43%; float:right; text-align:right;">
+                <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" alt="Logo" style="max-width:52mm; max-height:24mm;"/>
+            </div>
+            <div style="width:55%;">
+                <strong t-out="company.name"/><br/>
+                <t t-if="company.street"><span t-out="company.street"/><br/></t>
+                <t t-if="company.street2"><span t-out="company.street2"/><br/></t>
+                <span t-out="('%s %s' % (company.zip or '', company.city or '')).strip()"/>
+                <t t-if="company.country_id != o.partner_id.country_id"> · <span t-field="company.country_id.name"/></t>
+                <t t-if="company.phone"><br/>Telefon <span t-out="company.phone"/></t>
+                <t t-if="company.email"><br/>E-Mail <span t-out="company.email"/></t>
+                <t t-if="forced_vat or company.vat"><br/><span t-out="company.country_id.vat_label or 'USt-IdNr.'"/> <span t-out="forced_vat or company.vat"/></t>
+            </div>
+        </div>
+        <div t-attf-class="article o_company_#{company.id}_layout o_snail_mail sab-invoice-offer"
+             t-att-data-oe-model="o._name" t-att-data-oe-id="o.id" t-att-data-oe-lang="o.env.context.get('lang')">
+            <style>
+                .sab-invoice-offer { font: 9.2pt Arial, Helvetica, sans-serif; color: #111; line-height: 1.35; }
+                .sab-invoice-offer .sab-offer-meta h2 { margin: 0 0 2mm; font-size: 13pt; letter-spacing: 1.2px; color: #111; }
+                .sab-invoice-offer .sab-offer-meta #informations {
+                    margin: 0 !important; display: block; font-size: 9.2pt;
+                }
+                .sab-invoice-offer .sab-offer-meta #informations > div {
+                    width: 100%; max-width: none; padding: 0; margin: 0; display: block; text-align: right;
+                }
+                .sab-invoice-offer .sab-offer-meta #informations > div > div { display: inline; }
+                .sab-invoice-offer .sab-offer-meta #informations strong { margin-right: 1mm; }
+                .sab-invoice-offer #total .o_total_table td { padding: 1mm 0; }
+                .sab-invoice-offer #total .o_total_table .o_total td { font-weight: bold; border-top: 1px solid #000; }
+            </style>
+            <table style="width:100%; table-layout:fixed; border-collapse:collapse; margin-bottom:6mm; page-break-inside:avoid;">
+                <tr>
+                    <td class="sab-offer-address" style="width:53%; vertical-align:top;">
+                        <strong>Firma / Frau / Herr</strong><br/>
+                        <t t-out="address"/>
+                        <t t-if="o.partner_id.phone"><br/>Tel. <span t-out="o.partner_id.phone"/></t>
+                        <t t-if="o.partner_id.email"><br/>E-Mail <span t-out="o.partner_id.email"/></t>
+                        <t t-if="information_block" t-out="information_block"/>
+                    </td>
+                    <td class="sab-offer-meta" style="width:47%; vertical-align:top; text-align:right; word-wrap:break-word;">
+                        <h2 t-out="layout_document_title"/>
+                        <t t-if="sab_invoice_layout['offer']"><strong>Angebot </strong><span t-out="sab_invoice_layout['offer']"/><br/></t>
+                        <t t-if="sab_invoice_layout['order']"><strong>Auftrag </strong><span t-out="sab_invoice_layout['order']"/><br/></t>
+                        <t t-out="sab_invoice_details"/>
+                    </td>
+                </tr>
+            </table>
+            <div style="margin-bottom:5mm; page-break-inside:avoid;">
+                <div t-if="sab_invoice_layout['project']"><strong>Projekt </strong><span t-out="sab_invoice_layout['project']"/></div>
+                <div t-if="sab_invoice_layout['delivery']"><strong>Lieferschein </strong><span t-out="sab_invoice_layout['delivery']"/></div>
+            </div>
+            <t t-out="0"/>
+        </div>
+        <div t-attf-class="footer o_company_#{company.id}_layout" style="font:7.5pt Arial, Helvetica, sans-serif; color:#111;">
+            <div t-if="company.report_footer" t-field="company.report_footer"/>
+            <table style="width:100%; border-collapse:collapse;">
+                <tr>
+                    <td style="width:34%;"><span t-out="company.name"/></td>
+                    <td style="width:32%; text-align:center;"><span t-out="company.company_registry or ''"/></td>
+                    <td style="width:34%; text-align:right;"><span t-out="o.name if o.name != '/' else ''"/></td>
+                </tr>
+                <tr t-if="report_type == 'pdf'">
+                    <td colspan="3" style="text-align:center;">Seite <span class="page"/> von <span class="topage"/></td>
+                </tr>
+            </table>
+        </div>
+    </template>
+
+    <!-- Resolve after the standard account, sales and localization extensions.
+         Their original table remains available to other inherited views. -->
+    <template id="sab_invoice_as_offer" inherit_id="account.report_invoice_document" priority="900">
+        <xpath expr="//t[@t-call='web.external_layout']" position="before">
+            <t t-set="sab_invoice_layout"
+               t-value="o.with_context(lang=lang)._sab_offer_invoice_layout() if o.move_type == 'out_invoice' else False"/>
+        </xpath>
+        <xpath expr="//t[@t-call='web.external_layout']" position="attributes">
+            <attribute name="t-call">{{'sab_project.sab_invoice_offer_layout' if sab_invoice_layout else 'web.external_layout'}}</attribute>
+        </xpath>
+        <xpath expr="//div[@id='informations']" position="replace">
+            <t t-set="sab_invoice_details">$0</t>
+            <t t-if="not sab_invoice_layout" t-out="sab_invoice_details"/>
+        </xpath>
+        <xpath expr="//div[@id='informations']/div[@name='origin']" position="attributes">
+            <attribute name="t-if" add="not sab_invoice_layout" separator=" and "/>
+        </xpath>
+        <xpath expr="//table[@name='invoice_line_table']" position="before">
+            <t t-if="sab_invoice_layout" t-call="sab_project.sab_invoice_offer_positions">
+                <t t-set="layout" t-value="sab_invoice_layout"/>
+            </t>
+        </xpath>
+        <xpath expr="//table[@name='invoice_line_table']" position="attributes">
+            <attribute name="t-if">not sab_invoice_layout</attribute>
+        </xpath>
+    </template>
+</odoo>

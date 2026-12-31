@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Only the quotations action on an SAB-P project selects this list. -->
+    <record id="view_sab_project_offer_overview_list" model="ir.ui.view">
+        <field name="name">sale.order.sab.project.offer.overview</field>
+        <field name="model">sale.order</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list string="Angebote" default_order="id asc" decoration-bf="sab_overview_current"
+                  decoration-muted="sab_overview_role in ('no_bill', 'cancelled')">
+                <field name="currency_id" column_invisible="True"/>
+                <field name="sab_overview_current" column_invisible="True"/>
+                <field name="sab_offer_reference" string="Angebots-Nr."/>
+                <field name="sab_overview_role" widget="badge"
+                       decoration-success="sab_overview_current"
+                       decoration-info="not sab_overview_current and sab_overview_role in ('main', 'approved')"
+                       decoration-warning="sab_overview_role in ('draft', 'stale')"
+                       decoration-muted="sab_overview_role in ('no_bill', 'cancelled')"/>
+                <field name="sab_overview_origin" optional="show"/>
+                <field name="sab_overview_cabinets" class="text-wrap"/>
+                <field name="sab_overview_dispatch" widget="badge"
+                       decoration-success="sab_overview_dispatch in ('sent', 'external')"
+                       decoration-danger="sab_overview_dispatch == 'failed'"
+                       decoration-warning="sab_overview_dispatch in ('changed', 'test', 'outgoing')"
+                       decoration-muted="sab_overview_dispatch in ('unproven', 'cancelled')"/>
+                <field name="sab_overview_dispatched_date" optional="hide"/>
+                <field name="sab_overview_amount" invisible="not sab_overview_current"/>
+                <field name="sab_purchase_ntg_approved_at" string="Nachtrag beauftragt am" optional="hide"/>
+                <field name="date_order" string="Datum" optional="hide"/>
+                <field name="partner_id" string="Kunde" optional="hide"/>
+                <field name="state" string="Odoo-Status" optional="hide"/>
+                <field name="sab_revision_of_id" string="Ursprung" optional="hide"/>
+                <field name="sab_purchase_ntg_pending_billing" string="Nachträge offen" optional="hide"/>
+                <field name="sab_purchase_ntg_no_bill_current" string="Nichtabrechnung entschieden" optional="hide"/>
+                <field name="amount_total" string="Angebotssumme brutto" optional="hide"/>
+                <field name="sab_calculated_hours" string="Kalk. Stunden" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_project_offer_overview_tab" model="ir.ui.view">
+        <field name="name">project.project.sab.offer.overview</field>
+        <field name="model">project.project</field>
+        <field name="inherit_id" ref="sab_project.sab_project_project_form_inherit"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='sab_quotations']/div[hasclass('text-muted')]" position="replace">
+                <div class="text-muted mb-2">
+                    Die fett markierte Zeile zeigt den aktuellen Auftragswert inklusive bestätigter Nachträge.
+                    Bei Nachträgen sind nur die betroffenen Verteiler aufgeführt. Der Kundenversand wird separat geprüft.
+                </div>
+            </xpath>
+            <xpath expr="//page[@name='sab_quotations']/field[@name='sab_sale_order_ids']/list" position="replace">
+                <list default_order="id asc" decoration-bf="sab_overview_current"
+                      decoration-muted="sab_overview_role in ('no_bill', 'cancelled')">
+                    <field name="currency_id" column_invisible="True"/>
+                    <field name="sab_overview_current" column_invisible="True"/>
+                    <field name="sab_offer_reference" string="Angebots-Nr."/>
+                    <field name="sab_overview_role" widget="badge"
+                           decoration-success="sab_overview_current"
+                           decoration-info="not sab_overview_current and sab_overview_role in ('main', 'approved')"
+                           decoration-warning="sab_overview_role in ('draft', 'stale')"
+                           decoration-muted="sab_overview_role in ('no_bill', 'cancelled')"/>
+                    <field name="sab_overview_origin" optional="show"/>
+                    <field name="sab_overview_cabinets" class="text-wrap"/>
+                    <field name="sab_overview_dispatch" widget="badge"
+                           decoration-success="sab_overview_dispatch in ('sent', 'external')"
+                           decoration-danger="sab_overview_dispatch == 'failed'"
+                           decoration-warning="sab_overview_dispatch in ('changed', 'test', 'outgoing')"
+                           decoration-muted="sab_overview_dispatch in ('unproven', 'cancelled')"/>
+                    <field name="sab_overview_dispatched_date" optional="hide"/>
+                    <field name="sab_overview_amount" invisible="not sab_overview_current"/>
+                    <field name="sab_purchase_ntg_approved_at" string="Nachtrag beauftragt am" optional="hide"/>
+                    <field name="date_order" string="Datum" optional="hide"/>
+                    <field name="partner_id" string="Kunde" optional="hide"/>
+                    <field name="state" string="Odoo-Status" optional="hide"/>
+                    <field name="sab_revision_of_id" string="Ursprung" optional="hide"/>
+                    <field name="sab_purchase_ntg_pending_billing" string="Nachträge offen" optional="hide"/>
+                    <field name="sab_purchase_ntg_no_bill_current" string="Nichtabrechnung entschieden" optional="hide"/>
+                    <field name="amount_total" string="Angebotssumme brutto" optional="hide"/>
+                    <field name="sab_calculated_hours" string="Kalk. Stunden" optional="hide"/>
+                </list>
+            </xpath>
+        </field>
+    </record>
+</odoo>

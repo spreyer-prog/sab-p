@@ -131,21 +131,38 @@ class NtgOfferOrder(models.Model):
         self.check_access('read')
         return {'type': 'ir.actions.client', 'tag': 'soft_reload'}
 
-    def _sab_ntg_check_dispatch(self, scope, *, current_mail=None, preview=False):
+    def _sab_ntg_check_dispatch(self, scope, *, current_mail=None, preview=False,
+                                resend=False, previous_dispatch=False):
         """Check evidence under the same versioned guard for external and queued dispatch."""
         self.ensure_one()
         if not preview:
             _acquire_billing_gates(self.env.cr, self.ids)
-        if any(e['scope'] == scope for e in self.sudo().sab_ntg_external_log or []):
-            raise ValidationError(_('Für diesen Angebotsstand ist bereits ein externer Versand dokumentiert.'))
         domain = [('sab_ntg_offer_id', '=', self.id)]
         if current_mail:
             domain.append(('id', '!=', current_mail.id))
         Mail = self.env['mail.mail'].sudo()
         if Mail.search_count(domain + [('state', '=', 'outgoing')], limit=1):
             raise ValidationError(_('Das Angebot ist bereits im Postausgang. Bitte den Status aktualisieren.'))
-        if Mail.search_count(domain + [('state', '=', 'sent'), ('sab_ntg_scope', '=', scope)], limit=1):
-            raise ValidationError(_('Diesen Angebotsstand hat Odoo bereits versendet.'))
+        external = [e for e in self.sudo().sab_ntg_external_log or [] if e['scope'] == scope]
+        sent = Mail.search(domain + [('state', '=', 'sent'), ('sab_ntg_scope', '=', scope)], order='id desc')
+        if not (resend or previous_dispatch):
+            if external:
+                raise ValidationError(_('Für diesen Angebotsstand ist bereits ein externer Versand dokumentiert.'))
+            if sent:
+                raise ValidationError(_('Diesen Angebotsstand hat Odoo bereits versendet.'))
+            return False, Mail
+        # _sab_ntg_locked_offer has verified the signed scope. Bind a deliberate repeat
+        # to its precise predecessors so two open dialogs cannot queue the same repeat.
+        if not self.sab_purchase_ntg_approved_at or not (external or sent):
+            raise ValidationError(_('Erneuter Versand erfordert eine bereits versendete, beauftragte Fassung.'))
+        history = _digest(scope, external, [(m.id, m.sab_ntg_envelope, m.sab_ntg_test) for m in sent])
+        if not preview and history != previous_dispatch:
+            raise ValidationError(_('Der Versandstatus hat sich geändert. Bitte das Angebot erneut öffnen.'))
+        original = sent[:1]
+        if original and (len(original.attachment_ids) != 1
+                         or original.sab_ntg_envelope != original._sab_ntg_envelope_digest()):
+            raise ValidationError(_('Der bisherige Versandbeleg stimmt nicht mehr mit der E-Mail überein.'))
+        return history, original
 
     def action_sab_ntg_external(self):
         self.ensure_one()
@@ -266,10 +283,18 @@ class NtgOfferOrder(models.Model):
                 'context': {'create': False}}
 
     def action_sab_send_ntg_offer(self):
+        return self._sab_open_ntg_mail()
+
+    def action_sab_resend_ntg_offer(self):
+        return self._sab_open_ntg_mail(resend=True)
+
+    def _sab_open_ntg_mail(self, *, resend=False):
         self.ensure_one()
         wizard = self.env['sab.purchase.ntg.offer.mail'].with_context(
-            {'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang}).create({'review_id': self.id})
-        return {'type': 'ir.actions.act_window', 'name': _('Angebot versenden'),
+            {'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang}).create(
+                {'review_id': self.id, 'resend': resend})
+        return {'type': 'ir.actions.act_window',
+                'name': _('Angebot erneut versenden') if resend else _('Angebot versenden'),
                 'res_model': wizard._name, 'res_id': wizard.id, 'target': 'new',
                 'view_mode': 'form', 'views': [(False, 'form')]}
 
@@ -336,6 +361,8 @@ class NtgOfferMail(models.TransientModel):
     filename = fields.Char(readonly=True)
     pdf_file = fields.Binary(string='Angebots-PDF', attachment=False, readonly=True)
     scope = fields.Char(readonly=True)
+    previous_dispatch = fields.Char(readonly=True)
+    confirm_resend = fields.Boolean(string='Erneuten Versand des unveränderten Angebots bestätigen')
     queued_mail_id = fields.Many2one('mail.mail', readonly=True, copy=False, ondelete='cascade')
 
     @api.model_create_multi
@@ -343,19 +370,24 @@ class NtgOfferMail(models.TransientModel):
         prepared = []
         clean = self.with_context({'allowed_company_ids': [self.env.company.id], 'lang': self.env.lang})
         for vals in vals_list:
-            if set(vals) != {'review_id'} or type(vals['review_id']) is not int:
+            if (set(vals) - {'review_id', 'resend'} or type(vals.get('review_id')) is not int
+                    or type(vals.get('resend', False)) is not bool):
                 raise AccessError(_('Angebot, Empfänger und PDF werden durch die Suite festgelegt.'))
             order = clean.env['sale.order'].browse(vals['review_id']).exists()
             if not order:
                 raise ValidationError(_('Das Angebot wurde nicht gefunden.'))
             details = order._sab_ntg_locked_offer()
-            order._sab_ntg_check_dispatch(order._sab_ntg_offer_fingerprint(), preview=True)
+            history, original = order._sab_ntg_check_dispatch(
+                order._sab_ntg_offer_fingerprint(), preview=True, resend=vals.get('resend', False))
             test, address = _routing(order)
-            report = order._sab_offer_print_report()
-            reports = clean.env['ir.actions.report'].with_context(
-                sab_offer_print_template_id=report.env.context['sab_offer_print_template_id'],
-                force_report_rendering=True)
-            pdf, kind = reports._render_qweb_pdf(report.id, res_ids=order.ids)
+            if original:
+                pdf, kind = original.attachment_ids.raw, 'pdf'
+            else:
+                report = order._sab_offer_print_report()
+                reports = clean.env['ir.actions.report'].with_context(
+                    sab_offer_print_template_id=report.env.context['sab_offer_print_template_id'],
+                    force_report_rendering=True)
+                pdf, kind = reports._render_qweb_pdf(report.id, res_ids=order.ids)
             if kind != 'pdf' or not pdf.startswith(b'%PDF-'):
                 raise ValidationError(_('Das aktualisierte Angebot konnte nicht als PDF erstellt werden.'))
             ref = order.sab_offer_reference or order.name
@@ -366,12 +398,13 @@ class NtgOfferMail(models.TransientModel):
                        'Mit freundlichen Grüßen\n%s') % (ref, self.env.user.name),
                 filename='Angebot-%s.pdf' % ref.replace('/', '-'),
                 pdf_file=base64.b64encode(pdf), ntg_net=details['net'], offer_net=order.sab_offer_net_total,
-                time_warning=details['time_warning'], scope=order._sab_ntg_offer_fingerprint()))
+                time_warning=details['time_warning'], scope=order._sab_ntg_offer_fingerprint(),
+                previous_dispatch=history, confirm_resend=False))
         return super(NtgOfferMail, clean).create(prepared)
 
     def write(self, vals):
-        if set(vals) - {'subject', 'body'} or self.filtered('queued_mail_id'):
-            raise AccessError(_('Nur Betreff und Nachricht können vor dem Versand geändert werden.'))
+        if set(vals) - {'subject', 'body', 'confirm_resend'} or self.filtered('queued_mail_id'):
+            raise AccessError(_('Nur Betreff, Nachricht und Versandbestätigung sind vor dem Versand bearbeitbar.'))
         return super().write(vals)
 
     def action_send(self):
@@ -387,7 +420,9 @@ class NtgOfferMail(models.TransientModel):
             if self.queued_mail_id or Mail.search_count([
                     ('sab_ntg_offer_id', '=', review.id), ('state', '=', 'outgoing')]):
                 raise ValidationError(_('Dieses Angebot wurde bereits in den Postausgang gelegt.'))
-            review._sab_ntg_check_dispatch(self.scope)
+            if self.previous_dispatch and not self.confirm_resend:
+                raise ValidationError(_('Bitte den erneuten Versand ausdrücklich bestätigen.'))
+            review._sab_ntg_check_dispatch(self.scope, previous_dispatch=self.previous_dispatch)
             if (_routing(review) != (self.test_mode, self.recipient)
                     or self.scope != review._sab_ntg_offer_fingerprint()):
                 raise ValidationError(_('Angebot oder Empfänger geändert. Bitte „Angebot versenden“ erneut öffnen.'))
@@ -401,13 +436,14 @@ class NtgOfferMail(models.TransientModel):
                 'model': 'sale.order', 'res_id': review.id, 'subject': self.subject,
                 'body_html': tools.plaintext2html(self.body), 'email_to': self.recipient, 'email_from': sender,
                 'attachment_ids': [Command.set(attachment.ids)], 'auto_delete': False})
-            mail._sab_bind_ntg_offer(review.id, self.env.uid, self.scope, self.test_mode)
+            mail._sab_bind_ntg_offer(review.id, self.env.uid, self.scope, self.test_mode, self.previous_dispatch)
             mail._prepare_outgoing_list()
             super(NtgOfferMail, self).write({'queued_mail_id': mail.id})
         return {'type': 'ir.actions.act_window_close'}
 
 
-_MAIL_KEYS = {'sab_ntg_offer_id', 'sab_ntg_author_id', 'sab_ntg_scope', 'sab_ntg_envelope', 'sab_ntg_test'}
+_MAIL_KEYS = {'sab_ntg_offer_id', 'sab_ntg_author_id', 'sab_ntg_scope', 'sab_ntg_envelope', 'sab_ntg_test',
+              'sab_ntg_previous_dispatch'}
 
 
 class MailNtgOffer(models.Model):
@@ -418,6 +454,7 @@ class MailNtgOffer(models.Model):
     sab_ntg_scope = fields.Char(readonly=True, copy=False)
     sab_ntg_envelope = fields.Char(readonly=True, copy=False)
     sab_ntg_test = fields.Boolean(readonly=True, copy=False)
+    sab_ntg_previous_dispatch = fields.Char(readonly=True, copy=False)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -433,10 +470,11 @@ class MailNtgOffer(models.Model):
                        self.subject, self.body_html, self.attachment_ids.ids, self.attachment_ids.checksum,
                        self.attachment_ids.name)
 
-    def _sab_bind_ntg_offer(self, review_id, uid, scope, test):
+    def _sab_bind_ntg_offer(self, review_id, uid, scope, test, previous_dispatch=False):
         self.ensure_one()
         super().write({'sab_ntg_offer_id': review_id, 'sab_ntg_author_id': uid, 'sab_ntg_scope': scope,
-                       'sab_ntg_test': test, 'sab_ntg_envelope': self._sab_ntg_envelope_digest()})
+                       'sab_ntg_test': test, 'sab_ntg_envelope': self._sab_ntg_envelope_digest(),
+                       'sab_ntg_previous_dispatch': previous_dispatch})
 
     def _prepare_outgoing_list(self, mail_server=False, doc_to_followers=None):
         self.ensure_one()
@@ -448,7 +486,8 @@ class MailNtgOffer(models.Model):
             raise AccessError(_('Der Absender ist nicht mehr aktiv.'))
         review = order.with_user(author).with_context({'allowed_company_ids': [order.company_id.id]})
         review._sab_ntg_locked_offer()
-        review._sab_ntg_check_dispatch(self.sab_ntg_scope, current_mail=self)
+        review._sab_ntg_check_dispatch(self.sab_ntg_scope, current_mail=self,
+                                       previous_dispatch=self.sab_ntg_previous_dispatch)
         cr = self.env.cr
         cr.execute('SELECT id FROM mail_mail WHERE id = %s FOR UPDATE', [self.id])
         cr.execute('SELECT id FROM mail_message WHERE id = %s FOR UPDATE', [self.mail_message_id.id])

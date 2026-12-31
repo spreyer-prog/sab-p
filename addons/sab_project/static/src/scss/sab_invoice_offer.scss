@@ -1,0 +1,22 @@
+.o_field_widget[name="sab_offer_invoice_preview"] {
+    overflow-x: auto;
+    font-variant-numeric: tabular-nums;
+
+    .sab-offer-reference { font-size: 1.05rem; padding: 0 0 .65rem; }
+    .sab-offer-items {
+        width: 100%; min-width: 700px;
+        border-collapse: collapse;
+        color: inherit;
+        th, td { padding: .5rem; vertical-align: top; }
+        th { border-bottom: 1px solid currentColor; }
+        td { border-bottom: 1px solid var(--border-color); }
+        .cabinet, .section { background: rgba(120, 139, 158, .16); font-weight: 600; }
+        .cabinet td { border-block: 1px solid var(--border-color); }
+        .sab-price { text-align: right; white-space: nowrap; }
+        .sab-description { white-space: pre-line; overflow-wrap: anywhere; }
+        .sab-new-ntg td { background: rgba(12, 161, 154, .07); }
+        .sab-new-ntg td:first-child { border-inline-start: 3px solid #148c85; }
+        .sab-ntg-mark { display: inline-block; font-weight: 600; margin-right: .4rem; }
+        .sab-caption { display: block; opacity: .8; font-weight: normal; }
+    }
+}
