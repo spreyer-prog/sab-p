@@ -2502,6 +2502,8 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(order.sab_overview_current)
         self.assertTrue(review.sab_overview_current)
         self.assertAlmostEqual(review.sab_overview_amount, order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
+        self.assertEqual(order.sab_project_id.sab_order_net_summary,
+                         order.currency_id.format(review.sab_overview_amount))
         approval = ['sab_purchase_ntg_approved_at', 'sab_purchase_ntg_approved_by_id',
                     'sab_purchase_ntg_approved_snapshot', 'sab_purchase_ntg_approved_net']
         approved = review.read(approval)

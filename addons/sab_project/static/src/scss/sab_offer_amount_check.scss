@@ -39,3 +39,16 @@
         }
     }
 }
+
+.o_list_table {
+    th[data-name="sab_overview_amount"], td[name="sab_overview_amount"] {
+        width: 216px !important;
+        min-width: 216px !important;
+        font-variant-numeric: tabular-nums;
+    }
+    td[name="sab_overview_amount"], td[name="sab_overview_amount"] .o_field_widget {
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        text-overflow: clip;
+    }
+}

@@ -24,7 +24,7 @@
                        decoration-warning="sab_overview_dispatch in ('changed', 'test', 'outgoing')"
                        decoration-muted="sab_overview_dispatch in ('unproven', 'cancelled')"/>
                 <field name="sab_overview_dispatched_date" optional="hide"/>
-                <field name="sab_overview_amount" invisible="not sab_overview_current"/>
+                <field name="sab_overview_amount" width="216px" string="Beauftragt netto" invisible="not sab_overview_current"/>
                 <field name="sab_purchase_ntg_approved_at" string="Nachtrag beauftragt am" optional="hide"/>
                 <field name="date_order" string="Datum" optional="hide"/>
                 <field name="partner_id" string="Kunde" optional="hide"/>
@@ -42,6 +42,18 @@
         <field name="model">project.project</field>
         <field name="inherit_id" ref="sab_project.sab_project_project_form_inherit"/>
         <field name="arch" type="xml">
+            <xpath expr="//page[@name='sab_order_billing']//field[@name='sab_offer_amount']" position="attributes">
+                <attribute name="string">Angebote ohne Nachträge</attribute>
+            </xpath>
+            <xpath expr="//page[@name='sab_order_billing']//field[@name='sab_offer_amount']" position="after">
+                <field name="sab_order_net_summary" readonly="1" class="fw-bold text-wrap" invisible="not sab_order_net_summary"/>
+            </xpath>
+            <xpath expr="//page[@name='sab_offer_data']//field[@name='sab_offer_amount']" position="attributes">
+                <attribute name="string">Angebote ohne Nachträge</attribute>
+            </xpath>
+            <xpath expr="//page[@name='sab_offer_data']//field[@name='sab_offer_amount']" position="after">
+                <field name="sab_order_net_summary" readonly="1" class="fw-bold text-wrap" invisible="not sab_order_net_summary"/>
+            </xpath>
             <xpath expr="//page[@name='sab_quotations']/div[hasclass('text-muted')]" position="replace">
                 <div class="text-muted mb-2">
                     Die fett markierte Zeile zeigt den aktuellen Auftragswert inklusive bestätigter Nachträge.
@@ -67,7 +79,7 @@
                            decoration-warning="sab_overview_dispatch in ('changed', 'test', 'outgoing')"
                            decoration-muted="sab_overview_dispatch in ('unproven', 'cancelled')"/>
                     <field name="sab_overview_dispatched_date" optional="hide"/>
-                    <field name="sab_overview_amount" invisible="not sab_overview_current"/>
+                    <field name="sab_overview_amount" width="216px" string="Beauftragt netto" invisible="not sab_overview_current"/>
                     <field name="sab_purchase_ntg_approved_at" string="Nachtrag beauftragt am" optional="hide"/>
                     <field name="date_order" string="Datum" optional="hide"/>
                     <field name="partner_id" string="Kunde" optional="hide"/>

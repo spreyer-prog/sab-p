@@ -142,6 +142,29 @@ class SaleOrderOfferOverview(models.Model):
 class ProjectOfferOverview(models.Model):
     _inherit = 'project.project'
 
+    sab_order_net_summary = fields.Char(
+        string='Beauftragt inkl. Nachträge netto', compute='_compute_sab_order_net_summary',
+        help='Je Hauptauftrag zählt nur der aktuelle beauftragte Stand. Verschiedene Währungen bleiben getrennt.')
+
+    @api.depends('sab_sale_order_ids.sab_overview_current', 'sab_sale_order_ids.sab_overview_amount',
+                 'sab_sale_order_ids.currency_id')
+    @api.depends_context('uid', 'company', 'lang')
+    def _compute_sab_order_net_summary(self):
+        for project in self:
+            project.sab_order_net_summary = False
+            if not project._origin:
+                continue
+            orders = project._origin.sudo().sab_sale_order_ids.with_env(self.env)
+            if not orders or not orders.has_access('read'):
+                continue
+            totals = {}
+            for current in orders.filtered('sab_overview_current'):
+                currency = current.currency_id
+                totals[currency] = totals.get(currency, 0) + current.sab_overview_amount
+            if totals:
+                project.sab_order_net_summary = ' · '.join(
+                    currency.format(currency.round(value)) for currency, value in totals.items())
+
     def action_view_sab_quotations(self):
         action = super().action_view_sab_quotations()
         if action.get('view_mode') == 'list,form':
