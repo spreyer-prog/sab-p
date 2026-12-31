@@ -1663,6 +1663,10 @@ class TestMaterialControl(TransactionCase):
         prior = balance._sab_prior_delivery_statement()
         self.assertAlmostEqual(prior['net'], bill.amount_untaxed, places=2)
         self.assertAlmostEqual(prior['gross'], bill.amount_total, places=2)
+        content, kind = self.env['ir.actions.report']._render_qweb_html('account.account_invoices', balance.ids)
+        self.assertEqual(kind, 'html')
+        self.assertIn(p1.name.encode(), content)
+        self.assertIn(bill.name.encode(), content)
         self.assertEqual([(row['move'], row['deliveries']) for row in prior['rows']], [(bill, p1)])
         self.assertEqual(first_rows.invoice_lines.move_id, bill)
         self.assertAlmostEqual(balance.amount_untaxed + bill.amount_untaxed, total, places=2)
@@ -1805,8 +1809,9 @@ class TestMaterialControl(TransactionCase):
         if freight:
             self.assertEqual(len(freight_line), 1)
             self.assertAlmostEqual(freight_line.price_subtotal, freight, places=2)
-            self.assertFalse(freight_line.invoice_lines)
-            self.assertIn('Fracht bleibt der geprüften Schlussrechnung vorbehalten', checked.summary)
+            self.assertEqual(freight_line.invoice_lines.move_id, invoice)
+            selected |= freight_line
+            self.assertAlmostEqual(checked.contract_net, sum(selected.mapped('price_subtotal')), places=2)
         self.assertEqual(invoice.invoice_line_ids.sale_line_ids, selected)
         invoice.action_post()
         self.assertEqual(invoice.state, 'posted')
@@ -1826,7 +1831,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(final_invoice.invoice_line_ids.sale_line_ids, (contract - selected) | supplements)
         if freight:
             self.assertEqual(len(freight_line.invoice_lines), 1)
-            self.assertEqual(freight_line.invoice_lines.move_id, final_invoice)
+            self.assertEqual(freight_line.invoice_lines.move_id, invoice)
             self.assertAlmostEqual(freight_line.invoice_lines.price_subtotal, freight, places=2)
         final_invoice.action_sab_book_ntg_final()
         self.assertEqual(final_invoice.state, 'posted')

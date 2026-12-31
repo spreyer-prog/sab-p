@@ -265,15 +265,13 @@ class DeliveryInvoice(models.Model):
             raise ValidationError(_('Fracht: Letzter Lieferschein hat bereits eine abweichende Rechnung. Bitte am Auftrag klären.'))
         return whole_order or self == last
 
-    def _sab_delivery_freight_scope(self, order, freight, *, documented_ntg=False, approved_ntg=False, final=False, lock=False, pending=False):
+    def _sab_delivery_freight_scope(self, order, freight, *, approved_ntg=False, final=False, lock=False):
         """Keep contractual freight on the last delivery or the checked NTG final invoice."""
         due = self._sab_delivery_freight_due(
             order, freight, lock=lock, allow_deferred=approved_ntg,
             whole_order=final)
         if final and not due:
             raise ValidationError(_('Fracht: Bitte die Schlussrechnung am letzten gebuchten Lieferschein öffnen.'))
-        if approved_ntg and pending and not final:
-            return False
         return due
 
     def _sab_delivery_supplements(self, origin, review, pairs, existing, reader_env):
@@ -354,7 +352,7 @@ class DeliveryInvoice(models.Model):
                         for m in active if m.state == 'done'}
                 split_by_header[header.id] = (qty, shipped, done)
         headers = jobs.bom_id.cabinet_line_id
-        has_documented_ntg = has_approved_ntg = pending_elsewhere = False
+        has_approved_ntg = False
         expected, seen = {}, set()
         for review in order.sab_purchase_ntg_review_ids:
             status = _review_overview_status(review, order)
@@ -370,12 +368,11 @@ class DeliveryInvoice(models.Model):
                 order_headers = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
                 if not _pending_ntg_outside_delivery(review, order, pending, order_headers, headers):
                     raise ValidationError(_('Offene Nachträge zuerst kaufmännisch klären.'))
-                pending_elsewhere = True
                 # An open supplement outside this delivery is not an approved
                 # contractual change. Keep the original freight rule; the
                 # pending supplement and final-invoice guards remain in force.
                 continue
-            has_documented_ntg = has_approved_ntg = True
+            has_approved_ntg = True
             pairs = _approved_sale_rows(review)
             for _line, item in pairs:
                 if not item.get('cabinet_origin_id') or item['material_id'] in seen:
@@ -389,7 +386,7 @@ class DeliveryInvoice(models.Model):
         freight = checked_freight_line(order)
         if freight:
             if self._sab_delivery_freight_scope(
-                    order, freight, documented_ntg=has_documented_ntg, approved_ntg=has_approved_ntg, lock=True, pending=pending_elsewhere):
+                    order, freight, approved_ntg=has_approved_ntg, lock=True):
                 if freight.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id != existing):
                     raise ValidationError(_('Fracht ist bereits einer Rechnung zugeordnet.'))
                 qty, net = _remaining_contract_line(freight, self.env['account.move'], existing)
@@ -458,7 +455,7 @@ class DeliveryInvoice(models.Model):
             for key, (line, qty, net) in parts.items():
                 sources.setdefault(key, []).append(doc)
                 if key in expected:
-                    _, prior_qty, prior_net = expected[key]
+                    _previous_line, prior_qty, prior_net = expected[key]
                     qty, net = prior_qty + qty, order.currency_id.round(prior_net + net)
                 expected[key] = (line, qty, net)
         delivery_day = max(dates.values())

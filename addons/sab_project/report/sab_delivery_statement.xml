@@ -89,8 +89,11 @@
         <xpath expr="//div[@id='payment_term']" position="after">
             <t t-if="o.move_type == 'out_invoice' and o.sab_purchase_ntg_final_origin_id">
                 <t t-set="statement" t-value="o._sab_prior_delivery_statement()"/>
+                <div class="clearfix mt-3" name="sab_final_order">
+                    <h5>Schlussrechnung zum Auftrag <span t-field="o.sab_purchase_ntg_final_origin_id.name"/></h5>
+                </div>
                 <div t-if="statement" class="clearfix mt-3" name="sab_prior_deliveries">
-                    <h5>Bereits abgerechnete Lieferscheine</h5>
+                    <strong>Bereits abgerechnete Lieferscheine</strong>
                     <p class="small mb-2">Die folgenden Beträge wurden bei der Ermittlung des Rechnungsbetrags bereits berücksichtigt.</p>
                     <t t-call="sab_project.sab_delivery_statement_table"/>
                 </div>
