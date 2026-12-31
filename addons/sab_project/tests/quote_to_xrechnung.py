@@ -9,6 +9,31 @@ from odoo.exceptions import ValidationError
 from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
 
+def check_seed_vendor_bill(self, purchase):
+    """Explicit native vendor bill after receipts, in the rollback-only DEV seed case."""
+    self.assertTrue(self.env['sab.batch.import']._sab_is_test_database())
+    self.assertEqual(purchase.currency_id.name, 'EUR')
+    self.assertFalse(purchase.invoice_ids)
+    lines = purchase.order_line.filtered(lambda line: not line.display_type)
+    quantities = [(line.id, line.product_qty, line.qty_received) for line in lines]
+    purchase.action_create_invoice()
+    bill = purchase.invoice_ids.ensure_one()
+    bill.write({'invoice_date': fields.Date.today(), 'ref': 'SYN EINGANGSRECHNUNG EUR'})
+    self.assertEqual((bill.state, bill.move_type, bill.currency_id.name), ('draft', 'in_invoice', 'EUR'))
+    self.assertEqual(bill.invoice_line_ids.purchase_line_id, lines)
+    for field in ('amount_untaxed', 'amount_tax', 'amount_total'):
+        self.assertAlmostEqual(bill[field], purchase[field], places=2)
+    if purchase.company_id.name == 'SAB-P Test EUR':
+        self.assertGreater(bill.amount_tax, 0)
+        self.assertTrue(all(t.type_tax_use == 'purchase' and t.amount == 19
+                            for t in bill.invoice_line_ids.tax_ids))
+    self.assertEqual(bill.sab_three_way_match_state, 'matched')
+    bill.action_post()
+    self.assertEqual(bill.state, 'posted')
+    self.assertEqual(purchase.invoice_ids, bill)
+    self.assertEqual([(line.id, line.product_qty, line.qty_received) for line in lines], quantities)
+
+
 def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, seed=None):
     """The first UV gets an extra. Both go through receiving and production."""
     for xmlid in ('project.group_project_manager', 'stock.group_stock_manager', 'account.group_account_invoice'):
@@ -123,6 +148,8 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
         self.env.invalidate_all()
         self.assertAlmostEqual(sum(demands.mapped('project_reserved_quantity')), 6 if sequence == 1 else 14)
     self.assertFalse(purchase.invoice_ids)
+    if seed:
+        check_seed_vendor_bill(self, purchase)
     batch = self.env['sab.commission.batch'].browse(demands.action_sab_prepare_commission_batch()['res_id'])
     self.assertEqual((batch.cabinet_count, batch.line_count), (2, 3))
     batch.action_print()

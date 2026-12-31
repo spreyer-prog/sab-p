@@ -68,7 +68,7 @@ def euro_seed_context(batch):
 
 
 def setup_invoice_fixture(data):
-    """Minimal accounts for the isolated EUR demo. Never alter an existing chart."""
+    """Minimal sales and purchase accounts for the isolated EUR demo; no chart migration."""
     from odoo import Command
 
     company = data.company
@@ -86,30 +86,52 @@ def setup_invoice_fixture(data):
     def account(kind, code, name):
         return accounts.create({
             'name': name, 'code': code, 'account_type': kind,
-            'company_ids': [Command.set(company.ids)], 'reconcile': kind == 'asset_receivable',
+            'company_ids': [Command.set(company.ids)],
+            'reconcile': kind in ('asset_receivable', 'liability_payable'),
         })
 
     income = account('income', 'SBP8401', 'Test Erlöse')
     due = account('asset_receivable', 'SBP1411', 'Test Forderungen')
     vat = account('liability_current', 'SBP1776', 'Test Umsatzsteuer')
+    expense = account('expense', 'SBP3401', 'Test Materialaufwand')
+    payable = account('liability_payable', 'SBP1601', 'Test Verbindlichkeiten')
+    input_tax = account('asset_current', 'SBP1576', 'Test Vorsteuer')
     journals.create({
         'name': 'SAB-P Testrechnungen', 'code': 'SBND', 'company_id': company.id,
         'type': 'sale', 'default_account_id': income.id,
     })
+    journals.create({
+        'name': 'SAB-P Testeingangsrechnungen', 'code': 'SBPE', 'company_id': company.id,
+        'type': 'purchase', 'default_account_id': expense.id,
+    })
     for model, field, target in (
         ('res.partner', 'property_account_receivable_id', due),
+        ('res.partner', 'property_account_payable_id', payable),
         ('product.category', 'property_account_income_categ_id', income),
+        ('product.category', 'property_account_expense_categ_id', expense),
     ):
         if not data[model]._fields[field].company_dependent:
             raise RuntimeError('Only company-scoped accounting defaults are allowed')
         data['ir.default'].sudo().set(model, field, target.id, company_id=company.id)
-    tax = data['account.tax'].search([
-        ('company_id', '=', company.id), ('amount_type', '=', 'percent'),
-        ('type_tax_use', '=', 'sale'), ('amount', '=', 19),
-    ]).ensure_one()
-    distribution = tax.invoice_repartition_line_ids | tax.refund_repartition_line_ids
-    distribution.filtered(lambda line: line.repartition_type == 'tax' and not line.account_id).write({
-        'account_id': vat.id,
-    })
-    if not company.account_sale_tax_id:
-        company.account_sale_tax_id = tax
+    taxes = data['account.tax']
+    for usage, label, tax_account, default_field in (
+        ('sale', 'Test USt 19 %', vat, 'account_sale_tax_id'),
+        ('purchase', 'Test VSt 19 %', input_tax, 'account_purchase_tax_id'),
+    ):
+        tax = taxes.search([
+            ('company_id', '=', company.id), ('amount_type', '=', 'percent'),
+            ('type_tax_use', '=', usage), ('amount', '=', 19),
+        ])
+        if not tax:
+            group = data['account.tax.group'].create({'name': label, 'company_id': company.id})
+            tax = taxes.create({
+                'name': label, 'company_id': company.id, 'tax_group_id': group.id,
+                'amount_type': 'percent', 'type_tax_use': usage, 'amount': 19,
+            })
+        tax.ensure_one()
+        distribution = tax.invoice_repartition_line_ids | tax.refund_repartition_line_ids
+        distribution.filtered(lambda line: line.repartition_type == 'tax' and not line.account_id).write({
+            'account_id': tax_account.id,
+        })
+        if not company[default_field]:
+            company[default_field] = tax
