@@ -1,12 +1,16 @@
 import base64
 import csv
 import io
+import logging
 import os
 import re
 import zipfile
 
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
+
+
+_logger = logging.getLogger(__name__)
 
 
 class SabBatchImport(models.TransientModel):
@@ -22,16 +26,51 @@ class SabBatchImport(models.TransientModel):
 
     allow_test_data = fields.Boolean(default=lambda self: self._can_load_test_data(), readonly=True)
 
-    def _can_load_test_data(self):
+    def _sab_is_test_database(self):
         return (
             os.environ.get("ODOO_STAGE") in ("development", "dev")
             and bool(re.fullmatch(
                 r"spreyer-prog-sab-p-agent-leitfaden-gesamtstand-[0-9]+",
                 self.env.cr.dbname,
             ))
+        )
+
+    def _can_load_test_data(self):
+        return (
+            self._sab_is_test_database()
             and self.env.user.has_group("base.group_system")
             and self.env.user.has_group("project.group_project_manager")
         )
+
+    @api.model
+    def _sab_load_build_data(self):
+        """Bootstrap this one development branch after its security and master data."""
+        if not self.env.su or not self._sab_is_test_database():
+            return False
+        batch = self.with_user(self.env.ref("base.user_admin")).with_context(
+            {}, tracking_disable=True, mail_create_nosubscribe=True, mail_notify_force_send=False,
+        )
+        if not batch._can_load_test_data():
+            _logger.error("SAB-P DEV import skipped: administrator lacks import permission")
+            return False
+
+        params = self.env["ir.config_parameter"].sudo()
+        key = "sab_project.dev.synthetic_bootstrap_v1"
+        if params.get_param(key):
+            return False  # Preserve manual edits, including renames and deletions.
+        try:
+            # Leave the Suite accessible if a fixture fails. Never commit partial data.
+            with self.env.cr.savepoint():
+                from .sab_synthetic_data import seed_development_database
+
+                project, offers = seed_development_database(batch)
+                params.set_param(key, "%s:%s" % (project.id, ",".join(map(str, offers.ids))))
+                _logger.info("SAB-P DEV test data ready: project %s, offers %s",
+                             project.sab_project_reference, offers.mapped("sab_offer_reference"))
+        except Exception:
+            _logger.exception("SAB-P DEV test data rolled back, will retry on next upgrade")
+            return False
+        return True
 
     def action_load_test_data(self):
         self.ensure_one()

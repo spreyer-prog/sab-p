@@ -1,7 +1,7 @@
 {
     "name": "SAB-P Suite",
     "summary": "SAB-P Suite für Projekt, Kalkulation, Fertigung, Einkauf, Lager, Dokumente, Zeiterfassung, Nachkalkulation, Mitarbeiter-Mobile und Kundenportal",
-    "version": "19.0.5.178.495",
+    "version": "19.0.5.178.496",
     "category": "Services/Project",
     "author": "SAB-P GmbH",
     "license": "LGPL-3",
@@ -50,6 +50,7 @@
         "views/sab_prepick_views.xml",
         "views/sab_area_views.xml",
         "views/sab_area_menus.xml", "views/sab_vendor_contact_views.xml",
+        "data/sab_development_bootstrap.xml",
     ],
     "assets": {
         "web.assets_backend": [

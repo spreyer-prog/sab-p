@@ -6693,6 +6693,10 @@ class TestMaterialControl(TransactionCase):
         from .quote_to_xrechnung import run_quote_to_commissioned_output_xrechnung
         run_quote_to_commissioned_output_xrechnung(self)
 
+    def test_lv_to_direct_dispatch_xrechnung(self):
+        from .quote_to_xrechnung import run_quote_to_commissioned_output_xrechnung
+        run_quote_to_commissioned_output_xrechnung(self, direct_dispatch=True)
+
     def test_ntg_partial_multi_cabinet_delivery_to_posted_final(self):
         self._check_ntg_partial_multi_cabinet_delivery_to_posted_final()
 

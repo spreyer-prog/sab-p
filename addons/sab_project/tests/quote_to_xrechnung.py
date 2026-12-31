@@ -1,4 +1,6 @@
 """One rollback-only Odoo case. All records originate from the same synthetic quotation."""
+import logging
+
 from lxml import etree
 
 from odoo import Command, fields
@@ -7,19 +9,29 @@ from odoo.exceptions import ValidationError
 from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
 
-def run_quote_to_commissioned_output_xrechnung(self):
-    """UV1 gets an extra, UV2 keeps its quote. Only completed output is delivered."""
+def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False):
+    """The first UV gets an extra. Both go through receiving and production."""
     for xmlid in ('project.group_project_manager', 'stock.group_stock_manager', 'account.group_account_invoice'):
         self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
     prepare_xrechnung(self, self.partner)
+
+    first_name, second_name = ('UV 5', 'UV 7') if direct_dispatch else ('UV1', 'UV2')
+    if direct_dispatch:
+        lv = self.env['sale.order'].create({
+            'partner_id': self.partner.id, 'sab_project_id': self.project.id, 'sab_calculation_source': 'lv',
+            'sab_calculation_line_ids': [Command.create({
+                'calculation_item_id': self.item.id, 'quantity': 6, 'lv_position': '01.01.03'})],
+        })
+        lv.action_sab_release_offer()
+        self.assertEqual(lv.sab_offer_release_state, 'released')
 
     # 2 cabinets, each with 3 assemblies of 2 parts. Confirm through the sales action.
     order = self.env['sale.order'].create({
         'partner_id': self.partner.id, 'sab_project_id': self.project.id,
         'sab_calculation_source': 'schematic', 'sab_additional_order_factor': 1.2,
-        'client_order_ref': 'SYN-KUNDENAUFTRAG-UV1-UV2',
+        'client_order_ref': f'SYN-KUNDENAUFTRAG-{first_name}-{second_name}',
     })
-    for offset, label in ((0, 'UV1'), (100, 'UV2')):
+    for offset, label in ((0, first_name), (100, second_name)):
         self.env['sab.offer.calculation.line'].create([
             {'order_id': order.id, 'line_type': 'cabinet', 'description': label, 'sequence': offset + 10},
             {'order_id': order.id, 'calculation_item_id': self.item.id, 'quantity': 3, 'sequence': offset + 20},
@@ -32,12 +44,14 @@ def run_quote_to_commissioned_output_xrechnung(self):
     cabinets = self.cabinets(order)
     self.assertEqual(len(cabinets), 2)
     self.assertEqual({b.cabinet_line_id.description: b.line_ids.quantity for b in cabinets},
-                     {'UV1': 6, 'UV2': 6})
-    first = cabinets.filtered(lambda b: b.cabinet_line_id.description == 'UV1')
+                     {first_name: 6, second_name: 6})
+    if direct_dispatch:
+        self.assertEqual(set(cabinets.mapped('line_ids.sab_lv_position')), {'01.01.03'})
+    first = cabinets.filtered(lambda b: b.cabinet_line_id.description == first_name)
     main = self.supplier_product(self.product)
     addition = self.env['sab.supplier.product'].create({
         'supplier_id': main.supplier_id.id, 'product_id': self.replacement.id,
-        'supplier_article_number': 'SYN-UV1-NTG', 'purchase_price': 17,
+        'supplier_article_number': f'SYN-{first_name}-NTG', 'purchase_price': 17,
     })
     cabinets.line_ids.write({'supplier_product_id': main.id, 'unit_purchase_price': 10})
     package = self.package(order, cabinets)
@@ -49,15 +63,21 @@ def run_quote_to_commissioned_output_xrechnung(self):
     extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
     extra.write({'package_usage': 'project_ntg', 'cabinet_id': first.id,
                  'article_id': addition.id, 'quantity': 2, 'price_unit': 17,
-                 'reason': 'SYN zusätzlicher Bedarf UV1'})
+                 'reason': f'SYN zusätzlicher Bedarf {first_name}'})
     extra.action_add()
     source = extra.result_requirement_id.bom_line_id
     self.assertEqual(source.source_cabinet_bom_id, first)
     review = order.sab_purchase_ntg_open_review_id
     manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
-    manual.write({'description': 'SYN Nachtrag UV1', 'work_minutes': 15})
+    manual.write({'description': f'SYN Nachtrag {first_name}', 'work_minutes': 15})
     manual.action_apply()
-    review.write({'sab_purchase_ntg_approval_reference': 'SYN schriftlich beauftragter Nachtrag UV1'})
+    # The invoice account setup may update the customer's write date, part of the proof.
+    if direct_dispatch:
+        income = self._ntg_invoice_accounts(order)
+        external = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
+        external.reference = 'SYN externer Versandnachweis, kein echter Versand'
+        external.action_record()
+    review.write({'sab_purchase_ntg_approval_reference': f'SYN schriftlich beauftragter Nachtrag {first_name}'})
     review.action_sab_purchase_ntg_approve_customer()
     self.assertEqual(order.amount_untaxed, original_net)
     self.assertEqual((package.sab_material_calculated_ek, package.sab_material_technical_ek), baseline)
@@ -96,8 +116,9 @@ def run_quote_to_commissioned_output_xrechnung(self):
                          (requirement.source_cabinet_bom_id, requirement.quantity))
         self.assertEqual(requirement.commissioned_quantity, requirement.quantity)
 
-    category = self.env['product.category'].create({
-        'name': 'SYN Fertigprodukt', 'property_cost_method': 'average', 'property_valuation': 'periodic'})
+    if not direct_dispatch:
+        category = self.env['product.category'].create({
+            'name': 'SYN Fertigprodukt', 'property_cost_method': 'average', 'property_valuation': 'periodic'})
     outputs = self.env['stock.move']
     for cabinet in cabinets:
         job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
@@ -109,6 +130,11 @@ def run_quote_to_commissioned_output_xrechnung(self):
             'activity_type': 'mechanical', 'hours': 1, 'hourly_cost': 80,
         })
         time.action_confirm()
+        if direct_dispatch:
+            job.action_mark_done()
+            job.action_sab_release_for_dispatch()
+            self.assertFalse(job._sab_finished_output_move())
+            continue
         action = job.action_sab_finish_and_open_output()
         Wizard = self.env[action['res_model']].with_context(**action['context'])
         defaults = Wizard.default_get(['production_id', 'direct_value', 'direct_known', 'cost_status'])
@@ -126,37 +152,63 @@ def run_quote_to_commissioned_output_xrechnung(self):
         self.assertEqual(job._sab_finished_output_move(), output)
         outputs |= output
         job.action_sab_release_for_dispatch()
-    self.assertEqual(len(outputs), 2)
+    self.assertEqual(len(outputs), 0 if direct_dispatch else 2)
     self.assertEqual(sum(demands.mapped('commissioned_quantity')), 14)
 
-    # Use the actual finished products. No inventory adjustment or synthetic finished stock.
     jobs = self.env['sab.production.order'].search([('order_id', '=', order.id)])
     self.assertEqual(len(jobs), 2)
-    single = self.env['sab.cabinet.delivery.wizard'].browse(jobs[:1].action_sab_prepare_selected_cabinets()['res_id'])
-    self.assertEqual(single.line_ids.filtered('quantity').production_id, jobs[:1])
-    action = jobs.action_sab_prepare_selected_cabinets()
-    delivery = self.env[action['res_model']].browse(action['res_id'])
-    delivery.picking_type_id = order.warehouse_id.out_type_id
-    self.assertEqual(delivery.line_ids.product_id, outputs.product_id)
-    self.assertEqual(delivery.line_ids.mapped('quantity'), [1, 1])
-    picking = self.env['stock.picking'].browse(delivery.action_create_delivery_draft()['res_id'])
-    self.assertEqual(picking.move_ids.product_id, outputs.product_id)
-    picking.action_sab_reserve_cabinets()
-    with self.assertRaises(ValidationError), self.env.cr.savepoint():
-        picking.action_sab_invoice_delivered_order()
-    picking.action_sab_book_cabinets()
+    if direct_dispatch:
+        picking = self.env['stock.picking'].browse(jobs.action_sab_direct_delivery()['res_id'])
+        self.assertTrue(picking.sab_direct_dispatch)
+        self.assertEqual(picking.state, 'draft')
+        self.assertCountEqual([(m.sab_dispatch_production_id.id, m.product_uom_qty) for m in picking.move_ids],
+                              [(job.id, 1) for job in jobs])
+        self.assertFalse(any(picking.move_ids.product_id.mapped('is_storable')))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.action_sab_dispatch_proposal()
+        picking.action_sab_confirm_direct_delivery()
+        for job in jobs:
+            self.assertFalse(job._sab_finished_output_move())
+    else:
+        single = self.env['sab.cabinet.delivery.wizard'].browse(jobs[:1].action_sab_prepare_selected_cabinets()['res_id'])
+        self.assertEqual(single.line_ids.filtered('quantity').production_id, jobs[:1])
+        action = jobs.action_sab_prepare_selected_cabinets()
+        delivery = self.env[action['res_model']].browse(action['res_id'])
+        delivery.picking_type_id = order.warehouse_id.out_type_id
+        self.assertEqual(delivery.line_ids.product_id, outputs.product_id)
+        self.assertEqual(delivery.line_ids.mapped('quantity'), [1, 1])
+        picking = self.env['stock.picking'].browse(delivery.action_create_delivery_draft()['res_id'])
+        self.assertEqual(picking.move_ids.product_id, outputs.product_id)
+        picking.action_sab_reserve_cabinets()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            picking.action_sab_invoice_delivered_order()
+        picking.action_sab_book_cabinets()
     self.assertEqual(picking.state, 'done')
     self.assertFalse(order.invoice_ids or review.invoice_ids)
     with self.assertRaises(ValidationError), self.env.cr.savepoint():
-        jobs.action_sab_prepare_selected_cabinets()
+        if direct_dispatch:
+            jobs.action_sab_direct_delivery()
+        else:
+            jobs.action_sab_prepare_selected_cabinets()
     contract = order.order_line.filtered(lambda r: not r.display_type)
     supplement = review.order_line.filtered(
         lambda r: r.sab_calculation_source_line_id == source.sab_purchase_ntg_selected_line_id)
     self.assertEqual(len(supplement), 1)
-    income = self._ntg_invoice_accounts(order)
+    if not direct_dispatch:
+        income = self._ntg_invoice_accounts(order)
     (contract | supplement).product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
         'property_account_income_id': income.id, 'invoice_policy': 'order'})
-    final = self.env['account.move'].browse(picking.action_sab_invoice_delivered_order()['res_id'])
+    if direct_dispatch:
+        proposal = self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
+        self.assertFalse(proposal.blocked, proposal.blocked)
+        self.assertTrue(proposal.final)
+        self.assertAlmostEqual(proposal.contract_net, original_net + review.sab_purchase_ntg_approved_net, places=2)
+        self.assertAlmostEqual(proposal.proposal_net, proposal.contract_net, places=2)
+        proposal.write({'confirmed': True, 'reason': 'SYN beauftragten Umfang geprüft'})
+        action = proposal.action_prepare()
+    else:
+        action = picking.action_sab_invoice_delivered_order()
+    final = self.env['account.move'].browse(action['res_id'])
     self.assertEqual(final.invoice_line_ids.sale_line_ids, contract | supplement)
     self.assertAlmostEqual(final.amount_untaxed, original_net + review.sab_purchase_ntg_approved_net, places=2)
     final.action_sab_book_ntg_final()
@@ -169,4 +221,15 @@ def run_quote_to_commissioned_output_xrechnung(self):
         'cac': 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
         'cbc': 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
     })
-    self.assertCountEqual(labels, ['UV1 – Material', 'UV2 – Material', 'UV1 – NTG 1 – SYN Nachtrag UV1'])
+    if direct_dispatch:
+        self.assertEqual(len(labels), 3)
+        self.assertEqual(sum(first_name in label for label in labels), 2)
+        self.assertEqual(sum(second_name in label for label in labels), 1)
+        self.assertTrue(any(f'SYN Nachtrag {first_name}' in label for label in labels))
+        logging.getLogger(__name__).info(
+            'SAB_DIRECT_XML_OK UV5+UV7 LV=01.01.03 WE=6+8 commissioned=14 shipped=1+1 lines=%d '
+            'net=%.2f tax=%.2f gross=%.2f %s xml_bytes=%d sent=%s',
+            len(labels), final.amount_untaxed, final.amount_tax, final.amount_total,
+            final.currency_id.name, len(attachment.raw), final.is_move_sent)
+    else:
+        self.assertCountEqual(labels, ['UV1 – Material', 'UV2 – Material', 'UV1 – NTG 1 – SYN Nachtrag UV1'])

@@ -1,0 +1,39 @@
+"""Run in a fresh Odoo.sh DEV shell with odoo-bin shell --workers=0 --http-interface=127.0.0.1 --http-port=0 < THIS_FILE."""
+import logging
+import os
+import re
+
+from odoo.tests.shell import run_tests
+
+if (os.environ.get('ODOO_STAGE') not in ('dev', 'development')
+        or not re.fullmatch(r'spreyer-prog-sab-p-agent-leitfaden-gesamtstand-[0-9]+', env.cr.dbname)):
+    raise RuntimeError('Only the disposable SAB-P development branch is allowed')
+logging.getLogger('odoo.addons.sab_project.tests.quote_to_xrechnung').setLevel(logging.INFO)
+tests = [
+    'TestMaterialControl.test_lv_to_direct_dispatch_xrechnung',
+    'TestMaterialControl.test_quote_to_commissioned_output_xrechnung',
+    'TestMaterialControl.test_direct_cabinet_proposal_to_xrechnung',
+    'TestMaterialControl.test_ntg_partial_direct_delivery_with_freight_to_posted_final',
+    'TestMaterialControl.test_direct_delivery_reconciles_sent_supplement',
+    'TestMaterialControl.test_ntg_supplier_choice_preserves_offer_approval_and_invoice',
+    'TestSabOperationalProcurementAndPrintPath.test_03_production_document_selection_and_direct_print_are_reachable',
+    'TestSabEndToEnd.test_complete_project_flow',
+    'TestCabinetFirstBom.test_final_inspection_records_each_check_and_prints_per_instance',
+    'TestSabStandardPurchaseBridge.test_receipt_entry_preserves_project_requirement_on_partial_and_rest',
+    'TestSabOrderDashboard.test_separate_supplier_pdfs_and_no_duplicate_dispatch',
+    'TestSabStandardReceiptSecurity.test_receipt_entry_mixed_partial_rest_and_duplicate',
+]
+print('SAB_DEV_BEGIN', env.cr.dbname, env['ir.module.module'].search([('name', '=', 'sab_project')]).latest_version,
+      'enterprise', 'web_enterprise' in env.registry._init_modules, flush=True)
+domain = [('client_order_ref', '=', 'SYN-KUNDENAUFTRAG-UV 5-UV 7')]
+before = env['sale.order'].search(domain).ids
+env.cr.rollback()
+report = run_tests(env, ','.join('/sab_project:' + t for t in tests), modules=['sab_project'])
+env.cr.rollback()
+env.invalidate_all(flush=False)
+if before != env['sale.order'].search(domain).ids:
+    raise RuntimeError('Test order did not roll back')
+print('SAB_DEV_E2E', env.cr.dbname, report, 'skipped', getattr(report, 'skipped', None), 'order rollback OK')
+if not report or report.testsRun != len(tests) or report.skipped or not report.wasSuccessful():
+    raise RuntimeError('Incomplete or failed SAB-P test run')
+print('SAB_DEV_E2E_PASS', len(tests))
