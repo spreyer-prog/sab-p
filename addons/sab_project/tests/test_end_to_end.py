@@ -53,6 +53,13 @@ class TestSabEndToEnd(TransactionCase):
                 ],
             }
         )
+        # Users may have archived some of the seeded work areas on the DEV
+        # database. Isolate the original eight-step scenario in this transaction.
+        from ..models.sab_production_order import DEFAULT_PRODUCTION_STEPS
+        areas = cls.env["sab.work.area"].browse(
+            [cls.env.ref(xmlid).id for _, _, xmlid in DEFAULT_PRODUCTION_STEPS]
+        )
+        areas.filtered(lambda area: not area.active).write({"active": True})
         cls.production_employee = cls.env["sab.employee.profile"].create(
             {
                 "name": "E2E Fertigungsmitarbeiter",
@@ -60,7 +67,7 @@ class TestSabEndToEnd(TransactionCase):
                 "email": "e2e.production@example.invalid",
                 "mobile_access": True,
                 "work_area_ids": [
-                    Command.set(cls.env["sab.work.area"].search([]).ids)
+                    Command.set(areas.ids)
                 ],
             }
         )

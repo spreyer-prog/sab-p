@@ -33,6 +33,7 @@ def new_test_company(batch):
     ], limit=1) or data['product.pricelist'].create({
         'name': 'SAB-P Testpreise EUR', 'company_id': company.id, 'currency_id': euro.id,
     })
+    setup_invoice_fixture(data)
     return data, prices
 
 
@@ -45,3 +46,51 @@ def euro_seed_context(batch):
     data, _prices = new_test_company(batch)
     data.user.write({'company_id': data.company.id})
     return data['sab.batch.import']
+
+
+def setup_invoice_fixture(data):
+    """Minimal accounts for the isolated EUR demo. Never alter an existing chart."""
+    from odoo import Command
+
+    company = data.company
+    if (not data['sab.batch.import']._can_load_test_data()
+            or data.uid != data.ref('base.user_admin').id or data.companies != company
+            or company.name != 'SAB-P Test EUR' or company.currency_id != data.ref('base.EUR')
+            or company.country_id != data.ref('base.de')):
+        raise RuntimeError('Expected the dedicated EUR development company')
+    accounts = data['account.account']
+    journals = data['account.journal']
+    if (accounts.with_context(active_test=False).search_count([('company_ids', 'in', company.ids)])
+            or journals.with_context(active_test=False).search_count([('company_id', '=', company.id)])):
+        return
+
+    def account(kind, code, name):
+        return accounts.create({
+            'name': name, 'code': code, 'account_type': kind,
+            'company_ids': [Command.set(company.ids)], 'reconcile': kind == 'asset_receivable',
+        })
+
+    income = account('income', 'SBP8401', 'Test Erlöse')
+    due = account('asset_receivable', 'SBP1411', 'Test Forderungen')
+    vat = account('liability_current', 'SBP1776', 'Test Umsatzsteuer')
+    journals.create({
+        'name': 'SAB-P Testrechnungen', 'code': 'SBND', 'company_id': company.id,
+        'type': 'sale', 'default_account_id': income.id,
+    })
+    for model, field, target in (
+        ('res.partner', 'property_account_receivable_id', due),
+        ('product.category', 'property_account_income_categ_id', income),
+    ):
+        if not data[model]._fields[field].company_dependent:
+            raise RuntimeError('Only company-scoped accounting defaults are allowed')
+        data['ir.default'].sudo().set(model, field, target.id, company_id=company.id)
+    tax = data['account.tax'].search([
+        ('company_id', '=', company.id), ('amount_type', '=', 'percent'),
+        ('type_tax_use', '=', 'sale'), ('amount', '=', 19),
+    ]).ensure_one()
+    distribution = tax.invoice_repartition_line_ids | tax.refund_repartition_line_ids
+    distribution.filtered(lambda line: line.repartition_type == 'tax' and not line.account_id).write({
+        'account_id': vat.id,
+    })
+    if not company.account_sale_tax_id:
+        company.account_sale_tax_id = tax

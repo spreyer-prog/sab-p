@@ -21,6 +21,11 @@ class TestDevelopmentOffers(TransactionCase):
         self.assertFalse(batch._sab_load_build_data())
         project_id, offer_ids = marker.split(':')
         self.project = self.env['project.project'].browse(int(project_id)).exists().ensure_one()
+        # Connect may still be using the original demo company, while the
+        # automatic sample belongs to the isolated EUR company.
+        if self.project.company_id:
+            self.env = self.env(context=dict(self.env.context, allowed_company_ids=self.project.company_id.ids))
+            self.project = self.project.with_env(self.env)
         self.partner = self.project.partner_id
         self.assertEqual(self.partner.ref, 'SABP-SYN-K03')
         offers = self.env['sale.order'].browse([int(i) for i in offer_ids.split(',')]).exists()
