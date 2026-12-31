@@ -52,4 +52,9 @@ class StockWarehouseSabCommissioningPickingType(models.Model):
 
     def init(self):
         super().init()
+        # Enterprise barcode searches read res.company, whose SAB-P columns
+        # may not exist yet. Defer even the search until all models are ready.
+        self.env.registry.post_init(self._sab_initialize_commissioning_picking_types)
+
+    def _sab_initialize_commissioning_picking_types(self):
         self.sudo().search([])._sab_ensure_commissioning_picking_type()
