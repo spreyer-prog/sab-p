@@ -46,9 +46,6 @@
                     Die neue Gesamtzeit je Einheit ersetzt die bisherigen Einzelzeiten.
                     Der Verkaufspreis wird neu berechnet und die Position erhält eine neue NTG-Nummer.
                 </div>
-                <div class="alert alert-warning" role="alert" invisible="work_minutes &lt;= 480">
-                    Mehr als acht Stunden je Einheit. Bitte die Minuten und das Dezimalkomma prüfen.
-                </div>
                 <div class="text-muted" invisible="preview_ready">
                     <field name="preview_status" class="text-wrap"/>
                 </div>

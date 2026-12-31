@@ -1412,7 +1412,7 @@ class TestMaterialControl(TransactionCase):
         order.partner_invoice_id.sudo().with_company(company).property_account_receivable_id = receivable
         return income
 
-    def _single_dispatch_supplement(self, names=('UV1',), **values):
+    def _single_dispatch_supplement(self, names=('UV1',), work_minutes=15, **values):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
         order = self.order(names=names, **values)
@@ -1427,7 +1427,7 @@ class TestMaterialControl(TransactionCase):
         source = extra.result_requirement_id.bom_line_id
         review = order.sab_purchase_ntg_open_review_id
         manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
-        manual.write({'description': 'SYN Nachtrag UV1 zur Lieferung', 'work_minutes': 15})
+        manual.write({'description': 'SYN Nachtrag UV1 zur Lieferung', 'work_minutes': work_minutes})
         manual.action_apply()
         return order, cabinet, review, source
 
@@ -1690,7 +1690,11 @@ class TestMaterialControl(TransactionCase):
 
         prepare_xrechnung(self, self.partner)
         self.env.ref('stock.group_stock_manager').write({'user_ids': [Command.link(self.env.user.id)]})
-        order, cabinet, revision, _source = self._single_dispatch_supplement(names=('UV 66',))
+        order, cabinet, revision, _source = self._single_dispatch_supplement(names=('UV 66',), work_minutes=8_888)
+        # Work per unit can span several days, including on an approved supplement.
+        self.assertFalse(revision.sab_offer_amount_check)
+        self.assertNotIn('acht Stunden', revision.sab_purchase_ntg_commercial_html or '')
+        self.assertNotIn('time_warning', revision._sab_ntg_offer_data())
         income = self._ntg_invoice_accounts(order)
         lines = (order | revision).order_line.filtered(lambda line: not line.display_type)
         lines.product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
@@ -1700,6 +1704,7 @@ class TestMaterialControl(TransactionCase):
         external.action_record()
         revision.write({'sab_purchase_ntg_approval_reference': 'SYN bestätigtes Gesamtangebot'})
         revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot['lines'][0]['minutes_per_unit'], 8_888)
         job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
         for step in job.step_ids.sorted('sequence'):
             step.action_done()

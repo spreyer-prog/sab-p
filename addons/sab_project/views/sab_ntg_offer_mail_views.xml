@@ -11,10 +11,6 @@
                 <div class="alert alert-info" role="alert" invisible="not test_mode">
                     Testversand ausschließlich an die hinterlegte Testadresse.
                 </div>
-                <div class="alert alert-warning" role="alert" invisible="not time_warning">
-                    <field name="time_warning" class="text-wrap"/>
-                    Bitte Minuten und Einzelpreise prüfen. Im Reiter „Technische Nachträge“ kannst du offene Positionen korrigieren.
-                </div>
                 <group>
                     <group>
                         <field name="review_id" options="{'no_open': True}"/>

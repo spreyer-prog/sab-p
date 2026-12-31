@@ -294,11 +294,6 @@ class DispatchProposalPicking(models.Model):
                     cabinet = headers.browse(row['cabinet_origin_id'])
                     notes.append(_('%(uv)s · %(ref)s · %(pos)s · %(net)s', uv=cabinet.description,
                                    ref=review.name, pos=row['lv_position'], net=money(amount)))
-                    minutes = row.get('minutes_per_unit') or 0
-                    if minutes > 480:
-                        warnings.append(_('%(uv)s · %(pos)s · %(minutes)s Minuten je Einheit. '
-                                          'Mehr als acht Stunden. Zeit und Preis vor der Abrechnung prüfen.',
-                                          uv=cabinet.description, pos=row['lv_position'], minutes=('%g' % minutes).replace('.', ',')))
                 if selected and not sent:
                     warnings.append(_('%s ist beauftragt, der Kundenversand ist nicht belegt.') % review.name)
                 continue

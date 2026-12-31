@@ -223,10 +223,7 @@ class NtgOfferOrder(models.Model):
                 'increases': {r['calculation_line_id']: r for r in rows if r.get('kind') == 'quantity'},
                 'units': {r['calculation_line_id']: units.get(r['material_unit'], 'Einh.')
                           if r['quantity'] == r['material_quantity'] else 'Einh.' for r in rows},
-                'net': self.currency_id.round(sum(r['net'] for r in rows)),
-                'time_warning': ' · '.join(_('%(pos)s mit %(minutes)s Minuten je Einheit') % {
-                    'pos': r['lv_position'], 'minutes': '%g' % r['minutes_per_unit']}
-                    for r in rows if r['minutes_per_unit'] > 480)}
+                'net': self.currency_id.round(sum(r['net'] for r in rows))}
 
     def _sab_ntg_offer_fingerprint(self):
         self.ensure_one()
@@ -357,7 +354,6 @@ class NtgOfferMail(models.TransientModel):
     currency_id = fields.Many2one(related='review_id.currency_id')
     ntg_net = fields.Monetary(string='Davon Mehrmengen und neue NTG vor Nachlass', readonly=True)
     offer_net = fields.Monetary(string='Angebot netto', readonly=True)
-    time_warning = fields.Char(readonly=True)
     filename = fields.Char(readonly=True)
     pdf_file = fields.Binary(string='Angebots-PDF', attachment=False, readonly=True)
     scope = fields.Char(readonly=True)
@@ -398,7 +394,7 @@ class NtgOfferMail(models.TransientModel):
                        'Mit freundlichen Grüßen\n%s') % (ref, self.env.user.name),
                 filename='Angebot-%s.pdf' % ref.replace('/', '-'),
                 pdf_file=base64.b64encode(pdf), ntg_net=details['net'], offer_net=order.sab_offer_net_total,
-                time_warning=details['time_warning'], scope=order._sab_ntg_offer_fingerprint(),
+                scope=order._sab_ntg_offer_fingerprint(),
                 previous_dispatch=history, confirm_resend=False))
         return super(NtgOfferMail, clean).create(prepared)
 

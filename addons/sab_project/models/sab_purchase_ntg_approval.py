@@ -152,10 +152,6 @@ def _commercial_rows(entries, origin, currency):
         if not increase and (entry['cabinet_origin_id'], (entry['description'] or '').strip().casefold()) in changes:
             label += Markup('<br/><strong class="text-warning">%s</strong>') % origin.env._(
                 'Gleicher Angebotstext wie bei einer Mehrmenge in diesem Verteiler. Material und Text prüfen.')
-        minutes = entry.get('minutes_per_unit')
-        if minutes is not None and minutes > 480:
-            label += Markup('<br/><strong class="text-danger">%s</strong>') % origin.env._(
-                'Mehr als acht Stunden je Einheit (%s Minuten). Zeitansatz prüfen.', quantity(minutes))
         rows.append((cabinets.get(entry['cabinet_origin_id']) or origin.env._('Verteiler prüfen'), label,
                      quantity(before), quantity(before + added), '+' + quantity(added),
                      _money(entry['unit_vk'], currency), _money(entry['net'], currency)))
