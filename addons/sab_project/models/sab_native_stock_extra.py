@@ -273,10 +273,18 @@ class SaleOrderPurchaseNtgReview(models.Model):
         return super()._sab_check_offer_released()
 
     def _sab_check_offer_output_release(self):
-        self._sab_require_purchase_ntg_review_complete()
+        if self.filtered('sab_purchase_ntg_review'):
+            raise ValidationError(_('Technischer Nachtragsentwurf. Für das vollständige Nachtragsangebot '
+                                    'bitte den Beleg öffnen und „SAB-P Angebot drucken“ wählen.'))
         return super()._sab_check_offer_output_release()
 
     def action_quotation_send(self, *args, **kwargs):
+        # Older clients may still expose the standard Send button on an approved revision.
+        # Open the guarded preview only. Never invoke the native sale composer for an NTG.
+        if len(self) == 1 and self.sab_purchase_ntg_review and self.sab_purchase_ntg_approved_at:
+            if self.sab_ntg_offer_mail_status in ('sent', 'external'):
+                return self.action_sab_resend_ntg_offer()
+            return self.action_sab_send_ntg_offer()
         self._sab_require_purchase_ntg_review_complete()
         return super().action_quotation_send(*args, **kwargs)
 

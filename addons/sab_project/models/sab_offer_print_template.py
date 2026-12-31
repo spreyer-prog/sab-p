@@ -210,4 +210,5 @@ class SaleOrderSabOfferPrinting(models.Model):
     def action_print_sab_offer(self):
         if self.sab_purchase_ntg_review:
             self._sab_ntg_offer_data()
+            return self._sab_offer_print_report().report_action(self, config=False)
         return self._sab_offer_print_report().report_action(self)
