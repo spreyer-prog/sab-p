@@ -115,12 +115,24 @@ def seed_development_database(batch):
             "quantity": 2, "unit": "pcs",
         })
     customer = data["customers"]["SABP-SYN-K03"]
-    project = env["project.project"].create({"name": sample_name, "partner_id": customer.id})
+    company = env.company
+    if company.currency_id.name != "EUR":
+        raise UserError("Das Testprojekt benötigt eine aktive EUR-Firma.")
+    # Native project defaults may leave company_id empty for shared customers.
+    # Bind the fresh synthetic project and both offers to the same active company.
+    project = env["project.project"].create({
+        "name": sample_name, "partner_id": customer.id, "company_id": company.id,
+    })
+    if project.company_id != company:
+        raise UserError("Die Firmenzuordnung des Testprojekts fehlt oder ist falsch.")
     orders = env["sale.order"]
     for source in ("lv", "schematic"):
         order = env["sale.order"].create({
             "partner_id": customer.id, "sab_project_id": project.id, "sab_calculation_source": source,
+            "company_id": company.id,
         })
+        if order.company_id != company:
+            raise UserError("Die Firmenzuordnung des Testangebots fehlt oder ist falsch.")
         lines = env["sab.offer.calculation.line"]
         if source == "lv":
             lines.create({"order_id": order.id, "calculation_item_id": item.id,

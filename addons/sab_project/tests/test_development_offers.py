@@ -25,16 +25,19 @@ class TestDevelopmentOffers(TransactionCase):
         self.project = self.env['project.project'].browse(int(project_id)).exists().ensure_one()
         # Connect may still be using the original demo company, while the
         # automatic sample belongs to the isolated EUR company.
-        if self.project.company_id:
-            self.env = self.env(context=dict(self.env.context, allowed_company_ids=self.project.company_id.ids))
-            self.project = self.project.with_env(self.env)
+        self.assertTrue(self.project.company_id, 'DEV project must belong to its EUR company')
+        self.env = self.env(context=dict(self.env.context, allowed_company_ids=self.project.company_id.ids))
+        self.project = self.project.with_env(self.env)
+        self.assertEqual(self.project.company_id, self.env.company)
+        self.assertEqual(self.project.company_id.currency_id, self.env.ref('base.EUR'))
         if os.environ.get('SAB_DEV_CI_REQUIRE_DEDICATED_EUR') == 'yes':
             self.assertEqual(self.project.company_id.name, 'SAB-P Test EUR')
-            self.assertEqual(self.project.company_id.currency_id, self.env.ref('base.EUR'))
         self.partner = self.project.partner_id
         self.assertEqual(self.partner.ref, 'SABP-SYN-K03')
         offers = self.env['sale.order'].browse([int(i) for i in offer_ids.split(',')]).exists()
         self.assertEqual(len(offers), 2)
+        self.assertEqual(offers.company_id, self.project.company_id)
+        self.assertEqual(offers.currency_id, self.env.ref('base.EUR'))
         self.assertEqual(offers.sab_project_id, self.project)
         self.assertEqual(offers.partner_id, self.partner)
         self.assertEqual(set(offers.mapped('state')), {'draft'})
