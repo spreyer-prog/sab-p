@@ -229,6 +229,9 @@
                 <separator/>
                 <filter name="sab_dispatch_outgoing" string="Lieferscheine" domain="[('return_id', '=', False)]"/>
                 <filter name="sab_dispatch_returns" string="Rücknahmen" domain="[('return_id', '!=', False)]"/>
+                <separator/>
+                <filter name="sab_dispatch_billing_open" string="Noch nicht abgerechnet" domain="[('sab_billing_open', '=', True)]" groups="account.group_account_invoice,base.group_system"/>
+                <separator/>
                 <group>
                     <filter name="sab_dispatch_group_order" string="Kundenauftrag" context="{'group_by': 'sab_dispatch_order_id'}"/>
                     <filter name="sab_dispatch_group_state" string="Status" context="{'group_by': 'state'}"/>

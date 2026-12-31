@@ -1584,6 +1584,15 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(proposal.action_prepare()['res_id'], invoice.id)
         return proposal, invoice
 
+    def _uv66_open_billing_notes(self, action):
+        from ast import literal_eval
+
+        view = self.env['ir.ui.view'].browse(action['search_view_id'][0])
+        filters = etree.fromstring(view.arch_db.encode()).xpath(
+            "//filter[@name='sab_dispatch_billing_open']")
+        self.assertEqual(len(filters), 1)
+        return self.env['stock.picking'].search(action['domain'] + literal_eval(filters[0].get('domain')))
+
     def _assert_uv66_statement(self, order, expected):
         """One row per invoice, even if several delivery notes share it."""
         from lxml import html
@@ -1648,7 +1657,10 @@ class TestMaterialControl(TransactionCase):
         assert_xrechnung(self, bill)
         self.assertEqual(p1.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
         p2 = dispatch(last)
+        billing_list = order.action_sab_view_order_cabinet_documents()
+        self.assertEqual(self._uv66_open_billing_notes(billing_list), p2)
         final, balance = self._uv66_prepare_invoice(p2.action_sab_final_proposal(), final=True, expected=total)
+        self.assertFalse(self._uv66_open_billing_notes(billing_list))
         self.assertTrue(final.history_known)
         self.assertAlmostEqual(final.history_posted, first_net, places=2)
         self.assertAlmostEqual(final.history_delta, last_net + freight.price_subtotal, places=2)
@@ -1682,6 +1694,7 @@ class TestMaterialControl(TransactionCase):
         reversal.refund_moves()
         self.assertEqual(p2.sab_billing_status, 'review')
         self.assertEqual(p1.sab_billing_status, 'posted')
+        self.assertFalse(self._uv66_open_billing_notes(billing_list))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             order.action_sab_print_settled_deliveries()
 
@@ -1689,20 +1702,25 @@ class TestMaterialControl(TransactionCase):
         """Even when all deliveries exist, a picking selection must not settle its siblings."""
         order, revision, first, last, freight, scope, dispatch = self._uv66_invoice_fixture()
         p1, p2 = dispatch(first), dispatch(last)
+        billing_list = order.action_sab_view_order_cabinet_documents()
+        self.assertEqual(self._uv66_open_billing_notes(billing_list), p1 | p2)
         first_rows, first_net = scope(first)
         last_rows, last_net = scope(last)
         _, bill2 = self._uv66_prepare_invoice(
             p2.action_sab_dispatch_proposal(), final=False, expected=last_net + freight.price_subtotal)
+        self.assertEqual(self._uv66_open_billing_notes(billing_list), p1)
         self.assertEqual(bill2.invoice_line_ids.sale_line_ids, last_rows | freight)
         bill2.action_post()
         self.assertFalse(first_rows.invoice_lines)
         self.assertEqual(p1.sab_billing_status, 'open')
+        self.assertEqual(self._uv66_open_billing_notes(billing_list), p1)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             order.action_sab_print_settled_deliveries()
         _, bill1 = self._uv66_prepare_invoice(p1.action_sab_dispatch_proposal(), final=False, expected=first_net)
         self.assertEqual(bill1.invoice_line_ids.sale_line_ids, first_rows)
         bill1.action_post()
         self.assertEqual((bill1.state, bill2.state), ('posted', 'posted'))
+        self.assertFalse(self._uv66_open_billing_notes(billing_list))
         self.assertEqual(freight.invoice_lines.move_id, bill2)
         self.assertEqual((order | revision).invoice_ids, bill1 | bill2)
         self.assertAlmostEqual(bill1.amount_untaxed + bill2.amount_untaxed,
@@ -1715,9 +1733,21 @@ class TestMaterialControl(TransactionCase):
 
         order, revision, first, last, freight, scope, dispatch = self._uv66_invoice_fixture()
         p1, p2 = dispatch(first), dispatch(last)
+        billing_list = order.sab_project_id.action_sab_view_cabinet_delivery_drafts()
+        self.assertEqual(self._uv66_open_billing_notes(billing_list), p1 | p2)
+        stock_user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'SYN Lager ohne Rechnung', 'login': 'billing-filter-stock@example.invalid',
+            'company_id': self.env.company.id, 'company_ids': [Command.set(self.env.company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('stock.group_stock_user').id])],
+        })
+        self.assertFalse(stock_user.has_group('account.group_account_invoice'))
+        with self.assertRaises(AccessError):
+            self.env['stock.picking'].with_user(stock_user)._search_sab_billing_open('in', [True])
         total = order.amount_untaxed + revision.sab_purchase_ntg_approved_net
         _, bill = self._uv66_prepare_invoice(
             (p1 | p2).action_sab_invoice_selection(), final=False, expected=total)
+        self.assertFalse(self._uv66_open_billing_notes(billing_list))
         self.assertEqual(bill.invoice_line_ids.sale_line_ids, scope(first)[0] | scope(last)[0] | freight)
         self.assertAlmostEqual(bill.amount_untaxed, total, places=2)
         self.assertEqual(len(freight.invoice_lines), 1)
@@ -1733,6 +1763,7 @@ class TestMaterialControl(TransactionCase):
             self.assertEqual((picking.sab_billing_status, picking.sab_billing_document_id), ('posted', bill))
             self.assertEqual(picking.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
         self.assertEqual((order | revision).invoice_ids, bill)
+        self.assertFalse(self._uv66_open_billing_notes(billing_list))
         self._assert_uv66_statement(order, [(bill, p1 | p2)])
         assert_xrechnung(self, bill)
 

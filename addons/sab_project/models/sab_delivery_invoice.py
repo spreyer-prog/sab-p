@@ -102,6 +102,9 @@ class DeliveryInvoice(models.Model):
         compute_sudo=False)
     sab_billing_document_id = fields.Many2one('account.move', string='Rechnung',
         compute='_compute_sab_billing_status', groups=_BILLING_GROUPS, compute_sudo=False)
+    sab_billing_open = fields.Boolean(string='Noch nicht abgerechnet',
+        compute='_compute_sab_billing_status', search='_search_sab_billing_open',
+        groups=_BILLING_GROUPS, compute_sudo=False)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -139,6 +142,24 @@ class DeliveryInvoice(models.Model):
             else:
                 status = 'open' if doc.sab_delivery_invoice_state == 'none' else 'review'
             doc.sab_billing_status = status
+            doc.sab_billing_open = status == 'open'
+
+    @api.model
+    def _search_sab_billing_open(self, operator, value):
+        """Use the same live accounting status as the badge, never a stored guess."""
+        if operator not in ('in', 'not in') or tuple(value) != (True,):
+            return NotImplemented
+        if not (self.env.is_superuser() or self.env.user.has_group('account.group_account_invoice')
+                or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Die Lieferscheinabrechnung benötigt Rechnungsrechte.'))
+        candidates = self.search([
+            ('company_id', '=', self.env.company.id), ('state', '=', 'done'),
+            ('return_id', '=', False), ('sab_dispatch_order_id', '!=', False),
+        ])
+        # Native record rules remain in force. Inaccessible or ambiguous invoice
+        # evidence is already marked review by the existing status calculation.
+        ids = candidates.filtered(lambda doc: doc.sab_billing_status == 'open').ids
+        return [('id', operator, ids)]
 
     def _sab_active_invoice_links(self):
         docs = self.sudo()
