@@ -77,3 +77,4 @@ from .models import sab_dispatch_material
 from .models import sab_dispatch_time
 from .models import sab_dispatch_proposal
 from .models import sab_offer_price_alert
+from .models import sab_delivery_statement

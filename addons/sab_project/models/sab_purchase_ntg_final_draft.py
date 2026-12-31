@@ -16,7 +16,7 @@ from .sab_purchase_ntg_billing import (
 )
 from .sab_purchase_ntg_invoice_draft import (
     _approved_sale_rows, _same_number, _check_separate_ntg_document, _check_separate_ntg_ledger,
-    _check_separate_ntg_final_history,
+    _check_separate_ntg_final_history, _check_draft_amounts, _ntg_remaining_pairs, _checked_delivery_headers,
 )
 from .sab_purchase_ntg_overview import _review_overview_status
 from .sab_purchase_ntg_scope import invoice_customer_matches
@@ -170,6 +170,16 @@ def _lock_final_history_rows(env, moves):
         env.invalidate_all(flush=False)
 
 
+def _has_completed_sab_delivery(origin):
+    """Keep regular non-SAB orders outside the optional final invoice workflow."""
+    from .sab_ntg_delivery import _order_delivery_problem
+    deliveries = origin.env['stock.picking'].sudo().search([
+        ('sab_dispatch_order_id', '=', origin.id), ('company_id', '=', origin.company_id.id),
+        ('state', '=', 'done'), ('return_id', '=', False)])
+    return bool(deliveries and all(doc._sab_booked_delivery_day() for doc in deliveries)
+                and not _order_delivery_problem(origin))
+
+
 def _remaining_contract_line(line, empty_moves, existing):
     """Use actual posted history, not a quotation copy or a rounded progress field."""
     posted, current_qty, net, current_net = _linked_invoice_quantities(line, empty_moves)
@@ -302,7 +312,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         reviews = origin.sudo().sab_purchase_ntg_review_ids.with_env(self.env)
         orders = origin | reviews
         orders.check_access('read')
-        if (self not in orders or not origin.sab_project_id or not reviews
+        if (self not in orders or not origin.sab_project_id or (not reviews and not _has_completed_sab_delivery(origin))
                 or any(not review.sab_purchase_ntg_review or review.sab_revision_of_id != origin
                        or review.company_id != origin.company_id or review.sab_project_id != origin.sab_project_id
                        for review in reviews)):
@@ -767,8 +777,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             reviews = origin.sab_purchase_ntg_review_ids
             if set(reviews.ids) != set(locked_ids):
                 raise ValidationError(_('Nachtragsstand wurde geändert. Bitte erneut öffnen.'))
-            if not reviews:
-                raise ValidationError(_('Keine technischen Nachträge vorhanden. Bitte die normale Rechnungsfunktion nutzen.'))
+            if not reviews and not _has_completed_sab_delivery(origin):
+                raise ValidationError(_('Schlussrechnung ohne Nachträge erst nach vollständiger bestätigter Auslieferung möglich.'))
             finals = Move.sudo().search([(_FINAL_FIELD, '=', self.id)])
             _lock_final_history_rows(self.env, finals)
             existing, prior_history = _checked_final_chain(origin, finals, self.env)
@@ -804,8 +814,10 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                     raise ValidationError(_('Schlussrechnung: Abweichende Nachtragskonditionen bitte separat klären.'))
                 review_pairs = _approved_sale_rows(review)
                 separate = Move.sudo().search([('sab_purchase_ntg_draft_review_id', '=', review.id)])
-                if separate:
-                    _lock_final_history_rows(self.env, separate)
+                deliveries = (review.invoice_ids | review.order_line.invoice_lines.move_id).filtered(
+                    'sab_invoice_cabinet_picking_id')
+                if separate or deliveries:
+                    _lock_final_history_rows(self.env, separate | deliveries)
                     balances, settled = _check_separate_ntg_ledger(
                         separate, origin, review, review_pairs, self.env, allowed=existing, final=existing,
                         prior_final_history=prior_history)
@@ -816,7 +828,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                         raise ValidationError(_('Schlussrechnung: Zusatzmaterial ist mehrfach genehmigt.'))
                     material_ids.add(entry['material_id'])
                     pairs.append((line, entry))
-            if not pairs:
+            if not pairs and reviews and not _has_completed_sab_delivery(origin):
                 raise ValidationError(_('Keine aktuell genehmigten abrechenbaren Nachträge vorhanden.'))
             if existing:
                 existing = Move.browse(existing.id)
@@ -826,10 +838,14 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             ordinary = origin.order_line.filtered(lambda line: not line.display_type)
             eligible = ordinary | origin.env['sale.order.line'].browse([line.id for line, _ in pairs])
             self.env['sale.order.line'].browse(eligible.ids).check_access('read')
-            history = (origin.invoice_ids | reviews.invoice_ids | prior_history) - existing.sudo()
+            history = (origin.invoice_ids | reviews.invoice_ids | prior_history
+                       | (origin | reviews).order_line.invoice_lines.move_id) - existing.sudo()
             Move.browse(history.ids).check_access('read')
             if history.filtered(lambda move: move.state == 'draft'):
                 raise ValidationError(_('Schlussrechnung: Offene Rechnungs- oder Nachtragsprüfentwürfe zuerst klären; es wird kein Entwurf automatisch gelöscht.'))
+            for delivery_bill in history.filtered('sab_invoice_cabinet_picking_id'):
+                if delivery_bill.state != 'cancel' or delivery_bill.posted_before:
+                    _checked_delivery_headers(delivery_bill, origin)
             for move in history:
                 if move.payment_state == 'invoicing_legacy':
                     raise ValidationError(_('Schlussrechnung: Legacy-Rechnung bitte kaufmännisch zuordnen.'))
@@ -906,7 +922,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
             if day:
                 values['delivery_date'] = day
             values.update({'transaction_ids': [Command.clear()], 'state': 'draft', 'auto_post': 'no',
-                           'invoice_origin': '%s / NTG' % self.name, 'narration': False,
+                           'invoice_origin': '%s / NTG' % self.name if pairs else self.name, 'narration': False,
                            _FINAL_FIELD: self.id, _FINAL_GENERATION: generation, 'invoice_line_ids': commands})
             token = _FINAL_CREATE.set((self.env.cr, self.env.uid, self.id, generation))
             try:
@@ -1013,7 +1029,7 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
             raise ValidationError(_('Nur gebuchte Schlussrechnungen können berichtigt werden.'))
 
     def _sab_validate_ntg_correction(self, correction, *, allowed_final=None, allowed_final_credit=None,
-                                     allowed_separate_draft=None, allowed_final_history=None):
+                                     allowed_separate_draft=None, allowed_final_history=None, allowed_deliveries=None):
         self.ensure_one()
         correction.ensure_one()
         source, credit = self.sudo(), correction.sudo()
@@ -1022,6 +1038,7 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         allowed_final_credit = allowed_final_credit.sudo() if allowed_final_credit else empty
         allowed_separate_draft = allowed_separate_draft.sudo() if allowed_separate_draft else empty
         allowed_final_history = allowed_final_history.sudo() if allowed_final_history else empty
+        allowed_deliveries = allowed_deliveries.sudo() if allowed_deliveries else empty
         if (source.state != 'posted' or source.move_type != 'out_invoice'
                 or credit.move_type != 'out_refund' or credit.reversed_entry_id != source
                 or credit.sab_purchase_ntg_correction_of_id != source
@@ -1037,6 +1054,12 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         historical_credits = empty
         if review:
             original = review.sab_revision_of_id
+            if allowed_deliveries and (credit.state != 'posted' or any(
+                    not doc.sab_invoice_cabinet_picking_id or doc.move_type != 'out_invoice'
+                    or doc.sab_invoice_cabinet_picking_id.sab_dispatch_order_id != original
+                    or doc.company_id != original.company_id or doc.state not in ('draft', 'posted')
+                    for doc in allowed_deliveries)):
+                raise ValidationError(_('Nachtragsberichtigung: Lieferbelege nicht eindeutig zugeordnet.'))
             if allowed_final_history:
                 if (credit.state != 'posted' or allowed_final_history & (allowed_final | allowed_final_credit)):
                     raise ValidationError(_('Nachtragsberichtigung: Historische Schlussrechnungen nur bei gebuchter Berichtigung berücksichtigen.'))
@@ -1077,11 +1100,11 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
                     or original.company_id != source.company_id or review.company_id != source.company_id
                     or not rows or rows.sale_line_ids.order_id != review
                     or any(len(row.sale_line_ids) != 1 or row.is_downpayment for row in rows)
-                    or (review.invoice_ids - source - credit - siblings - historical_credits
+                    or (review.invoice_ids - source - credit - siblings - historical_credits - allowed_deliveries
                         - allowed_final - allowed_final_credit - allowed_separate_draft - allowed_final_history).filtered(
                         lambda move: move.state != 'cancel')):
                 raise ValidationError(_('Nachtragsberichtigung: Weitere Belege oder unklare historische Positionsherkunft zuerst klären.'))
-        elif allowed_final or allowed_final_credit or allowed_separate_draft or allowed_final_history:
+        elif allowed_final or allowed_final_credit or allowed_separate_draft or allowed_final_history or allowed_deliveries:
             raise ValidationError(_('Nur eine separat vollständig berichtigte Nachtragsrechnung darf einen Nachfolgebeleg haben.'))
         elif source.sab_purchase_ntg_final_origin_id:
             # When this final invoice included a previously reversed separate
@@ -1098,6 +1121,20 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
             reviews = source.invoice_line_ids.sale_line_ids.order_id.filtered(
                 lambda order: order.sab_purchase_ntg_review and order.sab_revision_of_id == origin)
             for prior_review in reviews:
+                # A final may cover the remainder of an NTG already partly
+                # billed by delivery. Revalidate that remainder before allowing
+                # its reversal. Never reverse the earlier delivery installments.
+                if prior_review.order_line.invoice_lines.move_id.filtered(
+                        lambda doc: doc.sab_invoice_cabinet_picking_id and doc.state != 'cancel'):
+                    pairs = _approved_sale_rows(prior_review)
+                    balances, settled = _check_separate_ntg_ledger(
+                        prior_review.sab_purchase_ntg_separate_move_ids, origin, prior_review, pairs, self.env,
+                        allowed=source | credit, final=source, final_credit=credit,
+                        prior_final_history=prior_history)
+                    _check_draft_amounts(source, _ntg_remaining_pairs(pairs, balances),
+                        rows=source.invoice_line_ids.filtered(lambda line: prior_review in line.sale_line_ids.order_id))
+                    historical_credits |= settled.filtered(lambda doc: doc.move_type == 'out_refund')
+                    continue
                 prior = prior_review.sab_purchase_ntg_separate_move_ids.filtered(lambda move: move.state != 'cancel')
                 prior_credits = empty
                 for installment in prior:
@@ -1266,7 +1303,7 @@ class AccountMovePurchaseNtgFinalDraft(models.Model):
         self.check_access('write')
         origin = self.sab_purchase_ntg_final_origin_id
         if not origin or self.company_id != self.env.company:
-            raise ValidationError(_('Bitte eine Schlussrechnung mit Nachträgen der aktiven Firma öffnen.'))
+            raise ValidationError(_('Bitte eine SAB-P-Schlussrechnung der aktiven Firma öffnen.'))
         origin._sab_check_ntg_invoice_draft_user()
         if self.state == 'posted':
             return origin._sab_ntg_final_draft_action(self)

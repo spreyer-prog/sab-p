@@ -241,21 +241,29 @@
         <field name="model">stock.picking</field>
         <field name="priority">99</field>
         <field name="arch" type="xml">
-            <list string="SAB-P Lieferscheine / Rücknahmen" create="0" edit="0" delete="0"
-                  default_order="id desc" decoration-muted="state == 'cancel'"
-                  decoration-warning="state == 'draft'" decoration-info="state == 'assigned'"
-                  decoration-success="state == 'done'">
-                <field name="name"/>
-                <field name="sab_dispatch_project_id"/>
-                <field name="sab_dispatch_order_id"/>
-                <field name="sab_dispatch_cabinet_overview" optional="show"/>
-                <field name="partner_id"/>
-                <field name="scheduled_date"/>
-                <field name="sab_dispatch_booked_at" string="Tatsächlich gebucht"/>
-                <field name="return_id" string="Rücknahme zu" optional="show"/>
-                <field name="state" widget="badge"/>
-                <field name="sab_delivery_invoice_state" optional="show" groups="account.group_account_invoice,base.group_system"/>
-                <field name="sab_delivery_invoice_id" optional="show" groups="account.group_account_invoice,base.group_system"/>
+            <list string="Lieferscheine / Abrechnung" create="0" edit="0" delete="0"
+                  default_order="id desc" decoration-muted="state == 'cancel'">
+                <header>
+                    <button name="action_sab_invoice_selection" type="object" string="Auswahl abrechnen"
+                            groups="account.group_account_invoice,base.group_system" class="btn-primary"/>
+                </header>
+                <field name="name" string="Belegnr."/>
+                <field name="sab_billing_status" widget="badge" groups="account.group_account_invoice,base.group_system"
+                       decoration-muted="sab_billing_status in ('waiting', 'excluded')"
+                       decoration-warning="sab_billing_status == 'open'" decoration-info="sab_billing_status == 'draft'"
+                       decoration-success="sab_billing_status == 'posted'" decoration-danger="sab_billing_status == 'review'"/>
+                <field name="sab_dispatch_cabinet_overview" string="Verteiler" optional="show"/>
+                <field name="sab_billing_document_id" string="Rechnung" optional="show" groups="account.group_account_invoice,base.group_system"/>
+                <field name="sab_dispatch_order_id" string="Auftrag" optional="show"/>
+                <field name="sab_dispatch_booked_at" string="Gebucht am" optional="show"/>
+                <field name="state" string="Lieferstatus" widget="badge" optional="show"
+                       decoration-warning="state == 'draft'" decoration-info="state == 'assigned'"/>
+                <field name="return_id" string="Rücknahme zu" optional="hide"/>
+                <field name="sab_dispatch_project_id" string="Projekt" optional="hide"/>
+                <field name="partner_id" string="Lieferadresse" optional="hide"/>
+                <field name="scheduled_date" optional="hide"/>
+                <field name="sab_delivery_invoice_state" optional="hide" groups="account.group_account_invoice,base.group_system"/>
+                <field name="sab_delivery_invoice_id" optional="hide" groups="account.group_account_invoice,base.group_system"/>
                 <field name="sab_delivery_final_invoice_id" optional="hide" groups="account.group_account_invoice,base.group_system"/>
                 <button name="action_sab_print_cabinet_delivery_draft" type="object" icon="fa-print"
                         string="Lieferschein / Rücknahmeschein drucken"
@@ -273,7 +281,7 @@
                 <button name="action_sab_choose_dispatch" type="object" string="Lieferschein erstellen"
                         groups="stock.group_stock_user" class="btn-secondary"
                         invisible="not sab_can_create_order_cabinet_delivery"/>
-                <button name="action_sab_view_order_cabinet_documents" type="object" string="Lieferscheine / Rücknahmen"
+                <button name="action_sab_view_order_cabinet_documents" type="object" string="Lieferscheine / Abrechnung"
                         groups="stock.group_stock_user" class="btn-secondary"
                         invisible="not sab_project_id or state not in ('sale', 'done', 'cancel') or sab_purchase_ntg_review"/>
             </xpath>

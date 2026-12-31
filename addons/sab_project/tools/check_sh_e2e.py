@@ -10,6 +10,10 @@ if (os.environ.get('ODOO_STAGE') not in ('dev', 'development')
     raise RuntimeError('Only the disposable SAB-P development branch is allowed')
 logging.getLogger('odoo.addons.sab_project.tests.quote_to_xrechnung').setLevel(logging.INFO)
 tests = [
+    'TestMaterialControl.test_uv66_delivery_ntg_then_final',
+    'TestMaterialControl.test_uv66_last_delivery_stays_individual',
+    'TestMaterialControl.test_uv66_collective_delivery_ntg',
+    'TestMaterialControl.test_uv66_explicit_final_without_ntg',
     'TestMaterialControl.test_lv_to_direct_dispatch_xrechnung',
     'TestMaterialControl.test_eur_lv_to_direct_dispatch_xrechnung',
     'TestMaterialControl.test_quote_to_commissioned_output_xrechnung',

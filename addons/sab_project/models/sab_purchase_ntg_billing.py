@@ -71,6 +71,15 @@ def _is_authorized_final_booking(move):
         origin = move.sab_purchase_ntg_draft_review_id.sab_revision_of_id
     return bool(origin and scope[3] == origin.id)
 
+
+def _is_authorized_delivery_booking(move):
+    """Only during the native posting of this exact revalidated delivery draft."""
+    from .sab_delivery_invoice import _POSTING
+    return bool(len(move) == 1 and _POSTING.get() == (move.env.cr, move.env.uid, move.id)
+                and move.move_type == 'out_invoice' and move.sab_invoice_cabinet_picking_id
+                and not _is_sab_ntg_invoice(move) and not move.sab_purchase_ntg_correction_of_id)
+
+
 _NO_BILL_REASON = 'sab_purchase_ntg_no_bill_reason'
 _NO_BILL_FIELDS = {'sab_purchase_ntg_no_bill_snapshot', 'sab_purchase_ntg_no_bill_at',
                    'sab_purchase_ntg_no_bill_proposal',
@@ -369,6 +378,14 @@ def _check_original_purchase_ntg_billing(order, pending):
     # The existing validator also checks exact invoice-line links and units.
     closes = _closes_original_quantities(order.order_line, pending)
     if closes and _pending_purchase_ntg(order):
+        # A checked delivery may exhaust the base order. Never let a manual
+        # invoice use this route or let it bypass an open or stale decision.
+        from .sab_purchase_ntg_overview import _review_overview_status
+        if (_is_authorized_delivery_booking(pending)
+                and pending.sab_invoice_cabinet_picking_id.sab_dispatch_order_id == order
+                and all(_review_overview_status(review, order) in ('documented', 'no_bill', 'cancelled')
+                        for review in order.sab_purchase_ntg_review_ids)):
+            return
         raise ValidationError(_(
             'Schlussrechnung gesperrt: Technische Nachträge sind noch nicht kaufmännisch '
             'geklärt. Bitte zuerst die Nachtragsabrechnung prüfen. Echte Teil- und '
@@ -676,6 +693,18 @@ class AccountMovePurchaseNtgBilling(models.Model):
                         or invoice_orders - (final_origin | final_reviews)
                         or (separate and invoice_orders != separate)):
                     raise ValidationError(_('Nachtragsabrechnung: Unzulässiger Vertragsumfang bei der Buchung.'))
+            elif _is_authorized_delivery_booking(pending):
+                # The delivery action checked every NTG row against the current
+                # approved delta and its open balance. The base order still
+                # passes through all quantity, value and closure guards below.
+                from .sab_purchase_ntg_overview import _review_overview_status
+                source = pending.sab_invoice_cabinet_picking_id.sab_dispatch_order_id
+                final_reviews = invoice_orders.filtered(lambda order:
+                    order.sab_purchase_ntg_review and order.sab_revision_of_id == source)
+                if (len(due) != 1 or not source or source not in invoice_orders
+                        or invoice_orders - (source | final_reviews)
+                        or any(_review_overview_status(review, source) != 'documented' for review in final_reviews)):
+                    raise ValidationError(_('Lieferscheinrechnung: Nachtragsfreigabe oder Auftragszuordnung prüfen.'))
             orders = invoice_orders | refund_orders | final_origin
             if orders:
                 # Keep the fence, all checks and native posting atomic even

@@ -14,9 +14,11 @@ from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_final_draft import _remaining_contract_line, _validate_final_draft, _lock_final_history_rows
 from .sab_purchase_ntg_overview import _review_overview_status
 from .sab_purchase_ntg_approval import _customer_approval_snapshot
+from .sab_purchase_ntg_invoice_draft import _approved_sale_rows, _delivery_ntg_balances
 
 _BILLING_GROUPS = 'account.group_account_invoice,base.group_system'
 _SOURCE = 'sab_invoice_cabinet_picking_id'
+_GROUP = 'sab_invoice_delivery_ids'
 _CREATING = ContextVar('sab_create_cabinet_invoice', default=None)
 _POSTING = ContextVar('sab_post_cabinet_invoice', default=None)
 
@@ -90,6 +92,58 @@ class DeliveryInvoice(models.Model):
     sab_delivery_final_invoice_id = fields.Many2one('account.move', string='Schlussrechnungsbeleg des Auftrags',
         compute='_compute_sab_delivery_invoice_documents', compute_sudo=False, groups=_BILLING_GROUPS)
 
+    sab_group_invoice_ids = fields.Many2many(
+        'account.move', 'sab_delivery_invoice_rel', 'picking_id', 'invoice_id',
+        copy=False, readonly=True, groups=_BILLING_GROUPS)
+    sab_billing_status = fields.Selection([
+        ('waiting', 'Nicht ausgeliefert'), ('open', 'Offen'), ('draft', 'Rechnungsentwurf'),
+        ('posted', 'Abgerechnet'), ('review', 'Prüfen'), ('excluded', 'Rücknahme / storniert'),
+    ], string='Abrechnung', compute='_compute_sab_billing_status', groups=_BILLING_GROUPS,
+        compute_sudo=False)
+    sab_billing_document_id = fields.Many2one('account.move', string='Rechnung',
+        compute='_compute_sab_billing_status', groups=_BILLING_GROUPS, compute_sudo=False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if self.env.context.get('default_sab_group_invoice_ids') or any(
+                vals.get('sab_group_invoice_ids') for vals in vals_list):
+            raise ValidationError(_('Rechnungen werden aus gebuchten Lieferscheinen erstellt.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'sab_group_invoice_ids' in vals:
+            raise ValidationError(_('Die Zuordnung einer Sammelrechnung ist geschützt.'))
+        return super().write(vals)
+
+    @api.depends('state', 'return_id', 'sab_delivery_invoice_state', 'sab_delivery_invoice_id',
+                 'sab_delivery_final_invoice_id', 'sab_delivery_final_invoice_id.state',
+                 'sab_delivery_final_invoice_id.reversal_move_ids.state')
+    @api.depends_context('uid', 'company')
+    def _compute_sab_billing_status(self):
+        for doc in self:
+            move = doc.sab_delivery_invoice_id or doc.sab_delivery_final_invoice_id
+            doc.sab_billing_document_id = move
+            if doc.return_id or doc.state == 'cancel':
+                status = 'excluded'
+            elif doc.state != 'done':
+                status = 'waiting'
+            elif doc.sab_delivery_invoice_state in ('review', 'reversal'):
+                status = 'review'
+            elif move:
+                status = ('review' if move.sudo().reversal_move_ids.filtered(lambda m: m.state != 'cancel')
+                          else move.state if move.state in ('draft', 'posted') else 'review')
+            elif doc.sudo().sab_dispatch_order_id.sab_purchase_ntg_final_move_ids.filtered(
+                    lambda m: m.state != 'cancel'):
+                status = 'review'
+            else:
+                status = 'open' if doc.sab_delivery_invoice_state == 'none' else 'review'
+            doc.sab_billing_status = status
+
+    def _sab_active_invoice_links(self):
+        docs = self.sudo()
+        return (docs.sab_delivery_invoice_ids | docs.sab_group_invoice_ids).filtered(
+            lambda move: move.state != 'cancel')
+
     def _sab_delivery_invoice_navigation_order(self):
         self.ensure_one()
         self.check_access('read')
@@ -104,7 +158,7 @@ class DeliveryInvoice(models.Model):
     def _sab_visible_delivery_invoice(self, order):
         """Resolve the complete explicit link, but disclose only normally readable documents."""
         empty = self.env['account.move'].browse()
-        linked = self.sudo().sab_delivery_invoice_ids.filtered(lambda move: move.state != 'cancel')
+        linked = self._sab_active_invoice_links()
         if not linked:
             return empty, 'none'
         if len(linked) != 1 or linked.company_id != order.company_id or linked.move_type != 'out_invoice':
@@ -123,6 +177,7 @@ class DeliveryInvoice(models.Model):
     @api.depends('state', 'return_id', 'company_id', 'sab_dispatch_order_id', 'sab_dispatch_project_id',
                  'sab_dispatch_order_id.company_id', 'sab_dispatch_order_id.sab_project_id',
                  'sab_dispatch_order_id.sab_purchase_ntg_review', 'sab_delivery_invoice_ids',
+                 'sab_group_invoice_ids', 'sab_group_invoice_ids.state', 'sab_group_invoice_ids.reversal_move_ids.state',
                  'sab_delivery_invoice_ids.state', 'sab_delivery_invoice_ids.company_id',
                  'sab_delivery_invoice_ids.move_type', 'sab_delivery_invoice_ids.reversal_move_ids.state',
                  'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids',
@@ -165,10 +220,10 @@ class DeliveryInvoice(models.Model):
         seen, previous_units = set(), 0
         for entry in line.invoice_lines.filtered(lambda r: r.move_id.state != 'cancel' and r.move_id != existing):
             previous = entry.move_id
-            source = previous.sab_invoice_cabinet_picking_id
-            units = done_by_picking.get(source.id)
-            if (previous.state != 'posted' or previous.move_type != 'out_invoice' or source == self
-                    or not units or source.id in seen or entry.sale_line_ids != line
+            sources = previous._sab_invoice_deliveries().filtered(lambda p: p.id in done_by_picking)
+            units = sum(done_by_picking[p.id] or 0 for p in sources)
+            if (previous.state != 'posted' or previous.move_type != 'out_invoice' or self in sources
+                    or not units or seen.intersection(sources.ids) or entry.sale_line_ids != line
                     or previous.company_id != line.order_id.company_id or previous.currency_id != line.currency_id
                     or previous.reversal_move_ids.filtered(lambda m: m.state != 'cancel')
                     or entry.product_id != line.product_id or entry.product_uom_id != line.product_uom_id
@@ -180,7 +235,7 @@ class DeliveryInvoice(models.Model):
                 line.product_uom_id.rounding, line.currency_id.rounding)
             if entry.quantity != prior_qty or line.currency_id.compare_amounts(entry.price_subtotal, prior_net):
                 raise ValidationError(_('Teilrechnung: Frühere Rechnung weicht von der zugehörigen Liefermenge ab.'))
-            seen.add(source.id)
+            seen.update(sources.ids)
             previous_units += units
         remaining_qty, remaining_net = _remaining_contract_line(line, self.env['account.move'], existing)
         if (previous_units + shipped > approved or expected[0] > remaining_qty
@@ -205,26 +260,52 @@ class DeliveryInvoice(models.Model):
         if problem:
             return False
         last = booked.sorted(lambda doc: (doc.date_done, doc.id))[-1]
-        linked = self.env['account.move'].sudo().search([
-            (_SOURCE, '=', last.id), ('state', '!=', 'cancel')])
+        linked = last._sab_active_invoice_links()
         if len(linked) > 1 or (not allow_deferred and any(freight not in move.invoice_line_ids.sale_line_ids for move in linked)):
             raise ValidationError(_('Fracht: Letzter Lieferschein hat bereits eine abweichende Rechnung. Bitte am Auftrag klären.'))
         return whole_order or self == last
 
-    def _sab_delivery_freight_scope(self, order, freight, *, documented_ntg=False, approved_ntg=False, final=False, lock=False):
+    def _sab_delivery_freight_scope(self, order, freight, *, documented_ntg=False, approved_ntg=False, final=False, lock=False, pending=False):
         """Keep contractual freight on the last delivery or the checked NTG final invoice."""
         due = self._sab_delivery_freight_due(
             order, freight, lock=lock, allow_deferred=approved_ntg,
-            whole_order=approved_ntg and final)
+            whole_order=final)
         if final and not due:
             raise ValidationError(_('Fracht: Bitte die Schlussrechnung am letzten gebuchten Lieferschein öffnen.'))
-        if approved_ntg and not final:
+        if approved_ntg and pending and not final:
             return False
-        if documented_ntg and due and not final:
-            raise ValidationError(_('Fracht mit beauftragten Nachträgen bitte über die geprüfte Schlussrechnung abrechnen.'))
         return due
 
-    def _sab_delivered_contract_lines(self, order, existing):
+    def _sab_delivery_supplements(self, origin, review, pairs, existing, reader_env):
+        """Use only the documented delta. Revisions also contain the entire base order."""
+        self.ensure_one()
+        counts = {m.sab_dispatch_production_id.bom_id.cabinet_line_id.id:
+                  (dispatch_quantity(m.sab_dispatch_production_id.bom_id.cabinet_line_id.quantity),
+                   dispatch_quantity(m.quantity)) for m in self.sudo().move_ids}
+        chosen = [(line, item) for line, item in pairs if item['cabinet_origin_id'] in counts]
+        if not chosen:
+            return {}
+        if any(getattr(review, name) != getattr(origin, name) for name in (
+                'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
+            raise ValidationError(_('Nachtragskonditionen stimmen nicht mit dem Auftrag überein.'))
+        balances = _delivery_ntg_balances(origin, review, pairs, reader_env, existing=existing,
+                                          cabinet_ids=set(counts))
+        result = {}
+        for line, item in chosen:
+            qty, net = balances[line.id]
+            if not qty:
+                continue
+            approved, shipped = counts[item['cabinet_origin_id']]
+            if approved != shipped:
+                dq, dn = _exact_delivery_share(item['quantity'], item['net'], approved, shipped,
+                                              line.product_uom_id.rounding, origin.currency_id.rounding)
+                if dq > qty or origin.currency_id.compare_amounts(dn, net) > 0:
+                    raise ValidationError(_('Die Nachtragsmenge ist nicht mehr vollständig verfügbar.'))
+                qty, net = dq, dn
+            result[line.id] = (line, qty, net)
+        return result
+
+    def _sab_delivered_contract_lines(self, order, existing, *, checked=False, reader_env=None):
         """Invoice exact delivered shares; returns and ambiguous prior bills still require review."""
         self.ensure_one()
         order.ensure_one()
@@ -273,7 +354,8 @@ class DeliveryInvoice(models.Model):
                         for m in active if m.state == 'done'}
                 split_by_header[header.id] = (qty, shipped, done)
         headers = jobs.bom_id.cabinet_line_id
-        has_documented_ntg = has_approved_ntg = False
+        has_documented_ntg = has_approved_ntg = pending_elsewhere = False
+        expected, seen = {}, set()
         for review in order.sab_purchase_ntg_review_ids:
             status = _review_overview_status(review, order)
             if status in ('cancelled', 'no_bill'):
@@ -288,21 +370,26 @@ class DeliveryInvoice(models.Model):
                 order_headers = order.sab_calculation_line_ids.filtered(lambda line: line.line_type == 'cabinet')
                 if not _pending_ntg_outside_delivery(review, order, pending, order_headers, headers):
                     raise ValidationError(_('Offene Nachträge zuerst kaufmännisch klären.'))
+                pending_elsewhere = True
                 # An open supplement outside this delivery is not an approved
                 # contractual change. Keep the original freight rule; the
                 # pending supplement and final-invoice guards remain in force.
                 continue
             has_documented_ntg = has_approved_ntg = True
-            if any(not entry.get('cabinet_origin_id') or entry['cabinet_origin_id'] in headers.ids
-                   for entry in review.sab_purchase_ntg_approved_snapshot['lines']):
-                raise ValidationError(_('Dieser Lieferschein enthält Nachträge. Bitte die geprüfte Nachtragsabrechnung verwenden.'))
+            pairs = _approved_sale_rows(review)
+            for _line, item in pairs:
+                if not item.get('cabinet_origin_id') or item['material_id'] in seen:
+                    raise ValidationError(_('Nachtrag nicht eindeutig zugeordnet.'))
+                seen.add(item['material_id'])
+                if item['cabinet_origin_id'] in headers.ids and not checked:
+                    raise ValidationError(_('Nachträge bitte im Rechnungsvorschlag zum Lieferschein prüfen.'))
+            expected.update(self._sab_delivery_supplements(order, review, pairs, existing, reader_env))
         if order.order_line.filtered('is_downpayment'):
             raise ValidationError(_('Aufträge mit Abschlägen bitte über die Abrechnung im Auftrag prüfen.'))
-        expected = {}
         freight = checked_freight_line(order)
         if freight:
             if self._sab_delivery_freight_scope(
-                    order, freight, documented_ntg=has_documented_ntg, approved_ntg=has_approved_ntg, lock=True):
+                    order, freight, documented_ntg=has_documented_ntg, approved_ntg=has_approved_ntg, lock=True, pending=pending_elsewhere):
                 if freight.invoice_lines.filtered(lambda row: row.move_id.state != 'cancel' and row.move_id != existing):
                     raise ValidationError(_('Fracht ist bereits einer Rechnung zugeordnet.'))
                 qty, net = _remaining_contract_line(freight, self.env['account.move'], existing)
@@ -333,49 +420,85 @@ class DeliveryInvoice(models.Model):
             raise ValidationError(_('Mindestens ein gelieferter Verteiler hat keine zugeordnete Vertragsposition.'))
         return expected
 
-    def _sab_prepare_delivery_invoice(self, *, posting=None):
-        self.ensure_one()
+    def _sab_prepare_delivery_invoice(self, *, posting=None, checked=False):
+        """One invoice per selected set and order. The billing fence serialises overlapping sets."""
+        if not self or len(self) != len(set(self.ids)):
+            raise ValidationError(_('Bitte eindeutige Lieferscheine wählen.'))
         self.check_access('read')
+        self = self.sorted('id')
+        anchor = self[0]
         order = self.sab_dispatch_order_id
-        if not order or order.company_id != self.env.company:
-            raise ValidationError(_('Kein Kundenauftrag der aktiven Firma.'))
+        if len(order) != 1 or order.company_id != self.env.company:
+            raise ValidationError(_('Bitte nur Lieferscheine eines Kundenauftrags abrechnen.'))
         order._sab_check_ntg_invoice_draft_user()
         self.env.flush_all()
-        order._sab_lock_bom_order()
+        reviews = order.sudo().sab_purchase_ntg_review_ids
+        (order | reviews.with_env(self.env))._sab_lock_bom_order()
         _acquire_billing_gates(self.env.cr, order.ids)
         self.env.invalidate_all(flush=False)
         Move = self.env['account.move']
-        linked = Move.sudo().search([(_SOURCE, '=', self.id), ('state', '!=', 'cancel')])
-        if len(linked) > 1 or (posting is not None and posting != linked):
-            raise ValidationError(_('Rechnungszuordnung geändert. Bitte den Lieferschein neu öffnen.'))
-        _lock_final_history_rows(self.env, linked | order.sudo().order_line.invoice_lines.move_id)
+        linked = self._sab_active_invoice_links()
+        if (len(linked) > 1 or (linked and linked._sab_invoice_deliveries() != self)
+                or (posting is not None and posting != linked)):
+            raise ValidationError(_('Mindestens ein Lieferschein ist bereits einer anderen Rechnung zugeordnet.'))
+        _lock_final_history_rows(self.env, linked | (order.sudo() | reviews).order_line.invoice_lines.move_id)
         if linked:
             Move.browse(linked.id).check_access('read')
             if linked.state == 'posted' and posting is None:
                 return Move.browse(linked.id)
-        expected = self.sudo()._sab_delivered_contract_lines(order.sudo(), linked)
-        delivery_day = self._sab_booked_delivery_day()
-        if not delivery_day:
-            raise ValidationError(_('Kein eindeutig gebuchtes Lieferdatum vorhanden.'))
+        if order.sudo().sab_purchase_ntg_final_move_ids.filtered(lambda m: m.state != 'cancel'):
+            raise ValidationError(_('Es gibt bereits eine Schlussrechnung oder einen Schlussrechnungsentwurf.'))
+        expected, sources, dates = {}, {}, {}
+        for doc in self:
+            dates[doc.id] = doc._sab_booked_delivery_day()
+            if not dates[doc.id]:
+                raise ValidationError(_('Kein eindeutig gebuchtes Lieferdatum vorhanden.'))
+            parts = doc.sudo()._sab_delivered_contract_lines(
+                order.sudo(), linked, checked=checked, reader_env=self.env)
+            for key, (line, qty, net) in parts.items():
+                sources.setdefault(key, []).append(doc)
+                if key in expected:
+                    _, prior_qty, prior_net = expected[key]
+                    qty, net = prior_qty + qty, order.currency_id.round(prior_net + net)
+                expected[key] = (line, qty, net)
+        delivery_day = max(dates.values())
         rows = self.env['sale.order.line'].browse(list(expected))
         rows.check_access('read')
-        prepared = {line.id: line._prepare_invoice_line(quantity=expected[line.id][1], sequence=n)
-                    for n, line in enumerate(rows, 1)}
+        prepared = {}
+        for n, line in enumerate(rows, 1):
+            qty, net = expected[line.id][1:]
+            kwargs = {}
+            if line.order_id.sab_purchase_ntg_review:
+                pairs = _approved_sale_rows(line.order_id.sudo())
+                entry = next(item for source, item in pairs if source == line)
+                if len(sources[line.id]) > 1:
+                    limit = _delivery_ntg_balances(order.sudo(), line.order_id.sudo(), pairs, self.env,
+                        existing=linked, cabinet_ids={entry['cabinet_origin_id']})[line.id]
+                    if qty > limit[0] + 1e-8 or order.currency_id.compare_amounts(net, limit[1]) > 0:
+                        raise ValidationError(_('Der Nachtrag übersteigt die noch offene Menge oder den Restbetrag.'))
+                kwargs['name'] = '%s – %s' % (entry['lv_position'], entry['description'])
+            vals = line._prepare_invoice_line(quantity=qty, sequence=n, **kwargs)
+            if len(self) > 1:
+                references = ', '.join('%s (%s)' % (doc.name, dates[doc.id].strftime('%d.%m.%Y'))
+                                       for doc in sources[line.id])
+                vals['name'] = '%s · %s' % (references, vals['name'])
+            prepared[line.id] = vals
         if not linked:
             values = order._prepare_invoice()
             values.update({
-                _SOURCE: self.id, 'transaction_ids': [Command.clear()], 'state': 'draft', 'auto_post': 'no',
-                'invoice_origin': '%s / %s' % (order.name, self.name),
+                _SOURCE: anchor.id, _GROUP: [Command.set(self.ids)] if len(self) > 1 else [],
+                'transaction_ids': [Command.clear()], 'state': 'draft', 'auto_post': 'no',
+                'invoice_origin': '%s / %s' % (order.name, ', '.join(self.mapped('name'))),
                 'delivery_date': delivery_day,
                 'invoice_line_ids': [Command.create(dict(vals)) for vals in prepared.values()],
             })
-            token = _CREATING.set((self.env.cr, self.env.uid, self.id))
+            token = _CREATING.set((self.env.cr, self.env.uid, anchor.id, tuple(self.ids)))
             try:
-                linked = Move.with_context({}, allowed_company_ids=self.company_id.ids,
+                linked = Move.with_context({}, allowed_company_ids=order.company_id.ids,
                                            default_move_type='out_invoice').create(values)
             finally:
                 _CREATING.reset(token)
-        if (linked.state != 'draft' or linked.move_type != 'out_invoice' or linked.sab_invoice_cabinet_picking_id != self
+        if (linked.state != 'draft' or linked.move_type != 'out_invoice' or linked._sab_invoice_deliveries() != self
                 or linked.company_id != order.company_id or linked.currency_id != order.currency_id
                 or linked.partner_id != order.partner_invoice_id or linked.partner_shipping_id != order.partner_shipping_id
                 or linked.fiscal_position_id != order.fiscal_position_id or linked.invoice_payment_term_id != order.payment_term_id
@@ -407,6 +530,14 @@ class CabinetInvoiceMove(models.Model):
 
     sab_invoice_cabinet_picking_id = fields.Many2one('stock.picking', string='SAB-P Kundenlieferschein',
         readonly=True, copy=False, ondelete='restrict', check_company=True)
+    sab_invoice_delivery_ids = fields.Many2many(
+        'stock.picking', 'sab_delivery_invoice_rel', 'invoice_id', 'picking_id',
+        string='Lieferscheine der Sammelrechnung', readonly=True, copy=False, check_company=True)
+
+    def _sab_invoice_deliveries(self):
+        self.ensure_one()
+        return (self.sab_invoice_cabinet_picking_id | self.sab_invoice_delivery_ids).sorted('id')
+
     _active_cabinet_invoice = models.UniqueIndex(
         "(sab_invoice_cabinet_picking_id) WHERE sab_invoice_cabinet_picking_id IS NOT NULL AND state != 'cancel'")
 
@@ -414,15 +545,20 @@ class CabinetInvoiceMove(models.Model):
     def create(self, vals_list):
         for vals in vals_list:
             picking = vals.get(_SOURCE, self.env.context.get('default_' + _SOURCE))
-            if picking and _CREATING.get() != (self.env.cr, self.env.uid, picking):
+            token = _CREATING.get()
+            if (picking or vals.get(_GROUP) or self.env.context.get('default_' + _GROUP)) and (
+                    not token or token[:3] != (self.env.cr, self.env.uid, picking)):
                 raise ValidationError(_('Nur der gebuchte SAB-P-Lieferschein kann diese Zuordnung erstellen.'))
         records = super().create(vals_list)
-        for invoice in records.sudo().filtered(_SOURCE):
-            if _CREATING.get() != (self.env.cr, self.env.uid, invoice.sab_invoice_cabinet_picking_id.id):
+        for invoice in records.sudo().filtered(lambda m: m[_SOURCE] or m[_GROUP]):
+            if _CREATING.get() != (self.env.cr, self.env.uid, invoice.sab_invoice_cabinet_picking_id.id,
+                                   tuple(invoice._sab_invoice_deliveries().ids)):
                 raise ValidationError(_('Ungültige Vorgabe des Lieferscheins.'))
         return records
 
     def write(self, vals):
+        if _GROUP in vals:
+            raise ValidationError(_('Die Lieferscheine einer Sammelrechnung sind unveränderlich.'))
         if _SOURCE in vals and any(row.sab_invoice_cabinet_picking_id.id != vals[_SOURCE] for row in self):
             raise ValidationError(_('Der Ursprungslieferschein ist unveränderlich.'))
         if 'state' in vals:
@@ -442,7 +578,7 @@ class CabinetInvoiceMove(models.Model):
             raise ValidationError(_('Die Rechnung zum Lieferschein bitte einzeln prüfen und buchen.'))
         with self.env.cr.savepoint():
             self.check_access('write')
-            self.sab_invoice_cabinet_picking_id._sab_prepare_delivery_invoice(posting=self)
+            self._sab_invoice_deliveries()._sab_prepare_delivery_invoice(posting=self, checked=True)
             token = _POSTING.set((self.env.cr, self.env.uid, self.id))
             try:
                 return super()._post(soft=False)

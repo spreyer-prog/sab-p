@@ -49,10 +49,10 @@ def _approved_sale_rows(review):
     return result
 
 
-def _check_draft_amounts(move, pairs):
+def _check_draft_amounts(move, pairs, *, rows=None):
     expected = {line.id: (line, entry) for line, entry in pairs}
     seen = set()
-    for row in move.invoice_line_ids:
+    for row in (move.invoice_line_ids if rows is None else rows):
         ids = row.sale_line_ids.ids
         if len(ids) != 1 or ids[0] not in expected or ids[0] in seen:
             raise ValidationError(_('Der Prüfentwurf enthält eine fremde oder doppelte Position.'))
@@ -64,16 +64,16 @@ def _check_draft_amounts(move, pairs):
                 or not _same_number(row.price_unit, entry['unit_vk'])
                 or move.currency_id.compare_amounts(row.price_subtotal, entry['net']) != 0):
             raise ValidationError(_('Der Prüfentwurf weicht vom dokumentierten NTG ab.'))
-    if seen != set(expected) or move.currency_id.compare_amounts(
-            move.amount_untaxed, sum(entry['net'] for line, entry in pairs)) != 0:
+    if seen != set(expected) or (rows is None and move.currency_id.compare_amounts(
+            move.amount_untaxed, sum(entry['net'] for line, entry in pairs)) != 0):
         raise ValidationError(_('Der Prüfentwurf enthält nicht den vollständigen genehmigten Netto-Umfang.'))
 
 
-def _partial_ntg_remaining(move, pairs):
+def _partial_ntg_remaining(move, pairs, *, rows=None):
     """Validate exact approved prices and split quantities; return open balances."""
     expected = {line.id: (line, entry) for line, entry in pairs}
     selected = {}
-    for row in move.invoice_line_ids:
+    for row in (move.invoice_line_ids if rows is None else rows):
         ids = row.sale_line_ids.ids
         if len(ids) != 1 or ids[0] not in expected or ids[0] in selected:
             raise ValidationError(_('Teilnachtragsrechnung: Fremde oder doppelte Position.'))
@@ -110,7 +110,7 @@ def _partial_ntg_remaining(move, pairs):
             raise ValidationError(_('Teilnachtragsrechnung: Teil- und Restwert nicht ohne Rundungsdifferenz abrechenbar.'))
         adjusted.append((line, dict(entry, quantity=qty, net=part_net)))
         remaining[key] = (rest, rest_net)
-    _check_draft_amounts(move, adjusted)
+    _check_draft_amounts(move, adjusted, rows=rows)
     return remaining
 
 
@@ -138,9 +138,54 @@ def _ntg_remaining_pairs(pairs, balances):
             for line, entry in pairs if balances[line.id][0] > 0]
 
 
+def _checked_delivery_headers(move, origin):
+    """Only unambiguous original delivery invoices can reduce a later bill."""
+    deliveries = move._sab_invoice_deliveries()
+    headers = set(deliveries.move_ids.sab_dispatch_production_id.bom_id.cabinet_line_id.ids)
+    if (move.move_type != 'out_invoice' or move.state not in ('draft', 'posted')
+            or move.sab_invoice_cabinet_picking_id not in deliveries
+            or move.sab_purchase_ntg_draft_review_id or move.sab_purchase_ntg_final_origin_id
+            or move.sab_purchase_ntg_correction_of_id or move.reversed_entry_id
+            or move.reversal_move_ids.filtered(lambda doc: doc.state != 'cancel')
+            or move.company_id != origin.company_id or move.currency_id != origin.currency_id
+            or move.partner_id != origin.partner_invoice_id or move.partner_shipping_id != origin.partner_shipping_id
+            or move.fiscal_position_id != origin.fiscal_position_id or move.invoice_payment_term_id != origin.payment_term_id
+            or move.payment_state == 'invoicing_legacy' or not isfinite(move.amount_untaxed) or not headers
+            or any(doc.sab_dispatch_order_id != origin or doc.company_id != origin.company_id
+                   or doc.state != 'done' or doc.return_id or not doc._sab_booked_delivery_day()
+                   for doc in deliveries)
+            or deliveries.move_ids.returned_move_ids.filtered(lambda m: m.state != 'cancel')):
+        raise ValidationError(_('Lieferscheinrechnung: Herkunft, Rücknahme oder Berichtigung zuerst klären.'))
+    return headers
+
+
+def _delivery_ntg_rows(move, origin, review, pairs, cabinet_ids):
+    """Isolate one revision on a mixed delivery invoice, using original cabinet IDs."""
+    headers = _checked_delivery_headers(move, origin)
+    approved = {line.id: entry.get('cabinet_origin_id') for line, entry in pairs}
+    rows = move.invoice_line_ids.filtered(lambda row: review in row.sale_line_ids.order_id)
+    if not rows or any(len(row.sale_line_ids) != 1 or row.is_downpayment
+                       or approved.get(row.sale_line_ids.id) not in headers for row in rows):
+        raise ValidationError(_('Nachtragsabrechnung: Lieferschein, Position oder Berichtigung nicht eindeutig.'))
+    # Other drafts are reservations, never a payment or a deduction. Only the
+    # delivery path may coexist with a draft for entirely different cabinets.
+    if move.state == 'draft' and (not cabinet_ids or not headers.isdisjoint(cabinet_ids)):
+        raise ValidationError(_('Nachtragsabrechnung: Offenen Lieferschein-Rechnungsentwurf zuerst klären.'))
+    return rows
+
+
+def _delivery_ntg_balances(origin, review, pairs, reader_env, *, existing=None, cabinet_ids=None):
+    """Balance documented deltas, never copied quantities from the base order."""
+    review = review.sudo()
+    balances, _settled = _check_separate_ntg_ledger(
+        review.sab_purchase_ntg_separate_move_ids, origin.sudo(), review, pairs, reader_env,
+        allowed=existing, cabinet_ids=cabinet_ids)
+    return balances
+
+
 def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allowed=None,
-                               final=None, final_credit=None, prior_final_history=None):
-    """Validate all separate posted installments and exact reversals, once per source line."""
+                               final=None, final_credit=None, prior_final_history=None, cabinet_ids=None):
+    """Balance posted installments, delivery shares and exact reversals once per sale line."""
 
     all_moves = moves.sudo()
     cancelled = all_moves.filtered(lambda move: move.state == 'cancel')
@@ -148,8 +193,10 @@ def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allo
     allowed = allowed.sudo() if allowed else moves.browse()
     prior_final_history = prior_final_history.sudo() if prior_final_history else moves.browse()
     allowed |= prior_final_history
-    history = review.sudo().invoice_ids
+    history = review.sudo().invoice_ids | review.sudo().order_line.invoice_lines.move_id
     credits = all_moves.sab_purchase_ntg_correction_ids
+    other = history - all_moves - credits - allowed
+    deliveries = other.filtered(lambda doc: doc.sab_invoice_cabinet_picking_id and doc.state != 'cancel')
     reversals = moves.env['account.move'].search([
         ('reversed_entry_id', 'in', all_moves.ids), ('state', '!=', 'cancel')])
     visible = (all_moves | history | credits | reversals | allowed).with_env(reader_env)
@@ -162,7 +209,7 @@ def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allo
             or move.reversed_entry_id or move.sab_purchase_ntg_correction_ids for move in cancelled)
             or any(move.state != 'posted' for move in moves)
             or reversals != credits
-            or (history - all_moves - credits - allowed).filtered(lambda move: move.state != 'cancel')):
+            or (other - deliveries).filtered(lambda move: move.state != 'cancel' or move.posted_before)):
         raise ValidationError(_('Nachtragsabrechnung: Offene oder nicht eindeutig zugeordnete Belege zuerst klären.'))
     balances = {line.id: (entry['quantity'], entry['net']) for line, entry in pairs}
     for move in moves.sorted('sab_purchase_ntg_installment_no'):
@@ -177,11 +224,24 @@ def _check_separate_ntg_ledger(moves, origin, review, pairs, reader_env, *, allo
                 and doc.sab_purchase_ntg_draft_review_id == review)
             move._sab_validate_ntg_correction(credit, allowed_final=linked_final,
                 allowed_final_credit=linked_final_credit, allowed_separate_draft=pending_separate,
-                allowed_final_history=prior_final_history)
+                allowed_final_history=prior_final_history,
+                allowed_deliveries=deliveries | allowed.filtered('sab_invoice_cabinet_picking_id'))
             continue
         remaining = _ntg_remaining_pairs(pairs, balances)
         balances.update(_check_separate_ntg_document(move, origin, review, remaining, allow_partial=True))
-    return balances, moves | credits
+    posted = deliveries.filtered(lambda doc: doc.state == 'posted')
+    reserved = set()
+    for doc in posted.sorted('id') | (deliveries - posted):
+        rows = _delivery_ntg_rows(doc, origin, review, pairs, cabinet_ids)
+        remaining = _ntg_remaining_pairs(pairs, balances)
+        after = _partial_ntg_remaining(doc, remaining, rows=rows)
+        if doc.state == 'posted':
+            balances.update(after)
+        else:
+            if reserved.intersection(rows.sale_line_ids.ids):
+                raise ValidationError(_('Nachtragsposition ist in mehreren offenen Lieferscheinrechnungen enthalten.'))
+            reserved.update(rows.sale_line_ids.ids)
+    return balances, moves | credits | posted
 
 
 def _check_separate_ntg_final_history(Move, origin, review, pairs, *, lock=True):

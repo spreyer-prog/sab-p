@@ -1482,7 +1482,7 @@ class TestMaterialControl(TransactionCase):
         review.action_sab_purchase_ntg_approve_customer()
         with self.assertRaises(ValidationError):
             pending.action_prepare()
-        checked = proposal()
+        checked = self.env['sab.dispatch.proposal'].browse(picking.action_sab_final_proposal()['res_id'])
         self.assertTrue(checked.final)
         self.assertFalse(checked.blocked, checked.blocked)
         self.assertAlmostEqual(checked.contract_net, order.amount_untaxed + review.sab_purchase_ntg_approved_net, places=2)
@@ -1494,6 +1494,243 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(invoice.amount_untaxed, checked.contract_net, places=2)
         invoice.action_sab_book_ntg_final()
         self.assertEqual(invoice.state, 'posted')
+
+    def _uv66_invoice_fixture(self, *, increase=False):
+        """One approved revision contains work for both cabinets. No finished-goods stock."""
+        from .material_xrechnung import prepare_xrechnung
+
+        prepare_xrechnung(self, self.partner)
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_manager', 'account.group_account_invoice'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV 5', 'UV 66'), sab_transport_cost=40)
+        cabinets = self.cabinets(order)
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        first = cabinets.filtered(lambda c: c.cabinet_line_id.description == 'UV 66').ensure_one()
+        last = (cabinets - first).ensure_one()
+
+        if increase:
+            # One extra material component means 0.5 of the original offer line.
+            # The revision contains 3.5, but only the delta is an invoiceable NTG.
+            matrix = package.with_user(self._matrix_buyer())
+            matrix.action_sab_open_buyer_matrix()
+            grid = matrix.action_sab_buyer_grid()
+            source = package.line_ids.filtered(lambda l: l.source_cabinet_bom_id == first).ensure_one()
+            changes = [dict(key=grid['rows'][0]['key'], bom_id=first.id, line_id=source.id, qty=7, price=10)]
+            review = matrix.action_sab_buyer_review(grid['version'], first.id, changes)
+            matrix.action_sab_buyer_apply(
+                grid['version'], first.id, changes, review['token'], 'SYN Mehrmenge UV 66', True,
+                [dict(bom_id=first.id, key=str(source.id), usage='project_quantity')])
+
+        article = self.supplier_product(self.replacement)
+        for cabinet, quantity in ((first, 2), (last, 1)):
+            extra = self.env['sab.native.stock.extra'].browse(package.action_open_extra_line_wizard()['res_id'])
+            name = cabinet.cabinet_line_id.description
+            extra.write({'package_usage': 'project_ntg', 'cabinet_id': cabinet.id,
+                         'article_id': article.id, 'quantity': quantity, 'price_unit': 19,
+                         'reason': 'SYN Material ' + name})
+            extra.action_add()
+            source = extra.result_requirement_id.bom_line_id
+            manual = self.env['sab.purchase.ntg.manual'].browse(source.action_sab_manual_purchase_ntg()['res_id'])
+            manual.write({'description': 'SYN Zusatz ' + name, 'work_minutes': 15})
+            manual.action_apply()
+
+        revision = order.sab_purchase_ntg_open_review_id
+        revision.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenauftrag UV 66 und UV 5'})
+        revision.action_sab_purchase_ntg_approve_customer()
+        entries = revision.sab_purchase_ntg_approved_snapshot['lines']
+        self.assertEqual(len(entries), 3 if increase else 2)
+        income = self._ntg_invoice_accounts(order)
+        (order | revision).order_line.filtered(lambda r: not r.display_type).product_id.product_tmpl_id.sudo().with_company(
+            order.company_id).write({'property_account_income_id': income.id, 'invoice_policy': 'order'})
+        contract = order.order_line.filtered(lambda line: not line.display_type)
+        freight = contract.filtered('sab_generated_freight').ensure_one()
+
+        def scope(cabinet):
+            header = cabinet.cabinet_line_id
+            base = contract.filtered(lambda l: l.sab_calculation_source_line_id.parent_cabinet_id == header)
+            approved = [row for row in entries if row['cabinet_origin_id'] == header.id]
+            ids = {row['calculation_line_id'] for row in approved}
+            added = revision.order_line.filtered(lambda l: l.sab_calculation_source_line_id.id in ids)
+            self.assertEqual(len(added), len(approved))
+            return base | added, sum(base.mapped('price_subtotal')) + sum(r['net'] for r in approved)
+
+        def dispatch(cabinet):
+            job = self.env['sab.production.order'].browse(cabinet.action_create_production_order()['res_id'])
+            for step in job.step_ids.sorted('sequence'):
+                step.action_done()
+            job.action_mark_done()
+            job.action_sab_release_for_dispatch()
+            picking = self.env['stock.picking'].browse(job.action_sab_dispatch_document()['res_id'])
+            picking.action_sab_confirm_direct_delivery()
+            self.assertTrue(picking.sab_direct_dispatch)
+            self.assertEqual(picking.sab_billing_status, 'open')
+            self.assertFalse(picking.sab_billing_document_id)
+            return picking
+
+        return order, revision, first, last, freight, scope, dispatch
+
+    def _uv66_prepare_invoice(self, action, *, final, expected):
+        proposal = self.env['sab.dispatch.proposal'].browse(action['res_id'])
+        self.assertFalse(proposal.blocked, proposal.blocked)
+        self.assertEqual(proposal.final, final)
+        self.assertAlmostEqual(proposal.contract_net, expected, places=2)
+        if proposal.requires_confirmation:
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                proposal.action_prepare()
+        proposal.write({'confirmed': True, 'reason': 'SYN Lieferumfang und Abweichungen geprüft'})
+        invoice = self.env['account.move'].browse(proposal.action_prepare()['res_id'])
+        self.assertEqual(invoice.state, 'draft')
+        self.assertEqual(proposal.action_prepare()['res_id'], invoice.id)
+        return proposal, invoice
+
+    def _assert_uv66_statement(self, order, expected):
+        """One row per invoice, even if several delivery notes share it."""
+        from lxml import html
+
+        invoices = self.env['account.move'].browse([bill.id for bill, _notes in expected])
+        statement = order._sab_settled_delivery_statement()
+        self.assertAlmostEqual(statement['remaining'], 0, places=2)
+        self.assertAlmostEqual(statement['net'], sum(invoices.mapped('amount_untaxed')), places=2)
+        self.assertAlmostEqual(statement['tax'], sum(invoices.mapped('amount_tax')), places=2)
+        self.assertAlmostEqual(statement['gross'], sum(invoices.mapped('amount_total')), places=2)
+        self.assertCountEqual([(row['move'], row['deliveries']) for row in statement['rows']], expected)
+        picking = expected[-1][1][-1]
+        wizard = self.env['sab.dispatch.proposal'].browse(picking.action_sab_final_proposal()['res_id'])
+        self.assertTrue(wizard.settled, wizard.blocked)
+        self.assertFalse(wizard.blocked)
+        wizard.write({'confirmed': True, 'reason': 'SYN Abschluss ohne neue Forderung geprüft'})
+        action = wizard.action_prepare()
+        self.assertEqual(action['type'], 'ir.actions.report')
+        report = self.env.ref('sab_project.action_sab_delivery_statement')
+        self.assertEqual(action['report_name'], report.report_name)
+        content, kind = report._render_qweb_html(report.id, order.ids)
+        self.assertEqual(kind, 'html')
+        rendered = html.fromstring(content).text_content()
+        for invoice, notes in expected:
+            self.assertIn(invoice.name, rendered)
+            for note in notes:
+                self.assertIn(note.name, rendered)
+        self.assertEqual(order.invoice_ids, invoices)
+
+    def test_uv66_delivery_ntg_then_final(self):
+        """A single picking bills its own base, extra and quantity delta. Only UV 5 and freight remain."""
+        from odoo import fields
+        from .material_xrechnung import assert_xrechnung
+
+        order, revision, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(increase=True)
+        first_rows, first_net = scope(first)
+        last_rows, last_net = scope(last)
+        total = order.amount_untaxed + revision.sab_purchase_ntg_approved_net
+        with patch.object(fields.Datetime, 'now', return_value=fields.Datetime.subtract(fields.Datetime.now(), days=2)):
+            p1 = dispatch(first)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.action_sab_prepare_ntg_final_draft()
+        proposal, bill = self._uv66_prepare_invoice(p1.action_sab_dispatch_proposal(), final=False, expected=first_net)
+        self.assertIn('UV 66', proposal.summary)
+        self.assertEqual((p1.sab_billing_status, p1.sab_billing_document_id), ('draft', bill))
+        self.assertEqual(bill.sab_invoice_cabinet_picking_id, p1)
+        self.assertEqual(bill.delivery_date, p1._sab_booked_delivery_day())
+        self.assertEqual(bill.invoice_line_ids.sale_line_ids, first_rows)
+        self.assertAlmostEqual(bill.amount_untaxed, first_net, places=2)
+        increased = first_rows.filtered(lambda l: l.sab_calculation_source_line_id.sab_increase_material_id)
+        self.assertEqual(increased.product_uom_qty, 3.5)
+        self.assertEqual(increased.invoice_lines.quantity, 0.5)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            increased.invoice_lines.quantity = 3.5
+            bill.action_post()
+        self.assertFalse((last_rows | freight).invoice_lines)
+        bill.action_post()
+        self.assertEqual(bill.state, 'posted')
+        self.assertEqual((p1.sab_billing_status, p1.sab_billing_document_id), ('posted', bill))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.action_sab_print_settled_deliveries()
+        assert_xrechnung(self, bill)
+        self.assertEqual(p1.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
+        p2 = dispatch(last)
+        final, balance = self._uv66_prepare_invoice(p2.action_sab_final_proposal(), final=True, expected=total)
+        self.assertTrue(final.history_known)
+        self.assertAlmostEqual(final.history_posted, first_net, places=2)
+        self.assertAlmostEqual(final.history_delta, last_net + freight.price_subtotal, places=2)
+        self.assertEqual(balance.invoice_line_ids.sale_line_ids, last_rows | freight)
+        self.assertEqual(balance.delivery_date, p2._sab_booked_delivery_day())
+        self.assertAlmostEqual(balance.amount_untaxed, final.history_delta, places=2)
+        self.assertNotEqual(balance.delivery_date, bill.delivery_date)
+        balance.action_sab_book_ntg_final()
+        self.assertEqual(balance.state, 'posted')
+        self.assertEqual((p1.sab_billing_status, p1.sab_billing_document_id), ('posted', bill))
+        self.assertEqual((p2.sab_billing_status, p2.sab_billing_document_id), ('posted', balance))
+        prior = balance._sab_prior_delivery_statement()
+        self.assertAlmostEqual(prior['net'], bill.amount_untaxed, places=2)
+        self.assertAlmostEqual(prior['gross'], bill.amount_total, places=2)
+        self.assertEqual([(row['move'], row['deliveries']) for row in prior['rows']], [(bill, p1)])
+        self.assertEqual(first_rows.invoice_lines.move_id, bill)
+        self.assertAlmostEqual(balance.amount_untaxed + bill.amount_untaxed, total, places=2)
+        self.assertEqual((order | revision).invoice_ids, bill | balance)
+        self.assertEqual(p1.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
+        self._assert_uv66_statement(order, [(bill, p1), (balance, p2)])
+        assert_xrechnung(self, balance)
+        reversal = self.env['account.move.reversal'].sudo().with_context(
+            active_model='account.move', active_ids=balance.ids).create({
+                'move_ids': [Command.set(balance.ids)], 'company_id': balance.company_id.id,
+                'journal_id': balance.journal_id.id, 'reason': 'SYN Schlussrechnung prüfen',
+                'date': balance.invoice_date})
+        reversal.refund_moves()
+        self.assertEqual(p2.sab_billing_status, 'review')
+        self.assertEqual(p1.sab_billing_status, 'posted')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.action_sab_print_settled_deliveries()
+
+    def test_uv66_last_delivery_stays_individual(self):
+        """Even when all deliveries exist, a picking selection must not settle its siblings."""
+        order, revision, first, last, freight, scope, dispatch = self._uv66_invoice_fixture()
+        p1, p2 = dispatch(first), dispatch(last)
+        first_rows, first_net = scope(first)
+        last_rows, last_net = scope(last)
+        _, bill2 = self._uv66_prepare_invoice(
+            p2.action_sab_dispatch_proposal(), final=False, expected=last_net + freight.price_subtotal)
+        self.assertEqual(bill2.invoice_line_ids.sale_line_ids, last_rows | freight)
+        bill2.action_post()
+        self.assertFalse(first_rows.invoice_lines)
+        self.assertEqual(p1.sab_billing_status, 'open')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            order.action_sab_print_settled_deliveries()
+        _, bill1 = self._uv66_prepare_invoice(p1.action_sab_dispatch_proposal(), final=False, expected=first_net)
+        self.assertEqual(bill1.invoice_line_ids.sale_line_ids, first_rows)
+        bill1.action_post()
+        self.assertEqual((bill1.state, bill2.state), ('posted', 'posted'))
+        self.assertEqual(freight.invoice_lines.move_id, bill2)
+        self.assertEqual((order | revision).invoice_ids, bill1 | bill2)
+        self.assertAlmostEqual(bill1.amount_untaxed + bill2.amount_untaxed,
+                               order.amount_untaxed + revision.sab_purchase_ntg_approved_net, places=2)
+        self._assert_uv66_statement(order, [(bill1, p1), (bill2, p2)])
+
+    def test_uv66_collective_delivery_ntg(self):
+        """Selected delivery notes share one native invoice, including each approved extra once."""
+        from .material_xrechnung import assert_xrechnung
+
+        order, revision, first, last, freight, scope, dispatch = self._uv66_invoice_fixture()
+        p1, p2 = dispatch(first), dispatch(last)
+        total = order.amount_untaxed + revision.sab_purchase_ntg_approved_net
+        _, bill = self._uv66_prepare_invoice(
+            (p1 | p2).action_sab_invoice_selection(), final=False, expected=total)
+        self.assertEqual(bill.invoice_line_ids.sale_line_ids, scope(first)[0] | scope(last)[0] | freight)
+        self.assertAlmostEqual(bill.amount_untaxed, total, places=2)
+        self.assertEqual(len(freight.invoice_lines), 1)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            (p1 | p2).action_sab_invoice_selection()
+        reopened = self.env['sab.dispatch.proposal'].browse(p2.action_sab_dispatch_proposal()['res_id'])
+        self.assertEqual(set(reopened.selection_ids), {p1.id, p2.id})
+        for picking in (p1, p2):
+            self.assertEqual((picking.sab_billing_status, picking.sab_billing_document_id), ('draft', bill))
+        bill.action_post()
+        self.assertEqual(bill.state, 'posted')
+        for picking in (p1, p2):
+            self.assertEqual((picking.sab_billing_status, picking.sab_billing_document_id), ('posted', bill))
+            self.assertEqual(picking.action_sab_open_existing_delivery_invoice()['res_id'], bill.id)
+        self.assertEqual((order | revision).invoice_ids, bill)
+        self._assert_uv66_statement(order, [(bill, p1 | p2)])
+        assert_xrechnung(self, bill)
 
     def test_direct_delivery_unaffected_cabinet_before_ntg_final(self):
         self._check_direct_delivery_unaffected_cabinet_before_ntg_final(pending=False)
@@ -1552,7 +1789,9 @@ class TestMaterialControl(TransactionCase):
         affected = dispatch(approved_cabinet)
         pending_delivery = dispatch(pending_cabinet)
         last = dispatch(unaffected)
-        self.assertTrue(proposal(affected).blocked)
+        individual = proposal(affected)
+        self.assertFalse(individual.blocked, individual.blocked)
+        self.assertFalse(individual.final)
         self.assertTrue(proposal(pending_delivery).blocked)
         checked = proposal(last)
         self.assertFalse(checked.final)
@@ -1572,10 +1811,12 @@ class TestMaterialControl(TransactionCase):
         invoice.action_post()
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse((approved | pending).invoice_ids)
-        self.assertTrue(proposal(affected).blocked)
+        individual = proposal(affected)
+        self.assertFalse(individual.blocked, individual.blocked)
+        self.assertFalse(individual.final)
         pending.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt UV2'})
         pending.action_sab_purchase_ntg_approve_customer()
-        final = proposal(affected)
+        final = self.env['sab.dispatch.proposal'].browse(affected.action_sab_final_proposal()['res_id'])
         self.assertTrue(final.final)
         self.assertFalse(final.blocked, final.blocked)
         final.write({'confirmed': True, 'reason': 'SYN alle Nachträge genehmigt'})
@@ -1741,7 +1982,7 @@ class TestMaterialControl(TransactionCase):
             with self.assertRaisesRegex(ValidationError, 'Rechnungsvorschlag'), self.env.cr.savepoint():
                 unchecked.action_sab_book_ntg_final()
             self.assertEqual(unchecked.state, 'draft')
-        final = proposal(last)
+        final = self.env['sab.dispatch.proposal'].browse(last.action_sab_final_proposal()['res_id'])
         self.assertTrue(final.final)
         self.assertFalse(final.blocked, final.blocked)
         final.write({'confirmed': True, 'reason': 'SYN Beauftragung UV2 geprüft'})
@@ -6853,7 +7094,7 @@ class TestMaterialControl(TransactionCase):
         # UV2 and its supplement must not appear on the UV1/UV3 invoice.
         def prepare_direct(document, *, final, expected):
             proposal = self.env['sab.dispatch.proposal'].browse(
-                document.action_sab_dispatch_proposal()['res_id'])
+                (document.action_sab_final_proposal() if final else document.action_sab_dispatch_proposal())['res_id'])
             self.assertFalse(proposal.blocked, proposal.blocked)
             self.assertEqual(proposal.final, final)
             self.assertAlmostEqual(proposal.contract_net, expected, places=2)
@@ -6985,6 +7226,7 @@ class TestMaterialControl(TransactionCase):
         for document in (partial, last):
             flags = {'state': document.state, 'return_id': bool(document.return_id),
                      'sab_dispatch_order_id': document.sab_dispatch_order_id.id,
+                     'sab_dispatch_proposal_required': document.sab_dispatch_proposal_required,
                      'sab_ntg_can_invoice': document.sab_ntg_can_invoice,
                      'sab_delivery_invoice_state': document.sab_delivery_invoice_state,
                      'sab_delivery_invoice_id': document.sab_delivery_invoice_id.id,
@@ -7034,6 +7276,10 @@ class TestMaterialControl(TransactionCase):
         self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=5,
                                                  from_picking=True, direct=True)
 
+    def test_uv66_explicit_final_without_ntg(self):
+        self._check_cabinet_without_billable_ntg(no_bill=False, object_discount=5,
+            from_picking=True, direct=True, explicit_final=True)
+
     def test_sab_cabinet_split_stock_delivery_to_two_invoices(self):
         self._check_cabinet_without_billable_ntg(no_bill=False, from_picking=True, split=True)
 
@@ -7042,7 +7288,7 @@ class TestMaterialControl(TransactionCase):
 
     def _check_cabinet_without_billable_ntg(self, *, no_bill, object_discount=0,
                                           freight=0, from_picking=False, expect_block=False, direct=False,
-                                          split=False):
+                                          split=False, explicit_final=False):
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
 
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user', 'account.group_account_invoice'):
@@ -7230,7 +7476,9 @@ class TestMaterialControl(TransactionCase):
                 self.assertAlmostEqual(charged.price_subtotal, freight, places=2)
             second.action_post()
             self.assertEqual((first.state, second.state, order.invoice_status), ('posted', 'posted', 'invoiced'))
-            self.assertEqual(prepare_split_invoice(second_picking)['res_id'], second.id)
+            self.assertEqual(second_picking.action_sab_open_existing_delivery_invoice()['res_id'], second.id)
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                second_picking.action_sab_invoice_selection()
             self.assertEqual(order.invoice_ids, first | second)
             if direct:
                 self.assertTrue(picking.sab_direct_dispatch and second_picking.sab_direct_dispatch)
@@ -7238,10 +7486,18 @@ class TestMaterialControl(TransactionCase):
                 assert_xrechnung(self, first)
                 assert_xrechnung(self, second)
             return
+        if explicit_final:
+            self.assertFalse(order.sab_purchase_ntg_review_ids)
+            _, invoice = self._uv66_prepare_invoice(picking.action_sab_final_proposal(),
+                                                     final=True, expected=order.amount_untaxed)
+            invoice.action_sab_book_ntg_final()
+            self.assertEqual(invoice.state, 'posted')
+            self.assertEqual(picking.sab_billing_status, 'posted')
+            self._assert_uv66_statement(order, [(invoice, picking)])
+            assert_xrechnung(self, invoice)
+            return
         if no_bill:
             self.assertEqual(order.sab_purchase_ntg_review_ids, review)
-            with self.assertRaises(ValidationError), self.env.cr.savepoint():
-                picking.action_sab_invoice_delivered_order()
             self.assertFalse((order | review).invoice_ids)
             result = picking.action_sab_invoice_picking()
         elif direct:

@@ -219,7 +219,7 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
     (contract | supplement).product_id.product_tmpl_id.sudo().with_company(order.company_id).write({
         'property_account_income_id': income.id, 'invoice_policy': 'order'})
     if direct_dispatch:
-        proposal = self.env['sab.dispatch.proposal'].browse(picking.action_sab_dispatch_proposal()['res_id'])
+        proposal = self.env['sab.dispatch.proposal'].browse(picking.action_sab_final_proposal()['res_id'])
         self.assertFalse(proposal.blocked, proposal.blocked)
         self.assertTrue(proposal.final)
         self.assertAlmostEqual(proposal.contract_net, original_net + review.sab_purchase_ntg_approved_net, places=2)
