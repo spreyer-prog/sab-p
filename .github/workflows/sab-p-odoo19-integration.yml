@@ -159,6 +159,55 @@ jobs:
             integration-evidence/mixed-aggregation-probe.log "$mixed_status" --case mixed \
             | tee integration-evidence/mixed-aggregation-probe-result.txt
           grep -q '^Native aggregation diagnostic: .*: PASS$' integration-evidence/mixed-aggregation-probe-result.txt
+          # Execute the guarded DEV fixture on a separate fresh database, not sab_ci.
+          dev_db="spreyer-prog-sab-p-agent-leitfaden-gesamtstand-${GITHUB_RUN_ID}"
+          [[ "$dev_db" =~ ^spreyer-prog-sab-p-agent-leitfaden-gesamtstand-[0-9]+$ ]]
+          # Base only, without demo records: establish USD before any accounting exists.
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
+            "$ODOO_IMAGE" -- -d "$dev_db" -i base --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 --no-http \
+            2>&1 | tee integration-evidence/dev-eur-base.log
+          docker run --rm -i --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only -e SAB_DEV_CI_DB="$dev_db" \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
+            "$ODOO_IMAGE" odoo shell -d "$dev_db" --no-http --max-cron-threads=0 \
+            <<'PY' 2>&1 | tee integration-evidence/dev-eur-base-setup.log
+          import os
+          import re
+          assert env.cr.dbname == os.environ['SAB_DEV_CI_DB']
+          assert re.fullmatch(r'spreyer-prog-sab-p-agent-leitfaden-gesamtstand-[0-9]+', env.cr.dbname)
+          assert env['res.company'].search_count([]) == 1
+          assert not env['ir.module.module'].search_count([
+              ('name', 'in', ['account', 'sab_project']), ('state', '=', 'installed')])
+          company = env.ref('base.main_company')
+          if company.currency_id != env.ref('base.USD'):
+              company.currency_id = env.ref('base.USD')
+          assert company.currency_id == env.ref('base.USD')
+          env.cr.commit()
+          PY
+          # Only these two ephemeral DEV containers get the stage flag; no guard is mocked.
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only -e ODOO_STAGE=development \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d "$dev_db" -i sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 --no-http --log-level=info \
+            2>&1 | tee integration-evidence/dev-eur-install.log
+          docker run --rm --name "$odoo" --network "$network" \
+            -e HOST=db -e USER=odoo -e PASSWORD=sab_test_only -e ODOO_STAGE=development \
+            -e SAB_DEV_CI_REQUIRE_DEDICATED_EUR=yes \
+            --mount "type=volume,source=$filestore,target=/var/lib/odoo" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/addons,target=/mnt/extra-addons,readonly" \
+            "$ODOO_IMAGE" -- -d "$dev_db" -u sab_project --without-demo=all --stop-after-init \
+            --workers=0 --max-cron-threads=0 --no-http \
+            --test-tags 'sab_dev_seed/sab_project:TestDevelopmentOffers.test_imported_article_to_xrechnung' \
+            --log-level=info 2>&1 | tee integration-evidence/dev-eur-acceptance.log
+          grep -Fq 'Starting TestDevelopmentOffers.test_imported_article_to_xrechnung ...' integration-evidence/dev-eur-acceptance.log
+          grep -Eq '0 failed, 0 error\(s\) of 1 tests? when loading database' integration-evidence/dev-eur-acceptance.log
+          grep -Fq 'SAB_DEV_VENDOR_BILL_OK EUR' integration-evidence/dev-eur-acceptance.log
+          grep -Eq 'SAB_DIRECT_XML_OK UV5\+UV7 .* EUR .*sent=False' integration-evidence/dev-eur-acceptance.log
           # Real browser against the disposable Odoo server, not a mock DOM.
           export SAB_GUI_DISPOSABLE_CI=yes
           export SAB_GUI_TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"

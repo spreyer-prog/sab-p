@@ -1,4 +1,6 @@
 """Opt-in acceptance test of the two editable offers, on an untouched DEV seed only."""
+import os
+
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
@@ -26,6 +28,9 @@ class TestDevelopmentOffers(TransactionCase):
         if self.project.company_id:
             self.env = self.env(context=dict(self.env.context, allowed_company_ids=self.project.company_id.ids))
             self.project = self.project.with_env(self.env)
+        if os.environ.get('SAB_DEV_CI_REQUIRE_DEDICATED_EUR') == 'yes':
+            self.assertEqual(self.project.company_id.name, 'SAB-P Test EUR')
+            self.assertEqual(self.project.company_id.currency_id, self.env.ref('base.EUR'))
         self.partner = self.project.partner_id
         self.assertEqual(self.partner.ref, 'SABP-SYN-K03')
         offers = self.env['sale.order'].browse([int(i) for i in offer_ids.split(',')]).exists()
