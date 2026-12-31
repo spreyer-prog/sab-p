@@ -389,14 +389,19 @@ class ProductionFinishedOutput(models.Model):
                     record.check_access('read')
                 if not category or category.with_company(company).property_cost_method not in ('fifo', 'average'):
                     raise ValidationError(_('Eine Fertigproduktkategorie mit FIFO oder Durchschnittskosten ist erforderlich.'))
+                # The authorized output transaction generates only its own fixed
+                # company-specific technical product, just like direct dispatch.
+                # No general product-create permission is granted; stock booking
+                # and the read check below run with the actual operator's rights.
                 product = env['product.product'].with_context({},
-                    allowed_company_ids=[company.id]).create({
+                    allowed_company_ids=[company.id]).sudo().create({
                         'name': '%s / %s / %s' % (project.display_name, order.name, cabinet.description),
                         'default_code': 'SAB-FP-%s' % self.id, 'type': 'consu', 'is_storable': True,
                         'tracking': 'none', 'uom_id': env.ref('uom.product_uom_unit').id,
                         'company_id': company.id, 'categ_id': category.id, 'sale_ok': False,
                         'purchase_ok': False, 'sab_is_finished_switchboard': True,
-                    })
+                    }).with_env(env)
+                product.check_access('read')
                 if product.cost_method not in ('fifo', 'average'):
                     raise ValidationError(_('Produktbewertung unterstützt den bestätigten Herstellwert nicht.'))
                 if product.valuation == 'real_time' and not source.valuation_account_id:

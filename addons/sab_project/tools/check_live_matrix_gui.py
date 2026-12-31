@@ -64,6 +64,13 @@ def seed_stored_delivery(env, engineer, dispatch):
     })
     assert not billing.has_group('base.group_system')
     assert not dispatch.has_group('account.group_account_invoice')
+    from odoo.exceptions import AccessError
+    try:
+        env['product.product'].with_user(dispatch).check_access('create')
+    except AccessError:
+        pass
+    else:
+        raise AssertionError('The stored-output operator must not have general product-create rights')
     category = env['product.category'].create({
         'name': 'SAB GUI synthetic valued output', 'property_cost_method': 'average',
         'property_valuation': 'periodic'})
@@ -1119,7 +1126,7 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
             'model': model, 'method': 'search_read', 'args': [domain], 'kwargs': {'fields': fields}})
     def outputs(request):
         return search(request, 'stock.move', [['sab_finished_production_id', '=', data['production']]],
-                      ['state', 'quantity', 'value', 'product_id'])
+                      ['state', 'quantity', 'value', 'product_id', 'sab_finished_booked_by_id', 'create_uid'])
     def deliveries(request):
         return search(request, 'stock.picking', [['sab_dispatch_order_id', '=', data['order']]],
                       ['state', 'sab_direct_dispatch', 'sab_dispatch_booked_at', 'move_ids'])
@@ -1153,6 +1160,8 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
         receipt = outputs(request)
         assert len(receipt) == 1 and receipt[0]['state'] == 'done' and receipt[0]['quantity'] == 1.0
         assert abs(receipt[0]['value'] - data['direct']) < 0.01
+        assert receipt[0]['sab_finished_booked_by_id'][0] == fixture['dispatch_uid']
+        assert receipt[0]['create_uid'][0] == fixture['dispatch_uid']
         assert not deliveries(request) and not invoices(request)
         page.goto(production_url)
         expect(store).to_have_count(0)
