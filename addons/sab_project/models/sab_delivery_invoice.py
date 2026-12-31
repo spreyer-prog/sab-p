@@ -116,8 +116,9 @@ class DeliveryInvoice(models.Model):
         return super().write(vals)
 
     @api.depends('state', 'return_id', 'sab_delivery_invoice_state', 'sab_delivery_invoice_id',
-                 'sab_delivery_final_invoice_id', 'sab_delivery_final_invoice_id.state',
-                 'sab_delivery_final_invoice_id.reversal_move_ids.state')
+                 'sab_delivery_final_invoice_id',
+                 'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids.state',
+                 'sab_dispatch_order_id.sab_purchase_ntg_final_move_ids.reversal_move_ids.state')
     @api.depends_context('uid', 'company')
     def _compute_sab_billing_status(self):
         for doc in self:
