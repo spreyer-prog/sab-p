@@ -322,8 +322,15 @@ def exercise_receipt_workflow(browser, base, expect, evidence, fixture):
             return dialog
 
         def book(dialog, method):
+            message = {
+                'action_book_partial': 'Tatsächlich gelieferte Mengen jetzt buchen? Nicht gelieferte Mengen bleiben offen.',
+                'action_book_full': 'Alle offenen Mengen laut Lieferschein tatsächlich geliefert? Jetzt buchen.',
+            }[method]
             dialog.locator(f'button[name="{method}"]:visible').click()
-            confirm = page.locator('.modal:visible').last
+            # Wait for the specific confirmation, not the disabled underlying wizard.
+            confirm = page.locator('.modal:visible').filter(has_text=message)
+            expect(confirm).to_have_count(1)
+            expect(confirm.locator('button.btn-primary:visible')).to_be_enabled()
             confirm.locator('button.btn-primary:visible').click()
             expect(page.locator('.modal:visible')).to_have_count(0)
 
