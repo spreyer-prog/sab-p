@@ -72,11 +72,15 @@ class SabBatchImport(models.TransientModel):
             # Leave the Suite accessible if a fixture fails. Never commit partial data.
             with self.env.cr.savepoint():
                 from .sab_synthetic_data import seed_development_database
+                from .sab_dev_euro import euro_seed_context
 
                 # Reserve the unique marker before importing. If any step fails,
                 # this reservation rolls back together with all imported rows.
                 marker = params.create({"key": key, "value": "initializing"})
+                batch = euro_seed_context(batch)
                 project, offers = seed_development_database(batch)
+                if offers.currency_id.name != "EUR":
+                    raise UserError("Das Testprojekt benötigt die EUR-Preisliste.")
                 marker.value = "%s:%s" % (project.id, ",".join(map(str, offers.ids)))
                 _logger.info("SAB-P DEV test data ready: project %s, offers %s",
                              project.sab_project_reference, offers.mapped("sab_offer_reference"))

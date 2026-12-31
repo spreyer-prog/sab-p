@@ -1711,7 +1711,14 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(action['res_model'], 'account.move')
         draft = self.env['account.move'].browse(action['res_id'])
         self.assertEqual(draft.state, 'draft')
-        self.assertEqual(draft.invoice_line_ids.sale_line_ids, lines)
+        # The revised quotation repeats the base article. Charge it exactly once,
+        # via the actual main contract, plus the newly approved article.
+        base = order.order_line.filtered(lambda line: not line.display_type)
+        extra = revision.order_line.filtered(lambda line:
+            line.sab_calculation_source_line_id.sab_purchase_ntg_material_line_id)
+        self.assertEqual((len(base), len(extra), len(draft.invoice_line_ids)), (1, 1, 2))
+        self.assertEqual(draft.invoice_line_ids.sale_line_ids, base | extra)
+        self.assertFalse((lines - base - extra).invoice_lines)
         layout = draft._sab_offer_invoice_layout()
         self.assertAlmostEqual(layout['base_net'], order.amount_untaxed, places=2)
         self.assertAlmostEqual(layout['extra_net'], revision.sab_purchase_ntg_approved_net, places=2)

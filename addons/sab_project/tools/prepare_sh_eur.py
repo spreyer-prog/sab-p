@@ -22,7 +22,6 @@ def prepare_eur_offer(shell_env):
     key = 'sab_project.dev.eur_offer_v1'
     name = 'SAB-P Test EUR'
     euro = root.ref('base.EUR')
-    original_company = admin.company_id
     marker = settings.get_param(key)
     if marker:
         company_id, project_id, order_id = map(int, marker.split(':'))
@@ -44,27 +43,9 @@ def prepare_eur_offer(shell_env):
     with root.cr.savepoint(), patch.object(module, 'button_immediate_install', forbidden), \
             patch.object(module, 'button_install', forbidden), patch.object(type(root['mail.mail']), 'send', forbidden):
         reservation = settings.create({'key': key, 'value': 'initializing'})
-        company = root['res.company'].create({'name': name, 'currency_id': euro.id})
-        if company not in admin.company_ids or admin.company_id != original_company:
-            raise RuntimeError('Company creation did not preserve the admin default and access')
-        data = root(context=dict(root.context, allowed_company_ids=company.ids))
-        if data.company != company or data.company.currency_id != euro:
-            raise RuntimeError('Expected the new company in EUR')
-        de = data.ref('base.de')
-        data.company.partner_id.write({'country_id': de.id, 'state_id': False})
-        tax_domain = [('company_id', '=', company.id), ('amount_type', '=', 'percent'),
-                      ('type_tax_use', '=', 'sale'), ('amount', '=', 19)]
-        if not data['account.tax'].search_count(tax_domain):
-            group = data['account.tax.group'].create({'name': 'Test USt 19 %', 'company_id': company.id})
-            data['account.tax'].create({
-                'name': 'Test USt 19 %', 'company_id': company.id, 'tax_group_id': group.id,
-                'amount_type': 'percent', 'type_tax_use': 'sale', 'amount': 19,
-            })
-        prices = data['product.pricelist'].search([
-            ('company_id', '=', company.id), ('currency_id', '=', euro.id),
-        ], limit=1) or data['product.pricelist'].create({
-            'name': 'SAB-P Testpreise EUR', 'company_id': company.id, 'currency_id': euro.id,
-        })
+        from odoo.addons.sab_project.wizard.sab_dev_euro import new_test_company
+        data, prices = new_test_company(batch)
+        company, de = data.company, data.ref('base.de')
         customer = data['res.partner'].create({
             'name': 'SAB-P Musterkunde EUR', 'company_id': company.id, 'is_company': True,
             'country_id': de.id, 'property_product_pricelist': prices.id,
