@@ -2293,6 +2293,29 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
                 allowed_company_ids=[self.env.company.id]).read(['sab_ledger_value'])
         with self.assertRaises(ValidationError):
             moves.write({'sab_receipt_currency_id': False})
+        # Finance access is explicit and read-only; a periodic stock value is
+        # not proof of a posted accounting entry. Verify the actual link, not
+        # a product/date search or a fabricated journal.
+        finance = new_test_user(self.env, login='syn_free_receipt_finance',
+                                groups='account.group_account_manager,sab_project.group_sab_purchasing',
+                                company_id=self.env.company.id,
+                                company_ids=[Command.set([self.env.company.id])])
+        for row in assignments:
+            secured = row.with_user(finance).with_context(allowed_company_ids=[self.env.company.id])
+            action = secured.action_sab_receipt_finance()
+            posted = row.stock_move_id.account_move_id.filtered(lambda doc: doc.state == 'posted')
+            self.assertEqual(action['domain'], [('company_id', '=', self.env.company.id),
+                                                 ('parent_state', '=', 'posted'),
+                                                 ('move_id', 'in', posted.ids)])
+            self.assertEqual(action['res_model'], 'account.move.line')
+            self.assertFalse(action['context']['create'] or action['context']['edit']
+                             or action['context']['delete'])
+            with self.assertRaises(AccessError):
+                row.with_user(warehouse_only).action_sab_receipt_finance()
+            with self.assertRaises(AccessError):
+                row.with_user(warehouse_only).action_sab_receipt_accounts()
+        self.assertEqual(order.order_line.qty_received, 2)
+        self.assertFalse(order.invoice_ids)
 
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form

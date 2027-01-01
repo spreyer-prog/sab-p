@@ -51,6 +51,12 @@
                             <field name="sab_ledger_unit_cost" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
                             <field name="sab_ledger_value" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
                             <field name="sab_native_value" optional="show" groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,base.group_system"/>
+                            <button name="action_sab_receipt_finance" type="object" string="Finanzbeleg"
+                                    groups="account.group_account_manager" icon="fa-book"
+                                    help="Nur der direkt mit dieser Lagerbewegung verknüpfte gebuchte Finanzbeleg. Keine automatische Zuordnung des gesamten Belegwertes zur Position."/>
+                            <button name="action_sab_receipt_accounts" type="object" string="Bestandskonten"
+                                    groups="account.group_account_manager" icon="fa-list"
+                                    help="Aktuelle Bestandskonten der aktiven Firma einschließlich periodischer Abschlussbuchungen; keine Zuordnung zur einzelnen Lieferung."/>
                         </list>
                     </field>
                 </sheet>

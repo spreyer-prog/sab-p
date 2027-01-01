@@ -239,6 +239,64 @@ class SabReceiptAssignmentListLine(models.Model):
                 continue
 
 
+    def _sab_receipt_finance_scope(self):
+        self.ensure_one()
+        if not self.env.user.has_group('account.group_account_manager'):
+            raise AccessError(_('Buchhaltungsleitung erforderlich.'))
+        self.check_access('read')
+        assignment, move, order = self.assignment_list_id, self.stock_move_id, self.purchase_order_id
+        picking = assignment.picking_id
+        for record in (assignment, picking, move, order):
+            record.check_access('read')
+        company = self.env.company
+        if (not picking or not move or not order or not picking.sab_is_suite_receipt
+                or picking.state != 'done' or move.state != 'done'
+                or picking.company_id != company or move.company_id != company
+                or order.company_id != company or not order.sab_is_suite_order
+                or move.picking_id != picking or move.purchase_line_id.order_id != order
+                or move.product_id != self.product_id or move.origin_returned_move_id
+                or move.location_id.usage != 'supplier'
+                or move.location_dest_id.usage not in ('internal', 'transit')):
+            raise ValidationError(_('Kein eindeutiger abgeschlossener Lieferantenwareneingang der aktiven Firma.'))
+        return move, company
+
+    def _sab_receipt_finance_action(self, *, accounts=False):
+        move, company = self._sab_receipt_finance_scope()
+        lines = self.env['account.move.line'].with_context({}, allowed_company_ids=company.ids).with_company(company)
+        lines.check_access('read')
+        domain = [('company_id', '=', company.id), ('parent_state', '=', 'posted')]
+        if accounts:
+            resolved = move.product_id.with_company(company).product_tmpl_id.get_product_accounts()
+            valuation = resolved['stock_valuation']
+            variation = resolved['stock_variation'] or company.expense_account_id
+            if not valuation or not variation:
+                raise ValidationError(_('Bestandsbewertungs- und Bestandsveränderungskonto nicht vollständig konfiguriert.'))
+            relevant = (valuation | variation | valuation.account_stock_expense_id
+                        | move.location_id.valuation_account_id | move.location_dest_id.valuation_account_id)
+            relevant.check_access('read')
+            domain.append(('account_id', 'in', relevant.ids))
+            title = _('Bestandskonten der Firma – keine Wareneingangszuordnung')
+        else:
+            document = move.account_move_id
+            document.check_access('read')
+            if document and (document.company_id != company or document.move_type != 'entry'):
+                raise ValidationError(_('Der verknüpfte Finanzbeleg ist kein Bestandsjournal der aktiven Firma.'))
+            posted = document.filtered(lambda record: record.state == 'posted')
+            domain.append(('move_id', 'in', posted.ids))
+            title = (_('Verknüpfter Finanzbeleg – gesamter Beleg, keine Positionswertzuordnung') if posted
+                     else _('Kein direkt verknüpfter gebuchter Finanzbeleg'))
+        return {'type': 'ir.actions.act_window', 'name': title, 'res_model': 'account.move.line',
+                'view_mode': 'list', 'views': [(self.env.ref('sab_project.view_sab_finished_finance_line_list').id, 'list')],
+                'domain': domain, 'context': {'allowed_company_ids': company.ids, 'create': False,
+                                             'edit': False, 'delete': False}}
+
+    def action_sab_receipt_finance(self):
+        return self._sab_receipt_finance_action()
+
+    def action_sab_receipt_accounts(self):
+        return self._sab_receipt_finance_action(accounts=True)
+
+
 class StockPickingSabReceiptAssignment(models.Model):
     _inherit = "stock.picking"
 
