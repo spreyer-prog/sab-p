@@ -50,6 +50,18 @@ tests = [
     'TestSabSecurityPermissions.test_release_user_can_publish_customer_content',
     'TestSabSecurityPermissions.test_normal_internal_user_cannot_publish_customer_content',
     'TestSabPortalVisibility.test_document_is_visible_only_to_same_customer',
+    'TestSabEmployeeRecordRules.test_employee_sees_only_own_or_qualified_free_steps',
+    'TestSabEmployeeRecordRules.test_employee_sees_only_own_times',
+    'TestSabEmployeeRecordRules.test_employee_sees_only_own_feedback',
+    'TestSabEmployeeRecordRules.test_employee_does_not_receive_time_cost_fields',
+    'TestSabEmployeeRecordRules.test_mobile_actions_use_dedicated_employee_views',
+    'TestSabEmployeeRecordRules.test_mobile_time_booking_totals_include_other_employees',
+    'TestSabEmployeeRecordRules.test_completed_work_remains_available_for_own_explicit_time_booking',
+    'TestSabSecurityPermissions.test_profile_created_user_is_not_a_manager',
+    'TestSabSecurityPermissions.test_customer_release_role_does_not_grant_project_manager',
+    'TestSabSecurityPermissions.test_non_employee_internal_user_has_no_employee_workflow_access',
+    'TestSabSecurityPermissions.test_employee_sees_only_own_or_matching_free_steps',
+    'TestSabSecurityPermissions.test_employee_cannot_mark_own_photo_processed_or_create_customer_release',
 ]
 if len(tests) != len(set(tests)):
     raise RuntimeError('Duplicate SAB-P test selector')

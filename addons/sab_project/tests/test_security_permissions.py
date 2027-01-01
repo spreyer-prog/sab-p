@@ -9,12 +9,14 @@ class TestSabSecurityPermissions(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.normal_user = cls.env["res.users"].create({"name": "SAB Mitarbeiter ohne Freigabe", "login": "sab.no.release@test.local"})
-        cls.other_employee = cls.env["res.users"].create({"name": "SAB anderer Mitarbeiter", "login": "sab.other.employee@test.local"})
-        cls.release_user = cls.env["res.users"].create({"name": "SAB Kundenfreigeber", "login": "sab.release@test.local"})
-        cls.env.ref("base.group_user").write({"user_ids": [(4, cls.normal_user.id), (4, cls.other_employee.id), (4, cls.release_user.id)]})
-        cls.env.ref("sab_project.group_sab_employee").write({"user_ids": [(4, cls.normal_user.id), (4, cls.other_employee.id)]})
-        cls.env.ref("sab_project.group_sab_customer_release").write({"user_ids": [(4, cls.release_user.id)]})
+        # Never inherit Enterprise demo/template administration rights in a role test.
+        def role_user(name, login, role):
+            groups = [cls.env.ref('base.group_user').id, cls.env.ref('sab_project.' + role).id]
+            return cls.env['res.users'].with_context(no_reset_password=True).create({
+                'name': name, 'login': login, 'group_ids': [(6, 0, groups)]})
+        cls.normal_user = role_user('SAB Mitarbeiter ohne Freigabe', 'sab.no.release@test.local', 'group_sab_employee')
+        cls.other_employee = role_user('SAB anderer Mitarbeiter', 'sab.other.employee@test.local', 'group_sab_employee')
+        cls.release_user = role_user('SAB Kundenfreigeber', 'sab.release@test.local', 'group_sab_customer_release')
         all_areas = cls.env["sab.work.area"].search([]).ids
         cls.normal_profile = cls.env["sab.employee.profile"].create({"name": "SAB Mitarbeiter ohne Freigabe", "login": cls.normal_user.login, "user_id": cls.normal_user.id, "work_area_ids": [(6, 0, all_areas)], "mobile_access": True})
         cls.other_profile = cls.env["sab.employee.profile"].create({"name": "SAB anderer Mitarbeiter", "login": cls.other_employee.login, "user_id": cls.other_employee.id, "work_area_ids": [(6, 0, all_areas)], "mobile_access": True})
@@ -32,6 +34,20 @@ class TestSabSecurityPermissions(TransactionCase):
         cls.own_step, cls.other_step, cls.free_step = steps[0], steps[1], steps[2]
         cls.own_step.responsible_user_id = cls.normal_user
         cls.other_step.responsible_user_id = cls.other_employee
+
+    def test_profile_created_user_is_not_a_manager(self):
+        profile = self.env['sab.employee.profile'].create({
+            'name': 'SYN Mobile', 'login': 'syn-mobile-scope@example.invalid',
+            'mobile_access': True, 'project_manager_access': False})
+        profile.action_create_or_update_user()
+        employee = profile.user_id
+        self.assertTrue(employee.has_group('sab_project.group_sab_employee'))
+        self.assertFalse(employee.has_group('project.group_project_manager'))
+        self.assertTrue(profile.with_user(employee).has_access('read'))
+        self.assertFalse(self.other_profile.with_user(employee).has_access('read'))
+        self.assertFalse(self.other_step.with_user(employee).has_access('read'))
+        with self.assertRaises(AccessError):
+            self.project.with_user(employee).action_sab_cabinet_result()
 
     def test_customer_release_role_does_not_grant_project_manager(self):
         self.assertTrue(self.release_user.has_group("sab_project.group_sab_customer_release"))
@@ -54,6 +70,8 @@ class TestSabSecurityPermissions(TransactionCase):
                         self.assertFalse(records.has_access(mode))
 
     def test_employee_can_read_only_own_profile(self):
+        self.assertTrue(self.normal_user.has_group("sab_project.group_sab_employee"))
+        self.assertFalse(self.normal_user.has_group("project.group_project_manager"))
         self.assertTrue(self.normal_profile.with_user(self.normal_user).has_access("read"))
         self.assertFalse(self.other_profile.with_user(self.normal_user).has_access("read"))
 

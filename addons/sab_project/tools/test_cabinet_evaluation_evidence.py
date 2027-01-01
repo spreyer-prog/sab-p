@@ -201,3 +201,15 @@ class PostedMarginEvidence(unittest.TestCase):
         self.assertEqual(result(4008.24, 254, 0)['result'], 3754.24)
         self.assertEqual(result(4191.38, 411, 0)['result'], 3780.38)
         self.assertAlmostEqual(result(4191.38, 411, 0)['margin'], 100 * 3780.38 / 4191.38)
+
+    def test_offsets_are_not_project_settlement(self):
+        src = ast.parse((ROOT / 'models/sab_cabinet_margin.py').read_text(encoding='utf-8'))
+        node = next(n for n in src.body if isinstance(n, ast.FunctionDef) and n.name == '_billing_differs')
+        ns = {}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'margin.py', 'exec'), ns)
+        currency = SimpleNamespace(compare_amounts=lambda x, y: round(x - y, 2))
+        rows = [dict(contract=100, net=150), dict(contract=100, net=50)]
+        self.assertTrue(ns['_billing_differs'](200, 200, rows, currency))
+        rows = [dict(contract=100, net=100), dict(contract=100, net=100)]
+        self.assertFalse(ns['_billing_differs'](200, 200, rows, currency))
+        self.assertTrue(ns['_billing_differs'](240, 200, rows, currency))

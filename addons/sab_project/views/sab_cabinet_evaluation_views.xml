@@ -48,7 +48,7 @@
                 <sheet>
                     <group>
                         <field name="sab_project_id" readonly="1"/>
-                        <field name="name" readonly="1"/>
+                        <field name="name" string="Ausgangsauftrag" readonly="1"/>
                     </group>
                     <field name="sab_cabinet_evaluation_html" readonly="1" nolabel="1"/>
                 </sheet>

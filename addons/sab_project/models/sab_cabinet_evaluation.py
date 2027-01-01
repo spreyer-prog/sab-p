@@ -728,6 +728,7 @@ class SaleOrderCabinetEvaluation(models.Model):
         if review:
             raise ValidationError(_('Lieferhistorie nicht eindeutig.'))
         result = dict(delivery_mode='stock' if output else 'direct',
+                      pending_return=any(m.origin_returned_move_id and m.state not in ('done', 'cancel') for m in history),
                       delivery_route=route, delivered_qty=delivered,
                       reserved_delivery_qty=reserved, open_delivery_qty=quantity - delivered)
         if output:
@@ -1028,7 +1029,13 @@ class SaleOrderCabinetEvaluation(models.Model):
         return rows
 
     @api.depends_context('uid', 'company', 'lang')
-    @api.depends('sab_project_id', 'state', 'sab_calculation_line_ids')
+    @api.depends('sab_project_id', 'state', 'sab_calculation_line_ids',
+                 'sab_project_id.sab_sale_order_ids.order_line.invoice_lines.move_id.state',
+                 'sab_project_id.sab_sale_order_ids.order_line.invoice_lines.move_id.amount_untaxed',
+                 'sab_project_id.sab_sale_order_ids.sab_purchase_ntg_approved_snapshot',
+                 'sab_project_id.sab_controlling_time_ids.state',
+                 'sab_project_id.sab_controlling_time_ids.cost_total',
+                 'sab_project_id.sab_controlling_movement_ids.total_value')
     def _compute_sab_cabinet_evaluation(self):
         for order in self:
             order.sab_cabinet_evaluation_html = False
@@ -1227,6 +1234,24 @@ class SaleOrderCabinetEvaluation(models.Model):
 
 class ProjectCabinetResult(models.Model):
     _inherit = 'project.project'
+
+    sab_contract_overview = fields.Char(
+        string='Auftrag netto inkl. NTG', compute='_compute_sab_contract_overview', compute_sudo=False,
+        groups='project.group_project_manager',
+        help='Beauftragte Hauptpositionen und genehmigte Nachträge in Firmenwährung.')
+
+    @api.depends_context('uid', 'company', 'lang')
+    @api.depends('sab_sale_order_ids.state', 'sab_sale_order_ids.order_line.price_subtotal',
+                 'sab_sale_order_ids.sab_purchase_ntg_approved_snapshot',
+                 'sab_sale_order_ids.sab_purchase_ntg_overview_status')
+    def _compute_sab_contract_overview(self):
+        for project in self:
+            amount, status = _contract_basis(project)
+            value = _money(amount, self.env.company.currency_id).replace(' EUR', ' €')
+            if status == 'open':
+                value += _(' · NTG offen')
+            project.sab_contract_overview = (value if status in ('confirmed', 'open')
+                                             else _('Prüfen') if status == 'review' else '–')
 
     def action_sab_cabinet_result(self):
         self.ensure_one()

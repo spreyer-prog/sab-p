@@ -79,7 +79,13 @@ def _additional_labor(project, status, rows, time_gaps):
            or m.odoo_stock_move_id.sab_source_cabinet_bom_id.id not in boms for m in issues):
         return None
     separate = entries.filtered(lambda r: not r.production_order_id)
-    return _confirmed_labor_cost(e._sab_labor_cost_values() for e in separate)
+    # General project time cannot use the proof reserved for production jobs.
+    return _confirmed_labor_cost((e.hours, e.hourly_cost, e.cost_total) for e in separate)
+
+
+def _billing_differs(contract, billed, rows, currency):
+    return bool(currency.compare_amounts(contract, billed)
+                or any(currency.compare_amounts(r['contract'], r['net']) for r in rows))
 
 
 def project_results(order, scope, rows, gaps, time_gaps):
@@ -92,9 +98,13 @@ def project_results(order, scope, rows, gaps, time_gaps):
         raise ValidationError(_('Vertragsbasis oder Rechnungshistorie prüfen.'))
     billed, documents = history
     contracts, amounts, unassigned, count = {}, {}, 0.0, 0
+    pending, separate_sales = set(), False
     for original in scope:
         ids = [row['cabinet_id'] for row in rows if row['order_id'] == original.id]
         sales = cabinet_revenue(original, ids)
+        if sales['pending']:
+            pending.add(original.id)
+        separate_sales |= not sales['complete']
         amounts.update(sales['by_cabinet'])
         contracts.update(_cabinet_contract(original, ids))
         unassigned += sales['unassigned']
@@ -114,13 +124,20 @@ def project_results(order, scope, rows, gaps, time_gaps):
             reason = _('Entnahmen oder Zeiten prüfen')
         elif extra is None:
             reason = _('Zusatzkosten offen')
+        elif row.get('pending_return'):
+            reason = _('Rücknahme offen')
+        elif row['order_id'] in pending:
+            reason = _('Belegentwurf offen')
+        elif status == 'open':
+            reason = _('Nachträge prüfen')
         elif row['open_delivery_qty'] != 0:
             reason = _('Lieferung prüfen')
         elif currency.compare_amounts(contracts[key], amounts[key]):
             reason = _('Abrechnung offen oder abweichend')
         else:
             reason = _('Stand gebucht')
-        results.append(_values('%s · %s' % (row['order'], row['name']), contracts[key], amounts[key],
+        label = '%s · %s' % (row['order'], row['name']) if len(scope) > 1 else row['name']
+        results.append(_values(label, contracts[key], amounts[key],
                                row['issued'], row['labor'], direct, extra, currency, reason))
 
     additional = _additional_labor(project, status, rows, time_gaps)
@@ -134,13 +151,17 @@ def project_results(order, scope, rows, gaps, time_gaps):
         reason = _('Zusatzkosten offen')
     elif status == 'open':
         reason = _('Offene Nachträge')
-    elif currency.compare_amounts(contract, billed) or any(row['open_delivery_qty'] != 0 for row in rows):
+    elif pending or any(row.get('pending_return') for row in rows):
+        reason = _('Entwurf oder Rücknahme offen')
+    elif _billing_differs(contract, billed, results, currency) or any(row['open_delivery_qty'] != 0 for row in rows):
         reason = _('Lieferung oder Abrechnung offen')
+    elif separate_sales:
+        reason = _('Projektpositionen separat')
     else:
         reason = _('Stand gebucht')
     total = _values(_('Gesamtprojekt'), contract, billed, issued, labor, direct, extra, currency, reason)
     return dict(rows=results, project=total, references=', '.join(documents.mapped('name')),
-                remainder=currency.round(unassigned), other_contract=currency.round(contract - sum(contracts.values())),
+                separate_sales=separate_sales, remainder=currency.round(unassigned), other_contract=currency.round(contract - sum(contracts.values())),
                 other_labor=additional)
 
 
@@ -164,25 +185,28 @@ def result_panel(order, scope, rows, gaps, time_gaps):
         label = _money(value, currency)
         if currency.name == 'EUR':
             label = label.replace(' EUR', ' €')
-        return Markup('<span class="text-nowrap">%s</span>') % label
+        return Markup('<span class="d-block text-end text-nowrap">%s</span>') % label
 
     def cells(row):
         pct = row['margin']
         margin = ('%.2f %%' % pct).replace('.', ',') if pct is not None else '–'
+        margin = Markup('<span class="d-block text-end text-nowrap">%s</span>') % margin
         values = [money(row[k]) for k in ('contract', 'net', 'issued', 'labor', 'extra', 'total', 'contribution', 'result')]
         result = [row['label'], *values, margin, row['reason']]
         return [Markup('<strong>%s</strong>') % cell for cell in result] if row is data['project'] else result
 
-    table = _table([_('Auftrag / Verteiler'), _('Auftrag inkl. NTG'), _('Gebucht netto'),
+    table = _table([_('Verteiler'), _('Auftrag inkl. NTG'), _('Gebucht netto'),
                     _('Verbrauch'), _('Lohn'), _('Zusatz'), _('Herstellkosten'), _('Nach Direktkosten'),
                     _('Ergebnis'), _('Marge'), _('Prüfstand')], [cells(row) for row in data['rows'] + [data['project']]])
     notes = [_('Belege') + ' · ' + (data['references'] or _('Noch keine gebuchte Rechnung'))]
+    if data['separate_sales']:
+        notes.append(_('Belegpositionen ohne Verteilerbezug, etwa Fracht oder Abschläge, sind nur im Projekt enthalten.'))
     if data['remainder'] or data['other_contract'] or data['other_labor']:
         notes.append(Markup('%s · %s / %s / %s') % (
             _('Nur im Projekt enthalten (Auftrag / Umsatz / zusätzlicher Lohn)'),
             money(data['other_contract']), money(data['remainder']), money(data['other_labor'])))
     notes.append(_('Gebuchtes Netto abzüglich Verbrauch und Lohn ergibt den Beitrag nach Direktkosten. '
-                   'Das Ergebnis zieht zusätzlich bestätigte Herstellkosten ab. Marge bezogen auf den gebuchten Umsatz. '
+                   'Für das Ergebnis werden auch belegte Zusatzkosten abgezogen. Marge bezogen auf den gebuchten Umsatz. '
                    'Zwischenstand bis zur vollständigen Abrechnung. Fehlende Nachweise bleiben offen. '
                    'Fremdleistungen und Gemeinkosten außerhalb der Herstellkosten sind separat zu prüfen.'))
     return Markup('<h4>%s</h4>%s<p>%s</p>') % (

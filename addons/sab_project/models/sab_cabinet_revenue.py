@@ -37,7 +37,7 @@ def _posted_scope(order):
     lines = _readable(posted.sudo().invoice_line_ids, env)
     sales = _readable(lines.sudo().sale_line_ids, env)
     _readable(sales.sudo().sab_calculation_source_line_id, env)
-    return orders, posted
+    return orders, posted, bool(moves.filtered(lambda m: m.state == 'draft'))
 
 
 def _delivery_headers(order, slips):
@@ -86,7 +86,7 @@ def _cabinet_id(order, line):
 def cabinet_revenue(order, cabinet_ids):
     """Amounts are actual invoice line nets. Complete means allocated, never fully billed."""
     order.ensure_one()
-    orders, posted = _posted_scope(order)
+    orders, posted, pending = _posted_scope(order)
     currency = order.currency_id
     cabinets = _readable(order.sudo().sab_calculation_line_ids, order.env).filtered(
         lambda line: line.line_type == 'cabinet')
@@ -122,4 +122,4 @@ def cabinet_revenue(order, cabinet_ids):
             or currency.compare_amounts(net, sum(amounts.values()) + unassigned)):
         raise ValidationError(_('Die Verteilersummen stimmen nicht mit dem gebuchten Netto überein.'))
     return dict(by_cabinet=amounts, net=net, unassigned=unassigned, count=len(posted),
-                complete=complete, references=', '.join(row['move'].name for row in statement['rows']))
+                complete=complete, pending=pending, references=', '.join(row['move'].name for row in statement['rows']))

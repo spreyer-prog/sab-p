@@ -15,7 +15,10 @@ E = env(user=env.ref('base.user_admin').id, context=dict(
 C = E.company
 assert C.name == 'SAB-P Test EUR' and C.currency_id.name == 'EUR' and C.tax_calculation_rounding_method == 'round_globally'
 assert C.partner_id.email == 'sender@example.invalid' and C.country_id == E.ref('base.de')
+# A saved demonstration must not prevent a later rollback-only regression.
 tag = 'SYN-UV5-UV66-EUR'
+if E['project.project'].search_count([('company_id','=',C.id),('name','=',tag)]):
+    tag += '-PRUEFUNG'
 assert not E['sale.order'].search_count([('company_id','=',C.id),('client_order_ref','=',tag)])
 assert not E['project.project'].search_count([('company_id','=',C.id),('name','=',tag)])
 
@@ -257,6 +260,7 @@ from odoo.addons.sab_project.models.sab_cabinet_margin import project_results
 import hashlib
 
 assert P.action_sab_cabinet_result()['res_id'] == O.id
+assert P.sab_contract_overview == '4.191,38 €', P.sab_contract_overview
 gaps = O._sab_cabinet_evaluation_gaps(O)
 assert not gaps, gaps
 summary = project_results(O, O, rows, gaps, O._sab_cabinet_evaluation_project_time_gaps(rows))
@@ -274,5 +278,42 @@ for k, n in [('contract',4191.38),('net',4191.38),('issued',171),('labor',240),
 assert 'Nachkalkulation nach gebuchtem Umsatz' in O.sab_cabinet_evaluation_html
 assert '3.780,38' in O.sab_cabinet_evaluation_html
 print('PROJECT_RESULT', summary['project'], flush=True)
+# Extra checks belong only to a savepoint. Never keep these modifications.
+class _UndoProbe(Exception):
+    pass
+
+
+try:
+    with E.cr.savepoint():
+        def fresh_result():
+            E.invalidate_all()
+            current = O._sab_cabinet_evaluation_rows(O)
+            return project_results(O, O, current, gaps, O._sab_cabinet_evaluation_project_time_gaps(current))
+
+        general = E['sab.time.entry'].create(dict(project_id=P.id, activity_type='travel', hours=1.5,
+                                                   hourly_cost=80, name=tag+' Fahrt'))
+        general.action_confirm()
+        added = fresh_result()
+        check(added['other_labor'], 120, 'Fahrt')
+        check(added['project']['result'], 3660.38, 'Projekt inklusive Fahrt')
+        assert added['rows'] == summary['rows']
+        job = jobs['UV 5']
+        action = job.action_sab_open_direct_costs()
+        E[action['res_model']].with_context(**action['context']).create(dict(
+            auxiliary=30, other=10, confirmed=True, reason=tag+' Probe Zusatzkosten')).action_book()
+        changed = fresh_result()
+        check(changed['project']['result'], 3620.38, 'Projekt Zusatzkosten')
+        check(changed['rows'][0]['result'], -13.86, 'Negatives Ergebnis UV 5')
+        assert changed['rows'][0]['margin'] < 0 and changed['rows'][1] == summary['rows'][1]
+        missing = E['sab.time.entry'].create(dict(project_id=P.id, activity_type='travel', hours=1,
+                                                   hourly_cost=0, name=tag+' Satz fehlt'))
+        missing.action_confirm()
+        incomplete = fresh_result()
+        assert incomplete['project']['result'] is None and incomplete['rows'] == changed['rows']
+        raise _UndoProbe()
+except _UndoProbe:
+    pass
+assert fresh_result() == summary
+print('SAB_UV_PROBES_PASS project labor, extras, loss, missing proof, rollback', flush=True)
 print('SAB_UV_SHA256', hashlib.sha256(xml.raw).hexdigest(), flush=True)
 print('SAB_UV_TEST_PASS', P.id, O.id, R.id, po.id, notes.ids, invoice.id, xml.id, flush=True)

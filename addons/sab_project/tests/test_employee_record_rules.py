@@ -8,10 +8,16 @@ class TestSabEmployeeRecordRules(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.employee_a = cls.env["res.users"].with_context(no_reset_password=True).create({"name": "Mitarbeiter A", "login": "employee.a@test.local"})
-        cls.employee_b = cls.env["res.users"].with_context(no_reset_password=True).create({"name": "Mitarbeiter B", "login": "employee.b@test.local"})
-        cls.env.ref("base.group_user").write({"user_ids": [(4, cls.employee_a.id), (4, cls.employee_b.id)]})
-        cls.env.ref("sab_project.group_sab_employee").write({"user_ids": [(4, cls.employee_a.id), (4, cls.employee_b.id)]})
+        from ..models.sab_production_order import DEFAULT_PRODUCTION_STEPS
+        # The classic routing is the subject of these checks, even on compact demo builds.
+        for _seq, _name, xmlid in DEFAULT_PRODUCTION_STEPS:
+            cls.env.ref(xmlid).active = True
+        groups = [cls.env.ref('base.group_user').id, cls.env.ref('sab_project.group_sab_employee').id]
+        users = cls.env["res.users"].with_context(no_reset_password=True)
+        cls.employee_a, cls.employee_b = users.create([
+            {'name': 'Mitarbeiter ' + suffix.upper(), 'login': 'employee.' + suffix + '@test.local',
+             'group_ids': [(6, 0, groups)]} for suffix in ('a', 'b')
+        ])
 
         cls.area_mechanical = cls.env.ref("sab_project.sab_work_area_mechanical_fabrication")
         cls.area_mechanical_assembly = cls.env.ref("sab_project.sab_work_area_mechanical_assembly")

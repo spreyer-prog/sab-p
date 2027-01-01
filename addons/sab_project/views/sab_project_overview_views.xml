@@ -41,13 +41,15 @@
                 <field name="sab_customer_order_reference" string="Bestell-Nr." optional="hide"/>
                 <field name="user_id" string="Bearbeiter"/>
                 <field name="sab_follow_up_date" string="Wiedervorlage" optional="hide"/>
-                <field name="sab_offer_amount" string="Gesamtangebot" sum="Gesamt" optional="show"/>
+                <field name="sab_offer_amount" string="Angebote brutto ohne NTG" optional="hide"/>
+                <field name="sab_contract_overview" optional="show" groups="project.group_project_manager" class="text-end"/>
                 <field name="sab_switchboard_count" string="Verteiler" optional="show"/>
                 <field name="sab_purchase_order_count" string="Bestellungen" optional="show"/>
                 <field name="sab_inquiry_type_id" string="Art der Anfrage" optional="show"/>
                 <field name="sab_technology_id" string="Technik" optional="show"/>
                 <field name="sab_service_type_id" string="Leistungsart" optional="show"/>
                 <button name="action_open_sab_controlling" type="object" string="Nachkalkulation öffnen" groups="project.group_project_manager" icon="fa-calculator"/>
+                <button name="action_sab_cabinet_result" type="object" string="Ergebnis je Verteiler" groups="project.group_project_manager" icon="fa-bar-chart" invisible="sab_switchboard_count == 0"/>
                 <button name="action_view_sab_dispatch_releases" type="object" string="Auslieferungsfreigaben" icon="fa-truck" groups="project.group_project_manager"/>
                 <field name="sab_can_create_cabinet_delivery" column_invisible="True"/>
                 <button name="action_sab_choose_dispatch" type="object" string="Lieferschein erstellen (Entwurf)" icon="fa-file-text-o" groups="project.group_project_manager" invisible="not sab_can_create_cabinet_delivery or sab_switchboard_count == 0"/>
