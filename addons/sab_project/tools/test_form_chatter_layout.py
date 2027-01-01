@@ -28,21 +28,55 @@ class TestCalculationHeadingLayout(unittest.TestCase):
         arch = etree.parse(str(MODULE / "views/sale_order_views.xml"))
         pages = arch.xpath("//page[@name='sab_calculation']")
         self.assertEqual(len(pages), 1)
-        page = pages[0]
+        self._assert_calculation_layout(pages[0])
+
+    def _assert_calculation_layout(self, page):
         fields = page.xpath("./field[@name='sab_calculation_line_ids']")
         self.assertEqual(len(fields), 1)
         field = fields[0]
         self.assertEqual(field.get("nolabel"), "1")
         self.assertEqual(field.getprevious().tag, "separator")
         self.assertEqual(field.getprevious().get("name"), "sab_calculation_heading")
-        factor_block = field.getprevious().getprevious()
-        self.assertEqual(factor_block.tag, "div")
+        # Other inherited views insert the LV upload and Verteiler auswerten
+        # before the heading. The factor must precede the heading, not be
+        # its immediate sibling in the combined view.
+        factor_blocks = page.xpath("./div[field[@id='sab_ntg_factor_in_calculation']]")
+        self.assertEqual(len(factor_blocks), 1)
+        factor_block = factor_blocks[0]
+        self.assertLess(page.index(factor_block), page.index(field.getprevious()))
         self.assertEqual(factor_block.get("invisible"), "not sab_project_id")
         self.assertEqual(len(factor_block.xpath("./field[@name='sab_additional_order_factor'][@readonly='1']")), 1)
         self.assertTrue(factor_block.xpath("./label[@for='sab_ntg_factor_in_calculation']"))
         self.assertTrue(field.xpath("./list[@editable='bottom']/control/create"))
         self.assertIn("sab_offer_release_state", field.get("readonly", ""))
         self.assertFalse(page.xpath("./group/field[@name='sab_calculation_line_ids']"))
+
+    def test_layout_with_lv_upload_and_cabinet_evaluation_inheritance(self):
+        from copy import deepcopy
+        from lxml import etree
+
+        base = etree.parse(str(MODULE / "views/sale_order_views.xml"))
+        anchor = "//page[@name='sab_calculation']/separator[@name='sab_calculation_heading']"
+        patches = []
+        for filename in ("sab_offer_lv_views.xml", "sab_cabinet_evaluation_views.xml"):
+            extension = etree.parse(str(MODULE / "views" / filename))
+            before = extension.xpath("//xpath[@expr=$anchor][@position='before']", anchor=anchor)
+            self.assertEqual(len(before), 1, filename)
+            patches.append(before[0])
+
+        # Simulate the two actual before-heading insertions in either order.
+        # This is deliberately not a replacement for Odoo's combined-view test.
+        for order in (patches, list(reversed(patches))):
+            with self.subTest(order=[p[0].tag for p in order]):
+                arch = deepcopy(base)
+                heading = arch.xpath(anchor)[0]
+                for patch in order:
+                    for child in patch:
+                        heading.addprevious(deepcopy(child))
+                page = heading.getparent()
+                self.assertEqual(len(page.xpath("./group/field[@name='sab_original_lv_file']")), 1)
+                self.assertEqual(len(page.xpath("./button[@name='action_sab_cabinet_evaluation']")), 1)
+                self._assert_calculation_layout(page)
 
     def test_switchboard_widget_inheritance_targets_the_new_direct_field(self):
         from lxml import etree

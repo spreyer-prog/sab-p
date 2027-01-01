@@ -110,11 +110,18 @@ class TestSabSchematicSwitchboard(TransactionCase):
         self.assertIn("sab_offer_release_state", field.get("readonly", ""))
         self.assertEqual(field.getprevious().tag, "separator")
         self.assertEqual(field.getprevious().get("name"), "sab_calculation_heading")
-        factor_block = field.getprevious().getprevious()
-        self.assertEqual(factor_block.tag, "div")
+        # Other inherited views insert the LV upload and Verteiler auswerten
+        # before the heading. The factor must precede the heading, not be
+        # its immediate sibling in the combined view.
+        factor_blocks = page.xpath("./div[field[@id='sab_ntg_factor_in_calculation']]")
+        self.assertEqual(len(factor_blocks), 1)
+        factor_block = factor_blocks[0]
+        self.assertLess(page.index(factor_block), page.index(field.getprevious()))
         self.assertEqual(factor_block.get("invisible"), "not sab_project_id")
         self.assertEqual(len(factor_block.xpath("./field[@name='sab_additional_order_factor'][@readonly='1']")), 1)
         self.assertTrue(factor_block.xpath("./label[@for='sab_ntg_factor_in_calculation']"))
+        self.assertEqual(len(page.xpath("./group/field[@name='sab_original_lv_file']")), 1)
+        self.assertEqual(len(page.xpath("./button[@name='action_sab_cabinet_evaluation'][@type='object']")), 1)
         self.assertTrue(field.xpath("./list/control/create"))
         self.assertTrue(field.xpath("./list/field[@name='description']"))
         self.assertTrue(field.xpath("./list/field[@name='recommended_net_price']"))
