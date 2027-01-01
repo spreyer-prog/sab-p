@@ -110,12 +110,12 @@
             </xpath>
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
                 <page string="SAB-P Kalkulation" name="sab_calculation">
-                    <separator string="Kalkulationspositionen" name="sab_calculation_heading"/>
                     <div class="d-flex flex-wrap align-items-center gap-2 text-muted mb-2" invisible="not sab_project_id">
                         <label for="sab_ntg_factor_in_calculation" string="NTG-Faktor des Angebots"/>
                         <field name="sab_additional_order_factor" id="sab_ntg_factor_in_calculation" readonly="1" class="oe_inline"/>
                         <span>Faktor 1 = kein Zuschlag. Gespeicherte Projektpreise, Altpositionen und H-Handelsware behalten ihre eigene Preisgrundlage.</span>
                     </div>
+                    <separator string="Kalkulationspositionen" name="sab_calculation_heading"/>
                     <field name="sab_calculation_line_ids"
                            nolabel="1"
                            readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released' or sab_purchase_ntg_approved_at">
