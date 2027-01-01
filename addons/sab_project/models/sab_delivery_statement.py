@@ -100,7 +100,7 @@ class SaleOrderDeliveryStatement(models.Model):
             if (not _same_number(billed, quantity) or not isfinite(net)
                     or self.currency_id.compare_amounts(amount, net)):
                 raise ValidationError(_('Es bestehen offene oder abweichende Mengen oder Nettobeträge.'))
-        return self.currency_id.round(sum(entry[2] for entry in expected.values()))
+        return self.currency_id.round(sum(entry[2] for entry in expected.values()) + self._sab_trip_extra_net())
 
     def _sab_settled_delivery_statement(self):
         """Revalidate on both the action and direct report requests. Never post or send."""

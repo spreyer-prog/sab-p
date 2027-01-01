@@ -190,11 +190,7 @@ def _project_billing_history(project, status):
             rows.check_access('read')
             rows.sudo().sale_line_ids.with_env(env).check_access('read')
             total += _ntg_history_net(origin, scope, moves)
-            trips, extra, _pending = origin._sab_trip_history()
-            if trips & (moves | all_moves):
-                return None
-            total += extra
-            all_moves |= moves | trips
+            all_moves |= moves
         if not isfinite(total):
             return None
         return env.company.currency_id.round(total), all_moves.filtered(lambda move: move.state == 'posted')
@@ -368,8 +364,6 @@ class SabProjectControlling(models.Model):
              'Kein Zahlungssaldo, keine Schlussrechnungsfreigabe. Nicht verknüpfte Belege sind nicht enthalten.')
 
     @api.depends('contract_basis_status', 'offer_amount', 'project_id.sab_sale_order_ids.invoice_ids',
-        'project_id.sab_sale_order_ids.sab_trip_slip_ids.sab_trip_bill_ids.state',
-        'project_id.sab_sale_order_ids.sab_trip_slip_ids.sab_trip_bill_ids.reversal_move_ids.state',
         'project_id.sab_sale_order_ids.partner_invoice_id.commercial_partner_id', *_BILLING_DEPENDS)
     @api.depends_context('uid', 'company')
     def _compute_billing_history(self):
@@ -519,6 +513,7 @@ class SabProjectControlling(models.Model):
         "project_id.sab_sale_order_ids.order_line.price_subtotal", "project_id.sab_sale_order_ids.order_line.display_type",
         "project_id.sab_sale_order_ids.order_line.is_downpayment",
         "project_id.sab_sale_order_ids.sab_trip_slip_ids.sab_trip_number",
+        "project_id.sab_sale_order_ids.sab_later_delivery_price",
         "project_id.sab_sale_order_ids.sab_calculated_hours",
         "project_id.sab_sale_order_ids.sab_purchase_ntg_overview_status",
         "project_id.sab_sale_order_ids.sab_purchase_ntg_approved_snapshot",

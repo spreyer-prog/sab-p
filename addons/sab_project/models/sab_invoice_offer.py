@@ -1,9 +1,11 @@
 """Customer presentation only. Keep the accounting and EDI source lines intact."""
 from collections import defaultdict
+from math import isfinite
 
 from markupsafe import Markup
 
 from odoo import api, fields, models, _
+from odoo.exceptions import ValidationError
 
 
 def _root(line):
@@ -16,9 +18,9 @@ def _row(kind, description, **values):
                      discount=0.0, taxes='', deliveries=''), **values)
 
 
-def _offer_layout(order, docs, parts, net):
+def _offer_layout(order, docs, parts, net, *, charge=None, deductions=()):
     """Use only the selected financial rows. The offer supplies text and ordering, never quantities."""
-    if len(order) != 1 or not parts:
+    if len(order) != 1 or not (parts or charge):
         return False
     currency = order.currency_id
     reviews = order.env['sale.order']
@@ -119,13 +121,26 @@ def _offer_layout(order, docs, parts, net):
                                  amount=currency.round(sum(row['amount'] for group, row in items if group == section))))
             rows.append(item)
             previous = section
+    # Previously paid advances and contract-wide transport never belong to the last cabinet.
+    deduction_net = sum(row['amount'] for row in deductions)
+    rows.extend(deductions)
     rows.extend(freight)
+    if charge:
+        qty, price, amount = charge['qty'], charge['price'], charge['net']
+        if (freight or not all(isfinite(v) and v > 0 for v in (qty, price, amount)) or int(qty) != qty
+                or currency.compare_amounts(qty * price, amount)):
+            return False
+        rows.append(_row('item', charge['name'], unit=_('Fahrt'), quantity=qty,
+                         unit_price=price, amount=amount,
+                         taxes=', '.join(filter(None, charge['taxes'].mapped('invoice_label')))))
+        freight_net += amount
     if currency.compare_amounts(sum(row['amount'] for row in rows if row['kind'] == 'item'), net):
         return False
-    if currency.compare_amounts(base_net + extra_net + freight_net, net):
+    if currency.compare_amounts(base_net + extra_net + freight_net + deduction_net, net):
         return False
     return dict(rows=rows, order=order.sab_offer_reference or order.name,
                 base_net=currency.round(base_net), extra_net=currency.round(extra_net),
+                deduction_net=currency.round(deduction_net),
                 freight_net=currency.round(freight_net), net=currency.round(net),
                 offer_vat=order.sab_vat_rate,
                 offer=', '.join(rec.sab_offer_reference or rec.name for rec in (reviews or order)),
@@ -151,8 +166,15 @@ def proposal_preview(docs, parts, expected):
         lines = order.env['sale.order.line'].browse(list(amounts))
         lines.check_access('read')
         values = [(sale, *amounts[sale.id], sale.price_unit, sale.discount, sale.tax_ids) for sale in lines.sudo()]
-        net = order.currency_id.round(sum(value[2] for value in values))
-        layout = _offer_layout(order.sudo(), selected.sudo(), values, net)
+        # Price the selection once per order, even when a slip contains multiple cabinets.
+        try:
+            charge = selected._sab_delivery_charge(
+                order, existing=selected._sab_active_invoice_links().with_env(selected.env))
+        except ValidationError as exc:
+            # A missing preview prevents the one-click action from skipping the warning.
+            return False, Markup('<div class="alert alert-warning">%s</div>') % str(exc)
+        net = order.currency_id.round(sum(value[2] for value in values) + charge.get('net', 0))
+        layout = _offer_layout(order.sudo(), selected.sudo(), values, net, charge=charge)
         if not layout:
             return False, False
         headings.append(order.env['ir.qweb']._render('sab_project.sab_invoice_delivery_totals',
@@ -170,6 +192,7 @@ class InvoiceOffer(models.Model):
     sab_offer_invoice_preview = fields.Html(string='Rechnung wie Angebot', compute='_compute_sab_offer_preview')
 
     @api.depends('invoice_line_ids.sale_line_ids', 'invoice_line_ids.price_subtotal',
+                 'invoice_line_ids.name', 'invoice_line_ids.sab_delivery_charge',
                  'invoice_line_ids.quantity', 'invoice_line_ids.price_unit', 'invoice_line_ids.discount',
                  'invoice_line_ids.tax_ids', 'amount_untaxed', 'amount_tax', 'amount_total', 'currency_id', 'state')
     @api.depends_context('lang', 'uid')
@@ -202,12 +225,33 @@ class InvoiceOffer(models.Model):
         if (len(order) != 1 or order.currency_id != move.currency_id or order.company_id != move.company_id
                 or order.partner_invoice_id.commercial_partner_id != move.partner_id.commercial_partner_id):
             return False
-        parts = []
+        parts, deductions = [], []
+        charge = None
         for line in move.invoice_line_ids:
-            if (line.display_type not in (False, 'product') or len(line.sale_line_ids) != 1
+            if line.display_type not in (False, 'product'):
+                return False
+            if line.sab_delivery_charge:
+                # The actual invoiced amount is authoritative for drafts and reprints.
+                # Do not look up the current number of deliveries on historical invoices.
+                if (charge or line.sale_line_ids or line.discount or line.is_downpayment
+                        or not (docs or move.sab_purchase_ntg_final_origin_id)):
+                    return False
+                charge = dict(qty=line.quantity, price=line.price_unit, net=line.price_subtotal,
+                              name=line.name, taxes=line.tax_ids)
+                continue
+            if (len(line.sale_line_ids) != 1
                     or line.product_id != line.sale_line_ids.product_id
                     or line.product_uom_id != line.sale_line_ids.product_uom_id):
                 return False
+            if line.is_downpayment:
+                if (not move.sab_purchase_ntg_final_origin_id or not line.sale_line_ids.is_downpayment
+                        or line.sale_line_ids.order_id != order):
+                    return False
+                deductions.append(_row('item', line.name, quantity=line.quantity,
+                                       amount=line.price_subtotal, unit_price=line.price_unit,
+                                       discount=line.discount,
+                                       taxes=', '.join(filter(None, line.tax_ids.mapped('invoice_label')))))
+                continue
             parts.append((line.sale_line_ids, line.quantity, line.price_subtotal, line.price_unit,
                           line.discount, line.tax_ids))
-        return _offer_layout(order, docs, parts, move.amount_untaxed)
+        return _offer_layout(order, docs, parts, move.amount_untaxed, charge=charge, deductions=deductions)

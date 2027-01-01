@@ -14,6 +14,7 @@
             <div class="sab-bill-amounts">
                 <div>Hauptauftrag netto<strong t-out="layout['base_net']" t-options="money"/></div>
                 <div>Mehrmengen und Nachträge<strong t-out="layout['extra_net']" t-options="money"/></div>
+                <div t-if="layout.get('deduction_net')">Abschläge<strong t-out="layout['deduction_net']" t-options="money"/></div>
                 <div t-if="layout['freight_net']">Fracht<strong t-out="layout['freight_net']" t-options="money"/></div>
                 <div class="sab-bill-total">Rechnungsbetrag netto<strong t-out="layout['net']" t-options="money"/></div>
             </div>

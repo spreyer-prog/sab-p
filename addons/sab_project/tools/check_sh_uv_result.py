@@ -181,22 +181,28 @@ assert len(notes) == 2
 
 proposal = E['sab.dispatch.proposal'].browse(notes.action_sab_invoice_selection()['res_id'])
 assert not proposal.blocked and not proposal.final, proposal.blocked
-check(proposal.contract_net, 4191.38, 'Auftragsstand')
-check(proposal.proposal_net, 4191.38, 'Versandstand')
+check(proposal.contract_net, 4391.38, 'Auftragsstand')
+check(proposal.proposal_net, 4391.38, 'Versandstand')
 proposal.write(dict(confirmed=True, reason=tag+' geprüfte Lieferscheine und freigegebene Nachträge'))
 invoice = E['account.move'].browse(proposal.action_prepare()['res_id'])
 assert invoice.state == 'draft' and invoice.company_id == C and invoice.currency_id == C.currency_id
 assert invoice.move_type == 'out_invoice' and invoice.partner_id == O.partner_invoice_id
 items = invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product')
-assert len(items) == 4 and len(items.sale_line_ids) == 4
+assert len(items) == 5 and len(items.sale_line_ids) == 4
+assert notes.mapped('sab_trip_number') == [1, 2]
+assert items[-1].sab_delivery_charge and items[-1].sab_charge_slip_ids == notes[1]
+assert items[-1].price_subtotal == 200 and 'Transportkosten' in items[-1].name
+assert 'Transportkosten' in proposal.sab_offer_invoice_preview
+print('SAB_UV_TRIP_PASS one note included, second billed on the last line', flush=True)
 layout = invoice._sab_offer_invoice_layout()
+check(layout['freight_net'], 200, 'Zusatzlieferung')
 check(layout['base_net'], 193.32, 'Hauptauftrag')
 check(layout['extra_net'], 3998.06, 'Nachträge')
 headers = [r for r in layout['rows'] if r['kind']=='cabinet']
 assert [r['description'] for r in headers] == list(uv)
 for r in headers:
     check(r['amount'], uv[r['description']][0], 'Verteiler auf Rechnung')
-for key, expected in [('amount_untaxed',4191.38),('amount_tax',796.36),('amount_total',4987.74)]:
+for key, expected in [('amount_untaxed',4391.38),('amount_tax',834.36),('amount_total',5225.74)]:
     check(invoice[key], expected, key)
 invoice.action_post()
 assert invoice.state == 'posted' and (O | R).invoice_ids == invoice
@@ -232,8 +238,8 @@ for key, target in [('cbc:ID',invoice.name),('cbc:DocumentCurrencyCode','EUR'),
                     ('cbc:IssueDate',invoice.invoice_date.isoformat()),('cbc:BuyerReference','SYN-UV-PRUEFUNG'),
                     ('cac:Delivery/cbc:ActualDeliveryDate', invoice.delivery_date.isoformat())]:
     assert root.findtext(key,namespaces=ns) == target, (key,target,root.findtext(key,namespaces=ns))
-for key, target in [('cac:TaxTotal/cbc:TaxAmount',796.36),('cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount',4191.38),
-                    ('cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount',4987.74),('cac:LegalMonetaryTotal/cbc:PayableAmount',4987.74)]:
+for key, target in [('cac:TaxTotal/cbc:TaxAmount',834.36),('cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount',4391.38),
+                    ('cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount',5225.74),('cac:LegalMonetaryTotal/cbc:PayableAmount',5225.74)]:
     element = root.find(key, ns)
     assert element.get('currencyID') == 'EUR'
     check(float(element.text), target, key)
@@ -260,7 +266,7 @@ from odoo.addons.sab_project.models.sab_cabinet_margin import project_results
 import hashlib
 
 assert P.action_sab_cabinet_result()['res_id'] == O.id
-assert P.sab_contract_overview == '4.191,38 €', P.sab_contract_overview
+assert P.sab_contract_overview == '4.391,38 €', P.sab_contract_overview
 assert P.sab_contract_hours_display == '17,75 h', P.sab_contract_hours_display
 assert O.sab_delivery_clause == R.sab_delivery_clause and 'Eine Anlieferung' in R.sab_delivery_clause
 assert not (O | R).order_line.filtered('sab_generated_freight')
@@ -275,11 +281,11 @@ for r, report in zip(rows, summary['rows']):
     check(report['result'], net-material-hours*80, name)
     check(report['margin'], (net-material-hours*80)*100/net, name)
     print('UV_RESULT', name, r['planned_with_ntg'], r['actual'], r['ordered'], report, flush=True)
-for k, n in [('contract',4191.38),('net',4191.38),('issued',171),('labor',240),
-             ('total',411),('result',3780.38),('margin',3780.38*100/4191.38)]:
+for k, n in [('contract',4391.38),('net',4391.38),('issued',171),('labor',240),
+             ('total',411),('result',3980.38),('margin',3980.38*100/4391.38)]:
     check(summary['project'][k], n, k)
 assert 'Nachkalkulation nach gebuchtem Umsatz' in O.sab_cabinet_evaluation_html
-assert '3.780,38' in O.sab_cabinet_evaluation_html
+assert '3.980,38' in O.sab_cabinet_evaluation_html
 print('PROJECT_RESULT', summary['project'], flush=True)
 # Extra checks belong only to a savepoint. Never keep these modifications.
 class _UndoProbe(Exception):
@@ -293,44 +299,19 @@ try:
             current = O._sab_cabinet_evaluation_rows(O)
             return project_results(O, O, current, gaps, O._sab_cabinet_evaluation_project_time_gaps(current))
 
-        notes.action_sab_confirm_trip()
-        assert notes.mapped('sab_trip_number') == [1, 1]
-        assert fresh_result() == summary
-        notes.action_sab_undo_trip()
-        for slip in notes:
-            slip.action_sab_confirm_trip()
-        assert notes.mapped('sab_trip_number') == [1, 2]
-        charge = E['account.move'].browse(notes[1].action_sab_bill_trip()['res_id'])
-        assert charge.state == 'draft' and charge.amount_untaxed == 200 and charge.amount_tax == 38
-        assert notes[1].action_sab_bill_trip()['res_id'] == charge.id
-        check(fresh_result()['project']['net'], 4191.38, 'Fahrt im Entwurf')
-        charge.action_post()
-        assert charge.state == 'posted'
-        billed = fresh_result()
-        assert billed['rows'] == summary['rows']
-        check(billed['project']['net'], 4391.38, 'Zusatzfahrt gebucht')
-        check(billed['project']['result'], 3980.38, 'Ergebnis mit Zusatzfahrt')
-        assert O._sab_settled_delivery_statement()['remaining'] == 0
-        print('SAB_UV_TRIP_PASS shared, separate, draft, posted, project, no duplicate', flush=True)
-        raise _UndoProbe()
-except _UndoProbe:
-    pass
-assert fresh_result() == summary
-try:
-    with E.cr.savepoint():
         general = E['sab.time.entry'].create(dict(project_id=P.id, activity_type='travel', hours=1.5,
                                                    hourly_cost=80, name=tag+' Fahrt'))
         general.action_confirm()
         added = fresh_result()
         check(added['other_labor'], 120, 'Fahrt')
-        check(added['project']['result'], 3660.38, 'Projekt inklusive Fahrt')
+        check(added['project']['result'], 3860.38, 'Projekt inklusive Fahrt')
         assert added['rows'] == summary['rows']
         job = jobs['UV 5']
         action = job.action_sab_open_direct_costs()
         E[action['res_model']].with_context(**action['context']).create(dict(
             auxiliary=30, other=10, confirmed=True, reason=tag+' Probe Zusatzkosten')).action_book()
         changed = fresh_result()
-        check(changed['project']['result'], 3620.38, 'Projekt Zusatzkosten')
+        check(changed['project']['result'], 3820.38, 'Projekt Zusatzkosten')
         check(changed['rows'][0]['result'], -13.86, 'Negatives Ergebnis UV 5')
         assert changed['rows'][0]['margin'] < 0 and changed['rows'][1] == summary['rows'][1]
         missing = E['sab.time.entry'].create(dict(project_id=P.id, activity_type='travel', hours=1,

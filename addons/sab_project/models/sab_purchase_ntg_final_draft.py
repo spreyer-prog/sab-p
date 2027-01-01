@@ -52,9 +52,15 @@ def _ntg_correction_lines(move):
                 raise ValidationError(_('Schlussrechnungskorrektur: Unerwartete Belegposition.'))
             continue
         numbers = (row.quantity, row.price_unit, row.discount, row.price_subtotal, row.price_total)
-        if len(row.sale_line_ids) != 1 or not all(isfinite(v) for v in numbers):
+        if row.sab_delivery_charge:
+            order = row.sab_charge_slip_ids.sab_dispatch_order_id
+            row._sab_check_delivery_charge(order)
+            key = ('delivery', tuple(sorted(row.sab_charge_slip_ids.ids)))
+        else:
+            key = row.sale_line_ids.id if len(row.sale_line_ids) == 1 else False
+        if not key or not all(isfinite(v) for v in numbers):
             raise ValidationError(_('Schlussrechnungskorrektur: Nicht eindeutige oder ungültige Rechnungsposition.'))
-        result[(row.sale_line_ids.id, row.product_id.id, row.product_uom_id.id,
+        result[(key, row.product_id.id, row.product_uom_id.id,
                 row.account_id.id, tuple(sorted(row.tax_ids.ids)), bool(row.is_downpayment),
                 tuple(sorted((row.analytic_distribution or {}).items())), *numbers)] += 1
     if not result:
@@ -201,11 +207,17 @@ def _remaining_contract_line(line, empty_moves, existing):
     return qty, remaining
 
 
-def _validate_final_draft(move, expected):
+def _validate_final_draft(move, expected, *, charge=None):
     """Require exact native source identities, quantities, and residual net values."""
     nets = defaultdict(float)
     quantities = defaultdict(float)
-    for row in move.invoice_line_ids:
+    transport = move.invoice_line_ids.filtered(lambda r: r.sab_delivery_charge or r.sab_charge_slip_ids)
+    if len(transport) != int(bool(charge)):
+        raise ValidationError(_('Transportkosten fehlen oder wurden doppelt angesetzt.'))
+    extra_net = 0.0
+    if charge:
+        extra_net = transport._sab_check_delivery_charge(charge['slips'].sab_dispatch_order_id, charge)
+    for row in move.invoice_line_ids - transport:
         if row.display_type not in (False, 'product'):
             if row.sale_line_ids or not move.currency_id.is_zero(row.price_subtotal):
                 raise ValidationError(_('Schlussrechnung: Unerwartete Rechnungszeile.'))
@@ -229,7 +241,7 @@ def _validate_final_draft(move, expected):
         if (not _same_number(quantities[key], qty)
                 or move.currency_id.compare_amounts(nets[key], net) != 0):
             raise ValidationError(_('Schlussrechnung: Restmenge oder Nettobetrag stimmt nicht.'))
-    if (move.currency_id.compare_amounts(move.amount_untaxed, sum(x[2] for x in expected.values())) != 0
+    if (move.currency_id.compare_amounts(move.amount_untaxed, extra_net + sum(x[2] for x in expected.values())) != 0
             or move.currency_id.compare_amounts(move.amount_total, 0) < 0):
         raise ValidationError(_('Schlussrechnung: Gesamtsumme oder negativer Restbetrag bitte prüfen.'))
 
@@ -265,6 +277,9 @@ def _ntg_history_net(origin, orders, moves):
             if row.display_type not in (False, 'product'):
                 if not isfinite(row.price_subtotal) or not currency.is_zero(row.price_subtotal):
                     raise ValidationError(_('Abrechnungshistorie: Nicht zuordenbare Belegzeile.'))
+                continue
+            if row.sab_delivery_charge or row.sab_charge_slip_ids:
+                subtotal += row._sab_check_delivery_charge(origin)
                 continue
             line = row.sale_line_ids
             if len(line) != 1 or line.order_id not in orders or not isfinite(row.price_subtotal):
@@ -396,7 +411,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                     continue
                 if not isfinite(base + approved) or not isfinite(base + approved - net):
                     continue
-                basis = origin.currency_id.round(base + approved)
+                basis = origin.currency_id.round(base + approved + origin._sab_trip_extra_net())
                 order.sab_purchase_ntg_history_basis = basis
                 order.sab_purchase_ntg_history_delta = origin.currency_id.round(basis - net)
                 order.sab_purchase_ntg_history_delta_available = True
@@ -855,6 +870,9 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                     raise ValidationError(_('Schlussrechnung: Unbekannte Belegart in der Rechnungshistorie.'))
                 _check_purchase_ntg_document_identity(origin, move)
                 for row in move.invoice_line_ids.filtered(lambda line: line.display_type in (False, 'product')):
+                    if row.sab_delivery_charge or row.sab_charge_slip_ids:
+                        row._sab_check_delivery_charge(origin)
+                        continue
                     if len(row.sale_line_ids) != 1 or row.sale_line_ids not in eligible or not isfinite(row.price_subtotal):
                         raise ValidationError(_('Schlussrechnung: Nicht eindeutig zugeordnete oder gemischte Rechnungshistorie.'))
             expected = {}
@@ -896,7 +914,12 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                 vals_list = self.env['sale.order.line'].browse(line.id)._prepare_invoice_lines_vals_list(quantity=-1.0, sequence=len(commands)+1,
                     extra_tax_data=self.env['account.tax']._reverse_quantity_base_line_extra_tax_data(line.extra_tax_data))
                 commands.extend(Command.create(vals) for vals in vals_list)
-            if not commands or origin.currency_id.compare_amounts(sum(x[2] for x in expected.values()), 0) < 0:
+            slips = self.env['stock.picking']
+            charge = slips._sab_delivery_charge(self, final=True, existing=existing)
+            if charge and commands:
+                commands.append(Command.create(slips._sab_charge_line(charge, len(commands) + 1)))
+            if not commands or origin.currency_id.compare_amounts(
+                    sum(x[2] for x in expected.values()) + charge.get('net', 0), 0) < 0:
                 raise ValidationError(_('Schlussrechnung: Kein positiver oder ausgeglichener Restumfang.'))
             # A settled cabinet on an earlier day is not part of this invoice.
             ntg_cabinets = {line.id: entry.get('cabinet_origin_id') for line, entry in pairs}
@@ -915,7 +938,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                         or existing.invoice_payment_term_id != self.payment_term_id
                         or existing.auto_post != 'no' or existing.transaction_ids):
                     raise ValidationError(_('Schlussrechnungs-Prüfentwurf ist veraltet. Bitte vorhandenen Entwurf prüfen und gegebenenfalls löschen.'))
-                _validate_final_draft(existing.sudo(), expected)
+                _validate_final_draft(existing.sudo(), expected, charge=charge)
                 return self._sab_ntg_final_draft_action(existing)
             generation = len(finals) + 1
             values = self._prepare_invoice()
@@ -935,7 +958,7 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
                     or move.sab_purchase_ntg_final_origin_id != self
                     or move.sab_purchase_ntg_final_generation != generation):
                 raise ValidationError(_('Schlussrechnungsentwurf ist nicht eindeutig.'))
-            _validate_final_draft(move.sudo(), expected)
+            _validate_final_draft(move.sudo(), expected, charge=charge)
             return self._sab_ntg_final_draft_action(move)
 
 

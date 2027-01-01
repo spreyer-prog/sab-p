@@ -512,7 +512,10 @@ class DeliveryInvoice(models.Model):
                                        for doc in sources[line.id])
                 vals['name'] = '%s · %s' % (references, vals['name'])
             prepared[line.id] = vals
+        charge = self._sab_delivery_charge(order, existing=linked)
         if not linked:
+            if charge:
+                prepared['delivery'] = self._sab_charge_line(charge, len(prepared) + 1)
             values = order._prepare_invoice()
             values.update({
                 _SOURCE: anchor.id, _GROUP: [Command.set(self.ids)] if len(self) > 1 else [],
@@ -535,8 +538,10 @@ class DeliveryInvoice(models.Model):
             raise ValidationError(_('Rechnungsentwurf und Lieferauftrag stimmen nicht überein.'))
         if linked.delivery_date != delivery_day:
             raise ValidationError(_('Das Lieferdatum der Rechnung weicht vom gebuchten Lieferschein ab.'))
-        _validate_final_draft(linked.sudo(), expected)
+        _validate_final_draft(linked.sudo(), expected, charge=charge)
         for row in linked.sudo().invoice_line_ids.filtered(lambda line: line.display_type == 'product'):
+            if row.sab_delivery_charge:
+                continue
             if row.sale_line_ids.sab_generated_freight:
                 if row.name != prepared[row.sale_line_ids.id]['name']:
                     raise ValidationError(_('Frachttext weicht vom Auftrag ab.'))

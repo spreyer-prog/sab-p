@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- A conditional rate, not a sale line. This one final row belongs to the order,
+         never to the last cabinet or to a technical supplement. -->
+    <template id="sab_delivery_price_row">
+        <tr t-if="o.sab_per_slip_delivery and o.sab_delivery_clause"
+            class="sab-delivery-terms" style="border-top:1px solid #728389; page-break-inside:avoid;">
+            <td t-att-colspan="description_columns" style="padding-top:2mm;">
+                <strong>Transportkosten für jede weitere Anlieferung</strong>
+                <span t-if="o.sab_extra_delivery_price"> · netto ohne Rabatt</span>
+                <div style="font-size:8.5pt; margin-top:1mm;">
+                    <span t-out="o.sab_delivery_scope"/>
+                    <span t-if="not o.sab_extra_delivery_price">Jede weitere Anlieferung ist kostenpflichtig. Den Preis vereinbaren wir vorab gesondert.</span>
+                    <div t-if="o.sab_transport_text" t-field="o.sab_transport_text"/>
+                </div>
+            </td>
+            <td class="sab-price text-end" style="padding-top:2mm;">
+                <span t-if="o.sab_extra_delivery_price" t-out="o.sab_extra_delivery_price"
+                      t-options="{'widget':'sab_money','display_currency':o.currency_id}"/>
+                <span t-else="" style="font-size:8pt;">auf Anfrage</span>
+            </td>
+            <td class="sab-price text-end" style="padding-top:2mm;">–</td>
+        </tr>
+    </template>
+
     <template id="sab_report_saleorder_document" inherit_id="sale.report_saleorder_document">
         <xpath expr="//table[hasclass('o_main_table')]" position="attributes">
             <attribute name="t-if">not doc.sab_calculation_line_ids</attribute>
@@ -104,6 +127,10 @@
                             </tr>
                         </t>
                     </t>
+                    <t t-call="sab_project.sab_delivery_price_row">
+                        <t t-set="o" t-value="doc"/>
+                        <t t-set="description_columns" t-value="3"/>
+                    </t>
                 </tbody>
             </table>
         </xpath>
@@ -146,7 +173,7 @@
                     </div>
                 </div>
             </div>
-            <div t-if="doc.sab_delivery_clause" class="sab-delivery-terms mt-3">
+            <div t-if="doc.sab_delivery_clause and not doc.sab_per_slip_delivery" class="sab-delivery-terms mt-3">
                 <strong>Anlieferung</strong>
                 <div t-out="doc.sab_delivery_clause"/>
                 <div t-if="doc.sab_transport_text" t-field="doc.sab_transport_text"/>

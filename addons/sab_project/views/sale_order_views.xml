@@ -1,11 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <record id="view_sab_offer_delivery_terms" model="ir.ui.view">
+        <field name="name">sale.order.sab.delivery.terms</field>
+        <field name="model">sale.order</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <form string="Transportkosten" create="0" delete="0" duplicate="0">
+                <field name="currency_id" invisible="1"/>
+                <field name="state" invisible="1"/>
+                <field name="sab_offer_release_state" invisible="1"/>
+                <field name="sab_purchase_ntg_review" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="sab_extra_delivery_price">
+                    <strong>Der Preis für weitere Anlieferungen fehlt.</strong>
+                    <div invisible="context.get('sab_delivery_mode') == 'send'">Bitte den vereinbarten Nettopreis eintragen oder bewusst ohne Preis fortfahren.</div>
+                    <div>Die Transportzeile wird automatisch eingefügt. Ohne Preis ist vor der Abrechnung eine Rückfrage erforderlich.</div>
+                </div>
+                <group>
+                    <field name="sab_included_deliveries" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                    <field name="sab_extra_delivery_price" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                    <field name="sab_delivery_clause" readonly="1"/>
+                </group>
+                <footer>
+                    <button string="Speichern" special="save" class="btn-primary" invisible="context.get('sab_delivery_mode') != 'edit'"/>
+                    <button name="action_sab_finish_delivery_release" type="object" string="Angebot freigeben" class="btn-primary"
+                            invisible="context.get('sab_delivery_mode') != 'release' or not sab_extra_delivery_price"/>
+                    <button name="action_sab_finish_delivery_release" type="object" string="Ohne Preis freigeben" class="btn-secondary"
+                            confirm="Preis für weitere Anlieferungen vor der Abrechnung gesondert vereinbaren und Angebot jetzt ohne Preis freigeben?"
+                            invisible="context.get('sab_delivery_mode') != 'release' or sab_extra_delivery_price"/>
+                    <button name="action_sab_continue_delivery_send" type="object" string="Ohne Preis zur Versandvorschau" class="btn-primary"
+                            invisible="context.get('sab_delivery_mode') != 'send'"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
     <record id="sab_sale_order_form_inherit" model="ir.ui.view">
         <field name="name">sale.order.form.sab.project</field>
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sale.view_order_form"/>
         <field name="arch" type="xml">
             <xpath expr="//sheet/div[@name='button_box']" position="after">
+                <field name="sab_per_slip_delivery" invisible="1"/>
+                <div class="alert alert-warning" role="alert"
+                     invisible="not sab_project_id or not sab_per_slip_delivery or sab_extra_delivery_price or state not in ('draft', 'sent')">
+                    <strong>Transportkosten für weitere Anlieferungen fehlen.</strong>
+                    Die Transportzeile wird automatisch eingefügt. Ohne Preis wird vor der Abrechnung nachgefragt.
+                    <button name="action_sab_open_delivery_terms" type="object" string="Transportkosten eintragen" class="btn-link"
+                            invisible="sab_purchase_ntg_review or sab_offer_release_state == 'released'"/>
+                </div>
                 <field name="sab_offer_price_alert" nolabel="1" readonly="1" class="w-100"
                        groups="sales_team.group_sale_salesman,project.group_project_manager,base.group_system"
                        invisible="not sab_offer_price_alert"/>
@@ -42,7 +85,7 @@
                 <attribute name="invisible" add="sab_purchase_ntg_review" separator=" or "/>
             </xpath>
             <xpath expr="//header/button[@id='action_confirm']" position="before">
-                <button name="action_sab_send_ntg_offer" type="object" string="Angebot versenden"
+                <button name="action_sab_send_ntg_offer" context="{'sab_prompt_delivery_terms': True}" type="object" string="Angebot versenden"
                         class="btn-primary" groups="sales_team.group_sale_salesman,base.group_system"
                         invisible="not sab_purchase_ntg_review or state != 'draft' or sab_purchase_ntg_no_bill_at or sab_ntg_empty_draft or sab_ntg_offer_mail_status in ('outgoing', 'sent', 'external')"/>
                 <button name="action_sab_ntg_commercial" type="object" string="Kaufmännisch prüfen"
@@ -56,7 +99,7 @@
                 <attribute name="invisible">state not in ('draft', 'sent') or sab_offer_release_state != 'released'</attribute>
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="action_sab_release_offer"
+                <button name="action_sab_release_offer" context="{'sab_prompt_delivery_terms': True}"
                         type="object"
                         string="Angebot zum Verschicken freigeben"
                         class="btn-primary"
@@ -166,6 +209,11 @@
                             <field name="space_units" string="Platzeinheiten" readonly="1" optional="hide" invisible="line_type != 'item'"/>
                         </list>
                     </field>
+                    <group string="Transportkosten für weitere Anlieferungen" col="4" invisible="not sab_per_slip_delivery or not sab_project_id">
+                        <field name="sab_included_deliveries" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                        <field name="sab_extra_delivery_price" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                        <div class="text-muted" colspan="4">Jeder Lieferschein zählt einmal. Zusätzliche Anlieferungen werden erst nach Auslieferung ohne Rabatt abgerechnet.</div>
+                    </group>
                     <group string="Angebotssumme" col="4">
                         <field name="sab_offer_subtotal" string="Nettobetrag" readonly="1"/>
                         <field name="sab_object_discount_amount" string="Objektnachlass" readonly="1" invisible="not sab_object_discount_percent"/>
@@ -399,7 +447,7 @@
                         <field name="sab_delivery_time_text" readonly="sab_offer_release_state == 'released'"/>
                         <field name="sab_payment_text" readonly="sab_offer_release_state == 'released'"/>
                         <field name="validity_date" readonly="sab_offer_release_state == 'released'"/>
-                        <field name="sab_transport_cost" string="Feste Transportpauschale (netto)"
+                        <field name="sab_transport_cost" string="Feste Transportpauschale (netto)" invisible="sab_per_slip_delivery"
                                help="Zusätzlicher Festbetrag im Auftragswert. Bei enthaltener Lieferung auf 0 lassen."
                                readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
                     </group>
@@ -410,14 +458,14 @@
                         <field name="sab_documentation_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
                     </group>
                     <group string="Anlieferung und Verpackung">
-                        <field name="sab_delivery_terms_active"
+                        <field name="sab_delivery_terms_active" invisible="sab_per_slip_delivery"
                                readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
                         <group col="4" colspan="2" invisible="not sab_delivery_terms_active"
                                readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')">
                             <field name="sab_included_deliveries" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
                             <field name="sab_extra_delivery_price" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
                             <field name="sab_delivery_clause" readonly="1" colspan="4"/>
-                            <div class="text-muted" colspan="4">Der interne Frachtanteil ist im Preis enthalten. Der Preis für weitere Fahrten erhöht die Angebotssumme nicht.</div>
+                            <div class="text-muted" colspan="4">Der interne Frachtanteil ist im Preis enthalten. Die Transportzeile für weitere Anlieferungen erhöht die Angebotssumme nicht.</div>
                         </group>
                         <field name="sab_transport_text" string="Individuelle Ergänzung" invisible="not sab_delivery_terms_active"
                                readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>

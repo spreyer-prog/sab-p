@@ -64,28 +64,49 @@ class SaleOrder(models.Model):
     def _check_sab_delivery_terms(self):
         _check_delivery_terms(self)
 
-    # No database default True. A module upgrade must not change previously issued documents.
+    # New flags default to False in the database. Existing orders, sent quotations and
+    # their technical revisions retain the terms and printed layout originally agreed.
     sab_delivery_terms_active = fields.Boolean(string="Liefervereinbarung ausweisen", copy=True)
+    sab_per_slip_delivery = fields.Boolean(string="Eine Lieferung je Lieferschein", copy=True)
     sab_delivery_clause = fields.Text(string="Text im Angebot", compute="_compute_sab_delivery_clause")
+    sab_delivery_scope = fields.Text(string="Lieferumfang", compute="_compute_sab_delivery_clause")
 
     @api.model
     def default_get(self, fields_list):
         values = super().default_get(fields_list)
-        if "sab_delivery_terms_active" in fields_list and not values.get("sab_revision_of_id"):
-            values.setdefault("sab_delivery_terms_active", True)
+        if not (values.get("sab_revision_of_id") or self.env.context.get("default_sab_revision_of_id")):
+            if "sab_delivery_terms_active" in fields_list:
+                values.setdefault("sab_delivery_terms_active", True)
+            if "sab_per_slip_delivery" in fields_list and (
+                    values.get("sab_project_id") or self.env.context.get("default_sab_project_id")):
+                values.setdefault("sab_per_slip_delivery", bool(
+                    values.get("sab_delivery_terms_active", True) and not values.get("sab_transport_cost")))
         return values
 
+    @api.constrains("sab_delivery_terms_active", "sab_per_slip_delivery", "sab_extra_delivery_price",
+                    "sab_transport_cost")
+    def _check_sab_delivery_mode(self):
+        for order in self:
+            if order.sab_per_slip_delivery and (not order.sab_delivery_terms_active or order.sab_transport_cost):
+                raise ValidationError(_("Je Lieferschein gilt der Preis für weitere Anlieferungen. "
+                                        "Eine zusätzliche feste Transportpauschale ist ausgeschlossen."))
+
     @api.depends("sab_project_id", "sab_delivery_terms_active", "sab_included_deliveries",
-                 "sab_extra_delivery_price", "currency_id.name")
+                 "sab_per_slip_delivery", "sab_extra_delivery_price", "currency_id.name")
     def _compute_sab_delivery_clause(self):
         for order in self:
             order.sab_delivery_clause = False
+            order.sab_delivery_scope = False
             if not (order.sab_project_id and order.sab_delivery_terms_active):
                 continue
             count = order.sab_included_deliveries
             prefix = ("Eine Anlieferung einschließlich Verpackung ist im Auftragsumfang enthalten."
                       if count == 1 else "%d Anlieferungen einschließlich Verpackung sind im "
                       "Auftragsumfang enthalten." % count)
+            scope = "%s Die Lieferung erfolgt bis zur Ladekante des Lkw." % prefix
+            if order.sab_per_slip_delivery:
+                scope += " Ein Lieferschein zählt als eine Anlieferung, auch bei mehreren Verteilern."
+            order.sab_delivery_scope = scope
             if order.sab_extra_delivery_price:
                 amount = format(order.sab_extra_delivery_price, ",.2f").translate(str.maketrans(",.", ".,"))
                 unit = "€" if order.currency_id.name == "EUR" else order.currency_id.name
@@ -93,8 +114,46 @@ class SaleOrder(models.Model):
             else:
                 extra = ("Jede weitere Anlieferung ist kostenpflichtig. "
                          "Den Preis vereinbaren wir vorab gesondert.")
-            order.sab_delivery_clause = "%s Die Lieferung erfolgt bis zur Ladekante des Lkw. %s" % (prefix, extra)
+            order.sab_delivery_clause = "%s %s" % (scope, extra)
 
+    def _sab_delivery_price_missing(self):
+        self.ensure_one()
+        return bool(self.sab_project_id and self.sab_per_slip_delivery and not self.sab_extra_delivery_price)
+
+    def _sab_delivery_terms_dialog(self, mode):
+        self.ensure_one()
+        self.check_access("read")
+        if not self.sab_project_id or not self.sab_per_slip_delivery:
+            raise ValidationError(_("Bitte ein Angebot mit Anlieferung je Lieferschein öffnen."))
+        return {
+            "type": "ir.actions.act_window", "name": _("Transportkosten für weitere Anlieferungen"),
+            "res_model": "sale.order", "res_id": self.id, "target": "new", "view_mode": "form",
+            "views": [(self.env.ref("sab_project.view_sab_offer_delivery_terms").id, "form")],
+            "context": dict(self.env.context, sab_delivery_mode=mode, sab_prompt_delivery_terms=False),
+        }
+
+    def action_sab_open_delivery_terms(self):
+        return self._sab_delivery_terms_dialog("edit")
+
+    def action_sab_finish_delivery_release(self):
+        self.ensure_one()
+        self.with_context(sab_prompt_delivery_terms=False).action_sab_release_offer()
+        return {"type": "ir.actions.client", "tag": "reload"}
+
+    def action_quotation_send(self, *args, **kwargs):
+        # The existing release and NTG checks run first. A confirmation opens
+        # only the native composer and never bypasses the customer's mail review.
+        if (len(self) == 1 and self.env.context.get("sab_prompt_delivery_terms", True)
+                and self._sab_delivery_price_missing()):
+            return self._sab_delivery_terms_dialog("send")
+        return super().action_quotation_send(*args, **kwargs)
+
+    def action_sab_continue_delivery_send(self):
+        self.ensure_one()
+        order = self.with_context(sab_prompt_delivery_terms=False)
+        if order.sab_purchase_ntg_review:
+            return order.action_sab_send_ntg_offer()
+        return order.action_quotation_send()
 
     sab_calculation_source = fields.Selection([("lv", "LV-Angebot"), ("schematic", "Schaltplan-Angebot")], string="Kalkulationsgrundlage", default="lv", copy=True)
     sab_margin_factor = fields.Float(default=lambda self: self._sab_float_param("sab_project.margin_factor", 1.35))
@@ -131,6 +190,7 @@ class SaleOrder(models.Model):
             for field_name in fields_to_copy + ("sab_included_deliveries", "sab_extra_delivery_price"):
                 order[field_name] = template[field_name]
             order.sab_delivery_terms_active = True
+            order.sab_per_slip_delivery = not bool(template.sab_transport_cost)
         return result
 
 

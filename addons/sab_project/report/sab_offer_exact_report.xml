@@ -225,6 +225,9 @@
                                     <td class="sab-price"><span t-field="line.price_subtotal" t-options="money"/></td>
                                 </tr>
                             </t>
+                            <t t-call="sab_project.sab_delivery_price_row">
+                                <t t-set="description_columns" t-value="5"/>
+                            </t>
                         </tbody>
                     </table>
 
@@ -270,7 +273,7 @@
                             <span t-else="" t-out="o.sab_delivery_time_text or ''"/>
                         </div>
                     </div>
-                    <div class="sab-offer-condition sab-delivery-terms" t-if="o.sab_delivery_clause">
+                    <div class="sab-offer-condition sab-delivery-terms" t-if="o.sab_delivery_clause and not o.sab_per_slip_delivery">
                         <div class="label">Anlieferung</div>
                         <div class="content">
                             <span t-out="o.sab_delivery_clause"/>

@@ -258,6 +258,8 @@ class NtgOfferOrder(models.Model):
             self.sab_delivery_time_text, self.sab_payment_text, self.sab_reservations_text, self.sab_additional_terms_text,
             # Preserve the exact digest for legacy offers without the new agreement.
             *((self.sab_delivery_clause, self.sab_transport_text) if self.sab_delivery_terms_active else ()),
+            *(("per-slip", self.sab_included_deliveries, self.sab_extra_delivery_price)
+              if self.sab_per_slip_delivery else ()),
             [(line.id, line.sequence, line.unit_total_minutes, line.sab_purchase_ntg_material_line_id.id,
               _offer_line_data(line)) for line in self.sab_calculation_line_ids.sorted('id')],
             [(row.id, row.sab_material_removed, row.quantity,
@@ -303,6 +305,8 @@ class NtgOfferOrder(models.Model):
                 'context': {'create': False}}
 
     def action_sab_send_ntg_offer(self):
+        if self.env.context.get("sab_prompt_delivery_terms") and self._sab_delivery_price_missing():
+            return self._sab_delivery_terms_dialog("send")
         return self._sab_open_ntg_mail()
 
     def action_sab_resend_ntg_offer(self):

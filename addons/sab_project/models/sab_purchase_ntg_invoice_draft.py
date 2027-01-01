@@ -276,6 +276,9 @@ def _check_separate_ntg_final_history(Move, origin, review, pairs, *, lock=True)
     visible.sale_line_ids.check_access('read')
     for final in finals:
         rows = final.invoice_line_ids.filtered(lambda row: row.display_type in (False, 'product'))
+        for transport in rows.filtered('sab_delivery_charge'):
+            transport._sab_check_delivery_charge(origin)
+        rows = rows.filtered(lambda r: not r.sab_delivery_charge)
         if (not rows or any(len(row.sale_line_ids) != 1 for row in rows)
                 or review in rows.sale_line_ids.order_id
                 or any(other != origin and (not other.sab_purchase_ntg_review or other.sab_revision_of_id != origin)

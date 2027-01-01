@@ -331,6 +331,8 @@ class SaleOrder(models.Model):
             if project_id:
                 # A new agreement is opt-in on historical offers. Copies retain their original terms.
                 vals.setdefault("sab_delivery_terms_active", not bool(vals.get("sab_revision_of_id")))
+                vals.setdefault("sab_per_slip_delivery", bool(vals["sab_delivery_terms_active"]
+                                and not vals.get("sab_revision_of_id") and not vals.get("sab_transport_cost")))
                 project = self.env["project.project"].browse(project_id).exists()
                 if not project:
                     raise ValidationError(_("Das ausgewählte Projekt existiert nicht."))
@@ -365,6 +367,7 @@ class SaleOrder(models.Model):
             "sab_vat_rate",
             "sab_transport_cost",
             "sab_delivery_terms_active",
+            "sab_per_slip_delivery",
             "sab_included_deliveries",
             "sab_extra_delivery_price",
             "sab_delivery_time_text",
@@ -392,10 +395,15 @@ class SaleOrder(models.Model):
                     "Bitte für Änderungen eine neue Revision anlegen."
                 )
             )
-        if {"sab_delivery_terms_active", "sab_included_deliveries", "sab_extra_delivery_price",
+        if {"sab_delivery_terms_active", "sab_per_slip_delivery", "sab_included_deliveries",
+                "sab_extra_delivery_price", "sab_transport_cost",
                 "sab_transport_text"}.intersection(vals) and any(
                 o.sab_purchase_ntg_review or o.state not in ("draft", "sent") for o in self):
             raise ValidationError(_("Die Liefervereinbarung ist im Hauptangebot festgeschrieben."))
+        if (("sab_delivery_terms_active" in vals and not vals["sab_delivery_terms_active"])
+                or ("sab_per_slip_delivery" in vals and not vals["sab_per_slip_delivery"])):
+            if any(o.sab_per_slip_delivery and o.sab_project_id for o in self):
+                raise ValidationError(_("Die Transportzeile gehört zum Angebot und kann nicht entfernt werden."))
 
     def write(self, vals):
         if "sab_additional_order_factor" in vals:
@@ -404,6 +412,12 @@ class SaleOrder(models.Model):
                         and vals["sab_additional_order_factor"] != order.sab_additional_order_factor):
                     raise ValidationError(_("Der Nachtragsaufschlag eines festgeschriebenen Angebots ist gesperrt."))
         self._sab_check_offer_header_write(vals)
+        # Legacy imports may specify a fixed charge after creating the draft.
+        # It replaces the unused per-slip mode and must never trigger two charges.
+        if vals.get("sab_transport_cost") and any(o.sab_per_slip_delivery for o in self):
+            if any(o.sab_extra_delivery_price or vals.get("sab_extra_delivery_price") for o in self):
+                raise ValidationError(_("Transportkosten wurden bereits je weiterer Anlieferung vereinbart."))
+            vals = dict(vals, sab_per_slip_delivery=False)
         if "sab_project_id" in vals:
             for order in self:
                 new_project_id = vals.get("sab_project_id")
@@ -495,6 +509,11 @@ class SaleOrder(models.Model):
         return True
 
     def action_sab_release_offer(self):
+        # Interactive release offers direct entry before locking the quotation.
+        # Import / noninteractive flows still print the mandatory price-on-request row.
+        if (len(self) == 1 and self.env.context.get("sab_prompt_delivery_terms")
+                and self.sab_offer_release_state != "released" and self._sab_delivery_price_missing()):
+            return self._sab_delivery_terms_dialog("release")
         for order in self:
             if order.sab_offer_release_state == "released":
                 continue

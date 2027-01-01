@@ -427,6 +427,17 @@ class DispatchProposalPicking(models.Model):
                 else:
                     notes.append(_('Fracht gehört zum letzten vollständig gebuchten Lieferschein.'))
                     evidence.append(('freight-deferred', freight.id, amount))
+        try:
+            # A final proposal shows the whole contract before deducting prior bills.
+            charge = self._sab_delivery_charge(order, final=final, full=final, existing=existing)
+            if charge:
+                proposed.append(charge['net'])
+                totals.append(charge['net'])
+                evidence.append(('transport', charge['slips'].ids, charge['price'], charge['net']))
+                notes.append('%s · %s × %s = %s' % (charge['name'], charge['qty'],
+                                                   money(charge['price']), money(charge['net'])))
+        except ValidationError as exc:
+            blockers.append(str(exc))
         history = (origin | reviews).invoice_ids.filtered(lambda move: move.state == 'posted')
         if final and history:
             warnings.append(_('Bereits gebuchte Rechnungen oder Gutschriften vorhanden. Die Beträge oben sind vor Verrechnung.'))
