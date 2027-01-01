@@ -1974,6 +1974,60 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(old.state, 'cancel')
         self.assertAlmostEqual(order.sab_offer_net_total + review.sab_purchase_ntg_approved_net, expected, places=2)
 
+    def test_customer_confirmation_native_mail_queue(self):
+        from base64 import b64decode
+        from odoo import fields
+
+        order, cabinet, review, source = self._single_dispatch_supplement(
+            names=('UV 5',), sab_included_deliveries=2, sab_extra_delivery_price=200)
+        doc = self.env['sab.customer.confirmation'].browse(order.action_sab_customer_confirmation()['res_id'])
+        doc.write({'customer_reference': 'SYN-AB', 'customer_order_date': fields.Date.today(),
+                   'customer_order_net': doc.source['net'], 'customer_order_net_checked': True,
+                   'comparison': 'match', 'comparison_note': 'Synthetische Prüfung'})
+        report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_queue_mail()
+        with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-test', 'pdf')):
+            doc.action_approve()
+        self.env.user.partner_id.email = 'sender@example.invalid'
+        for address in ('', 'invalid', 'a@example.invalid,b@example.invalid', 'a@example.invalid\nBcc: b@example.invalid'):
+            doc.dispatch_email = address
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                doc.action_queue_mail()
+        self.assertFalse(doc.sudo().dispatch_mail_id)
+        doc.dispatch_email = 'customer@example.invalid'
+        with patch.object(type(self.env['mail.mail']), 'send', side_effect=AssertionError('SMTP must not be called')):
+            doc.action_queue_mail()
+            mail = doc.sudo().dispatch_mail_id
+            doc.action_queue_mail()
+        self.assertEqual(doc.sudo().dispatch_mail_id, mail)
+        self.assertEqual(mail.state, 'outgoing')
+        self.assertEqual(mail.email_to, 'customer@example.invalid')
+        self.assertFalse(mail.recipient_ids or mail.email_cc or mail.auto_delete)
+        self.assertEqual(len(mail.attachment_ids), 1)
+        self.assertEqual(b64decode(mail.attachment_ids.with_context(bin_size=False).datas), b'%PDF-test')
+        self.assertEqual(mail.attachment_ids.res_model, doc._name)
+        self.assertEqual(mail.attachment_ids.res_id, doc.id)
+        self.assertFalse(mail.attachment_ids.public)
+        self.assertTrue(doc.dispatch_queued_at)
+        self.assertFalse(doc.sent_at)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            doc.dispatch_email = 'other@example.invalid'
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            doc.write({'dispatch_mail_id': False})
+        doc.send_note = 'SYN external note'
+        for state in ('outgoing', 'exception', 'cancel'):
+            mail.write({'state': state})
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                doc.action_record_send()
+        # Simulate the native SMTP result, never actually send test mail.
+        mail.write({'state': 'sent'})
+        doc.action_record_send()
+        self.assertTrue(doc.sent_at)
+        self.assertIn('SMTP', doc.send_note)
+        self.assertFalse(doc.ack_at)
+        self.assertEqual(doc.action_queue_mail()['res_id'], doc.id)
+
     def test_delivery_trip_extra_invoice(self):
         order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
             delivery_terms={'sab_extra_delivery_price': 200})

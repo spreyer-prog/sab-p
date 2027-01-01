@@ -4,9 +4,10 @@ from binascii import Error as Base64Error
 from math import isfinite
 
 from markupsafe import escape
-from odoo import _, api, fields, models
+from odoo import _, api, Command, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import html2plaintext
+from odoo.tools.mail import email_normalize
 
 from .sab_purchase_ntg_billing import _acquire_billing_gates
 from .sab_purchase_ntg_invoice_draft import _approved_sale_rows
@@ -217,7 +218,16 @@ class CustomerConfirmation(models.Model):
     approved_by = fields.Many2one('res.users', readonly=True)
     pdf = fields.Binary(string='Festgeschriebenes PDF', attachment=False, readonly=True)
     pdf_filename = fields.Char(readonly=True)
-    send_note = fields.Text(string='Nachweis des externen Versands')
+    dispatch_email = fields.Char(string='E-Mail-Empfänger (einzeln)')
+    dispatch_mail_id = fields.Many2one('mail.mail', readonly=True, copy=False, ondelete='restrict')
+    dispatch_queued_at = fields.Datetime(string='In Versandwarteschlange seit', readonly=True)
+    dispatch_queued_by = fields.Many2one('res.users', string='Versand beauftragt von', readonly=True)
+    dispatch_state = fields.Selection([
+        ('outgoing', 'Versand ausstehend'), ('sent', 'SMTP-Versand erfolgreich'),
+        ('exception', 'Versandfehler – prüfen'), ('cancel', 'Versand storniert'),
+        ('received', 'Unklarer Mailstatus'),
+    ], string='E-Mail-Status', compute='_compute_dispatch_state', compute_sudo=True)
+    send_note = fields.Text(string='Versandnachweis')
     send_document = fields.Binary(string='Versandnachweis (PDF)', attachment=False)
     send_document_filename = fields.Char()
     sent_at = fields.Datetime(readonly=True)
@@ -236,6 +246,11 @@ class CustomerConfirmation(models.Model):
             doc.preview = _preview(doc.source) if doc.source else False
             doc.customer_order_delta = doc.customer_order_net - (doc.source or {}).get('net', 0)
 
+    @api.depends('dispatch_mail_id.state')
+    def _compute_dispatch_state(self):
+        for doc in self:
+            doc.dispatch_state = doc.dispatch_mail_id.state or False
+
     @api.model_create_multi
     def create(self, vals_list):
         raise AccessError(_('Auftragsbestätigungen nur aus dem Hauptauftrag erzeugen.'))
@@ -248,6 +263,7 @@ class CustomerConfirmation(models.Model):
                     customer_order_net=0, customer_order_net_checked=False, comparison_note=False,
                     approved_at=False, approved_by=False, pdf=False, pdf_filename=False,
                     send_note=False, sent_at=False, sent_by=False, ack_note=False, ack_at=False, ack_by=False,
+                    dispatch_email=False, dispatch_mail_id=False, dispatch_queued_at=False, dispatch_queued_by=False,
                     customer_order_document=False, customer_order_document_filename=False,
                     send_document=False, send_document_filename=False,
                     ack_document=False, ack_document_filename=False)
@@ -275,6 +291,8 @@ class CustomerConfirmation(models.Model):
                    'customer_order_document', 'customer_order_document_filename'} if self.state == 'draft' else set()
         if self.state == 'approved' and not self.sent_at:
             allowed.update({'send_note', 'send_document', 'send_document_filename'})
+            if not self.sudo().dispatch_mail_id:
+                allowed.add('dispatch_email')
         if self.state == 'approved' and self.sent_at and not self.ack_at:
             allowed.update({'ack_note', 'ack_document', 'ack_document_filename'})
         if set(vals) - allowed:
@@ -315,11 +333,61 @@ class CustomerConfirmation(models.Model):
             raise ValidationError(_('Nur Entwürfe können verworfen werden.'))
         return super().write({'state': 'cancel'})
 
+    def action_queue_mail(self):
+        """One explicit native mail-queue entry for the archived PDF, never a new render."""
+        self.ensure_one()
+        with self.env.cr.savepoint():
+            reviews = self.order_id._sab_confirmation_lock()
+            self._sab_lock()
+            if self.sudo().dispatch_mail_id:
+                return self._sab_open()
+            if self.state != 'approved' or not self.pdf or self.sent_at:
+                raise ValidationError(_('Nur freigegebene, noch nicht versandte Auftragsbestätigungen versenden.'))
+            if self.search_count([('order_id', '=', self.order_id.id), ('state', '=', 'approved'),
+                                  ('version', '>', self.version)]) or self.order_id._sab_confirmation_source(reviews) != self.source:
+                raise ValidationError(_('Vertragsstand geändert oder neuere Freigabe vorhanden. Bitte aktuelle Version prüfen.'))
+            raw = (self.dispatch_email or '').strip()
+            recipient = email_normalize(raw)
+            sender = email_normalize(self.env.user.email or '')
+            if (not recipient or not sender or any(c in raw for c in ('\r', '\n', ',', ';'))
+                    or raw.lower() != recipient.lower()):
+                raise ValidationError(_('Bitte genau eine E-Mail-Adresse und eine gültige Absenderadresse prüfen.'))
+            # Privilege elevation is limited to creating the native technical mail and
+            # its private attachment after the explicit manager and company checks.
+            clean = {k: v for k, v in self.env.context.items() if not k.startswith('default_')}
+            attachment = self.env['ir.attachment'].sudo().with_context(clean).create({
+                'name': self.pdf_filename, 'datas': self.with_context(bin_size=False).pdf,
+                'mimetype': 'application/pdf', 'res_model': self._name, 'res_id': self.id,
+                'company_id': self.company_id.id, 'public': False,
+            })
+            subject = _('Auftragsbestätigung %s', self.name)
+            mail = self.env['mail.mail'].sudo().with_context(clean).create({
+                'subject': subject, 'body_html': '<p>%s</p><p>%s</p>' % (
+                    escape(_('Guten Tag, anbei erhalten Sie unsere Auftragsbestätigung %s.', self.name)),
+                    escape(_('Mit freundlichen Grüßen'))),
+                'email_from': sender, 'reply_to': sender, 'email_to': recipient,
+                'email_cc': False, 'recipient_ids': [Command.clear()],
+                'author_id': self.env.user.partner_id.id, 'model': self._name, 'res_id': self.id,
+                'attachment_ids': [Command.set(attachment.ids)], 'auto_delete': False, 'state': 'outgoing',
+            })
+            super().write({'dispatch_email': recipient, 'dispatch_mail_id': mail.id,
+                           'dispatch_queued_at': fields.Datetime.now(), 'dispatch_queued_by': self.env.uid})
+        return self._sab_open()
+
     def action_record_send(self):
         self._sab_lock()
-        if self.state != 'approved' or not self.pdf or self.sent_at or not (self.send_note or '').strip():
+        mail = self.sudo().dispatch_mail_id
+        if self.state != 'approved' or not self.pdf or self.sent_at:
             raise ValidationError(_('Freigegebenes PDF und tatsächlichen Versandnachweis prüfen.'))
-        return super().write({'sent_at': fields.Datetime.now(), 'sent_by': self.env.uid})
+        if mail and mail.state != 'sent':
+            raise ValidationError(_('E-Mail noch nicht erfolgreich versandt. Bitte Versandstatus prüfen.'))
+        if not mail and not (self.send_note or '').strip():
+            raise ValidationError(_('Tatsächlichen externen Versandnachweis ergänzen.'))
+        vals = {'sent_at': fields.Datetime.now(), 'sent_by': self.env.uid}
+        if mail:
+            vals['send_note'] = (_('Native E-Mail %s: SMTP-Versand erfolgreich; Status zum Zeitpunkt der Quittierung geprüft.', mail.id)
+                                 + ('\n' + self.send_note if self.send_note else ''))
+        return super().write(vals)
 
     def action_record_ack(self):
         self._sab_lock()

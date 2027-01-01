@@ -1197,3 +1197,7 @@ Erste operative Umsetzung .541: versionierte Bestätigung mit Vertragsvorschau, 
 ### 01.01.2027 – .542: PDF-Nachweise zur kaufmännischen Auftragsbestätigung
 
 Original-Kundenbestellung, Versandnachweis und Kundenantwort können unmittelbar an ihrer AB-Version als PDF archiviert werden; phasenbezogene unveränderliche Nachweise, keine automatische E-Mail/Beauftragung. Native .541 nach Importkorrektur grün; neue native/Enterprise-Abnahme offen. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_EVIDENCE_19.0.5.178.542.md).
+
+### 01.01.2027 – .543: kontrollierter AB-Versand
+
+Explizite Einzeladresse, nativer Mailauftrag mit festgeschriebenem PDF, Status und separate SMTP-Quittierung; keine Doppelmail und keine automatische Kundenbestätigung. Native Kandidatenabnahme offen. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_MAIL_19.0.5.178.543.md).
