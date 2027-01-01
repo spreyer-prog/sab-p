@@ -297,6 +297,101 @@ class SabReceiptAssignmentListLine(models.Model):
         return self._sab_receipt_finance_action(accounts=True)
 
 
+    def _sab_receipt_stock_balance_scope(self):
+        move, company = self._sab_receipt_finance_scope()
+        if not self.env.user.has_group('stock.group_stock_manager'):
+            raise AccessError(_('Lagerleitung und Buchhaltungsleitung sind für den firmenweiten Bestandsabgleich erforderlich.'))
+        company = company.with_context({}, allowed_company_ids=company.ids).with_company(company)
+        company.check_access('read')
+        for model in ('product.product', 'product.category', 'stock.move', 'stock.quant', 'account.move.line'):
+            company.env[model].check_access('read')
+        product = move.product_id.with_env(company.env)
+        product.check_access('read')
+        account = product._get_product_accounts()['stock_valuation']
+        if not product.is_storable or not account:
+            raise ValidationError(_('Kein natives Bestandsbewertungskonto für diesen Lagerartikel konfiguriert.'))
+        account.check_access('read')
+        configured = company.account_stock_valuation_id | company.env['product.category'].search_fetch(
+            [('property_stock_valuation_account_id', '!=', False)],
+            ['property_stock_valuation_account_id']).property_stock_valuation_account_id
+        if account not in configured:
+            raise ValidationError(_('Das Konto ist nicht als natives Bestandsbewertungskonto der Firma auflösbar.'))
+        return product, company, account
+
+    def _sab_receipt_stock_balance_values(self):
+        product, company, account = self._sab_receipt_stock_balance_scope()
+        # Same native account grouping and date boundary as Odoo 19 stock closing.
+        scope = {item: accounts for item, accounts in company._get_accounts_by_product().items()
+                 if accounts.get('valuation') == account}
+        if product not in scope:
+            raise ValidationError(_('Keine eindeutige native Bewertungsgrundlage für den Lagerartikel gefunden.'))
+        as_of = company._get_company_today()
+        stock = company.stock_value(scope, at_date=as_of).get(account)
+        posted = company.stock_accounting_value(scope, at_date=as_of).get(account, 0.0)
+        if stock is None or not all(math.isfinite(value) for value in (stock, posted)):
+            raise ValidationError(_('Native Lagerbewertung oder gebuchter Kontensaldo nicht prüfbar.'))
+        currency = company.currency_id
+        stock, posted = currency.round(stock), currency.round(posted)
+        return {'assignment_line_id': self.id, 'company_id': company.id, 'account_id': account.id,
+                'currency_id': currency.id, 'as_of': as_of, 'product_count': len(scope),
+                'stock_value': stock, 'accounting_value': posted,
+                'difference': currency.round(stock - posted)}
+
+    def action_sab_receipt_stock_balance(self):
+        self.ensure_one()
+        wizard = self.env['sab.receipt.stock.balance'].create({'assignment_line_id': self.id})
+        return {'type': 'ir.actions.act_window', 'name': _('Bestandsabgleich – Firma / Bewertungskonto'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form', 'target': 'new',
+                'views': [(self.env.ref('sab_project.view_sab_receipt_stock_balance').id, 'form')]}
+
+
+class SabReceiptStockBalance(models.TransientModel):
+    _name = 'sab.receipt.stock.balance'
+    _description = 'Lesender Bestandsabgleich zum Bewertungskonto'
+
+    assignment_line_id = fields.Many2one('sab.receipt.assignment.list.line', required=True, readonly=True, ondelete='cascade')
+    company_id = fields.Many2one('res.company', string='Firma', required=True, readonly=True)
+    account_id = fields.Many2one('account.account', string='Bestandsbewertungskonto', required=True, readonly=True)
+    currency_id = fields.Many2one('res.currency', required=True, readonly=True)
+    as_of = fields.Date(string='Stichtag', required=True, readonly=True)
+    product_count = fields.Integer(string='Artikel auf diesem Konto', readonly=True)
+    stock_value = fields.Monetary(string='Nativer Lagerwert', readonly=True)
+    accounting_value = fields.Monetary(string='Gebuchter Kontensaldo', readonly=True)
+    difference = fields.Monetary(string='Differenz Lagerwert minus Kontensaldo', readonly=True)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.check_access('create')
+        if not (self.env.user.has_group('account.group_account_manager')
+                and self.env.user.has_group('stock.group_stock_manager')):
+            raise AccessError(_('Lagerleitung und Buchhaltungsleitung sind für den firmenweiten Bestandsabgleich erforderlich.'))
+        prepared = []
+        for vals in vals_list:
+            if set(vals) != {'assignment_line_id'} or not vals['assignment_line_id']:
+                raise ValidationError(_('Bestandsabgleich ausschließlich aus einer Wareneingangsposition öffnen.'))
+            row = self.env['sab.receipt.assignment.list.line'].browse(vals['assignment_line_id']).exists()
+            if not row:
+                raise ValidationError(_('Wareneingangsposition nicht vorhanden.'))
+            prepared.append(row._sab_receipt_stock_balance_values())
+        return super().create(prepared)
+
+    def write(self, vals):
+        raise ValidationError(_('Bestandsabgleich nicht veränderbar. Bitte erneut öffnen.'))
+
+    def action_open_posted_lines(self):
+        self.ensure_one()
+        self.check_access('read')
+        _product, company, account = self.assignment_line_id._sab_receipt_stock_balance_scope()
+        if company != self.company_id or account != self.account_id:
+            raise ValidationError(_('Bewertungskonto oder Firma geändert. Bitte den Bestandsabgleich erneut öffnen.'))
+        return {'type': 'ir.actions.act_window', 'name': _('Gebuchte Bestandskontenzeilen zum Stichtag'),
+                'res_model': 'account.move.line', 'view_mode': 'list',
+                'views': [(self.env.ref('sab_project.view_sab_finished_finance_line_list').id, 'list')],
+                'domain': [('company_id', '=', company.id), ('parent_state', '=', 'posted'),
+                           ('account_id', '=', account.id), ('date', '<=', fields.Date.to_string(self.as_of))],
+                'context': {'allowed_company_ids': company.ids, 'create': False, 'edit': False, 'delete': False}}
+
+
 class StockPickingSabReceiptAssignment(models.Model):
     _inherit = "stock.picking"
 

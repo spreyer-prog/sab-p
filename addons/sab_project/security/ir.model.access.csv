@@ -124,3 +124,4 @@ access_sab_wallboard_visibility_internal,sab.production.wallboard.visibility int
 access_sab_dispatch_time_wizard_manager,sab.dispatch.time.wizard manager,model_sab_dispatch_time_wizard,project.group_project_manager,1,1,1,1
 access_sab_dispatch_proposal_billing,sab.dispatch.proposal billing,model_sab_dispatch_proposal,account.group_account_invoice,1,1,1,1
 access_sab_dispatch_proposal_system,sab.dispatch.proposal system,model_sab_dispatch_proposal,base.group_system,1,1,1,1
+access_sab_receipt_stock_balance_finance,Bestandsabgleich Buchhaltungsleitung,model_sab_receipt_stock_balance,account.group_account_manager,1,0,1,0

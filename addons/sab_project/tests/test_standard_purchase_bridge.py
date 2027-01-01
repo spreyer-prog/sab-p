@@ -2345,6 +2345,93 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertEqual(order.order_line.qty_received, 2)
         self.assertFalse(order.invoice_ids)
 
+    def test_free_stock_native_account_reconciliation(self):
+        """The actual stock closing, not the receipt journal, reconciles the native account."""
+        from odoo.tests.common import new_test_user
+        from odoo.exceptions import AccessError
+
+        company = self.env.company
+        expense = self.company_data['default_account_expense']
+        accounts = self.env['account.account'].sudo().with_company(company)
+        valuation = accounts.create({'name': 'SYN Wareneingang Bewertung', 'code': 'SBP529V',
+                                     'account_type': 'asset_current', 'company_ids': [Command.set(company.ids)],
+                                     'account_stock_variation_id': expense.id})
+        default_valuation = company.account_stock_valuation_id or accounts.create({
+            'name': 'SYN Sonstige Bewertung', 'code': 'SBP529D', 'account_type': 'asset_current',
+            'company_ids': [Command.set(company.ids)], 'account_stock_variation_id': expense.id})
+        journal = self.env['account.journal'].sudo().create({
+            'name': 'SYN Lagerabschluss', 'code': 'SB529', 'type': 'general', 'company_id': company.id})
+        company.sudo().write({'account_stock_journal_id': journal.id,
+                              'account_stock_valuation_id': default_valuation.id})
+        category = self.env['product.category'].sudo().with_company(company).create({
+            'name': 'SYN Wareneingang Bewertung', 'property_valuation': 'periodic',
+            'property_cost_method': 'standard', 'property_stock_valuation_account_id': valuation.id,
+            'property_account_expense_categ_id': expense.id})
+        product = self.product.odoo_product_id.with_company(company).sudo()
+        product.product_tmpl_id.write({'categ_id': category.id, 'is_storable': True, 'standard_price': 25.0})
+        self.assertTrue(product.is_storable)
+        self.assertEqual(product._get_product_accounts()['stock_valuation'], valuation)
+        self.assertEqual(product.valuation, 'periodic')
+        self.assertFalse(product.qty_available)
+
+        order = self.env['purchase.order'].browse(self.supplier.action_sab_create_free_purchase_order()['res_id'])
+        extra = self.env['sab.native.stock.extra'].browse(order.action_sab_add_material()['res_id'])
+        extra.write({'usage': 'stock', 'article_id': self.supplier_product.id, 'quantity': 2, 'price_unit': 25})
+        extra.action_add()
+        order.button_approve()
+        # Dispatch is outside this accounting test; actual SMTP is covered by the separate native test.
+        order._sab_dispatch_write({'sab_order_dispatch_state': 'sent', 'sab_order_sent_at': fields.Datetime.now()})
+        for idx in (1, 2):
+            entry = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
+            entry.delivery_note = 'SYN-BALANCE-%s' % idx
+            entry.line_ids.delivery_qty = 1
+            entry.action_book()
+        self.assertEqual(order.order_line.qty_received, 2)
+        self.assertFalse(order.sab_project_ids or order.invoice_ids)
+        rows = order.picking_ids.mapped('sab_receipt_assignment_list_ids.line_ids')
+        self.assertEqual(len(rows), 2)
+        row = rows[:1]
+        finance = new_test_user(self.env, login='syn_stock_balance_finance',
+                                groups='account.group_account_manager,stock.group_stock_manager,sab_project.group_sab_purchasing',
+                                company_id=company.id, company_ids=[Command.set(company.ids)])
+        warehouse = new_test_user(self.env, login='syn_stock_balance_warehouse',
+                                  groups='stock.group_stock_manager,sab_project.group_sab_warehouse',
+                                  company_id=company.id, company_ids=[Command.set(company.ids)])
+        secured = row.with_user(finance).with_context(allowed_company_ids=company.ids, to_date='2000-01-01')
+        action = secured.action_sab_receipt_stock_balance()
+        before = secured.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(before.account_id, valuation)
+        self.assertEqual(before.company_id, company)
+        self.assertEqual(before.product_count, 1)
+        self.assertAlmostEqual(before.stock_value, 50.0, places=2)
+        self.assertEqual(before.accounting_value, 0.0)
+        self.assertAlmostEqual(before.difference, 50.0, places=2)
+        with self.assertRaises(AccessError):
+            row.with_user(warehouse).action_sab_receipt_stock_balance()
+        with self.assertRaises(ValidationError):
+            secured.env['sab.receipt.stock.balance'].create({'assignment_line_id': row.id, 'difference': 0})
+        # Only the native closing action creates accounting entries, inside this isolated transaction.
+        closing_company = company.with_user(finance).with_context({}, allowed_company_ids=company.ids).with_company(company)
+        close_action = closing_company.action_close_stock_valuation(at_date=before.as_of)
+        close = closing_company.env['account.move'].browse(close_action['res_id'])
+        self.assertEqual(close.state, 'draft')
+        close.action_post()
+        self.assertEqual(close.state, 'posted')
+        self.assertAlmostEqual(sum(close.line_ids.filtered(lambda line: line.account_id == valuation).mapped('balance')), 50.0, places=2)
+        after_action = secured.action_sab_receipt_stock_balance()
+        after = secured.env[after_action['res_model']].browse(after_action['res_id'])
+        self.assertAlmostEqual(after.stock_value, 50.0, places=2)
+        self.assertAlmostEqual(after.accounting_value, 50.0, places=2)
+        self.assertEqual(after.difference, 0.0)
+        self.assertEqual(before.difference, 50.0)
+        posted_action = after.action_open_posted_lines()
+        self.assertIn(('account_id', '=', valuation.id), posted_action['domain'])
+        self.assertIn(('company_id', '=', company.id), posted_action['domain'])
+        posted_lines = closing_company.env['account.move.line'].search(posted_action['domain'])
+        self.assertAlmostEqual(sum(posted_lines.mapped('balance')), 50.0, places=2)
+        self.assertEqual(order.order_line.qty_received, 2)
+        self.assertFalse(order.invoice_ids)
+
     def test_explicit_free_stock_extra_native_receipt_and_return(self):
         from odoo.tests import Form
         from ..models.sab_purchase_bulk_and_merge import _sab_merge_header_fields
