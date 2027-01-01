@@ -7,6 +7,7 @@ from odoo.exceptions import AccessError, ValidationError
 from psycopg2.errors import LockNotAvailable
 
 from .sab_production_dispatch import dispatch_scope, lock_dispatch_rows
+from .sab_receipt_assignment_list import _stock_balance_scope_for_product
 
 _REVALUE = ContextVar('sab_finished_revaluation', default=None)
 
@@ -184,6 +185,20 @@ class ProductionFinishedRevaluation(models.Model):
 
     def action_sab_view_finished_accounts(self):
         return self._sab_finished_finance_action(accounts=True)
+
+    def _sab_finished_stock_balance_scope(self):
+        order, output, product, _documents = self._sab_finished_finance_scope()
+        if output.sab_finished_production_id != self or output.product_id != product:
+            raise ValidationError(_('Fertigprodukt nicht eindeutig diesem Fertigungsauftrag zugeordnet.'))
+        return _stock_balance_scope_for_product(product, order.company_id)
+
+
+    def action_sab_finished_stock_balance(self):
+        self.ensure_one()
+        wizard = self.env['sab.receipt.stock.balance'].create({'production_id': self.id})
+        return {'type': 'ir.actions.act_window', 'name': _('Bestandsabgleich – Firma / Bewertungskonto'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form', 'target': 'new',
+                'views': [(self.env.ref('sab_project.view_sab_receipt_stock_balance').id, 'form')]}
 
     def _sab_finished_native_reviews(self, move):
         return self.env['product.value'].sudo().search([('move_id', '=', move.id)], order='date asc, id asc')

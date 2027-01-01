@@ -2928,6 +2928,81 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(production.sab_booking_route, 'Direkt möglich')
         self.assertEqual(production.sab_booking_output, 'Erstellen')
 
+    def test_sab_finished_output_account_reconciliation(self):
+        from unittest.mock import patch
+        from odoo.exceptions import AccessError
+        from odoo.tests.common import new_test_user
+        for xmlid in ('project.group_project_manager', 'stock.group_stock_manager',
+                      'sab_project.group_sab_warehouse', 'account.group_account_manager'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'), quantities=(3, 1))
+        company = order.company_id
+        accounts = self.env['account.account'].sudo().with_company(company)
+        expense = company.expense_account_id or accounts.create({
+            'name': 'SYN Herstellwert Aufwand', 'code': 'SBP530E', 'account_type': 'expense',
+            'company_ids': [Command.set(company.ids)]})
+        valuation = accounts.create({'name': 'SYN Fertigprodukt Bewertung', 'code': 'SBP530V',
+                                     'account_type': 'asset_current', 'company_ids': [Command.set(company.ids)],
+                                     'account_stock_variation_id': expense.id})
+        default_valuation = company.account_stock_valuation_id or accounts.create({
+            'name': 'SYN Sonstige Bewertung', 'code': 'SBP530D', 'account_type': 'asset_current',
+            'company_ids': [Command.set(company.ids)], 'account_stock_variation_id': expense.id})
+        journal = self.env['account.journal'].sudo().create({
+            'name': 'SYN Fertigprodukt Abschluss', 'code': 'SB530', 'type': 'general', 'company_id': company.id})
+        company.sudo().write({'account_stock_journal_id': journal.id,
+                              'account_stock_valuation_id': default_valuation.id})
+        category = self.env['product.category'].with_company(company).create({
+            'name': 'SYN Fertigprodukt Bewertung', 'property_valuation': 'periodic',
+            'property_cost_method': 'average', 'property_stock_valuation_account_id': valuation.id,
+            'property_account_expense_categ_id': expense.id})
+        boms = self.cabinets(order)
+        boms.action_release()
+        production = self.env['sab.production.order'].browse(boms[0].action_create_production_order()['res_id'])
+        other = self.env['sab.production.order'].browse(boms[1].action_create_production_order()['res_id'])
+        production.step_ids.sorted('sequence')[0].action_done()
+        production.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+        production.action_sab_finish_and_open_output()
+        source = self.env['stock.location'].create({'name': 'SYN Produktionsort', 'usage': 'production',
+                                                     'company_id': company.id})
+        # The independent material-source gate is covered elsewhere. The output, valuation and closing are native.
+        with patch.object(type(production), '_sab_finished_output_material_source', return_value=(source, 200.0)):
+            move = production._sab_book_finished_output(category, 300.0, 'SYN bestätigter Herstellwert')
+        self.assertEqual(move.state, 'done')
+        self.assertEqual(move.quantity, 3)
+        action = production.action_sab_finished_stock_balance()
+        before = self.env[action['res_model']].browse(action['res_id'])
+        self.assertEqual(before.production_id, production)
+        self.assertFalse(before.assignment_line_id)
+        self.assertEqual(before.account_id, valuation)
+        self.assertEqual(before.product_count, 1)
+        self.assertAlmostEqual(before.stock_value, 300.0, places=2)
+        self.assertEqual(before.accounting_value, 0.0)
+        self.assertAlmostEqual(before.difference, 300.0, places=2)
+        with self.assertRaises(ValidationError):
+            self.env['sab.receipt.stock.balance'].create({'production_id': production.id, 'assignment_line_id': 1})
+        with self.assertRaises(ValidationError):
+            other.action_sab_finished_stock_balance()
+        warehouse = new_test_user(self.env, login='syn_finished_balance_warehouse',
+                                  groups='project.group_project_manager,stock.group_stock_manager,sab_project.group_sab_warehouse',
+                                  company_id=company.id, company_ids=[Command.set(company.ids)])
+        with self.assertRaises(AccessError):
+            production.with_user(warehouse).action_sab_finished_stock_balance()
+        closing_company = company.with_context({}, allowed_company_ids=company.ids).with_company(company)
+        close_action = closing_company.action_close_stock_valuation(at_date=before.as_of)
+        close = closing_company.env['account.move'].browse(close_action['res_id'])
+        self.assertEqual(close.state, 'draft')
+        close.action_post()
+        after_action = production.action_sab_finished_stock_balance()
+        after = self.env[after_action['res_model']].browse(after_action['res_id'])
+        self.assertAlmostEqual(after.stock_value, 300.0, places=2)
+        self.assertAlmostEqual(after.accounting_value, 300.0, places=2)
+        self.assertEqual(after.difference, 0.0)
+        self.assertEqual(before.difference, 300.0)
+        posted = closing_company.env['account.move.line'].search(after.action_open_posted_lines()['domain'])
+        self.assertAlmostEqual(sum(posted.mapped('balance')), 300.0, places=2)
+        self.assertEqual(production._sab_finished_output_move(), move)
+        self.assertEqual(move.quantity, 3)
+
     def test_sab_finished_output_single_native_booking(self):
         from unittest.mock import patch
         from odoo.exceptions import AccessError

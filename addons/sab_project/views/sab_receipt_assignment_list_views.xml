@@ -74,9 +74,10 @@
             <form string="Bestandsabgleich – Firma / Bewertungskonto" create="0" edit="0" delete="0">
                 <sheet>
                     <div class="alert alert-info" role="status">
-                        Werte für alle Artikel der aktiven Firma auf dem ausgewählten Bestandsbewertungskonto, nicht für diesen Wareneingang allein. Native Odoo-Bewertung und gebuchte Finanzkontenzeilen zum Stichtag; eine Differenz ist bei periodischer Bewertung möglich. Es wird nichts gebucht. Zum Aktualisieren den Abgleich erneut öffnen.
+                        Werte für alle Artikel der aktiven Firma auf dem ausgewählten Bestandsbewertungskonto, nicht für den einzelnen Wareneingang oder Verteiler. Native Odoo-Bewertung und gebuchte Finanzkontenzeilen zum Stichtag; eine Differenz ist bei periodischer Bewertung möglich. Es wird nichts gebucht. Zum Aktualisieren den Abgleich erneut öffnen.
                     </div>
                     <group>
+                        <field name="production_id" invisible="not production_id"/>
                         <field name="company_id"/>
                         <field name="account_id"/>
                         <field name="as_of"/>
