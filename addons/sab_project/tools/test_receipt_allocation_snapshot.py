@@ -65,7 +65,8 @@ class Store:
 
 class SnapshotTest(unittest.TestCase):
     def setUp(self):
-        self.move = NS(id=7, state="done", product_id=42)
+        self.move = NS(id=7, state="done", product_id=42,
+                       company_id=NS(currency_id=NS(id=1)))
         self.req = NS(id=9, unit="pcs")
         self.receipt = Receipt()
         self.receipt.__dict__.update(
@@ -73,7 +74,7 @@ class SnapshotTest(unittest.TestCase):
             odoo_stock_move_id=self.move, odoo_product_id=42, unit="pcs",
             purchase_requirement_id=self.req,
             quantity=6, sab_receipt_allocation_known=False,
-            sab_receipt_project_quantity=0,
+            sab_receipt_project_quantity=0, sab_receipt_currency_id=False,
         )
         self.picking = Picking()
         self.picking.env = {"sab.stock.movement": Store([self.receipt])}
@@ -85,6 +86,22 @@ class SnapshotTest(unittest.TestCase):
     def test_partial(self):
         self.receipt._sab_set_receipt_allocation(4)
         self.assertEqual(self.read(), 4)
+
+    def test_booking_currency_snapshot(self):
+        self.receipt._sab_set_receipt_allocation(4)
+        self.assertEqual(self.receipt.sab_receipt_currency_id, 1)
+        self.move.company_id.currency_id = NS(id=2)
+        with self.assertRaises(ValidationError):
+            self.receipt._sab_set_receipt_allocation(4)
+        self.assertEqual(self.receipt.sab_receipt_currency_id, 1)
+
+    def test_missing_currency_rejected_without_snapshot(self):
+        self.move.company_id.currency_id = False
+        with self.assertRaisesRegex(ValidationError, "Buchungswährung"):
+            self.receipt._sab_set_receipt_allocation(4)
+        self.assertFalse(self.receipt.sab_receipt_allocation_known)
+        self.assertEqual(self.receipt.sab_receipt_project_quantity, 0)
+        self.assertFalse(self.receipt.sab_receipt_currency_id)
 
     def test_zero(self):
         self.receipt._sab_set_receipt_allocation(0)
