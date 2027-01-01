@@ -356,12 +356,52 @@ class SabReceiptAssignmentListLine(models.Model):
                 'views': [(self.env.ref('sab_project.view_sab_receipt_stock_balance').id, 'form')]}
 
 
+class SabWarehouseStockBalance(models.Model):
+    _inherit = 'product.template'
+
+    sab_can_open_warehouse_balance = fields.Boolean(compute='_compute_sab_can_open_warehouse_balance')
+
+    @api.depends_context('uid', 'company')
+    @api.depends('is_storable', 'company_id', 'product_variant_ids')
+    def _compute_sab_can_open_warehouse_balance(self):
+        company = self.env.company
+        allowed = (self.env.user.has_group('account.group_account_manager')
+                   and self.env.user.has_group('stock.group_stock_manager'))
+        for template in self:
+            template.sab_can_open_warehouse_balance = bool(
+                allowed and template.is_storable
+                and (not template.company_id or template.company_id == company)
+                and len(template.with_context(active_test=False).product_variant_ids) == 1)
+
+    def _sab_warehouse_stock_balance_scope(self):
+        self.ensure_one()
+        if not (self.env.user.has_group('account.group_account_manager')
+                and self.env.user.has_group('stock.group_stock_manager')):
+            raise AccessError(_('Lagerleitung und Buchhaltungsleitung sind für den firmenweiten Bestandsabgleich erforderlich.'))
+        self.check_access('read')
+        company = self.env.company
+        if self.company_id and self.company_id != company:
+            raise AccessError(_('Für den Bestandsabgleich zuerst die Firma des Artikels aktivieren.'))
+        variants = self.with_context(active_test=False).product_variant_ids
+        if not self.is_storable or len(variants) != 1:
+            raise ValidationError(_('Für den Bestandsabgleich ist ein eindeutiger Lagerartikel erforderlich.'))
+        return _stock_balance_scope_for_product(variants, company)
+
+    def action_sab_warehouse_stock_balance(self):
+        self.ensure_one()
+        wizard = self.env['sab.receipt.stock.balance'].create({'warehouse_template_id': self.id})
+        return {'type': 'ir.actions.act_window', 'name': _('Bestandsabgleich – Firma / Bewertungskonto'),
+                'res_model': wizard._name, 'res_id': wizard.id, 'view_mode': 'form', 'target': 'new',
+                'views': [(self.env.ref('sab_project.view_sab_receipt_stock_balance').id, 'form')]}
+
+
 class SabReceiptStockBalance(models.TransientModel):
     _name = 'sab.receipt.stock.balance'
     _description = 'Lesender Bestandsabgleich zum Bewertungskonto'
 
     assignment_line_id = fields.Many2one('sab.receipt.assignment.list.line', readonly=True, ondelete='cascade')
     production_id = fields.Many2one('sab.production.order', string='Fertigungsauftrag', readonly=True, ondelete='cascade')
+    warehouse_template_id = fields.Many2one('product.template', string='Lagerartikel', readonly=True, ondelete='cascade')
     company_id = fields.Many2one('res.company', string='Firma', required=True, readonly=True)
     account_id = fields.Many2one('account.account', string='Bestandsbewertungskonto', required=True, readonly=True)
     currency_id = fields.Many2one('res.currency', required=True, readonly=True)
@@ -383,15 +423,23 @@ class SabReceiptStockBalance(models.TransientModel):
                 row = self.env['sab.receipt.assignment.list.line'].browse(vals['assignment_line_id']).exists()
                 if not row:
                     raise ValidationError(_('Wareneingangsposition nicht vorhanden.'))
-                prepared.append(dict(row._sab_receipt_stock_balance_values(), production_id=False))
+                prepared.append(dict(row._sab_receipt_stock_balance_values(), production_id=False, warehouse_template_id=False))
             elif set(vals) == {'production_id'} and vals['production_id']:
                 production = self.env['sab.production.order'].browse(vals['production_id']).exists()
                 if not production:
                     raise ValidationError(_('Fertigungsauftrag nicht vorhanden.'))
                 scope = production._sab_finished_stock_balance_scope()
-                prepared.append(dict(_stock_balance_values_for_scope(*scope), production_id=production.id, assignment_line_id=False))
+                prepared.append(dict(_stock_balance_values_for_scope(*scope), production_id=production.id,
+                                     assignment_line_id=False, warehouse_template_id=False))
+            elif set(vals) == {'warehouse_template_id'} and vals['warehouse_template_id']:
+                template = self.env['product.template'].browse(vals['warehouse_template_id']).exists()
+                if not template:
+                    raise ValidationError(_('Lagerartikel nicht vorhanden.'))
+                scope = template._sab_warehouse_stock_balance_scope()
+                prepared.append(dict(_stock_balance_values_for_scope(*scope), warehouse_template_id=template.id,
+                                     assignment_line_id=False, production_id=False))
             else:
-                raise ValidationError(_('Bestandsabgleich ausschließlich aus einer Wareneingangsposition oder einem Fertigungsauftrag öffnen.'))
+                raise ValidationError(_('Bestandsabgleich ausschließlich aus einer Wareneingangsposition, einem Fertigungsauftrag oder einem Lagerartikel öffnen.'))
         return super().create(prepared)
 
     def write(self, vals):
@@ -399,8 +447,10 @@ class SabReceiptStockBalance(models.TransientModel):
 
     def _sab_balance_source_scope(self):
         self.ensure_one()
-        if bool(self.assignment_line_id) == bool(self.production_id):
+        if sum(bool(source) for source in (self.assignment_line_id, self.production_id, self.warehouse_template_id)) != 1:
             raise ValidationError(_('Eindeutiger Ursprung für Bestandsabgleich erforderlich.'))
+        if self.warehouse_template_id:
+            return self.warehouse_template_id._sab_warehouse_stock_balance_scope()
         if self.production_id:
             return self.production_id._sab_finished_stock_balance_scope()
         return self.assignment_line_id._sab_receipt_stock_balance_scope()

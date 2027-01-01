@@ -80,6 +80,10 @@
                         invisible="not is_storable or sab_is_finished_switchboard"/>
                 <button name="action_sab_warehouse_movements" type="object" string="Bewegungen"
                         groups="sab_project.group_sab_warehouse,base.group_system"/>
+                <field name="sab_can_open_warehouse_balance" column_invisible="True"/>
+                <button name="action_sab_warehouse_stock_balance" type="object" string="Bestandsabgleich"
+                        groups="account.group_account_manager" invisible="not sab_can_open_warehouse_balance"
+                        help="Firmenweiter Lagerwert und gebuchter Kontensaldo auf dem Bewertungskonto; keine Einzelartikelbewertung und keine Buchung."/>
             </list>
         </field>
     </record>
@@ -147,6 +151,9 @@
                     <button name="action_sab_warehouse_count" type="object" string="Bestand zählen" class="btn-primary"
                             invisible="not is_storable or sab_is_finished_switchboard"/>
                     <button name="action_sab_warehouse_movements" type="object" string="Bewegungen" class="btn-secondary"/>
+                    <field name="sab_can_open_warehouse_balance" invisible="1"/>
+                    <button name="action_sab_warehouse_stock_balance" type="object" string="Bestandsabgleich" class="btn-secondary"
+                            groups="account.group_account_manager" invisible="not sab_can_open_warehouse_balance"/>
                     <button name="action_sab_warehouse_price" type="object" string="Fixpreis bearbeiten" class="btn-secondary"
                             groups="sab_project.group_sab_warehouse"
                             invisible="type != 'consu' or sab_is_montage_time or sab_is_finished_switchboard or sab_price_mode == 'assembly' or (sab_price_mode == 'supplier' and sab_supplier_product_ids)"/>
