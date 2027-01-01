@@ -329,6 +329,8 @@ class SaleOrder(models.Model):
             vals = _new_offer_release_values(vals, self.env.context)
             project_id = vals.get("sab_project_id")
             if project_id:
+                # A new agreement is opt-in on historical offers. Copies retain their original terms.
+                vals.setdefault("sab_delivery_terms_active", not bool(vals.get("sab_revision_of_id")))
                 project = self.env["project.project"].browse(project_id).exists()
                 if not project:
                     raise ValidationError(_("Das ausgewählte Projekt existiert nicht."))
@@ -362,6 +364,9 @@ class SaleOrder(models.Model):
             "sab_object_discount_percent",
             "sab_vat_rate",
             "sab_transport_cost",
+            "sab_delivery_terms_active",
+            "sab_included_deliveries",
+            "sab_extra_delivery_price",
             "sab_delivery_time_text",
             "sab_payment_text",
             "sab_service_description",
@@ -378,6 +383,10 @@ class SaleOrder(models.Model):
 
     def _sab_check_offer_header_write(self, vals):
         _check_offer_release_metadata_write(self, vals)
+        if {"sab_delivery_terms_active", "sab_included_deliveries", "sab_extra_delivery_price",
+                "sab_transport_text"}.intersection(vals) and any(
+                o.sab_purchase_ntg_review or o.state not in ("draft", "sent") for o in self):
+            raise ValidationError(_("Die Liefervereinbarung ist im Hauptangebot festgeschrieben."))
         if self._sab_released_offer_protected_fields().intersection(vals) and any(
             order.sab_offer_release_state == "released" for order in self
         ):

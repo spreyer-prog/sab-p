@@ -146,6 +146,11 @@
                     </div>
                 </div>
             </div>
+            <div t-if="doc.sab_delivery_clause" class="sab-delivery-terms mt-3">
+                <strong>Anlieferung</strong>
+                <div t-out="doc.sab_delivery_clause"/>
+                <div t-if="doc.sab_transport_text" t-field="doc.sab_transport_text"/>
+            </div>
         </xpath>
     </template>
 </odoo>

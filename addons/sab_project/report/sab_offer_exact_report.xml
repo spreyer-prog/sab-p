@@ -270,6 +270,13 @@
                             <span t-else="" t-out="o.sab_delivery_time_text or ''"/>
                         </div>
                     </div>
+                    <div class="sab-offer-condition sab-delivery-terms" t-if="o.sab_delivery_clause">
+                        <div class="label">Anlieferung</div>
+                        <div class="content">
+                            <span t-out="o.sab_delivery_clause"/>
+                            <div t-if="o.sab_transport_text" t-field="o.sab_transport_text"/>
+                        </div>
+                    </div>
                     <div class="sab-offer-condition">
                         <div class="label">Zahlung:</div>
                         <div class="content">

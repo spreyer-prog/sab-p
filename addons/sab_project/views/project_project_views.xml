@@ -73,7 +73,8 @@
                             </group>
                             <group string="Kalkulatorische Übersicht">
                                 <field name="sab_offer_amount" readonly="1"/>
-                                <field name="sab_calculated_hours" readonly="1"/>
+                                <field name="sab_calculated_hours" string="Angebotsstunden ohne NTG" readonly="1"/>
+                                <field name="sab_contract_hours_display" readonly="1" groups="project.group_project_manager"/>
                                 <field name="sab_required_hours"/>
                             </group>
                         </group>
@@ -169,7 +170,8 @@
                             </group>
                             <group string="Werte">
                                 <field name="sab_offer_amount" readonly="1"/>
-                                <field name="sab_calculated_hours" readonly="1"/>
+                                <field name="sab_calculated_hours" string="Angebotsstunden ohne NTG" readonly="1"/>
+                                <field name="sab_contract_hours_display" readonly="1" groups="project.group_project_manager"/>
                                 <field name="sab_required_hours"/>
                             </group>
                         </group>

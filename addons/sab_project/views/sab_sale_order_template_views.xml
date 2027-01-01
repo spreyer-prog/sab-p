@@ -40,7 +40,9 @@
                 <page string="SAB-P Angebotsbedingungen" name="sab_template_terms">
                     <group string="Preis und Lieferung" col="4">
                         <field name="sab_object_discount_percent"/>
-                        <field name="sab_transport_cost"/>
+                        <field name="sab_transport_cost" string="Feste Transportpauschale (netto)"/>
+                        <field name="sab_included_deliveries"/>
+                        <field name="sab_extra_delivery_price"/>
                         <field name="sab_delivery_time_text"/>
                         <field name="sab_payment_text"/>
                     </group>

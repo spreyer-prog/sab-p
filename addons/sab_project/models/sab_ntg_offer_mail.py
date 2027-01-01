@@ -256,6 +256,8 @@ class NtgOfferOrder(models.Model):
             template.id, template.write_date, self.sab_object_discount_percent, self.sab_transport_cost,
             self.sab_vat_rate, self.sab_offer_net_total, self.sab_offer_gross_total, self.sab_service_description,
             self.sab_delivery_time_text, self.sab_payment_text, self.sab_reservations_text, self.sab_additional_terms_text,
+            # Preserve the exact digest for legacy offers without the new agreement.
+            *((self.sab_delivery_clause, self.sab_transport_text) if self.sab_delivery_terms_active else ()),
             [(line.id, line.sequence, line.unit_total_minutes, line.sab_purchase_ntg_material_line_id.id,
               _offer_line_data(line)) for line in self.sab_calculation_line_ids.sorted('id')],
             [(row.id, row.sab_material_removed, row.quantity,

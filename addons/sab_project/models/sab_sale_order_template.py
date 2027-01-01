@@ -1,8 +1,31 @@
-from odoo import api, fields, models
+from math import isfinite
+
+from odoo import api, fields, models, _
+from odoo.exceptions import ValidationError
+
+
+def _check_delivery_terms(records):
+    for record in records:
+        if record.sab_included_deliveries < 1:
+            raise ValidationError(_("Mindestens eine Anlieferung ist im Auftragsumfang enthalten."))
+        price = record.sab_extra_delivery_price
+        if not isfinite(price) or price < 0:
+            raise ValidationError(_("Der Nettopreis je zusätzlicher Anlieferung darf nicht negativ sein."))
 
 
 class SaleOrderTemplate(models.Model):
     _inherit = "sale.order.template"
+
+    sab_included_deliveries = fields.Integer(
+        string="Enthaltene Anlieferungen je Auftrag", default=1, copy=True)
+    sab_extra_delivery_price = fields.Monetary(
+        string="Je weitere Anlieferung netto", currency_field="currency_id", copy=True,
+        help="Ohne Rabatt. Bei 0 wird eine vorherige gesonderte Preisvereinbarung ausgewiesen.")
+
+    @api.constrains("sab_included_deliveries", "sab_extra_delivery_price")
+    def _check_sab_delivery_terms(self):
+        _check_delivery_terms(self)
+
 
     def _sab_param(self, key, default):
         raw = self.env["ir.config_parameter"].sudo().get_param(key, str(default))
@@ -30,6 +53,48 @@ class SaleOrderTemplate(models.Model):
 
 class SaleOrder(models.Model):
     _inherit = "sale.order"
+
+    sab_included_deliveries = fields.Integer(
+        string="Enthaltene Anlieferungen je Auftrag", default=1, copy=True)
+    sab_extra_delivery_price = fields.Monetary(
+        string="Je weitere Anlieferung netto", currency_field="currency_id", copy=True,
+        help="Ohne Rabatt. Bei 0 wird eine vorherige gesonderte Preisvereinbarung ausgewiesen.")
+
+    @api.constrains("sab_included_deliveries", "sab_extra_delivery_price")
+    def _check_sab_delivery_terms(self):
+        _check_delivery_terms(self)
+
+    # No database default True. A module upgrade must not change previously issued documents.
+    sab_delivery_terms_active = fields.Boolean(string="Liefervereinbarung ausweisen", copy=True)
+    sab_delivery_clause = fields.Text(string="Text im Angebot", compute="_compute_sab_delivery_clause")
+
+    @api.model
+    def default_get(self, fields_list):
+        values = super().default_get(fields_list)
+        if "sab_delivery_terms_active" in fields_list and not values.get("sab_revision_of_id"):
+            values.setdefault("sab_delivery_terms_active", True)
+        return values
+
+    @api.depends("sab_project_id", "sab_delivery_terms_active", "sab_included_deliveries",
+                 "sab_extra_delivery_price", "currency_id.name")
+    def _compute_sab_delivery_clause(self):
+        for order in self:
+            order.sab_delivery_clause = False
+            if not (order.sab_project_id and order.sab_delivery_terms_active):
+                continue
+            count = order.sab_included_deliveries
+            prefix = ("Eine Anlieferung einschließlich Verpackung ist im Auftragsumfang enthalten."
+                      if count == 1 else "%d Anlieferungen einschließlich Verpackung sind im "
+                      "Auftragsumfang enthalten." % count)
+            if order.sab_extra_delivery_price:
+                amount = format(order.sab_extra_delivery_price, ",.2f").translate(str.maketrans(",.", ".,"))
+                unit = "€" if order.currency_id.name == "EUR" else order.currency_id.name
+                extra = "Jede weitere Anlieferung berechnen wir mit %s %s netto ohne Rabatt." % (amount, unit)
+            else:
+                extra = ("Jede weitere Anlieferung ist kostenpflichtig. "
+                         "Den Preis vereinbaren wir vorab gesondert.")
+            order.sab_delivery_clause = "%s Die Lieferung erfolgt bis zur Ladekante des Lkw. %s" % (prefix, extra)
+
 
     sab_calculation_source = fields.Selection([("lv", "LV-Angebot"), ("schematic", "Schaltplan-Angebot")], string="Kalkulationsgrundlage", default="lv", copy=True)
     sab_margin_factor = fields.Float(default=lambda self: self._sab_float_param("sab_project.margin_factor", 1.35))
@@ -63,7 +128,9 @@ class SaleOrder(models.Model):
             template = order.sale_order_template_id
             if not template: continue
             fields_to_copy = ("sab_material_factor", "sab_aux_material_factor", "sab_hourly_rate", "sab_time_factor", "sab_difficulty_factor", "sab_planning_surcharge_factor", "sab_packaging_factor", "sab_skonto_factor", "sab_margin_factor", "sab_rebate_factor", "sab_vat_rate", "sab_additional_order_factor", "sab_hw_metal_factor", "sab_trade_factor_1", "sab_trade_factor_2", "sab_trade_factor_3", "sab_trade_factor_4", "sab_trade_factor_5", "sab_trade_factor_6", "sab_terminal_deduction", "sab_wage_unit", "sab_planning_hours", "sab_assembly_correction", "sab_object_discount_percent", "sab_transport_cost", "sab_delivery_time_text", "sab_payment_text", "sab_service_description", "sab_documentation_text", "sab_reservations_text", "sab_additional_terms_text", "sab_transport_text")
-            for field_name in fields_to_copy: order[field_name] = template[field_name]
+            for field_name in fields_to_copy + ("sab_included_deliveries", "sab_extra_delivery_price"):
+                order[field_name] = template[field_name]
+            order.sab_delivery_terms_active = True
         return result
 
 

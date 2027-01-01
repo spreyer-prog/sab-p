@@ -1733,6 +1733,61 @@ class TestMaterialControl(TransactionCase):
                 self.assertIn(note.name, rendered)
         self.assertEqual(order.invoice_ids, invoices)
 
+    def _render_delivery_terms(self, order):
+        template = self.env['sab.offer.print.template'].effective_template(order.company_id)
+        report = template._ensure_runtime_report_action()
+        reports = self.env['ir.actions.report'].with_context(sab_offer_print_template_id=template.id)
+        markup, kind = reports._render_qweb_html(report.id, order.ids)
+        self.assertEqual(kind, 'html')
+        root = etree.HTML(markup)
+        return [' '.join(node.xpath('string(.)').split()) for node in root.xpath(
+            '//div[contains(concat(" ", normalize-space(@class), " "), " sab-delivery-terms ")]')]
+
+    def test_delivery_terms_single_legacy_and_fixed_amount(self):
+        order = self.order(names=('UV 5',), sab_packaging_factor=1.03)
+        self.assertEqual(order.sab_included_deliveries, 1)
+        self.assertEqual(order.sab_packaging_factor, 1.03)
+        self.assertEqual(order.sab_offer_net_total, order.sab_offer_net_after_discount)
+        self.assertFalse(order.order_line.filtered('sab_generated_freight'))
+        clause, = self._render_delivery_terms(order)
+        self.assertIn('Eine Anlieferung einschließlich Verpackung', clause)
+        self.assertIn('vorab gesondert', clause)
+        self.assertNotIn('3 %', clause)
+        legacy = self.order(names=('UV 66',), sab_delivery_terms_active=False, sab_transport_cost=80)
+        self.assertFalse(self._render_delivery_terms(legacy))
+        self.assertEqual(legacy.order_line.filtered('sab_generated_freight').price_subtotal, 80)
+        revision = self.env['sale.order'].browse(legacy.action_create_sab_revision()['res_id'])
+        self.assertFalse(revision.sab_delivery_terms_active)
+
+    def test_delivery_terms_extra_price_ntg(self):
+        order, cabinet, review, source = self._single_dispatch_supplement(
+            names=('UV 66',), sab_included_deliveries=3, sab_extra_delivery_price=200,
+            sab_transport_text='<p>Anlieferung nach Terminabsprache.</p>')
+        self.assertEqual(review.sab_delivery_clause, order.sab_delivery_clause)
+        self.assertEqual(review.sab_extra_delivery_price, 200)
+        for doc in (order, review):
+            self.assertFalse(doc.order_line.filtered('sab_generated_freight'))
+            self.assertEqual(doc.sab_offer_net_total, doc.sab_offer_net_after_discount)
+            clause, = self._render_delivery_terms(doc)
+            self.assertIn('3 Anlieferungen', clause)
+            self.assertIn('200,00', clause)
+            self.assertIn('netto ohne Rabatt', clause)
+            self.assertEqual(clause.count('Anlieferung nach Terminabsprache.'), 1)
+            for vals in ({'sab_included_deliveries': 1}, {'sab_extra_delivery_price': 0},
+                         {'sab_transport_text': False}, {'sab_delivery_terms_active': False}):
+                with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                    doc.write(vals)
+
+    def test_delivery_terms_validation(self):
+        draft = self.env['sale.order'].create({'partner_id': self.partner.id, 'sab_project_id': self.project.id})
+        for vals in ({'sab_included_deliveries': 0}, {'sab_included_deliveries': -1},
+                     {'sab_extra_delivery_price': -1}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                draft.write(vals)
+        draft.write({'sab_included_deliveries': 2, 'sab_extra_delivery_price': 150})
+        self.assertIn('2 Anlieferungen', draft.sab_delivery_clause)
+        self.assertIn('150,00', draft.sab_delivery_clause)
+
     def test_verified_delivery_opens_complete_draft(self):
         from .material_xrechnung import prepare_xrechnung
 

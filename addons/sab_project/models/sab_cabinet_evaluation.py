@@ -186,7 +186,7 @@ def _cabinet_ntg_material_table(rows, total_label, *, gaps=False):
           'oder vollständige Nachtragskalkulation wird daraus nicht abgeleitet.'),
         _table([_('Auftrag / Verteiler'), _('Material-EK Ursprung'),
                 _('Genehmigter NTG-Material-EK'), _('Ursprung + genehmigter NTG-Material-EK'),
-                _('Nachtragsbezug'), _('Nachtragsstand'), _('Bestell-EK Ist'),
+                _('Nachtragsbezug'), _('Nachtragsstand'), _('Bestell-EK zur Referenz'),
                 _('Bestell-EK minus dokumentierte Materialreferenz')], details))
 
 
@@ -1235,6 +1235,10 @@ class SaleOrderCabinetEvaluation(models.Model):
 class ProjectCabinetResult(models.Model):
     _inherit = 'project.project'
 
+    sab_contract_hours_display = fields.Char(
+        string='Planstunden inkl. beauftragter NTG', compute='_compute_sab_contract_overview',
+        compute_sudo=False, groups='project.group_project_manager')
+
     sab_contract_overview = fields.Char(
         string='Auftrag netto inkl. NTG', compute='_compute_sab_contract_overview', compute_sudo=False,
         groups='project.group_project_manager',
@@ -1242,11 +1246,17 @@ class ProjectCabinetResult(models.Model):
 
     @api.depends_context('uid', 'company', 'lang')
     @api.depends('sab_sale_order_ids.state', 'sab_sale_order_ids.order_line.price_subtotal',
+                 'sab_sale_order_ids.sab_calculated_hours', 'sab_sale_order_ids.sab_purchase_ntg_review',
+                 'sab_sale_order_ids.sab_revision_of_id', 'sab_sale_order_ids.currency_id',
                  'sab_sale_order_ids.sab_purchase_ntg_approved_snapshot',
                  'sab_sale_order_ids.sab_purchase_ntg_overview_status')
     def _compute_sab_contract_overview(self):
         for project in self:
             amount, status = _contract_basis(project)
+            hours = _contract_hours(project, status)
+            project.sab_contract_hours_display = (
+                ('%.2f h' % hours).replace('.', ',') if hours is not None
+                else _('Prüfen') if status != 'no_order' else '–')
             value = _money(amount, self.env.company.currency_id).replace(' EUR', ' €')
             if status == 'open':
                 value += _(' · NTG offen')

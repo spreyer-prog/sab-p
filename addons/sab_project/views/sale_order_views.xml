@@ -170,7 +170,7 @@
                         <field name="sab_offer_subtotal" string="Nettobetrag" readonly="1"/>
                         <field name="sab_object_discount_amount" string="Objektnachlass" readonly="1" invisible="not sab_object_discount_percent"/>
                         <field name="sab_offer_net_after_discount" string="Netto nach Objektnachlass" readonly="1" invisible="not sab_object_discount_percent"/>
-                        <field name="sab_transport_cost" string="Transportkosten" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
+                        <field name="sab_transport_cost" string="Feste Transportpauschale" invisible="not sab_transport_cost" readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released'"/>
                         <field name="sab_offer_net_total" string="Netto-Angebotssumme" readonly="1"/>
                         <field name="sab_offer_vat_total" string="Umsatzsteuer" readonly="1"/>
                         <field name="sab_offer_gross_total" string="Brutto-Angebotssumme" readonly="1"/>
@@ -399,7 +399,9 @@
                         <field name="sab_delivery_time_text" readonly="sab_offer_release_state == 'released'"/>
                         <field name="sab_payment_text" readonly="sab_offer_release_state == 'released'"/>
                         <field name="validity_date" readonly="sab_offer_release_state == 'released'"/>
-                        <field name="sab_transport_cost" readonly="sab_offer_release_state == 'released'"/>
+                        <field name="sab_transport_cost" string="Feste Transportpauschale (netto)"
+                               help="Zusätzlicher Festbetrag im Auftragswert. Bei enthaltener Lieferung auf 0 lassen."
+                               readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
                     </group>
                     <group string="Leistungsbeschreibung" col="1">
                         <field name="sab_service_description" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
@@ -407,8 +409,18 @@
                     <group string="Dokumentation" col="1">
                         <field name="sab_documentation_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
                     </group>
-                    <group string="Transport / Verpackung" col="1">
-                        <field name="sab_transport_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>
+                    <group string="Anlieferung und Verpackung">
+                        <field name="sab_delivery_terms_active"
+                               readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                        <group col="4" colspan="2" invisible="not sab_delivery_terms_active"
+                               readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')">
+                            <field name="sab_included_deliveries" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                            <field name="sab_extra_delivery_price" readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
+                            <field name="sab_delivery_clause" readonly="1" colspan="4"/>
+                            <div class="text-muted" colspan="4">Der interne Frachtanteil ist im Preis enthalten. Der Preis für weitere Fahrten erhöht die Angebotssumme nicht.</div>
+                        </group>
+                        <field name="sab_transport_text" string="Individuelle Ergänzung" invisible="not sab_delivery_terms_active"
+                               readonly="sab_offer_release_state == 'released' or sab_purchase_ntg_review or state not in ('draft', 'sent')"/>
                     </group>
                     <group string="Vorbehalte" col="1">
                         <field name="sab_reservations_text" nolabel="1" readonly="sab_offer_release_state == 'released'"/>

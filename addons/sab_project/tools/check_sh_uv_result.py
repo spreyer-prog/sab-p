@@ -261,6 +261,9 @@ import hashlib
 
 assert P.action_sab_cabinet_result()['res_id'] == O.id
 assert P.sab_contract_overview == '4.191,38 €', P.sab_contract_overview
+assert P.sab_contract_hours_display == '17,75 h', P.sab_contract_hours_display
+assert O.sab_delivery_clause == R.sab_delivery_clause and 'Eine Anlieferung' in R.sab_delivery_clause
+assert not (O | R).order_line.filtered('sab_generated_freight')
 gaps = O._sab_cabinet_evaluation_gaps(O)
 assert not gaps, gaps
 summary = project_results(O, O, rows, gaps, O._sab_cabinet_evaluation_project_time_gaps(rows))
