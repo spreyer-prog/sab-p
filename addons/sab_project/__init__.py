@@ -82,3 +82,6 @@ from .models import sab_delivery_statement
 
 from .models import sab_offer_amount_check
 from .models import sab_offer_overview
+
+# Load commercial confirmation only after material groups and NTG billing helpers.
+from .models import sab_customer_confirmation
