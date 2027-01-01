@@ -124,6 +124,59 @@ def _documented_cabinet_work_hours(entries, minutes_by_line, cabinet_ids):
     return {key: value if value is not None else (None, None, None) for key, value in result.items()}
 
 
+def _documented_cabinet_material_costs(entries, cabinet_ids, currency):
+    """Material basis of approved deltas, not current purchasing or valuation."""
+    _documented_cabinet_hours(entries, cabinet_ids)
+    result = dict.fromkeys(cabinet_ids, 0.0)
+    for entry in entries:
+        cabinet_id = entry['cabinet_origin_id']
+        previous = result[cabinet_id]
+        if previous is None:
+            continue
+        quantity, unit_ek = entry.get('material_quantity'), entry.get('unit_ek')
+        if (entry.get('kind') not in (None, 'quantity')
+                or any(type(value) not in (int, float) or not isfinite(value) or value <= 0
+                       for value in (quantity, unit_ek))):
+            result[cabinet_id] = None
+            continue
+        try:
+            amount = quantity * unit_ek
+            total = previous + currency.round(amount) if isfinite(amount) else None
+            result[cabinet_id] = currency.round(total) if total is not None and isfinite(total) else None
+        except (ValueError, TypeError, OverflowError):
+            result[cabinet_id] = None
+        if result[cabinet_id] is not None and not isfinite(result[cabinet_id]):
+            result[cabinet_id] = None
+    return result
+
+
+def _cabinet_ntg_material_table(rows, total_label):
+    """Keep the additional, documented material reference separate from actual costs."""
+    def combined(row):
+        return _sum_known((row['material'], row['ntg_material']))
+
+    def total(value):
+        return _currency_total_text(rows, 'currency', lambda members, currency:
+            _subtotal_text((value(row) for row in members), lambda amount: _money(amount, currency)))
+
+    details = [('%s / %s' % (row['order'], row['name']),
+                _money(row['material'], row['currency']),
+                _money(row['ntg_material'], row['currency']),
+                _money(combined(row), row['currency']),
+                row['ntg_reference'], row['ntg_status']) for row in rows]
+    if rows:
+        details.append((total_label, total(lambda row: row['material']),
+                        total(lambda row: row['ntg_material']), total(combined), '', ''))
+    return Markup('<h4>%s</h4><p>%s</p>%s') % (
+        _('Material-EK: dokumentierte Nachträge'),
+        _('Materialmenge mal festgeschriebener Netto-EK aus dem genehmigten Nachtragsnachweis. '
+          'Offene Nachträge sind nicht enthalten. Die Summe ist eine zusätzliche Kostenreferenz, '
+          'kein Bestell-, Verbrauchs- oder Lagerwert. Der ursprüngliche Sollvergleich bleibt unverändert.'),
+        _table([_('Auftrag / Verteiler'), _('Material-EK Ursprung'),
+                _('Genehmigter NTG-Material-EK'), _('Ursprung + genehmigter NTG-Material-EK'),
+                _('Nachtragsbezug'), _('Nachtragsstand')], details))
+
+
 def _time_variance(planned, actual):
     """Compare only known nonnegative hours; no percentage from a zero plan."""
     if any(type(value) not in (int, float) or not isfinite(value) or value < 0
@@ -551,16 +604,22 @@ class SaleOrderCabinetEvaluation(models.Model):
                 detail['status'] += ' / ' + _('Mengen- oder Deckungsnachweis prüfen')
         return total, uncertain, incomplete
 
-    def _sab_documented_cabinet_plan(self, order, cabinets, *, include_work_types=False):
+    def _sab_documented_cabinet_plan(self, order, cabinets, *, include_work_types=False,
+                                      include_material_costs=False):
         """Read only matching, customer-approved additive NTG snapshots."""
         empty = dict.fromkeys(cabinets.ids, None)
         empty_work = dict.fromkeys(cabinets.ids, (None, None, None))
 
-        def result(hours, references, status, work):
-            return (hours, references, status, work) if include_work_types else (hours, references, status)
+        def result(hours, references, status, work, material):
+            values = (hours, references, status)
+            if include_work_types:
+                values += (work,)
+            if include_material_costs:
+                values += (material,)
+            return values
 
         if order.state not in ('sale', 'done'):
-            return result(empty, {}, _('Noch kein Auftrag'), empty_work)
+            return result(empty, {}, _('Noch kein Auftrag'), empty_work, empty)
         try:
             reviews = order.sudo().sab_purchase_ntg_review_ids.with_env(self.env)
             reviews.check_access('read')
@@ -605,9 +664,12 @@ class SaleOrderCabinetEvaluation(models.Model):
                       else _('Dokumentierter Stand'))
             work = (_documented_cabinet_work_hours(entries, minutes_by_line, cabinets.ids)
                     if include_work_types else {})
-            return result(hours, {key: ', '.join(values) for key, values in references.items()}, status, work)
+            material = (_documented_cabinet_material_costs(entries, cabinets.ids, order.currency_id)
+                        if include_material_costs else {})
+            return result(hours, {key: ', '.join(values) for key, values in references.items()},
+                          status, work, material)
         except (AccessError, ValidationError, ValueError, TypeError, OverflowError):
-            return result(empty, {}, _('NTG-Planzeit nicht eindeutig / nicht lesbar'), empty_work)
+            return result(empty, {}, _('NTG-Nachweis nicht eindeutig / nicht lesbar'), empty_work, empty)
 
     def _sab_cabinet_evaluation_dispatch_quantities(self, production):
         """Verify physical and linked delivery quantities independently of valuation."""
@@ -666,8 +728,8 @@ class SaleOrderCabinetEvaluation(models.Model):
             calc = order.sudo().sab_calculation_line_ids.with_env(env)
             calc.check_access('read')
             cabinets = calc.filtered(lambda line: line.line_type == 'cabinet').sorted(key=lambda line: (line.sequence, line.id))
-            ntg_hours, ntg_refs, ntg_status, ntg_work = self._sab_documented_cabinet_plan(
-                order, cabinets, include_work_types=True)
+            ntg_hours, ntg_refs, ntg_status, ntg_work, ntg_material = self._sab_documented_cabinet_plan(
+                order, cabinets, include_work_types=True, include_material_costs=True)
             boms = env['sab.project.bom'].sudo().search([
                 ('order_id', '=', order.id), ('bom_scope', '=', 'cabinet'),
             ]).with_env(env)
@@ -687,6 +749,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                        'production_id': production.id if production else False,
                        'cost_currency': order.company_id.currency_id,
                        'ntg_planned': ntg_hours.get(cabinet.id), 'ntg_reference': ntg_refs.get(cabinet.id, ''),
+                       'ntg_material': ntg_material.get(cabinet.id),
                        'ntg_status': ntg_status, 'finished_value': None, 'native_finished_value': None, 'native_delta': None, 'auxiliary_actual': None, 'other_actual': None,
                        'stock_qty': None, 'delivered_qty': None, 'stock_delta': None, 'delivered_delta': None,
                        'delivery_mode': None, 'delivery_route': _('Kein eindeutiger Liefernachweis'),
@@ -1106,7 +1169,7 @@ class SaleOrderCabinetEvaluation(models.Model):
                       'Nicht zugeordnete Kalkulationswerte und Einkaufsbedarfe sind nicht enthalten. '
                       'Bei einer LV-Kalkulation ohne Verteilerstruktur muss die Zuordnung zuerst geklärt werden.'),
                     gap_table)
-                order.sab_cabinet_evaluation_html = Markup(
+                evaluation = Markup(
                     '<p>%s</p>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s<h4>%s</h4>%s%s<p>%s</p><p>%s</p><p>%s</p>%s<p>%s</p>') % (
                     notice, project_material_comparison, _('Material und Hilfsmaterial (Netto)'),
                     _table([_('Auftrag / Verteiler'), _('Stück'), _('Material-EK Soll'),
@@ -1139,5 +1202,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
                     project_time_comparison,
                     _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Auch technisch vorhandene Stücklistenpositionen ohne Einkaufsbedarfszuordnung erscheinen mit ihrer Bedarfsmenge. Ohne diese Zuordnung bleiben physische Deckung und offene Disposition unbekannt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte zeigen Ursprung und genehmigte NTG getrennt sowie den gemeinsamen Soll-/Ist-Vergleich, sofern die festgeschriebenen Arbeitsartzeiten den dokumentierten NTG-Gesamtzeitwert vollständig erklären. Bei nicht aufgeteilter Zusatzzeit bleibt die Arbeitsart-Abweichung offen; der nachgewiesene NTG-Gesamtzeitwert bleibt erhalten. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
+                order.sab_cabinet_evaluation_html = evaluation + _cabinet_ntg_material_table(rows, total_label)
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

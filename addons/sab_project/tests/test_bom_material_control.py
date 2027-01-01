@@ -5175,6 +5175,7 @@ class TestMaterialControl(TransactionCase):
         original_rows = {row['name']: row for row in order.sudo()._sab_cabinet_evaluation_rows(order.sudo())}
         keys = ('mechanical', 'wiring', 'testing')
         self.assertEqual(tuple(original_rows['UV1']['ntg_' + key] for key in keys), (0, 0, 0))
+        self.assertEqual(original_rows['UV1']['ntg_material'], 0)
         revision.write({'sab_purchase_ntg_approval_reference': 'SYN Arbeitsartzeiten beauftragt'})
         revision.action_sab_purchase_ntg_approve_customer()
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
@@ -5182,6 +5183,14 @@ class TestMaterialControl(TransactionCase):
         rows = {row['name']: row for row in order.sudo()._sab_cabinet_evaluation_rows(order.sudo())}
         self.assertEqual(tuple(rows['UV1']['ntg_' + key] for key in keys), (1, 2, 3))
         self.assertEqual(rows['UV1']['ntg_planned'], 6)
+        delta, = snapshot['lines']
+        self.assertEqual(delta['material_quantity'], 6)
+        expected_ek = order.currency_id.round(delta['material_quantity'] * delta['unit_ek'])
+        self.assertGreater(expected_ek, 0)
+        self.assertEqual(rows['UV1']['ntg_material'], expected_ek)
+        self.assertEqual(rows['UV2']['ntg_material'], 0)
+        self.assertEqual(rows['UV1']['material'], original_rows['UV1']['material'])
+        self.assertEqual(rows['UV2']['material'], original_rows['UV2']['material'])
         for key in keys:
             self.assertEqual(rows['UV1'][key], original_rows['UV1'][key])
             self.assertEqual(rows['UV1'][key + '_with_ntg'], rows['UV1'][key] + rows['UV1']['ntg_' + key])
@@ -5192,6 +5201,20 @@ class TestMaterialControl(TransactionCase):
         uv1, = root.xpath('//table[thead/tr/th[6][normalize-space(.)="Ist gebucht"]]/tbody/tr[contains(td[1], "UV1")]')
         for column, hours in ((8, '1.00 h'), (9, '2.00 h'), (10, '3.00 h')):
             self.assertIn('NTG: ' + hours, uv1.xpath('string(td[%s])' % column))
+        from odoo.addons.sab_project.models.sab_cabinet_evaluation import _money, _documented_cabinet_material_costs
+        material_table, = root.xpath('//table[thead/tr/th[3][normalize-space(.)="Genehmigter NTG-Material-EK"]]')
+        uv1_material, = material_table.xpath('./tbody/tr[contains(td[1], "UV1")]')
+        self.assertEqual(uv1_material.xpath('string(td[3])'), _money(expected_ek, order.currency_id))
+        self.assertEqual(uv1_material.xpath('string(td[4])'),
+                         _money(rows['UV1']['material'] + expected_ek, order.currency_id))
+        self.assertIn(delta['lv_position'], uv1_material.xpath('string(td[5])'))
+        # A missing price is unknown for the affected cabinet, never a zero material cost.
+        broken = deepcopy(snapshot['lines'])
+        broken[0]['unit_ek'] = None
+        cabinet_ids = order.sab_calculation_line_ids.filtered(lambda row: row.line_type == 'cabinet').ids
+        guarded = _documented_cabinet_material_costs(broken, cabinet_ids, order.currency_id)
+        self.assertIsNone(guarded[delta['cabinet_origin_id']])
+        self.assertEqual(sum(value for value in guarded.values() if value is not None), 0)
         self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
 
     def test_cabinet_evaluation_readable_zero_time_and_unassigned_cabinet(self):
@@ -8047,6 +8070,14 @@ class TestMaterialControl(TransactionCase):
         revision.action_sab_purchase_ntg_approve_customer()
         approval = deepcopy(revision.sab_purchase_ntg_approved_snapshot)
         original = revision._sab_ntg_offer_data()['net']
+        delta, = approval['lines']
+        self.assertEqual(delta['kind'], 'quantity')
+        self.assertEqual(delta['material_quantity'], 2)
+        expected_ek = order.currency_id.round(delta['material_quantity'] * delta['unit_ek'])
+        self.assertGreater(expected_ek, 0)
+        row, = order.sudo()._sab_cabinet_evaluation_rows(order.sudo())
+        self.assertEqual(row['ntg_material'], expected_ek)
+        original_material = row['material']
         req = package.purchase_requirement_ids.ensure_one()
         article = self.supplier_product(self.product)
         action = req.action_sab_matrix_review_supplier()
@@ -8058,6 +8089,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, approval)
         self.assertEqual(revision._sab_ntg_offer_data()['net'], original)
         self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        row, = order.sudo()._sab_cabinet_evaluation_rows(order.sudo())
+        self.assertEqual((row['material'], row['ntg_material']), (original_material, expected_ek))
 
     def test_sab_revision_does_not_duplicate_native_sales_lines(self):
         """Base quotation, ordinary revision, then one technical addition for UV4."""
