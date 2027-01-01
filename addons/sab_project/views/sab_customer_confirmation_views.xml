@@ -46,8 +46,12 @@
                         <field name="customer_order_date" readonly="state != 'draft'"/>
                         <field name="customer_order_document_filename" invisible="1"/>
                         <field name="customer_order_document" filename="customer_order_document_filename" readonly="state != 'draft'"/>
+                        <field name="customer_order_scope" readonly="state != 'draft'"/>
+                        <field name="customer_order_scope_valid" invisible="1"/>
+                        <field name="customer_order_net_expected" readonly="1" invisible="not customer_order_scope_valid"/>
                         <field name="customer_order_net" readonly="state != 'draft'"/>
-                        <field name="customer_order_delta" readonly="1"/>
+                        <field name="customer_order_delta" readonly="1" invisible="not customer_order_scope_valid"/>
+                        <div class="text-warning" invisible="customer_order_scope_valid">Dieser Bestellumfang ist ohne getrennt dokumentierte, genehmigte Nachträge nicht verfügbar. Bei älteren Bestätigungen gegebenenfalls eine neue Version erstellen.</div>
                         <field name="customer_order_net_checked" readonly="state != 'draft'"/>
                         <field name="comparison" readonly="state != 'draft'"/>
                         <field name="comparison_note" readonly="state != 'draft'"/>
@@ -95,6 +99,7 @@
                         <h2>Auftragsbestätigung <span t-field="o.name"/></h2>
                         <p t-if="o.state != 'approved'"><strong>ENTWURF – NICHT FREIGEGEBEN</strong></p>
                         <p>Ihre Bestellung: <span t-field="o.customer_reference"/> vom <span t-field="o.customer_order_date"/><br/>Angebot: <span t-out="o.source['offer']"/><br/>Freigabe: <span t-field="o.approved_at"/></p>
+                        <p t-if="o.customer_order_scope == 'main'">Die genannte Kundenbestellung betrifft den Hauptauftrag. Die zusätzlich bestätigten Nachträge sind im nachstehenden Gesamtvertragsstand enthalten.</p>
                         <div t-field="o.preview"/>
                     </div>
                 </t>

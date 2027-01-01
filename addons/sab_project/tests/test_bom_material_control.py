@@ -1925,7 +1925,21 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(doc.customer_order_delta, 1, places=2)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_approve()
-        doc.customer_order_net = expected
+        self.assertEqual(doc.source['main_net'], order.sab_offer_net_total)
+        self.assertEqual(doc.source['approved_ntg_net'], review.sab_purchase_ntg_approved_net)
+        self.assertEqual(doc.source['approved_ntg_count'], 1)
+        doc.customer_order_scope = 'main'
+        self.assertFalse(doc.customer_order_net_checked)
+        self.assertEqual(doc.comparison, 'open')
+        self.assertTrue(doc.customer_order_scope_valid)
+        self.assertEqual(doc.customer_order_net_expected, order.sab_offer_net_total)
+        doc.write({'customer_order_net': order.sab_offer_net_total + 1,
+                   'customer_order_net_checked': True, 'comparison': 'match'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_approve()
+        doc.customer_order_net = order.sab_offer_net_total
+        self.assertAlmostEqual(doc.customer_order_delta, 0, places=2)
+        self.assertEqual(doc.source['net'], expected)
         evidence = b64encode(b'%PDF-1.4\n%%EOF\n')
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.write({'customer_order_document': b64encode(b'invalid')})
@@ -1939,12 +1953,14 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(kind, 'html')
         self.assertIn('UV 66', etree.HTML(markup).xpath('string(.)'))
         self.assertIn('ENTWURF', etree.HTML(markup).xpath('string(.)'))
+        self.assertIn('Hauptauftrag netto:', etree.HTML(markup).xpath('string(.)'))
+        self.assertIn('Genehmigte Nachträge netto:', etree.HTML(markup).xpath('string(.)'))
         with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-test', 'pdf')):
             doc.action_approve()
         self.assertEqual(doc.state, 'approved')
         self.assertEqual(b64decode(doc.pdf), b'%PDF-test')
         self.assertEqual(doc.action_approve()['res_id'], doc.id)
-        for vals in ({'source': {}}, {'pdf': False}, {'customer_order_net': 0}, {'sent_at': fields.Datetime.now()}):
+        for vals in ({'source': {}}, {'pdf': False}, {'customer_order_net': 0}, {'customer_order_scope': 'total'}, {'sent_at': fields.Datetime.now()}):
             with self.assertRaises(AccessError), self.env.cr.savepoint():
                 doc.write(vals)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
@@ -1987,6 +2003,11 @@ class TestMaterialControl(TransactionCase):
         report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_queue_mail()
+        doc.write({'customer_order_scope': 'main', 'customer_order_net_checked': True, 'comparison': 'match'})
+        self.assertFalse(doc.customer_order_scope_valid)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_approve()
+        doc.write({'customer_order_scope': 'total', 'customer_order_net_checked': True, 'comparison': 'match'})
         with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-test', 'pdf')):
             doc.action_approve()
         self.env.user.partner_id.email = 'sender@example.invalid'

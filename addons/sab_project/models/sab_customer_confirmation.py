@@ -20,6 +20,27 @@ GROUPS = 'sales_team.group_sale_manager,base.group_system'
 EVIDENCE_LIMIT = 20 * 1024 * 1024
 
 
+_SPLIT_KEYS = ('main_net', 'approved_ntg_net', 'approved_ntg_count')
+
+
+def _confirmation_sources_match(current, frozen):
+    if current == frozen:
+        return True
+    if any(key in frozen for key in _SPLIT_KEYS) or not all(key in current for key in _SPLIT_KEYS):
+        return False
+    return {key: value for key, value in current.items() if key not in _SPLIT_KEYS} == frozen
+
+
+def _customer_order_expected(source, scope):
+    if scope == 'total':
+        value = source.get('net')
+    elif scope == 'main' and source.get('approved_ntg_count', 0) > 0:
+        value = source.get('main_net')
+    else:
+        return None
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) else None
+
+
 def _check_evidence_values(vals):
     """Check upload envelope only; no rendering, parsing or external transmission."""
     for key in ('customer_order_document', 'send_document', 'ack_document'):
@@ -88,7 +109,11 @@ def _preview(source):
         parts.append(row((item['cabinet'] + ' / ' + item['position'], item['name'] + '\n' + item['reference'],
                           '%g %s' % (item['qty'], item['unit']), _money(item['price'], source),
                           '%g %%' % item['discount'], item['taxes'] or '–', _money(item['net'], source))))
-    parts.append('</tbody></table><p><strong>Netto %s · Steuer %s · Brutto %s</strong></p>' % tuple(
+    parts.append('</tbody></table>')
+    if all(key in source for key in _SPLIT_KEYS):
+        parts.append('<p>Hauptauftrag netto: %s · Genehmigte Nachträge netto: %s</p>' % (
+            escape(_money(source['main_net'], source)), escape(_money(source['approved_ntg_net'], source))))
+    parts.append('<p><strong>Netto %s · Steuer %s · Brutto %s</strong></p>' % tuple(
         escape(_money(source[k], source)) for k in ('net', 'tax', 'gross')))
     parts.append('<p style="white-space:pre-line">Liefertermin: %s\nZahlungsbedingungen: %s\n%s\n%s</p>' % tuple(
         escape(source[k] or 'nicht angegeben') for k in ('delivery_date', 'payment', 'delivery_terms', 'terms')))
@@ -134,6 +159,8 @@ class SaleOrderCustomerConfirmation(models.Model):
         rows = _contract_rows(self, specs)
         if self.currency_id.compare_amounts(sum(r['net'] for r in rows), self.sab_offer_net_total):
             raise ValidationError(_('Die Vertragspositionen stimmen nicht mit der freigegebenen Nettosumme überein.'))
+        main_net = self.currency_id.round(sum(r['net'] for r in rows))
+        approved_ntg_net, approved_ntg_count = 0, 0
         pending, material_ids = [], set()
         for review in reviews.sorted('id'):
             status = _review_overview_status(review, self)
@@ -157,6 +184,8 @@ class SaleOrderCustomerConfirmation(models.Model):
             extra = _contract_rows(review, specs)
             if self.currency_id.compare_amounts(sum(r['net'] for r in extra), review.sab_purchase_ntg_approved_net):
                 raise ValidationError(_('Die genehmigte Nachtragssumme stimmt nicht überein.'))
+            approved_ntg_net += sum(r['net'] for r in extra)
+            approved_ntg_count += 1
             rows.extend(extra)
         delivery_terms = _text(self.sab_delivery_clause) + '\n' + _text(self.sab_transport_text)
         if self.sab_per_slip_delivery and self.sab_later_delivery_price:
@@ -168,6 +197,8 @@ class SaleOrderCustomerConfirmation(models.Model):
                     delivery_date=str(self.commitment_date or ''), payment=(self.payment_term_id.name or '') + ('\n' + _text(self.payment_term_id.note) if self.payment_term_id.note else ''),
                     delivery_terms=delivery_terms.strip(), terms=_text(self.note), pending=pending,
                     currency=self.currency_id.name, digits=self.currency_id.decimal_places, rows=rows,
+                    main_net=main_net, approved_ntg_net=self.currency_id.round(approved_ntg_net),
+                    approved_ntg_count=approved_ntg_count,
                     **{k: self.currency_id.round(sum(r[k] for r in rows)) for k in ('net', 'tax', 'gross')})
 
     def action_sab_customer_confirmation(self):
@@ -209,7 +240,13 @@ class CustomerConfirmation(models.Model):
     customer_order_date = fields.Date(string='Kundenbestelldatum')
     customer_order_document = fields.Binary(string='Original-Kundenbestellung (PDF)', attachment=False)
     customer_order_document_filename = fields.Char()
+    customer_order_scope = fields.Selection([
+        ('total', 'Gesamter Vertragsstand inkl. genehmigter Nachträge'),
+        ('main', 'Nur Hauptauftrag; Nachträge separat beauftragt'),
+    ], string='Umfang der Kundenbestellung', required=True, default='total')
     customer_order_net = fields.Monetary(string='Netto laut Kundenbestellung')
+    customer_order_net_expected = fields.Monetary(string='Erwartetes Netto laut gewähltem Umfang', compute='_compute_preview')
+    customer_order_scope_valid = fields.Boolean(compute='_compute_preview')
     customer_order_net_checked = fields.Boolean(string='Nettobetrag der Kundenbestellung geprüft')
     customer_order_delta = fields.Monetary(string='Abweichung Kundenbestellung / Vertragsstand', compute='_compute_preview')
     comparison = fields.Selection([('open', 'Offene Abweichungen / ungeprüft'), ('match', 'Übereinstimmend'), ('resolved', 'Abweichungen geklärt')], default='open', required=True)
@@ -240,11 +277,19 @@ class CustomerConfirmation(models.Model):
     _unique_version = models.Constraint('UNIQUE(order_id, version)', 'Bestätigungsversion bereits vorhanden.')
     _one_draft = models.UniqueIndex("(order_id) WHERE state = 'draft'")
 
-    @api.depends('source', 'customer_order_net')
+    @api.depends('source', 'customer_order_net', 'customer_order_scope')
     def _compute_preview(self):
         for doc in self:
             doc.preview = _preview(doc.source) if doc.source else False
-            doc.customer_order_delta = doc.customer_order_net - (doc.source or {}).get('net', 0)
+            expected = _customer_order_expected(doc.source or {}, doc.customer_order_scope or 'total')
+            doc.customer_order_scope_valid = expected is not None
+            doc.customer_order_net_expected = expected if expected is not None else 0
+            doc.customer_order_delta = doc.customer_order_net - expected if expected is not None else 0
+
+    @api.onchange('customer_order_scope')
+    def _onchange_customer_order_scope(self):
+        self.customer_order_net_checked = False
+        self.comparison = 'open'
 
     @api.depends('dispatch_mail_id.state')
     def _compute_dispatch_state(self):
@@ -260,7 +305,7 @@ class CustomerConfirmation(models.Model):
         _check_manager(self.env)
         clean = self.sudo().with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
         vals = dict(vals, state='draft', comparison='open', customer_order_date=False,
-                    customer_order_net=0, customer_order_net_checked=False, comparison_note=False,
+                    customer_order_scope='total', customer_order_net=0, customer_order_net_checked=False, comparison_note=False,
                     approved_at=False, approved_by=False, pdf=False, pdf_filename=False,
                     send_note=False, sent_at=False, sent_by=False, ack_note=False, ack_at=False, ack_by=False,
                     dispatch_email=False, dispatch_mail_id=False, dispatch_queued_at=False, dispatch_queued_by=False,
@@ -287,7 +332,7 @@ class CustomerConfirmation(models.Model):
 
     def write(self, vals):
         self._sab_lock()
-        allowed = {'customer_reference', 'customer_order_date', 'customer_order_net', 'customer_order_net_checked', 'comparison', 'comparison_note',
+        allowed = {'customer_reference', 'customer_order_date', 'customer_order_scope', 'customer_order_net', 'customer_order_net_checked', 'comparison', 'comparison_note',
                    'customer_order_document', 'customer_order_document_filename'} if self.state == 'draft' else set()
         if self.state == 'approved' and not self.sent_at:
             allowed.update({'send_note', 'send_document', 'send_document_filename'})
@@ -297,6 +342,10 @@ class CustomerConfirmation(models.Model):
             allowed.update({'ack_note', 'ack_document', 'ack_document_filename'})
         if set(vals) - allowed:
             raise AccessError(_('Festgeschriebene Bestätigungsdaten dürfen nicht geändert werden.'))
+        if 'customer_order_scope' in vals and vals['customer_order_scope'] != self.customer_order_scope:
+            vals = dict(vals)
+            vals.setdefault('customer_order_net_checked', False)
+            vals.setdefault('comparison', 'open')
         _check_evidence_values(vals)
         return super().write(vals)
 
@@ -310,14 +359,15 @@ class CustomerConfirmation(models.Model):
             self._sab_lock()
             if self.state == 'approved':
                 return self._sab_open()
-            if (self.state != 'draft' or not (self.customer_reference or '').strip() or not self.customer_order_date
+            expected = _customer_order_expected(self.source or {}, self.customer_order_scope or 'total')
+            if (self.state != 'draft' or expected is None or not (self.customer_reference or '').strip() or not self.customer_order_date
                     or self.customer_order_date > fields.Date.today() or self.comparison not in ('match', 'resolved')
                     or not self.customer_order_net_checked or not isfinite(self.customer_order_net)
-                    or self.currency_id.compare_amounts(self.customer_order_net, self.source['net'])
+                    or self.currency_id.compare_amounts(self.customer_order_net, expected)
                     or not (self.comparison_note or '').strip() or (self.source['source_ref']
                     and self.source['source_ref'] != self.customer_reference.strip() and self.comparison != 'resolved')):
                 raise ValidationError(_('Kundenbestellung, Datum und geklärten Prüfnachweis ergänzen.'))
-            if self.order_id._sab_confirmation_source(reviews) != self.source:
+            if not _confirmation_sources_match(self.order_id._sab_confirmation_source(reviews), self.source):
                 raise ValidationError(_('Vertragsstand geändert. Entwurf verwerfen und neue Bestätigung erstellen.'))
             super().write({'state': 'approved', 'approved_at': fields.Datetime.now(), 'approved_by': self.env.uid})
             report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
@@ -344,7 +394,7 @@ class CustomerConfirmation(models.Model):
             if self.state != 'approved' or not self.pdf or self.sent_at:
                 raise ValidationError(_('Nur freigegebene, noch nicht versandte Auftragsbestätigungen versenden.'))
             if self.search_count([('order_id', '=', self.order_id.id), ('state', '=', 'approved'),
-                                  ('version', '>', self.version)]) or self.order_id._sab_confirmation_source(reviews) != self.source:
+                                  ('version', '>', self.version)]) or not _confirmation_sources_match(self.order_id._sab_confirmation_source(reviews), self.source):
                 raise ValidationError(_('Vertragsstand geändert oder neuere Freigabe vorhanden. Bitte aktuelle Version prüfen.'))
             raw = (self.dispatch_email or '').strip()
             recipient = email_normalize(raw)

@@ -1201,3 +1201,8 @@ Original-Kundenbestellung, Versandnachweis und Kundenantwort können unmittelbar
 ### 01.01.2027 – .543: kontrollierter AB-Versand
 
 Explizite Einzeladresse, nativer Mailauftrag mit festgeschriebenem PDF, Status und separate SMTP-Quittierung; keine Doppelmail und keine automatische Kundenbestätigung. Native Kandidatenabnahme offen. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_MAIL_19.0.5.178.543.md).
+
+
+### 01.01.2027 – .544: Kundenbestellung getrennt vom genehmigten NTG-Vertragsumfang abgleichen
+
+Die AB erlaubt den ausdrücklichen Abgleich der Original-Kundenbestellung nur mit dem Hauptauftrag, wenn zusätzliche Nachträge bereits getrennt und verbindlich dokumentiert sind. Gesamtvertrag einschließlich NTG bleibt unverändert im archivierten PDF, Haupt-/NTG-Netto werden getrennt ausgewiesen. Ohne dokumentierte Nachträge kein separater Umfang; ungeklärte Betragsdifferenzen bleiben gesperrt. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_SCOPE_19.0.5.178.544.md).
