@@ -1543,14 +1543,14 @@ class TestMaterialControl(TransactionCase):
         self.env.invalidate_all()
         self.assertFalse(_sent_revision(review))
 
-    def _uv66_invoice_fixture(self, *, increase=False):
+    def _uv66_invoice_fixture(self, *, increase=False, delivery_terms=None):
         """One approved revision contains work for both cabinets. No finished-goods stock."""
         from .material_xrechnung import prepare_xrechnung
 
         prepare_xrechnung(self, self.partner)
         for xmlid in ('project.group_project_manager', 'stock.group_stock_manager', 'account.group_account_invoice'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
-        order = self.order(names=('UV 5', 'UV 66'), sab_transport_cost=40)
+        order = self.order(names=('UV 5', 'UV 66'), **(delivery_terms or {'sab_transport_cost': 40}))
         cabinets = self.cabinets(order)
         package = self.package(order, cabinets)
         package.action_release_for_purchase()
@@ -1592,7 +1592,8 @@ class TestMaterialControl(TransactionCase):
         (order | revision).order_line.filtered(lambda r: not r.display_type).product_id.product_tmpl_id.sudo().with_company(
             order.company_id).write({'property_account_income_id': income.id, 'invoice_policy': 'order'})
         contract = order.order_line.filtered(lambda line: not line.display_type)
-        freight = contract.filtered('sab_generated_freight').ensure_one()
+        freight = contract.filtered('sab_generated_freight')
+        self.assertEqual(len(freight), 0 if delivery_terms else 1)
 
         def scope(cabinet):
             header = cabinet.cabinet_line_id
@@ -1833,6 +1834,59 @@ class TestMaterialControl(TransactionCase):
         self.assertAlmostEqual(draft.amount_untaxed, revision.sab_offer_net_total, places=2)
         self.assertEqual(picking.action_sab_bill_delivery()['res_model'], 'sab.dispatch.proposal')
         self.assertEqual(picking.sab_billing_document_id, draft)
+
+    def test_delivery_trip_group_and_extra_invoice(self):
+        order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
+            delivery_terms={'sab_extra_delivery_price': 200})
+        one, two = dispatch(first), dispatch(last)
+        slips = one | two
+        original = order.sab_offer_net_total
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            one.write({'sab_trip_number': 2})
+        slips.action_sab_confirm_trip()
+        self.assertEqual(slips.mapped('sab_trip_number'), [1, 1])
+        self.assertFalse(any(slips.mapped('sab_trip_billable')))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            two.action_sab_bill_trip()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            one.action_sab_confirm_trip()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            one.action_sab_undo_trip()
+        slips.action_sab_undo_trip()
+        one.action_sab_confirm_trip()
+        two.action_sab_confirm_trip()
+        self.assertTrue(two.sab_trip_billable)
+        self.assertEqual(order._sab_trip_extra_net(), 200)
+        draft = self.env['account.move'].browse(two.action_sab_bill_trip()['res_id'])
+        self.assertEqual((draft.state, draft.amount_untaxed), ('draft', 200))
+        self.assertEqual(two.action_sab_bill_trip()['res_id'], draft.id)
+        self.assertFalse(draft.invoice_line_ids.sale_line_ids)
+        self.assertEqual(order._sab_trip_history()[1:], (0, True))
+        self.assertEqual(order.sab_offer_net_total, original)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            two.action_sab_undo_trip()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            draft.invoice_line_ids.write({'price_unit': 210})
+            draft.action_post()
+        draft.action_post()
+        self.assertEqual(order._sab_trip_history(), (draft, 200, False))
+        self.assertEqual(two.action_sab_bill_trip()['res_id'], draft.id)
+        self.assertFalse(two.sab_trip_billable)
+        self.assertEqual(slips.mapped('sab_billing_status'), ['open', 'open'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            draft.copy()
+
+    def test_delivery_trip_two_included(self):
+        order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
+            delivery_terms={'sab_included_deliveries': 2, 'sab_extra_delivery_price': 150})
+        one, two = dispatch(first), dispatch(last)
+        one.action_sab_confirm_trip()
+        two.action_sab_confirm_trip()
+        self.assertEqual(two.sab_trip_number, 2)
+        self.assertFalse(two.sab_trip_billable)
+        self.assertEqual(order._sab_trip_extra_net(), 0)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            two.action_sab_bill_trip()
 
     def test_uv66_delivery_ntg_then_final(self):
         """A single picking bills its own base, extra and quantity delta. Only UV 5 and freight remain."""

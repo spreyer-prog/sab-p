@@ -121,5 +121,13 @@ def cabinet_revenue(order, cabinet_ids):
     if (currency.compare_amounts(net, statement['net'])
             or currency.compare_amounts(net, sum(amounts.values()) + unassigned)):
         raise ValidationError(_('Die Verteilersummen stimmen nicht mit dem gebuchten Netto überein.'))
+    trips, trip_net, trip_pending = order._sab_trip_history()
+    if trips & posted:
+        raise ValidationError(_('Doppelte Zuordnung einer Transportrechnung.'))
+    posted |= trips
+    net = currency.round(net + trip_net)
+    unassigned = currency.round(unassigned + trip_net)
+    complete = complete and not trips
+    pending = pending or trip_pending
     return dict(by_cabinet=amounts, net=net, unassigned=unassigned, count=len(posted),
-                complete=complete, pending=pending, references=', '.join(row['move'].name for row in statement['rows']))
+                complete=complete, pending=pending, references=', '.join(posted.mapped('name')))

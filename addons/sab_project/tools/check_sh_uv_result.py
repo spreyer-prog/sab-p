@@ -38,7 +38,7 @@ item=new('sab.calculation.item',name=tag+' Baugruppe',quotation_text='Testbaugru
 P=new('project.project',name=tag,company_id=C.id,partner_id=b.id)
 pr=E['product.pricelist'].search([('company_id','=',C.id),('currency_id','=',C.currency_id.id)],limit=1)
 assert pr
-O=new('sale.order',company_id=C.id,pricelist_id=pr.id,partner_id=b.id,sab_project_id=P.id,client_order_ref=tag,sab_calculation_source='schematic',sab_hourly_rate=94.95,sab_vat_rate=19,sab_additional_order_factor=1.15)
+O=new('sale.order',company_id=C.id,pricelist_id=pr.id,partner_id=b.id,sab_project_id=P.id,client_order_ref=tag,sab_calculation_source='schematic',sab_hourly_rate=94.95,sab_vat_rate=19,sab_additional_order_factor=1.15,sab_extra_delivery_price=200)
 for i,n in enumerate(['UV 5','UV 66']):
     for j,d in enumerate([dict(line_type='cabinet',description=n),dict(calculation_item_id=item.id,quantity=3),dict(line_type='cabinet_end')]):
         new('sab.offer.calculation.line',order_id=O.id,sequence=100*i+10*j+10,**d)
@@ -293,6 +293,31 @@ try:
             current = O._sab_cabinet_evaluation_rows(O)
             return project_results(O, O, current, gaps, O._sab_cabinet_evaluation_project_time_gaps(current))
 
+        notes.action_sab_confirm_trip()
+        assert notes.mapped('sab_trip_number') == [1, 1]
+        assert fresh_result() == summary
+        notes.action_sab_undo_trip()
+        for slip in notes:
+            slip.action_sab_confirm_trip()
+        assert notes.mapped('sab_trip_number') == [1, 2]
+        charge = E['account.move'].browse(notes[1].action_sab_bill_trip()['res_id'])
+        assert charge.state == 'draft' and charge.amount_untaxed == 200 and charge.amount_tax == 38
+        assert notes[1].action_sab_bill_trip()['res_id'] == charge.id
+        check(fresh_result()['project']['net'], 4191.38, 'Fahrt im Entwurf')
+        charge.action_post()
+        assert charge.state == 'posted'
+        billed = fresh_result()
+        assert billed['rows'] == summary['rows']
+        check(billed['project']['net'], 4391.38, 'Zusatzfahrt gebucht')
+        check(billed['project']['result'], 3980.38, 'Ergebnis mit Zusatzfahrt')
+        assert O._sab_settled_delivery_statement()['remaining'] == 0
+        print('SAB_UV_TRIP_PASS shared, separate, draft, posted, project, no duplicate', flush=True)
+        raise _UndoProbe()
+except _UndoProbe:
+    pass
+assert fresh_result() == summary
+try:
+    with E.cr.savepoint():
         general = E['sab.time.entry'].create(dict(project_id=P.id, activity_type='travel', hours=1.5,
                                                    hourly_cost=80, name=tag+' Fahrt'))
         general.action_confirm()

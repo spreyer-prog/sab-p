@@ -383,10 +383,6 @@ class SaleOrder(models.Model):
 
     def _sab_check_offer_header_write(self, vals):
         _check_offer_release_metadata_write(self, vals)
-        if {"sab_delivery_terms_active", "sab_included_deliveries", "sab_extra_delivery_price",
-                "sab_transport_text"}.intersection(vals) and any(
-                o.sab_purchase_ntg_review or o.state not in ("draft", "sent") for o in self):
-            raise ValidationError(_("Die Liefervereinbarung ist im Hauptangebot festgeschrieben."))
         if self._sab_released_offer_protected_fields().intersection(vals) and any(
             order.sab_offer_release_state == "released" for order in self
         ):
@@ -396,6 +392,10 @@ class SaleOrder(models.Model):
                     "Bitte für Änderungen eine neue Revision anlegen."
                 )
             )
+        if {"sab_delivery_terms_active", "sab_included_deliveries", "sab_extra_delivery_price",
+                "sab_transport_text"}.intersection(vals) and any(
+                o.sab_purchase_ntg_review or o.state not in ("draft", "sent") for o in self):
+            raise ValidationError(_("Die Liefervereinbarung ist im Hauptangebot festgeschrieben."))
 
     def write(self, vals):
         if "sab_additional_order_factor" in vals:
