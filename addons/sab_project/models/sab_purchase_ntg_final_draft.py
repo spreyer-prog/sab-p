@@ -382,6 +382,8 @@ class SaleOrderPurchaseNtgFinalDraft(models.Model):
         'sab_purchase_ntg_review_ids.sab_purchase_ntg_review', 'sab_purchase_ntg_review_ids.sab_purchase_ntg_approved_snapshot',
         'sab_purchase_ntg_open_count', 'sab_purchase_ntg_stale_count', 'sab_purchase_ntg_documented_current_net',
         'order_line.price_subtotal', 'order_line.display_type', 'order_line.is_downpayment',
+        'sab_trip_slip_ids.sab_trip_number', 'sab_trip_slip_ids.state', 'sab_later_delivery_price',
+        'sab_included_deliveries', 'sab_extra_delivery_price', 'sab_per_slip_delivery',
         *_HISTORY_MOVE_PATHS, *_HISTORY_DEPENDS)
     @api.depends_context('uid', 'company')
     def _compute_sab_ntg_history_totals(self):

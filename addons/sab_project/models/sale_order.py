@@ -401,7 +401,8 @@ class SaleOrder(models.Model):
                 o.sab_purchase_ntg_review or o.state not in ("draft", "sent") for o in self):
             raise ValidationError(_("Die Liefervereinbarung ist im Hauptangebot festgeschrieben."))
         if (("sab_delivery_terms_active" in vals and not vals["sab_delivery_terms_active"])
-                or ("sab_per_slip_delivery" in vals and not vals["sab_per_slip_delivery"])):
+                or ("sab_per_slip_delivery" in vals and not vals["sab_per_slip_delivery"]
+                    and not vals.get("sab_transport_cost"))):
             if any(o.sab_per_slip_delivery and o.sab_project_id for o in self):
                 raise ValidationError(_("Die Transportzeile gehört zum Angebot und kann nicht entfernt werden."))
 

@@ -217,9 +217,15 @@ class DeliveryPriceConfirm(models.TransientModel):
 class DeliveryChargeLine(models.Model):
     _inherit = 'account.move.line'
 
-    sab_delivery_charge = fields.Boolean(string='Transportkosten je Lieferschein', copy=True)
+    sab_delivery_charge = fields.Boolean(string='Transportkosten je Lieferschein', readonly=True, copy=True)
     sab_charge_slip_ids = fields.Many2many('stock.picking', 'sab_charge_slip_rel', 'line_id', 'picking_id',
-                                            string='Abgerechnete Zusatzlieferungen', copy=True, check_company=True)
+                                            string='Abgerechnete Zusatzlieferungen', readonly=True, copy=True, check_company=True)
+
+    def write(self, vals):
+        if {'sab_delivery_charge', 'sab_charge_slip_ids'}.intersection(vals) and any(
+                move.state == 'posted' or move.posted_before for move in self.sudo().move_id):
+            raise ValidationError(_('Die Zuordnung gebuchter Transportkosten ist unveränderlich.'))
+        return super().write(vals)
 
     def _sab_check_delivery_charge(self, order, expected=None):
         self.ensure_one()
@@ -246,11 +252,22 @@ class DeliveryChargeInvoice(models.Model):
     _inherit = 'account.move'
 
     def _post(self, soft=True):
+        seen = set()
         for move in self:
             rows = move.invoice_line_ids.filtered(lambda row: row.sab_delivery_charge or row.sab_charge_slip_ids)
+            original = move.reversed_entry_id if move.move_type == 'out_refund' else move
+            if move.move_type == 'out_refund' and original.sudo().invoice_line_ids.sab_charge_slip_ids:
+                # A reversal must restore the exact set of charged deliveries only once.
+                if len(rows) != 1 or original.id in seen:
+                    raise ValidationError(_('Transportkosten der Gutschrift fehlen oder sind doppelt.'))
+                seen.add(original.id)
+                _acquire_billing_gates(self.env.cr, original.sudo().invoice_line_ids.sab_charge_slip_ids.sab_dispatch_order_id.ids)
+                if self.sudo().search_count([('reversed_entry_id', '=', original.id), ('id', '!=', move.id),
+                                             ('state', '!=', 'cancel'), ('move_type', '=', 'out_refund'),
+                                             ('invoice_line_ids.sab_delivery_charge', '=', True)]):
+                    raise ValidationError(_('Zu diesen Transportkosten gibt es bereits eine Gutschrift.'))
             if not rows:
                 continue
-            original = move.reversed_entry_id if move.move_type == 'out_refund' else move
             order = original.sab_purchase_ntg_final_origin_id or original.sab_invoice_cabinet_picking_id.sab_dispatch_order_id
             if not order or len(rows) != 1 or move.move_type not in ('out_invoice', 'out_refund'):
                 raise ValidationError(_('Transportkosten nur über die Lieferscheinabrechnung buchen.'))

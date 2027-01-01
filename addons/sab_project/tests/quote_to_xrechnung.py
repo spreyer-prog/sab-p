@@ -230,6 +230,10 @@ def run_quote_to_commissioned_output_xrechnung(self, *, direct_dispatch=False, s
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             picking.action_sab_dispatch_proposal()
         picking.action_sab_confirm_direct_delivery()
+        if not seed:
+            self.assertEqual(picking.sab_trip_number, 1)
+            self.assertEqual(order._sab_trip_extra_net(), 0)
+            self.assertFalse(picking._sab_delivery_charge(order))
         for job in jobs:
             self.assertFalse(job._sab_finished_output_move())
     else:

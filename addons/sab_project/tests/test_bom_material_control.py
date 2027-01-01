@@ -1909,6 +1909,9 @@ class TestMaterialControl(TransactionCase):
             draft.action_post()
         draft.action_post()
         self.assertEqual(two.sab_billing_status, 'posted')
+        for change in ({'sab_charge_slip_ids': [Command.clear()]}, {'sab_delivery_charge': False}):
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                charge.write(change)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             two.action_sab_invoice_selection()
         total = scope(first)[1]+scope(last)[1]+200
@@ -1942,6 +1945,18 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(final._sab_offer_invoice_layout()['freight_net'], 150)
         final.action_sab_book_ntg_final()
         self.assertAlmostEqual(final.amount_untaxed+draft.amount_untaxed, total, places=2)
+        wizard = self.env['account.move.reversal'].sudo().with_context(
+            active_model='account.move', active_ids=final.ids).create({
+                'move_ids': [Command.set(final.ids)], 'company_id': final.company_id.id,
+                'journal_id': final.journal_id.id, 'reason': 'SYN Abschluss mit Anlieferung',
+                'date': final.invoice_date or final.date})
+        correction = self.env['account.move'].sudo().browse(wizard.refund_moves()['res_id'])
+        self.assertEqual(correction.invoice_line_ids.sab_charge_slip_ids, two)
+        correction.action_post()
+        self.assertEqual(correction.state, 'posted')
+        self.assertEqual(correction.amount_untaxed, final.amount_untaxed)
+        self.assertEqual(one.sab_billing_status, 'posted')
+        self.assertEqual(two.sab_billing_status, 'review')
 
     def test_delivery_trip_two_included(self):
         order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
@@ -2157,7 +2172,7 @@ class TestMaterialControl(TransactionCase):
 
     def _check_direct_delivery_last_unaffected_with_mixed_ntg(self, *, freight=0):
         order, approved_cabinet, approved, approved_source = self._single_dispatch_supplement(
-            names=('UV1', 'UV2', 'UV3'), sab_transport_cost=freight)
+            names=('UV1', 'UV2', 'UV3'), sab_transport_cost=freight, sab_included_deliveries=3)
         approved.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt UV3'})
         approved.action_sab_purchase_ntg_approve_customer()
         cabinets = self.cabinets(order)
@@ -2266,7 +2281,7 @@ class TestMaterialControl(TransactionCase):
             prepare_xrechnung(self, self.partner)
             self.partner.vat = 'DE100007911'
         order, cabinet, review, source = self._single_dispatch_supplement(
-            names=('UV1', 'UV2'), sab_transport_cost=freight)
+            names=('UV1', 'UV2'), sab_transport_cost=freight, sab_included_deliveries=2)
         if not pending:
             review.write({'sab_purchase_ntg_approval_reference': 'SYN Kunde bestätigt Nachtrag UV2'})
             review.action_sab_purchase_ntg_approve_customer()
@@ -7544,7 +7559,7 @@ class TestMaterialControl(TransactionCase):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
         from .material_xrechnung import assert_xrechnung, prepare_xrechnung
         prepare_xrechnung(self, self.partner)
-        order = self.order(names=('UV1', 'UV2', 'UV3'), sab_transport_cost=freight)
+        order = self.order(names=('UV1', 'UV2', 'UV3'), sab_transport_cost=freight, sab_included_deliveries=2)
         cabinets = self.cabinets(order)
         package = self.package(order, cabinets)
         package.action_release_for_purchase()
@@ -7869,6 +7884,7 @@ class TestMaterialControl(TransactionCase):
         self.partner.vat = 'DE100007911'
         order = self.env['sale.order'].create({
             'partner_id': self.partner.id, 'sab_project_id': self.project.id,
+            'sab_included_deliveries': 2 if split else 1,
             'sab_calculation_source': 'schematic', 'client_order_ref': 'SYN-REGULAER-UV1'})
         self.env['sab.offer.calculation.line'].create([
             {'order_id': order.id, 'line_type': 'cabinet', 'description': 'UV1', 'sequence': 10,
