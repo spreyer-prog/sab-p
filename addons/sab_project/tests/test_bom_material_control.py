@@ -5389,9 +5389,18 @@ class TestMaterialControl(TransactionCase):
             self.assertIn('Verteiler gesamt (zugeordnet)', html)
             root = etree.HTML(str(html))
             totals = root.xpath('//table/tbody/tr[td[1][normalize-space(.)="Verteiler gesamt (zugeordnet)"]]')
-            self.assertEqual(len(totals), 3)
+            expected_headers = ['Bestell-EK Ist', 'Lagerstückzahl', 'Soll inkl. NTG',
+                                'Genehmigter NTG-Material-EK']
+            self.assertEqual(len(totals), len(expected_headers))
             self.assertTrue(all('Verteiler gesamt (zugeordnet)' == row.xpath('string(td[1])')
                                 for row in totals))
+            for header in expected_headers:
+                tables = root.xpath('//table[thead/tr/th[normalize-space(.)=$header]]',
+                                    header=header)
+                self.assertEqual(len(tables), 1, header)
+                self.assertEqual(len(tables[0].xpath(
+                    './tbody/tr[td[1][normalize-space(.)="Verteiler gesamt (zugeordnet)"]]')),
+                    1, header)
         self.assertEqual(len(package.purchase_requirement_ids), 2)
         self.assertFalse(reqs.odoo_purchase_line_id)
 
