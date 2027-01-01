@@ -118,6 +118,25 @@ class PurchaseVarianceAndTimeEvidence(unittest.TestCase):
             self.assertIn('vergleichbar', fn([row(60, 60), bad], eur))
         self.assertIn('vergleichbar', fn([], eur))
 
+    def test_purchase_variance_with_documented_ntg_reference(self):
+        fn = self.helpers()['_purchase_variance_text']
+        eur = SimpleNamespace(id=1, name='EUR', decimal_places=2)
+        usd = SimpleNamespace(id=2, name='USD', decimal_places=2)
+
+        def row(**kw):
+            return dict(currency=eur, cost_currency=eur, ordered=150, material=60,
+                        ntg_material=78, uncertain=False, incomplete=False) | kw
+
+        self.assertEqual(fn([row()], eur), '+90,00 EUR')
+        self.assertEqual(fn([row()], eur, include_ntg=True), '+12,00 EUR')
+        self.assertEqual(fn([row(ordered=138)], eur, include_ntg=True), '0,00 EUR')
+        self.assertEqual(fn([row(ordered=130)], eur, include_ntg=True), '-8,00 EUR')
+        self.assertEqual(fn([row(), row(ordered=60, ntg_material=0)], eur, include_ntg=True), '+12,00 EUR')
+        for bad in (row(ntg_material=None), row(ntg_material=-1), row(ntg_material=float('nan')),
+                    row(ntg_material=True), row(incomplete=True), row(uncertain=True),
+                    row(currency=usd), row(cost_currency=usd), row(ordered=None)):
+            self.assertIn('vergleichbar', fn([row(), bad], eur, include_ntg=True))
+
     def test_readable_zero_hours_and_open_times(self):
         fn = self.helpers()['_cabinet_time_totals']
         self.assertEqual(fn([], []), dict(actual=0, draft=0, actual_mechanical=0,

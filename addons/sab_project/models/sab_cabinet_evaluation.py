@@ -150,7 +150,7 @@ def _documented_cabinet_material_costs(entries, cabinet_ids, currency):
     return result
 
 
-def _cabinet_ntg_material_table(rows, total_label):
+def _cabinet_ntg_material_table(rows, total_label, *, gaps=False):
     """Keep the additional, documented material reference separate from actual costs."""
     def combined(row):
         return _sum_known((row['material'], row['ntg_material']))
@@ -159,22 +159,35 @@ def _cabinet_ntg_material_table(rows, total_label):
         return _currency_total_text(rows, 'currency', lambda members, currency:
             _subtotal_text((value(row) for row in members), lambda amount: _money(amount, currency)))
 
+    def variance(members, currency):
+        if gaps:
+            return _('Nicht vergleichbar (nicht zugeordnete Projektpositionen)')
+        return _purchase_variance_text(members, currency, include_ntg=True)
+
     details = [('%s / %s' % (row['order'], row['name']),
                 _money(row['material'], row['currency']),
                 _money(row['ntg_material'], row['currency']),
                 _money(combined(row), row['currency']),
-                row['ntg_reference'], row['ntg_status']) for row in rows]
+                row['ntg_reference'], row['ntg_status'],
+                _cost_status(row['ordered'], row['uncertain'], row['incomplete'], row['cost_currency']),
+                _purchase_variance_text([row], row['cost_currency'], include_ntg=True)) for row in rows]
     if rows:
         details.append((total_label, total(lambda row: row['material']),
-                        total(lambda row: row['ntg_material']), total(combined), '', ''))
+                        total(lambda row: row['ntg_material']), total(combined), '', '',
+                        _currency_total_text(rows, 'cost_currency', _ordered_purchase_total_text),
+                        _currency_total_text(rows, 'cost_currency', variance)))
     return Markup('<h4>%s</h4><p>%s</p>%s') % (
         _('Material-EK: dokumentierte Nachträge'),
         _('Materialmenge mal festgeschriebener Netto-EK aus dem genehmigten Nachtragsnachweis. '
           'Offene Nachträge sind nicht enthalten. Die Summe ist eine zusätzliche Kostenreferenz, '
-          'kein Bestell-, Verbrauchs- oder Lagerwert. Der ursprüngliche Sollvergleich bleibt unverändert.'),
+          'kein Bestell-, Verbrauchs- oder Lagerwert. Der ursprüngliche Sollvergleich bleibt unverändert. '
+          'Der zusätzliche Bestell-EK-Vergleich setzt vollständige, eindeutige Beschaffung und gleiche '
+          'Währung voraus. Lagerdeckung kann den Bestell-EK reduzieren; eine Materialkostenersparnis '
+          'oder vollständige Nachtragskalkulation wird daraus nicht abgeleitet.'),
         _table([_('Auftrag / Verteiler'), _('Material-EK Ursprung'),
                 _('Genehmigter NTG-Material-EK'), _('Ursprung + genehmigter NTG-Material-EK'),
-                _('Nachtragsbezug'), _('Nachtragsstand')], details))
+                _('Nachtragsbezug'), _('Nachtragsstand'), _('Bestell-EK Ist'),
+                _('Bestell-EK minus dokumentierte Materialreferenz')], details))
 
 
 def _time_variance(planned, actual):
@@ -259,16 +272,18 @@ def _open_purchase_value_text(details, currency, uncertain=False, *, value_key='
     return value
 
 
-def _purchase_variance_text(rows, currency):
+def _purchase_variance_text(rows, currency, *, include_ntg=False):
     """Compare only complete, proven purchase totals in the offer currency."""
     if not rows or any(row['currency'].id != currency.id or row['cost_currency'].id != currency.id for row in rows):
         return _('Nicht vergleichbar (Währung oder Umfang)')
     if any(row['uncertain'] or row['incomplete'] for row in rows):
         return _('Noch nicht vergleichbar (Beschaffung / Zuordnung offen)')
-    amounts = [row['ordered'] for row in rows] + [row['material'] for row in rows]
+    keys = ('ordered', 'material', 'ntg_material') if include_ntg else ('ordered', 'material')
+    amounts = [row.get(key) for row in rows for key in keys]
     if any(type(value) not in (int, float) or not isfinite(value) or value < 0 for value in amounts):
         return _('Nicht vergleichbar (EK-Nachweis fehlt)')
-    delta = _sum_known(row['ordered'] - row['material'] for row in rows)
+    delta = _sum_known(row['ordered'] - row['material'] - (row['ntg_material'] if include_ntg else 0)
+                       for row in rows)
     if delta is None:
         return _('Nicht vergleichbar (EK-Nachweis fehlt)')
     return ('+' if delta > 0 else '') + _money(delta, currency)
@@ -1202,6 +1217,6 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
                     project_time_comparison,
                     _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Auch technisch vorhandene Stücklistenpositionen ohne Einkaufsbedarfszuordnung erscheinen mit ihrer Bedarfsmenge. Ohne diese Zuordnung bleiben physische Deckung und offene Disposition unbekannt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte zeigen Ursprung und genehmigte NTG getrennt sowie den gemeinsamen Soll-/Ist-Vergleich, sofern die festgeschriebenen Arbeitsartzeiten den dokumentierten NTG-Gesamtzeitwert vollständig erklären. Bei nicht aufgeteilter Zusatzzeit bleibt die Arbeitsart-Abweichung offen; der nachgewiesene NTG-Gesamtzeitwert bleibt erhalten. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
-                order.sab_cabinet_evaluation_html = evaluation + _cabinet_ntg_material_table(rows, total_label)
+                order.sab_cabinet_evaluation_html = evaluation + _cabinet_ntg_material_table(rows, total_label, gaps=bool(gaps))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')

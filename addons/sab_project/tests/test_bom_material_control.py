@@ -5208,6 +5208,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(uv1_material.xpath('string(td[4])'),
                          _money(rows['UV1']['material'] + expected_ek, order.currency_id))
         self.assertIn(delta['lv_position'], uv1_material.xpath('string(td[5])'))
+        self.assertIn('Noch nicht vergleichbar', uv1_material.xpath('string(td[8])'))
         # A missing price is unknown for the affected cabinet, never a zero material cost.
         broken = deepcopy(snapshot['lines'])
         broken[0]['unit_ek'] = None
@@ -5508,6 +5509,7 @@ class TestMaterialControl(TransactionCase):
             from odoo.addons.sab_project.models.sab_bom_material_comparison import _money
             currency = order.company_id.currency_id
             self.assertEqual(_purchase_variance_text(rows, currency), _money(0, currency))
+            self.assertEqual(_purchase_variance_text(rows, currency, include_ntg=True), _money(0, currency))
             self.assertEqual(_open_purchase_value_text(details, currency, value_key='received_value'),
                              _money(received * 10, currency))
             action = order.action_sab_cabinet_evaluation_requirements()
