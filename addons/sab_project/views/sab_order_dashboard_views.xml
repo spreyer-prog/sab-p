@@ -208,6 +208,16 @@
                     <button name="action_sab_vendor_contact" type="object" string="Jetzt ergänzen" class="btn-link"/>
                 </div>
             </xpath>
+            <xpath expr="//sheet" position="before">
+                <div class="alert alert-info" role="status" groups="sab_project.group_sab_purchasing,base.group_system"
+                     invisible="not sab_is_suite_order or state == 'cancel' or sab_order_dispatch_state != 'pending'">
+                    Die Bestellung ist freigegeben und in der Versandwarteschlange. Der Wareneingang bleibt bis zum bestätigten Versand gesperrt.
+                </div>
+                <div class="alert alert-warning" role="alert" groups="sab_project.group_sab_purchasing,base.group_system"
+                     invisible="not sab_is_suite_order or state == 'cancel' or sab_order_dispatch_state != 'failed'">
+                    Kein bestätigter Versandnachweis. Bitte vor einem erneuten Bestellen prüfen, ob der Lieferant die E-Mail bereits erhalten hat. Es wird nicht automatisch erneut bestellt.
+                </div>
+            </xpath>
             <xpath expr="//sheet/group[1]//field[@name='partner_id'][1]" position="attributes">
                 <attribute name="invisible" add="sab_is_suite_order and sab_supplier_id" separator=" or "/>
                 <attribute name="readonly" add="sab_is_suite_order and sab_supplier_id" separator=" or "/>

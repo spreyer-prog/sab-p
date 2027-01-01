@@ -2213,11 +2213,16 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
 
     def test_free_stock_dashboard_dispatch_to_two_receipts(self):
         """A project-free order leaves the dashboard through its actual dispatch callback."""
+        from email.parser import BytesParser
+        from email.policy import default
+        from smtplib import SMTP
         from unittest.mock import patch
+        from .smtp_loopback import capture_smtp
         from ..models.sab_vendor_contact import DEV_KEY, _development
 
         self.supplier.partner_id.write({
             'street': 'Testweg 1', 'zip': '12345', 'city': 'Teststadt',
+            'email': 'supplier@example.invalid',
             'country_id': self.env.ref('base.de').id,
             'property_supplier_payment_term_id': self.env.ref('account.account_payment_term_immediate').id,
         })
@@ -2236,8 +2241,9 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
         self.assertAlmostEqual(order.amount_untaxed, 50.0, places=2)
         choice = order.with_context(sab_order_dashboard=True).action_sab_choose_order()
         wizard = self.env[choice['res_model']].browse(choice['res_id'])
-        # Use the normal order validation, outbox, attachment binding and status callback.
-        # Neither an SMTP request nor a direct write to the order's sent flag is needed.
+        # Use the normal order validation and attachment binding. Intercept only
+        # scheduling (test transactions cannot commit) and the existing synthetic PDF fixture.
+        # The native transport below must actually hand the MIME message to loopback SMTP.
         with (
             patch.object(type(self.env['ir.actions.report']), '_render_qweb_pdf',
                          return_value=(b'%PDF-1.4 SYN', 'pdf')),
@@ -2249,13 +2255,35 @@ class TestSabStandardPurchaseBridge(AccountTestInvoicingCommon):
             self.assertFalse(order.sab_order_sent_at)
             mail = order.sudo().sab_order_mail_id
             self.assertEqual(mail._prepare_outgoing_list()[0]['email_to_normalized'], [inbox])
-            mail.write({'state': 'sent'})
-            mail._postprocess_sent_message([], [inbox])
-            self.assertEqual(order.sab_dashboard_status_code, 'ordered')
-            self.assertTrue(order.sab_order_sent_at)
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 wizard.action_mail()
             outbox.assert_called_once()
+
+        with capture_smtp(inbox) as (port, deliveries), SMTP(
+            '127.0.0.1', port, local_hostname='localhost', timeout=5
+        ) as smtp:
+            # The real native _send path is enabled only with the preconnected
+            # loopback session; any attempt to open another connection fails.
+            with (
+                patch.object(type(self.env['ir.mail_server']), '_disable_send', return_value=False),
+                patch.object(type(self.env['ir.mail_server']), '_connect__',
+                             side_effect=AssertionError('External SMTP forbidden in this test')),
+            ):
+                mail._send(raise_exception=True, smtp_session=smtp)
+        self.assertEqual(len(deliveries), 1)
+        self.assertEqual(deliveries[0][1], (inbox.encode('ascii'),))
+        message = BytesParser(policy=default).parsebytes(deliveries[0][2])
+        attachments = list(message.iter_attachments())
+        self.assertEqual(len(attachments), 1)
+        self.assertEqual(attachments[0].get_content_type(), 'application/pdf')
+        self.assertEqual(attachments[0].get_payload(decode=True), b'%PDF-1.4 SYN')
+        self.assertEqual(mail.state, 'sent')
+        self.assertEqual(order.sab_dashboard_status_code, 'ordered')
+        self.assertTrue(order.sab_order_sent_at)
+        with patch.object(type(self.env['mail.mail']), 'send_after_commit') as outbox:
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                wizard.action_mail()
+            outbox.assert_not_called()
 
         for idx, status in enumerate(('partial', 'completed'), 1):
             receipt = self.env['sab.receipt.entry'].browse(order.action_sab_receipt_entry()['res_id'])
