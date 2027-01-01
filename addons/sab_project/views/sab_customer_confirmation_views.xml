@@ -52,6 +52,7 @@
                         <field name="customer_order_net" readonly="state != 'draft'"/>
                         <field name="customer_order_delta" readonly="1" invisible="not customer_order_scope_valid"/>
                         <div class="text-warning" invisible="customer_order_scope_valid">Dieser Bestellumfang ist ohne getrennt dokumentierte, genehmigte Nachträge nicht verfügbar. Bei älteren Bestätigungen gegebenenfalls eine neue Version erstellen.</div>
+                        <div class="text-warning" invisible="state != 'draft' or customer_order_net_checked">Kundenbestellung und Nachweis abgleichen. Nach einer Änderung der Bestelldaten muss der Abgleich erneut bestätigt werden.</div>
                         <field name="customer_order_net_checked" readonly="state != 'draft'"/>
                         <field name="comparison" readonly="state != 'draft'"/>
                         <field name="comparison_note" readonly="state != 'draft'"/>
@@ -100,6 +101,7 @@
                         <p t-if="o.state != 'approved'"><strong>ENTWURF – NICHT FREIGEGEBEN</strong></p>
                         <p>Ihre Bestellung: <span t-field="o.customer_reference"/> vom <span t-field="o.customer_order_date"/><br/>Angebot: <span t-out="o.source['offer']"/><br/>Freigabe: <span t-field="o.approved_at"/></p>
                         <p t-if="o.customer_order_scope == 'main'">Die genannte Kundenbestellung betrifft den Hauptauftrag. Die zusätzlich bestätigten Nachträge sind im nachstehenden Gesamtvertragsstand enthalten.</p>
+                        <p>Netto der oben genannten Kundenbestellung: <span t-field="o.customer_order_net"/></p>
                         <div t-field="o.preview"/>
                     </div>
                 </t>

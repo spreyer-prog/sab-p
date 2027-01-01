@@ -23,6 +23,34 @@ EVIDENCE_LIMIT = 20 * 1024 * 1024
 _SPLIT_KEYS = ('main_net', 'approved_ntg_net', 'approved_ntg_count')
 
 
+_REVIEW_INPUTS = (
+    'customer_reference', 'customer_order_date', 'customer_order_scope',
+    'customer_order_net', 'customer_order_document', 'customer_order_document_filename',
+)
+
+
+def _review_input_value(key, value):
+    if key == 'customer_order_net':
+        return value or 0
+    if key == 'customer_order_document' and isinstance(value, bytes):
+        return value.decode('ascii')
+    return str(value) if value else ''
+
+
+def _reset_comparison_on_change(vals, current):
+    if not any(_review_input_value(key, vals[key]) != _review_input_value(key, current[key])
+               for key in _REVIEW_INPUTS if key in vals):
+        return vals
+    clean = dict(vals)
+    if not (clean.get('customer_order_net_checked') is True
+            and clean.get('comparison') in ('match', 'resolved')
+            and (clean.get('comparison_note') or '').strip()):
+        clean['customer_order_net_checked'] = False
+        clean['comparison'] = 'open'
+    clean.setdefault('comparison_note', False)
+    return clean
+
+
 def _confirmation_sources_match(current, frozen):
     if current == frozen:
         return True
@@ -286,10 +314,11 @@ class CustomerConfirmation(models.Model):
             doc.customer_order_net_expected = expected if expected is not None else 0
             doc.customer_order_delta = doc.customer_order_net - expected if expected is not None else 0
 
-    @api.onchange('customer_order_scope')
-    def _onchange_customer_order_scope(self):
+    @api.onchange(*_REVIEW_INPUTS)
+    def _onchange_customer_order_inputs(self):
         self.customer_order_net_checked = False
         self.comparison = 'open'
+        self.comparison_note = False
 
     @api.depends('dispatch_mail_id.state')
     def _compute_dispatch_state(self):
@@ -342,11 +371,11 @@ class CustomerConfirmation(models.Model):
             allowed.update({'ack_note', 'ack_document', 'ack_document_filename'})
         if set(vals) - allowed:
             raise AccessError(_('Festgeschriebene Bestätigungsdaten dürfen nicht geändert werden.'))
-        if 'customer_order_scope' in vals and vals['customer_order_scope'] != self.customer_order_scope:
-            vals = dict(vals)
-            vals.setdefault('customer_order_net_checked', False)
-            vals.setdefault('comparison', 'open')
         _check_evidence_values(vals)
+        if self.state == 'draft':
+            review_record = self.with_context(bin_size=False)
+            current = {key: review_record[key] for key in _REVIEW_INPUTS if key in vals}
+            vals = _reset_comparison_on_change(vals, current)
         return super().write(vals)
 
     def unlink(self):

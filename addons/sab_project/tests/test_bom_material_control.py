@@ -1938,6 +1938,8 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_approve()
         doc.customer_order_net = order.sab_offer_net_total
+        self.assertFalse(doc.customer_order_net_checked)
+        self.assertEqual(doc.comparison, 'open')
         self.assertAlmostEqual(doc.customer_order_delta, 0, places=2)
         self.assertEqual(doc.source['net'], expected)
         evidence = b64encode(b'%PDF-1.4\n%%EOF\n')
@@ -1948,6 +1950,27 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             doc.write({'send_document': evidence})
         doc.write({'customer_order_document': evidence, 'customer_order_document_filename': 'SYN Bestellung.pdf'})
+        fresh_review = {'customer_order_net_checked': True, 'comparison': 'match',
+                        'comparison_note': 'Synthetische erneute Prüfung'}
+        doc.write(fresh_review)
+        # Re-saving identical inputs must not invalidate an actual review.
+        doc.write({'customer_order_net': order.sab_offer_net_total,
+                   'customer_order_document': evidence})
+        self.assertTrue(doc.customer_order_net_checked)
+        for key, changed, original in (
+                ('customer_reference', 'SYN-AB-CHANGED', doc.customer_reference),
+                ('customer_order_date', fields.Date.subtract(fields.Date.today(), days=1), doc.customer_order_date),
+                ('customer_order_net', order.sab_offer_net_total + 1, order.sab_offer_net_total),
+                ('customer_order_document', b64encode(b'%PDF-1.5\n%%EOF\n'), evidence),
+                ('customer_order_document_filename', 'SYN Andere Bestellung.pdf', 'SYN Bestellung.pdf')):
+            doc.write({key: changed})
+            self.assertFalse(doc.customer_order_net_checked)
+            self.assertEqual(doc.comparison, 'open')
+            self.assertFalse(doc.comparison_note)
+            doc.write({key: original})
+            with self.assertRaises(ValidationError), self.env.cr.savepoint():
+                doc.action_approve()
+            doc.write(fresh_review)
         report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
         markup, kind = report._render_qweb_html(report.id, doc.ids)
         self.assertEqual(kind, 'html')
@@ -2007,7 +2030,8 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(doc.customer_order_scope_valid)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_approve()
-        doc.write({'customer_order_scope': 'total', 'customer_order_net_checked': True, 'comparison': 'match'})
+        doc.write({'customer_order_scope': 'total', 'customer_order_net_checked': True, 'comparison': 'match',
+                   'comparison_note': 'Synthetische erneute Prüfung des Gesamtvertrags'})
         with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-test', 'pdf')):
             doc.action_approve()
         self.env.user.partner_id.email = 'sender@example.invalid'

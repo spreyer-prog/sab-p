@@ -1206,3 +1206,8 @@ Explizite Einzeladresse, nativer Mailauftrag mit festgeschriebenem PDF, Status u
 ### 01.01.2027 – .544: Kundenbestellung getrennt vom genehmigten NTG-Vertragsumfang abgleichen
 
 Die AB erlaubt den ausdrücklichen Abgleich der Original-Kundenbestellung nur mit dem Hauptauftrag, wenn zusätzliche Nachträge bereits getrennt und verbindlich dokumentiert sind. Gesamtvertrag einschließlich NTG bleibt unverändert im archivierten PDF, Haupt-/NTG-Netto werden getrennt ausgewiesen. Ohne dokumentierte Nachträge kein separater Umfang; ungeklärte Betragsdifferenzen bleiben gesperrt. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_SCOPE_19.0.5.178.544.md).
+
+
+### 02.01.2027 – .545: Bestellabgleich bei geänderten AB-Eingaben erneut prüfen
+
+Änderung von Bestellnummer, Datum, Bestellumfang, Nettobetrag oder PDF-Nachweis setzt den früheren Abgleich zurück, auch serverseitig. Vollständige erneute ausdrückliche Prüfung im selben Schreibvorgang möglich; historische freigegebene Belege unverändert. Kundenbestellwert auf neuem PDF getrennt vom Gesamtvertrag sichtbar. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_RECHECK_19.0.5.178.545.md).
