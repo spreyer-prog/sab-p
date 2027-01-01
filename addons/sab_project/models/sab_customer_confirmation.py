@@ -1,5 +1,6 @@
 """Commercial confirmation of the frozen contract; never an invoice or order mutation."""
-from base64 import b64encode
+from base64 import b64decode, b64encode
+from binascii import Error as Base64Error
 from math import isfinite
 
 from markupsafe import escape
@@ -13,6 +14,28 @@ from .sab_purchase_ntg_overview import _review_overview_status
 
 
 GROUPS = 'sales_team.group_sale_manager,base.group_system'
+
+
+EVIDENCE_LIMIT = 20 * 1024 * 1024
+
+
+def _check_evidence_values(vals):
+    """Check upload envelope only; no rendering, parsing or external transmission."""
+    for key in ('customer_order_document', 'send_document', 'ack_document'):
+        data = vals.get(key)
+        if data:
+            if not isinstance(data, (str, bytes)) or len(data) > 4 * ((EVIDENCE_LIMIT + 2) // 3):
+                raise ValidationError(_('PDF-Nachweis ist zu groß oder ungültig (maximal 20 MB).'))
+            try:
+                raw = b64decode(data, validate=True)
+            except (Base64Error, ValueError, TypeError):
+                raise ValidationError(_('PDF-Nachweis ist ungültig.')) from None
+            if len(raw) > EVIDENCE_LIMIT or not raw.startswith(b'%PDF-'):
+                raise ValidationError(_('Nur PDF-Nachweise bis 20 MB sind zulässig.'))
+        name = vals.get(key + '_filename')
+        if name and (not isinstance(name, str) or len(name) > 255 or not name.lower().endswith('.pdf')
+                     or any(c in name for c in ('/', '\\')) or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+            raise ValidationError(_('Bitte einen gültigen PDF-Dateinamen verwenden.'))
 
 
 def _check_manager(env):
@@ -183,6 +206,8 @@ class CustomerConfirmation(models.Model):
     preview = fields.Html(compute='_compute_preview', sanitize=False)
     customer_reference = fields.Char(string='Kundenbestellnummer')
     customer_order_date = fields.Date(string='Kundenbestelldatum')
+    customer_order_document = fields.Binary(string='Original-Kundenbestellung (PDF)', attachment=False)
+    customer_order_document_filename = fields.Char()
     customer_order_net = fields.Monetary(string='Netto laut Kundenbestellung')
     customer_order_net_checked = fields.Boolean(string='Nettobetrag der Kundenbestellung geprüft')
     customer_order_delta = fields.Monetary(string='Abweichung Kundenbestellung / Vertragsstand', compute='_compute_preview')
@@ -193,9 +218,13 @@ class CustomerConfirmation(models.Model):
     pdf = fields.Binary(string='Festgeschriebenes PDF', attachment=False, readonly=True)
     pdf_filename = fields.Char(readonly=True)
     send_note = fields.Text(string='Nachweis des externen Versands')
+    send_document = fields.Binary(string='Versandnachweis (PDF)', attachment=False)
+    send_document_filename = fields.Char()
     sent_at = fields.Datetime(readonly=True)
     sent_by = fields.Many2one('res.users', readonly=True)
     ack_note = fields.Text(string='Nachweis der Kundenbestätigung')
+    ack_document = fields.Binary(string='Kundenbestätigung (PDF)', attachment=False)
+    ack_document_filename = fields.Char()
     ack_at = fields.Datetime(readonly=True)
     ack_by = fields.Many2one('res.users', readonly=True)
     _unique_version = models.Constraint('UNIQUE(order_id, version)', 'Bestätigungsversion bereits vorhanden.')
@@ -218,7 +247,10 @@ class CustomerConfirmation(models.Model):
         vals = dict(vals, state='draft', comparison='open', customer_order_date=False,
                     customer_order_net=0, customer_order_net_checked=False, comparison_note=False,
                     approved_at=False, approved_by=False, pdf=False, pdf_filename=False,
-                    send_note=False, sent_at=False, sent_by=False, ack_note=False, ack_at=False, ack_by=False)
+                    send_note=False, sent_at=False, sent_by=False, ack_note=False, ack_at=False, ack_by=False,
+                    customer_order_document=False, customer_order_document_filename=False,
+                    send_document=False, send_document_filename=False,
+                    ack_document=False, ack_document_filename=False)
         return super(CustomerConfirmation, clean).create(vals).with_env(self.env)
 
     def _sab_open(self):
@@ -239,13 +271,15 @@ class CustomerConfirmation(models.Model):
 
     def write(self, vals):
         self._sab_lock()
-        allowed = {'customer_reference', 'customer_order_date', 'customer_order_net', 'customer_order_net_checked', 'comparison', 'comparison_note'} if self.state == 'draft' else set()
+        allowed = {'customer_reference', 'customer_order_date', 'customer_order_net', 'customer_order_net_checked', 'comparison', 'comparison_note',
+                   'customer_order_document', 'customer_order_document_filename'} if self.state == 'draft' else set()
         if self.state == 'approved' and not self.sent_at:
-            allowed.add('send_note')
+            allowed.update({'send_note', 'send_document', 'send_document_filename'})
         if self.state == 'approved' and self.sent_at and not self.ack_at:
-            allowed.add('ack_note')
+            allowed.update({'ack_note', 'ack_document', 'ack_document_filename'})
         if set(vals) - allowed:
             raise AccessError(_('Festgeschriebene Bestätigungsdaten dürfen nicht geändert werden.'))
+        _check_evidence_values(vals)
         return super().write(vals)
 
     def unlink(self):

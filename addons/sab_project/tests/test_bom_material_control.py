@@ -1890,7 +1890,7 @@ class TestMaterialControl(TransactionCase):
 
 
     def test_customer_confirmation_archive_and_commercial_comparison(self):
-        from base64 import b64decode
+        from base64 import b64decode, b64encode
         from odoo import fields
 
         order, cabinet, review, source = self._single_dispatch_supplement(
@@ -1926,6 +1926,14 @@ class TestMaterialControl(TransactionCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_approve()
         doc.customer_order_net = expected
+        evidence = b64encode(b'%PDF-1.4\n%%EOF\n')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.write({'customer_order_document': b64encode(b'invalid')})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.write({'customer_order_document_filename': '../wrong.pdf'})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            doc.write({'send_document': evidence})
+        doc.write({'customer_order_document': evidence, 'customer_order_document_filename': 'SYN Bestellung.pdf'})
         report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
         markup, kind = report._render_qweb_html(report.id, doc.ids)
         self.assertEqual(kind, 'html')
@@ -1941,10 +1949,25 @@ class TestMaterialControl(TransactionCase):
                 doc.write(vals)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_record_ack()
-        doc.send_note = 'SYN externer Versand des archivierten PDF'
+        self.assertEqual(doc.customer_order_document, evidence)
+        self.assertEqual(doc.customer_order_document_filename, 'SYN Bestellung.pdf')
+        for vals in ({'customer_order_document': False}, {'customer_order_document_filename': 'other.pdf'},
+                     {'ack_document': evidence}):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                doc.write(vals)
+        doc.write({'send_note': 'SYN externer Versand des archivierten PDF',
+                   'send_document': evidence, 'send_document_filename': 'SYN Versand.pdf'})
         doc.action_record_send()
-        doc.ack_note = 'SYN Kundenbestätigung'
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            doc.write({'send_document': False})
+        doc.write({'ack_note': 'SYN Kundenbestätigung',
+                   'ack_document': evidence, 'ack_document_filename': 'SYN Antwort.pdf'})
         doc.action_record_ack()
+        self.assertEqual(doc.send_document, evidence)
+        self.assertEqual(doc.ack_document, evidence)
+        self.assertEqual(doc.ack_document_filename, 'SYN Antwort.pdf')
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            doc.write({'ack_document_filename': 'other.pdf'})
         self.assertTrue(doc.sent_at and doc.ack_at)
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             doc.write({'ack_note': 'Überschreiben'})

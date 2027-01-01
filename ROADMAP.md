@@ -1192,3 +1192,8 @@ Nach der Kundenbestellung eine eigenständige, versionierte Auftragsbestätigung
 Die Anzahl enthaltener Anlieferungen und die vereinbarte Netto-Pauschale je weiterer Lieferung oder ein offener Preis gehören ausdrücklich aufs Bestätigungsschreiben. Ein bestätigter Ausgangslieferschein zählt als eine Tour, unabhängig von der Anzahl Verteiler. Bestätigung, ausgelieferte und abgerechnete Lieferscheine sowie offene Zusatzkosten je Auftrag abgleichen. Abnahmefälle mit UV 5 und UV 66 auf einem und auf zwei Lieferscheinen, geänderter Freimenge, nachträglich vereinbartem Preis und optionaler Schlussrechnung durchführen.
 
 Erste operative Umsetzung .541: versionierte Bestätigung mit Vertragsvorschau, manuellem Kundenbestellabgleich, expliziter Freigabe und festgeschriebenem PDF; Versand und Kundenbestätigung werden als tatsächliche externe Nachweise dokumentiert, nicht automatisch ausgeführt. Native CI, tatsächliche PDF-Erzeugung, Rollen-/Enterprise-GUI sowie automatische Belegübernahme und Versandintegration offen. [Paketnachweis](docs/CUSTOMER_ORDER_CONFIRMATION_19.0.5.178.541.md).
+
+
+### 01.01.2027 – .542: PDF-Nachweise zur kaufmännischen Auftragsbestätigung
+
+Original-Kundenbestellung, Versandnachweis und Kundenantwort können unmittelbar an ihrer AB-Version als PDF archiviert werden; phasenbezogene unveränderliche Nachweise, keine automatische E-Mail/Beauftragung. Native .541 nach Importkorrektur grün; neue native/Enterprise-Abnahme offen. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_EVIDENCE_19.0.5.178.542.md).

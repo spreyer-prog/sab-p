@@ -42,6 +42,8 @@
                     <group string="Kundenbestellung abgleichen">
                         <field name="customer_reference" readonly="state != 'draft'"/>
                         <field name="customer_order_date" readonly="state != 'draft'"/>
+                        <field name="customer_order_document_filename" invisible="1"/>
+                        <field name="customer_order_document" filename="customer_order_document_filename" readonly="state != 'draft'"/>
                         <field name="customer_order_net" readonly="state != 'draft'"/>
                         <field name="customer_order_delta" readonly="1"/>
                         <field name="customer_order_net_checked" readonly="state != 'draft'"/>
@@ -53,7 +55,11 @@
                     <group string="Festgeschriebener Beleg" invisible="state != 'approved'">
                         <field name="approved_at"/><field name="approved_by"/><field name="pdf_filename" invisible="1"/>
                         <field name="pdf" filename="pdf_filename" readonly="1"/>
+                        <field name="send_document_filename" invisible="1"/>
+                        <field name="send_document" filename="send_document_filename" readonly="sent_at"/>
                         <field name="send_note" readonly="sent_at"/><field name="sent_at"/><field name="sent_by"/>
+                        <field name="ack_document_filename" invisible="1"/>
+                        <field name="ack_document" filename="ack_document_filename" readonly="not sent_at or ack_at"/>
                         <field name="ack_note" readonly="not sent_at or ack_at"/><field name="ack_at"/><field name="ack_by"/>
                     </group>
                 </sheet>
