@@ -1889,6 +1889,68 @@ class TestMaterialControl(TransactionCase):
                 order.write(vals)
 
 
+    def test_customer_confirmation_archive_and_commercial_comparison(self):
+        from base64 import b64decode
+        from odoo import fields
+
+        order, cabinet, review, source = self._single_dispatch_supplement(
+            names=('UV 66',), sab_included_deliveries=2, sab_extra_delivery_price=200)
+        Model = self.env['sab.customer.confirmation']
+        old = Model.browse(order.action_sab_customer_confirmation()['res_id'])
+        self.assertEqual(old.source['net'], order.sab_offer_net_total)
+        self.assertTrue(old.source['pending'])
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], old.id)
+        external = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
+        external.reference = 'SYN Versand'
+        external.action_record()
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenfreigabe'})
+        review.action_sab_purchase_ntg_approve_customer()
+        old.write({'customer_reference': 'SYN-AB', 'customer_order_date': fields.Date.today(),
+                   'customer_order_net': old.source['net'], 'customer_order_net_checked': True,
+                   'comparison': 'match', 'comparison_note': 'Synthetische Prüfung'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_approve()
+        old.action_discard()
+        doc = Model.browse(order.action_sab_customer_confirmation()['res_id'])
+        self.assertEqual(doc.version, old.version + 1)
+        expected = order.currency_id.round(order.sab_offer_net_total + review.sab_purchase_ntg_approved_net)
+        self.assertEqual(doc.source['net'], expected)
+        self.assertFalse(doc.source['pending'])
+        self.assertEqual(sum(r['net'] for r in doc.source['rows'] if r['reference'] == (review.sab_offer_reference or review.name)),
+                         review.sab_purchase_ntg_approved_net)
+        self.assertIn('2 Anlieferungen', doc.source['delivery_terms'])
+        doc.write({'customer_reference': 'SYN-AB', 'customer_order_date': fields.Date.today(),
+                   'customer_order_net': expected + 1, 'customer_order_net_checked': True,
+                   'comparison': 'match', 'comparison_note': 'Synthetische Prüfung'})
+        self.assertAlmostEqual(doc.customer_order_delta, 1, places=2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_approve()
+        doc.customer_order_net = expected
+        report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
+        markup, kind = report._render_qweb_html(report.id, doc.ids)
+        self.assertEqual(kind, 'html')
+        self.assertIn('UV 66', etree.HTML(markup).xpath('string(.)'))
+        self.assertIn('ENTWURF', etree.HTML(markup).xpath('string(.)'))
+        with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-test', 'pdf')):
+            doc.action_approve()
+        self.assertEqual(doc.state, 'approved')
+        self.assertEqual(b64decode(doc.pdf), b'%PDF-test')
+        self.assertEqual(doc.action_approve()['res_id'], doc.id)
+        for vals in ({'source': {}}, {'pdf': False}, {'customer_order_net': 0}, {'sent_at': fields.Datetime.now()}):
+            with self.assertRaises(AccessError), self.env.cr.savepoint():
+                doc.write(vals)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_record_ack()
+        doc.send_note = 'SYN externer Versand des archivierten PDF'
+        doc.action_record_send()
+        doc.ack_note = 'SYN Kundenbestätigung'
+        doc.action_record_ack()
+        self.assertTrue(doc.sent_at and doc.ack_at)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            doc.write({'ack_note': 'Überschreiben'})
+        self.assertEqual(old.state, 'cancel')
+        self.assertAlmostEqual(order.sab_offer_net_total + review.sab_purchase_ntg_approved_net, expected, places=2)
+
     def test_delivery_trip_extra_invoice(self):
         order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
             delivery_terms={'sab_extra_delivery_price': 200})

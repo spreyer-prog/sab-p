@@ -1,0 +1,294 @@
+"""Commercial confirmation of the frozen contract; never an invoice or order mutation."""
+from base64 import b64encode
+from math import isfinite
+
+from markupsafe import escape
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import html2plaintext
+
+from .sab_purchase_ntg_billing import _acquire_billing_gates
+from .sab_purchase_ntg_invoice_draft import _approved_sale_rows
+from .sab_purchase_ntg_overview import _review_overview_status
+
+
+GROUPS = 'sales_team.group_sale_manager,base.group_system'
+
+
+def _check_manager(env):
+    if not any(env.user.has_group(group) for group in GROUPS.split(',')):
+        raise AccessError(_('Nur die Verkaufsleitung darf Auftragsbestätigungen bearbeiten.'))
+
+
+def _text(value):
+    return html2plaintext(value or '').strip()
+
+
+def _money(value, source):
+    return ('%.*f' % (source['digits'], value)).replace('.', ',') + ' ' + source['currency']
+
+
+def _contract_rows(order, specs):
+    """Use native tax calculation for the actual quantities, including NTG deltas."""
+    tax = order.env['account.tax']
+    bases = [line._prepare_base_line_for_taxes_computation(quantity=qty) for line, qty, *_ in specs]
+    for base in bases:
+        tax._add_tax_details_in_base_line(base, order.company_id)
+    tax._round_base_lines_tax_details(bases, order.company_id)
+    rows = []
+    for (line, qty, expected, cabinet, position, reference), base in zip(specs, bases):
+        details = base['tax_details']
+        net, gross = details['total_excluded_currency'], details['total_included_currency']
+        if (not all(isfinite(x) for x in (qty, line.price_unit, line.discount, expected, net, gross))
+                or qty <= 0 or order.currency_id.compare_amounts(net, expected)):
+            raise ValidationError(_('Vertragsmenge, Preis oder Steuerbasis ist nicht eindeutig.'))
+        rows.append(dict(cabinet=cabinet, position=position, reference=reference, name=line.name,
+                         qty=qty, unit=line.product_uom_id.name, price=line.price_unit,
+                         discount=line.discount, taxes=', '.join(line.tax_ids.mapped('name')),
+                         net=net, tax=order.currency_id.round(gross-net), gross=gross))
+    return rows
+
+
+def _preview(source):
+    def cell(value):
+        return '<td style="vertical-align:top;white-space:pre-line">%s</td>' % escape(str(value or '–'))
+    def row(values):
+        return '<tr>' + ''.join(cell(v) for v in values) + '</tr>'
+    parts = ['<p><strong>%s · %s</strong></p>' % (escape(source['order']), escape(source['project'])),
+             '<p>Angebot: %s · Kundenreferenz im Hauptauftrag: %s</p>' % (escape(source['offer']), escape(source['source_ref'] or '–')),
+             '<p style="white-space:pre-line">Kunde: %s\nRechnungsanschrift: %s\nLieferanschrift: %s</p>' % tuple(
+                 escape(source[k] or '') for k in ('customer', 'invoice_address', 'shipping_address')),
+             '<table class="table table-sm" style="font-size:9pt"><thead><tr>' + ''.join(
+                 '<th>%s</th>' % label for label in ('Verteiler / Pos.', 'Beschreibung / Bezug', 'Menge', 'EP', 'Rabatt', 'Steuer', 'Netto')) + '</tr></thead><tbody>']
+    for item in source['rows']:
+        parts.append(row((item['cabinet'] + ' / ' + item['position'], item['name'] + '\n' + item['reference'],
+                          '%g %s' % (item['qty'], item['unit']), _money(item['price'], source),
+                          '%g %%' % item['discount'], item['taxes'] or '–', _money(item['net'], source))))
+    parts.append('</tbody></table><p><strong>Netto %s · Steuer %s · Brutto %s</strong></p>' % tuple(
+        escape(_money(source[k], source)) for k in ('net', 'tax', 'gross')))
+    parts.append('<p style="white-space:pre-line">Liefertermin: %s\nZahlungsbedingungen: %s\n%s\n%s</p>' % tuple(
+        escape(source[k] or 'nicht angegeben') for k in ('delivery_date', 'payment', 'delivery_terms', 'terms')))
+    if source['pending']:
+        parts.append('<p>Nicht beauftragte Nachträge sind nicht enthalten.</p>')
+    return ''.join(parts)
+
+
+class SaleOrderCustomerConfirmation(models.Model):
+    _inherit = 'sale.order'
+
+    def _sab_confirmation_lock(self):
+        self.ensure_one()
+        _check_manager(self.env)
+        self.check_access('read')
+        self.env.flush_all()
+        reviews = self.sudo().sab_purchase_ntg_review_ids.with_env(self.env)
+        reviews.check_access('read')
+        (self | reviews)._sab_lock_bom_order()
+        _acquire_billing_gates(self.env.cr, self.ids)
+        self.env.invalidate_all(flush=False)
+        if (self.company_id != self.env.company or self.state not in ('sale', 'done')
+                or self.sab_offer_release_state != 'released' or not self.sab_project_id
+                or self.sab_purchase_ntg_review or set(self.sudo().sab_purchase_ntg_review_ids.ids) != set(reviews.ids)):
+            raise ValidationError(_('Bitte den freigegebenen Hauptauftrag der aktiven Firma erneut öffnen.'))
+        return reviews
+
+    def _sab_confirmation_source(self, reviews):
+        self.ensure_one()
+        self._sab_check_offer_header_billing_total()
+        lines = self.order_line.filtered(lambda line: not line.display_type and not line.is_downpayment)
+        lines.check_access('read')
+        specs = []
+        for line in lines.sorted(lambda l: (l.sequence, l.id)):
+            calc = line.sab_calculation_source_line_id
+            if not line.sab_generated_from_calculation or (not calc and not line.sab_generated_freight):
+                raise ValidationError(_('Ungeklärte native Vertragsposition.'))
+            specs.append((line, line.product_uom_qty, line.price_subtotal,
+                          calc.parent_cabinet_id.description or '–', calc.lv_position or calc.schematic_reference or '–',
+                          self.sab_offer_reference or self.name))
+        if not specs:
+            raise ValidationError(_('Der Hauptauftrag enthält keine Vertragspositionen.'))
+        rows = _contract_rows(self, specs)
+        if self.currency_id.compare_amounts(sum(r['net'] for r in rows), self.sab_offer_net_total):
+            raise ValidationError(_('Die Vertragspositionen stimmen nicht mit der freigegebenen Nettosumme überein.'))
+        pending, material_ids = [], set()
+        for review in reviews.sorted('id'):
+            status = _review_overview_status(review, self)
+            if status in ('cancelled', 'no_bill'):
+                continue
+            if status == 'open':
+                pending.append(review.sab_offer_reference or review.name)
+                continue
+            if status != 'documented' or any(getattr(review, name) != getattr(self, name) for name in (
+                    'partner_invoice_id', 'partner_shipping_id', 'fiscal_position_id', 'payment_term_id')):
+                raise ValidationError(_('Nachtragsumfang oder abweichende Vertragsbedingungen zuerst klären.'))
+            specs = []
+            for line, entry in _approved_sale_rows(review):
+                line.check_access('read')
+                cabinet = self.sab_calculation_line_ids.filtered(lambda l: l.id == entry['cabinet_origin_id'])
+                if len(cabinet) != 1 or cabinet.line_type != 'cabinet' or entry['material_id'] in material_ids:
+                    raise ValidationError(_('Der genehmigte Nachtrag ist nicht eindeutig einem Verteiler zugeordnet.'))
+                material_ids.add(entry['material_id'])
+                specs.append((line, entry['quantity'], entry['net'], cabinet.description or '–',
+                              entry['lv_position'], review.sab_offer_reference or review.name))
+            extra = _contract_rows(review, specs)
+            if self.currency_id.compare_amounts(sum(r['net'] for r in extra), review.sab_purchase_ntg_approved_net):
+                raise ValidationError(_('Die genehmigte Nachtragssumme stimmt nicht überein.'))
+            rows.extend(extra)
+        delivery_terms = _text(self.sab_delivery_clause) + '\n' + _text(self.sab_transport_text)
+        if self.sab_per_slip_delivery and self.sab_later_delivery_price:
+            delivery_terms += '\nNachträglich vereinbarter Nettopreis je weiterer Anlieferung: %s %s' % (
+                self.sab_later_delivery_price, self.currency_id.name)
+        return dict(order=self.name, offer=self.sab_offer_reference or self.name, project=self.sab_project_id.display_name,
+                    customer=self.partner_id.display_name, invoice_address=self.partner_invoice_id.contact_address,
+                    shipping_address=self.partner_shipping_id.contact_address, source_ref=self.client_order_ref or '',
+                    delivery_date=str(self.commitment_date or ''), payment=(self.payment_term_id.name or '') + ('\n' + _text(self.payment_term_id.note) if self.payment_term_id.note else ''),
+                    delivery_terms=delivery_terms.strip(), terms=_text(self.note), pending=pending,
+                    currency=self.currency_id.name, digits=self.currency_id.decimal_places, rows=rows,
+                    **{k: self.currency_id.round(sum(r[k] for r in rows)) for k in ('net', 'tax', 'gross')})
+
+    def action_sab_customer_confirmation(self):
+        reviews = self._sab_confirmation_lock()
+        Model = self.env['sab.customer.confirmation']
+        previous = Model.search([('order_id', '=', self.id)], order='version desc')
+        draft = previous.filtered(lambda d: d.state == 'draft')
+        if draft:
+            return draft.ensure_one()._sab_open()
+        version = (previous[:1].version or 0) + 1
+        source = self._sab_confirmation_source(reviews)
+        doc = Model._sab_create({'order_id': self.id, 'version': version, 'name': 'AB-%s-%02d' % (self.name, version),
+                                 'source': source, 'customer_reference': source['source_ref']})
+        return doc._sab_open()
+
+    def action_sab_customer_confirmation_history(self):
+        self.ensure_one()
+        _check_manager(self.env)
+        self.check_access('read')
+        return {'type': 'ir.actions.act_window', 'name': _('Auftragsbestätigungen'),
+                'res_model': 'sab.customer.confirmation', 'view_mode': 'list,form',
+                'domain': [('order_id', '=', self.id)], 'context': {'create': False}}
+
+
+class CustomerConfirmation(models.Model):
+    _name = 'sab.customer.confirmation'
+    _description = 'SAB-P Kaufmännische Auftragsbestätigung'
+    _order = 'version desc, id desc'
+
+    name = fields.Char(required=True, readonly=True)
+    order_id = fields.Many2one('sale.order', required=True, readonly=True, ondelete='restrict', index=True)
+    company_id = fields.Many2one(related='order_id.company_id', store=True, readonly=True)
+    version = fields.Integer(required=True, readonly=True)
+    currency_id = fields.Many2one(related='order_id.currency_id', readonly=True)
+    state = fields.Selection([('draft', 'Entwurf'), ('approved', 'Freigegeben'), ('cancel', 'Verworfen')], default='draft', required=True, readonly=True)
+    source = fields.Json(required=True, readonly=True)
+    preview = fields.Html(compute='_compute_preview', sanitize=False)
+    customer_reference = fields.Char(string='Kundenbestellnummer')
+    customer_order_date = fields.Date(string='Kundenbestelldatum')
+    customer_order_net = fields.Monetary(string='Netto laut Kundenbestellung')
+    customer_order_net_checked = fields.Boolean(string='Nettobetrag der Kundenbestellung geprüft')
+    customer_order_delta = fields.Monetary(string='Abweichung Kundenbestellung / Vertragsstand', compute='_compute_preview')
+    comparison = fields.Selection([('open', 'Offene Abweichungen / ungeprüft'), ('match', 'Übereinstimmend'), ('resolved', 'Abweichungen geklärt')], default='open', required=True)
+    comparison_note = fields.Text(string='Prüfnachweis / Abweichungen')
+    approved_at = fields.Datetime(readonly=True)
+    approved_by = fields.Many2one('res.users', readonly=True)
+    pdf = fields.Binary(string='Festgeschriebenes PDF', attachment=False, readonly=True)
+    pdf_filename = fields.Char(readonly=True)
+    send_note = fields.Text(string='Nachweis des externen Versands')
+    sent_at = fields.Datetime(readonly=True)
+    sent_by = fields.Many2one('res.users', readonly=True)
+    ack_note = fields.Text(string='Nachweis der Kundenbestätigung')
+    ack_at = fields.Datetime(readonly=True)
+    ack_by = fields.Many2one('res.users', readonly=True)
+    _unique_version = models.Constraint('UNIQUE(order_id, version)', 'Bestätigungsversion bereits vorhanden.')
+    _one_draft = models.UniqueIndex("(order_id) WHERE state = 'draft'")
+
+    @api.depends('source', 'customer_order_net')
+    def _compute_preview(self):
+        for doc in self:
+            doc.preview = _preview(doc.source) if doc.source else False
+            doc.customer_order_delta = doc.customer_order_net - (doc.source or {}).get('net', 0)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_('Auftragsbestätigungen nur aus dem Hauptauftrag erzeugen.'))
+
+    @api.model
+    def _sab_create(self, vals):
+        _check_manager(self.env)
+        clean = self.sudo().with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
+        vals = dict(vals, state='draft', comparison='open', customer_order_date=False,
+                    customer_order_net=0, customer_order_net_checked=False, comparison_note=False,
+                    approved_at=False, approved_by=False, pdf=False, pdf_filename=False,
+                    send_note=False, sent_at=False, sent_by=False, ack_note=False, ack_at=False, ack_by=False)
+        return super(CustomerConfirmation, clean).create(vals).with_env(self.env)
+
+    def _sab_open(self):
+        self.ensure_one()
+        self.check_access('read')
+        return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form'}
+
+    def _sab_lock(self):
+        self.ensure_one()
+        _check_manager(self.env)
+        self.check_access('write')
+        self.order_id.check_access('read')
+        if self.company_id != self.env.company:
+            raise AccessError(_('Bitte die aktive Firma wechseln.'))
+        self.env.flush_all()
+        self.env.cr.execute('SELECT id FROM sab_customer_confirmation WHERE id = %s FOR UPDATE', [self.id])
+        self.invalidate_recordset()
+
+    def write(self, vals):
+        self._sab_lock()
+        allowed = {'customer_reference', 'customer_order_date', 'customer_order_net', 'customer_order_net_checked', 'comparison', 'comparison_note'} if self.state == 'draft' else set()
+        if self.state == 'approved' and not self.sent_at:
+            allowed.add('send_note')
+        if self.state == 'approved' and self.sent_at and not self.ack_at:
+            allowed.add('ack_note')
+        if set(vals) - allowed:
+            raise AccessError(_('Festgeschriebene Bestätigungsdaten dürfen nicht geändert werden.'))
+        return super().write(vals)
+
+    def unlink(self):
+        raise AccessError(_('Bestätigungsversionen bleiben nachvollziehbar erhalten.'))
+
+    def action_approve(self):
+        self.ensure_one()
+        with self.env.cr.savepoint():
+            reviews = self.order_id._sab_confirmation_lock()
+            self._sab_lock()
+            if self.state == 'approved':
+                return self._sab_open()
+            if (self.state != 'draft' or not (self.customer_reference or '').strip() or not self.customer_order_date
+                    or self.customer_order_date > fields.Date.today() or self.comparison not in ('match', 'resolved')
+                    or not self.customer_order_net_checked or not isfinite(self.customer_order_net)
+                    or self.currency_id.compare_amounts(self.customer_order_net, self.source['net'])
+                    or not (self.comparison_note or '').strip() or (self.source['source_ref']
+                    and self.source['source_ref'] != self.customer_reference.strip() and self.comparison != 'resolved')):
+                raise ValidationError(_('Kundenbestellung, Datum und geklärten Prüfnachweis ergänzen.'))
+            if self.order_id._sab_confirmation_source(reviews) != self.source:
+                raise ValidationError(_('Vertragsstand geändert. Entwurf verwerfen und neue Bestätigung erstellen.'))
+            super().write({'state': 'approved', 'approved_at': fields.Datetime.now(), 'approved_by': self.env.uid})
+            report = self.env.ref('sab_project.action_sab_customer_confirmation_pdf')
+            pdf, kind = report.with_context(force_report_rendering=True)._render_qweb_pdf(report.id, self.ids)
+            if kind != 'pdf' or not pdf.startswith(b'%PDF-'):
+                raise ValidationError(_('Die Auftragsbestätigung konnte nicht als PDF archiviert werden.'))
+            super().write({'pdf': b64encode(pdf), 'pdf_filename': self.name.replace('/', '-') + '.pdf'})
+        return self._sab_open()
+
+    def action_discard(self):
+        self._sab_lock()
+        if self.state != 'draft':
+            raise ValidationError(_('Nur Entwürfe können verworfen werden.'))
+        return super().write({'state': 'cancel'})
+
+    def action_record_send(self):
+        self._sab_lock()
+        if self.state != 'approved' or not self.pdf or self.sent_at or not (self.send_note or '').strip():
+            raise ValidationError(_('Freigegebenes PDF und tatsächlichen Versandnachweis prüfen.'))
+        return super().write({'sent_at': fields.Datetime.now(), 'sent_by': self.env.uid})
+
+    def action_record_ack(self):
+        self._sab_lock()
+        if self.state != 'approved' or not self.sent_at or self.ack_at or not (self.ack_note or '').strip():
+            raise ValidationError(_('Versandnachweis und tatsächliche Kundenbestätigung prüfen.'))
+        return super().write({'ack_at': fields.Datetime.now(), 'ack_by': self.env.uid})

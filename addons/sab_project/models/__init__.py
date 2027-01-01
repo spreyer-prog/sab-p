@@ -130,3 +130,4 @@ from . import sab_direct_cost_evidence
 from . import sab_finished_revaluation
 from . import sab_offer_free_position
 from . import sab_delivery_trip
+from . import sab_customer_confirmation
