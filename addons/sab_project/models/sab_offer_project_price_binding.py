@@ -334,7 +334,7 @@ class SabOfferProjectPriceBinding(models.Model):
                 and vals.get("sab_position_choice") != "new_lv"
                 and vals.get("line_type", "item") == "item"
                 and not vals.get("parent_section_id")
-                and (vals.get("calculation_item_id") or vals.get("odoo_product_id"))
+                and (vals.get("calculation_item_id") or vals.get("odoo_product_id") or vals.get("sab_free_position"))
                 and vals.get("order_id")
                 and self.env["sale.order"].browse(vals["order_id"]).sab_project_id
             )

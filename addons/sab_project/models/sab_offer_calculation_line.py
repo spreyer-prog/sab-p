@@ -86,7 +86,7 @@ class SabOfferCalculationLine(models.Model):
             and self.order_id.sab_offer_release_state != "released"
             and self.order_id.sab_project_id
             and self.line_type == "item" and not self.parent_section_id
-            and (self.calculation_item_id or self.odoo_product_id)
+            and (self.calculation_item_id or self.odoo_product_id or self.sab_free_position)
             and not self.sab_project_price_bound and not self.sab_ntg_factor_v1
             and not self.lv_position and not self.is_ntg
             and self.sab_position_choice in ("auto", "pending")
@@ -107,7 +107,7 @@ class SabOfferCalculationLine(models.Model):
         return bool(
             self.line_type == "item" and not self.parent_section_id
             and not self.lv_position and not self.sab_project_price_bound
-            and (self.calculation_item_id or self.odoo_product_id)
+            and (self.calculation_item_id or self.odoo_product_id or self.sab_free_position)
             and self.order_id.sab_project_id and self._sab_preview_is_editable()
             and not self.order_id.sab_purchase_ntg_approved_at
         )

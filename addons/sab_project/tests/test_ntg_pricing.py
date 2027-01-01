@@ -99,6 +99,64 @@ class TestSabNtgPricing(TransactionCase):
                 self.assertEqual(original.unit_recommended_net_price, 80.56)
                 self.assertEqual(original.lv_position, "1.1.1")
 
+    def test_free_standard_ntg_preview_and_persistence_both_offer_types(self):
+        # No catalogue/product identity: a free standard position is still a
+        # commercial item eligible for the explicitly selected new NTG.
+        source = self.order()
+        original = self.line(source)
+        source.action_sab_release_offer()
+        Line = self.env["sab.offer.calculation.line"]
+        for offer_type in ("lv", "schematic"):
+            with self.subTest(offer_type=offer_type):
+                order = self.order(sab_calculation_source=offer_type,
+                    sab_material_factor=1, sab_aux_material_factor=1,
+                    sab_time_factor=1, sab_difficulty_factor=1, sab_packaging_factor=1,
+                    sab_skonto_factor=1, sab_margin_factor=1, sab_rebate_factor=1,
+                    sab_additional_order_factor=1.2, sab_trade_factor_1=1.5)
+                if offer_type == "schematic":
+                    Line.create({"order_id": order.id, "line_type": "cabinet",
+                                 "description": "UV1", "sequence": 10})
+                    Line.create({"order_id": order.id, "line_type": "cabinet_end",
+                                 "sequence": 90})
+                values = {"order_id": order.id, "line_type": "item", "quantity": 2,
+                          "description": "SYN freie Nachtragsleistung", "sequence": 20,
+                          "sab_free_position": True, "sab_free_mode": "standard",
+                          "sab_free_ek": 100, "sab_free_minutes": 0, "lv_position": False,
+                          "sab_ntg_factor_v1": False, "sab_position_choice": "pending"}
+                virtual = Line.new(values)
+                virtual._onchange_sab_free_inputs()
+                virtual._compute_totals()
+                for flag, expected in ((True, 120), (False, 100), (True, 120)):
+                    virtual.is_ntg = flag
+                    virtual._onchange_sab_ntg_checkbox()
+                    virtual._compute_price()
+                    self.assertAlmostEqual(virtual.unit_recommended_net_price, expected, places=2)
+                self.assertFalse(virtual.sab_ntg_factor_v1)
+                # Same explicit request through create and write must promote
+                # only this new/unresolved draft, not a numbered legacy row.
+                direct = Line.create({**values, "is_ntg": True})
+                self.assertTrue(direct.sab_ntg_factor_v1)
+                self.assertTrue(direct.lv_position.startswith("NTG "))
+                self.assertEqual(direct.unit_recommended_net_price, 120)
+                pending = Line.create({**values, "sequence": 21})
+                self.assertFalse(pending.sab_ntg_factor_v1)
+                self.assertEqual(pending.unit_recommended_net_price, 100)
+                pending.write({"is_ntg": True})
+                self.assertTrue(pending.sab_ntg_factor_v1)
+                self.assertTrue(pending.lv_position.startswith("NTG "))
+                self.assertNotEqual(direct.lv_position, pending.lv_position)
+                self.env.flush_all()
+                pending.invalidate_recordset()
+                self.assertEqual(pending.unit_recommended_net_price, 120)
+                self.assertEqual(pending.recommended_net_price, 240)
+                self.assertEqual(order.sab_offer_subtotal, 480)
+                trade = Line.new({**values, "sab_free_mode": "H1", "is_ntg": True,
+                                  "sab_position_choice": "new_ntg"})
+                trade._onchange_sab_free_inputs()
+                trade._compute_price()
+                self.assertEqual(trade.unit_recommended_net_price, 150)
+                self.assertEqual(original.unit_recommended_net_price, 80.56)
+
     def test_legacy_rounding_current_ntg_uses_factor_without_changing_old_rows(self):
         order = self.order(sab_price_rounding_version="legacy")
         old = self.line(order, lv_position="NTG 1", is_ntg=True,

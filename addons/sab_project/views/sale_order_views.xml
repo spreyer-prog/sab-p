@@ -111,6 +111,11 @@
             <xpath expr="//notebook/page[@name='order_lines']" position="before">
                 <page string="SAB-P Kalkulation" name="sab_calculation">
                     <separator string="Kalkulationspositionen" name="sab_calculation_heading"/>
+                    <div class="d-flex flex-wrap align-items-center gap-2 text-muted mb-2" invisible="not sab_project_id">
+                        <label for="sab_ntg_factor_in_calculation" string="NTG-Faktor des Angebots"/>
+                        <field name="sab_additional_order_factor" id="sab_ntg_factor_in_calculation" readonly="1" class="oe_inline"/>
+                        <span>Faktor 1 = kein Zuschlag. Gespeicherte Projektpreise, Altpositionen und H-Handelsware behalten ihre eigene Preisgrundlage.</span>
+                    </div>
                     <field name="sab_calculation_line_ids"
                            nolabel="1"
                            readonly="state not in ('draft', 'sent') or sab_offer_release_state == 'released' or sab_purchase_ntg_approved_at">
@@ -129,6 +134,7 @@
                             </control>
                             <field name="order_id" column_invisible="1"/>
                             <field name="line_type" column_invisible="1"/>
+                            <field name="sab_ntg_factor_v1" column_invisible="1" readonly="1"/>
                             <field name="sab_free_position" column_invisible="1" widget="sab_free_editor"/>
                             <field name="sab_free_mode" column_invisible="1"/>
                             <field name="sab_free_ek" column_invisible="1"/>
