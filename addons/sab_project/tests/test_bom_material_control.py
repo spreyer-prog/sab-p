@@ -1816,6 +1816,11 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse((last_rows | freight).invoice_lines)
         bill.action_post()
         self.assertEqual(bill.state, 'posted')
+        by_name, data = self._checked_uv_result(order)
+        self.assertAlmostEqual(by_name['UV 66']['net'], first_net, places=2)
+        self.assertAlmostEqual(by_name['UV 66']['contract'], first_net, places=2)
+        self.assertAlmostEqual(by_name['UV 5']['net'], 0, places=2)
+        self.assertAlmostEqual(data['project']['net'], first_net, places=2)
         self.assertEqual((p1.sab_billing_status, p1.sab_billing_document_id), ('posted', bill))
         self._assert_uv66_offer_layout(bill, revision, ('UV 66',))
         self.assertEqual(increased.invoice_lines.quantity, 0.5)
@@ -1894,6 +1899,19 @@ class TestMaterialControl(TransactionCase):
                                order.amount_untaxed + revision.sab_purchase_ntg_approved_net, places=2)
         self._assert_uv66_statement(order, [(bill1, p1), (bill2, p2)])
 
+    def _checked_uv_result(self, order):
+        from ..models.sab_cabinet_margin import project_results
+
+        action = order.sab_project_id.action_sab_cabinet_result()
+        self.assertEqual((action['res_model'], action['res_id']), ('sale.order', order.id))
+        scope, _notice = order._sab_cabinet_evaluation_orders()
+        rows = order._sab_cabinet_evaluation_rows(scope)
+        data = project_results(order, scope, rows, order._sab_cabinet_evaluation_gaps(scope),
+                               order._sab_cabinet_evaluation_project_time_gaps(rows))
+        order.invalidate_recordset(['sab_cabinet_evaluation_html'])
+        self.assertIn('Nachkalkulation nach gebuchtem Umsatz', order.sab_cabinet_evaluation_html)
+        return {r['name']: amounts for r, amounts in zip(rows, data['rows'])}, data
+
     def test_uv66_collective_delivery_ntg(self):
         """Selected delivery notes share one native invoice, including each approved extra once."""
         from .material_xrechnung import assert_xrechnung
@@ -1924,7 +1942,20 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(set(reopened.selection_ids), {p1.id, p2.id})
         for picking in (p1, p2):
             self.assertEqual((picking.sab_billing_status, picking.sab_billing_document_id), ('draft', bill))
+        with self.assertRaises(AccessError):
+            order.sab_project_id.with_user(stock_user).action_sab_cabinet_result()
+        _draft_rows, draft = self._checked_uv_result(order)
+        self.assertEqual(draft['project']['net'], 0)
         bill.action_post()
+        by_name, data = self._checked_uv_result(order)
+        for cabinet in (first, last):
+            row = by_name[cabinet.cabinet_line_id.description]
+            self.assertAlmostEqual(row['net'], scope(cabinet)[1], places=2)
+            self.assertAlmostEqual(row['contract'], row['net'], places=2)
+            self.assertIsNone(row['result'])  # No material issues or payroll evidence here.
+        self.assertAlmostEqual(data['remainder'], freight.price_subtotal, places=2)
+        self.assertAlmostEqual(data['project']['net'], total, places=2)
+        self.assertIsNone(data['project']['margin'])
         self.assertEqual(bill.state, 'posted')
         # UV 5 precedes UV 66 on the revised offer, despite being the second delivery.
         self._assert_uv66_offer_layout(bill, revision, ('UV 5', 'UV 66'))

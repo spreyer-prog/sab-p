@@ -759,7 +759,8 @@ class SaleOrderCabinetEvaluation(models.Model):
                 production = productions.filtered(lambda row: row.bom_id == bom) if bom else productions.browse()
                 if len(production) > 1:
                     raise ValidationError(_('Mehrere Fertigungsaufträge je Verteiler.'))
-                row = {'name': cabinet.description, 'order': order.sab_offer_reference or order.name,
+                row = {'order_id': order.id, 'cabinet_id': cabinet.id, 'bom_id': bom.id if bom else False,
+                       'name': cabinet.description, 'order': order.sab_offer_reference or order.name,
                        'qty': cabinet.quantity, 'currency': order.currency_id,
                        'production_id': production.id if production else False,
                        'cost_currency': order.company_id.currency_id,
@@ -1217,6 +1218,28 @@ class SaleOrderCabinetEvaluation(models.Model):
                     _('Projekt gesamt – alle Zeitbuchungen (unabhängig vom ausgewerteten Auftragsumfang, kein zusätzlicher Summand): %s') % project_time_text('total'),
                     project_time_comparison,
                     _('Hilfsmaterial-Soll ist Kalkulationsbestandteil. Hilfsmaterial-Ist und weitere Herstellkosten stammen aus der bei Einlagerung bestätigten separaten Kostenaufteilung oder dem aktuellen separat dokumentierten Zusatzkostenstand nach Einlagerung bzw. gebuchter Direktlieferung. Aktuell belegte Herstellkosten addieren nachgewiesene aktuelle Direktkosten und diese Zusatzkosten genau einmal; bei fehlendem Nachweis bleibt der Gesamtwert offen. Keine automatische Neubewertung, Lagerentnahme oder pauschale Ist-Annahme. Native geprüfte Wertkorrekturen werden separat vom ursprünglichen Herstellwert ausgewiesen. Die Lieferwertabweichung bleibt rechnerisch sichtbar, auch wenn die Buchhaltungsleitung eine aktuelle Prüfentscheidung dokumentiert hat. Keine automatische Verrechnung mit Finanzbuchungen; keine Buchungsanweisung. Nicht eindeutig nachgewiesene Lager-/Liefermengen bleiben offen. Angebotswerte in Angebotswährung, Bestell-/Entnahme-/Lohn-/Herstellwerte in Firmenwährung. Offener Bestellwert umfasst nur nachgewiesene bestätigte Bestellanteile abzüglich Nettozugänge inklusive Retouren; nicht bestellter Bedarf und freie Lagerauffüllung sind nicht enthalten. Mengen nur je Bedarfseinheit, keine Addition unterschiedlicher Einheiten. Die Bedarfsdeckung berücksichtigt bereits reservierte oder kommissionierte Projektmengen und ausschließlich die noch offenen, abgeglichenen Bestellmengen; Nettozugänge werden nicht doppelt gezählt. Auch technisch vorhandene Stücklistenpositionen ohne Einkaufsbedarfszuordnung erscheinen mit ihrer Bedarfsmenge. Ohne diese Zuordnung bleiben physische Deckung und offene Disposition unbekannt. Noch nicht verbindlich bestellte und lagergedeckte Bedarfe sind mit eigener Statuskennzeichnung sichtbar; Entwürfe sind keine verbindliche Deckung und ihre Werte sind nicht in den Bestellsummen enthalten. Bestell-EK minus Material-Soll wird nur bei vollständiger, eindeutiger Beschaffung und gleicher Währung berechnet. Lagerdeckung kann den Bestell-EK reduzieren, ist aber keine nachgewiesene Materialkostenersparnis. Bestell-EK, offener Bestellwert, Entnahmewert und eingelagerten Herstellwert nicht addieren. NTG-Zeiten nur zusätzlich aus dokumentierter Kundenbeauftragung; Arbeitsart-Sollwerte zeigen Ursprung und genehmigte NTG getrennt sowie den gemeinsamen Soll-/Ist-Vergleich, sofern die festgeschriebenen Arbeitsartzeiten den dokumentierten NTG-Gesamtzeitwert vollständig erklären. Bei nicht aufgeteilter Zusatzzeit bleibt die Arbeitsart-Abweichung offen; der nachgewiesene NTG-Gesamtzeitwert bleibt erhalten. Sonstige Ist-Zeiten sind im Ist-Gesamtwert enthalten, aber nicht in den drei Arbeitsartvergleichen. Ein vollständig gelesener Fertigungsauftrag ohne gebuchte Zeiten zeigt null gebuchte Stunden, nicht null Lohnkosten; fehlender Fertigungsauftrag oder nicht lesbare Zeitquellen bleiben unbekannt. Gebuchte Stunden ohne positiven gültigen Lohnkostennachweis bleiben im Zeitvergleich enthalten; der Lohnwert ist nicht nachgewiesen. Nicht eindeutige oder fehlende Werte werden nicht als Null-Herstellkosten interpretiert.'))
-                order.sab_cabinet_evaluation_html = evaluation + _cabinet_ntg_material_table(rows, total_label, gaps=bool(gaps))
+                from .sab_cabinet_margin import result_panel
+                panel = result_panel(order, scope, rows, gaps, time_gaps)
+                order.sab_cabinet_evaluation_html = panel + evaluation + _cabinet_ntg_material_table(rows, total_label, gaps=bool(gaps))
             except (AccessError, ValidationError, ValueError):
                 order.sab_cabinet_evaluation_html = Markup('<p>%s</p>') % _('Verteilerauswertung nicht vollständig lesbar oder Zuordnung prüfen.')
+
+
+class ProjectCabinetResult(models.Model):
+    _inherit = 'project.project'
+
+    def action_sab_cabinet_result(self):
+        self.ensure_one()
+        if not self.env.user.has_group('project.group_project_manager'):
+            raise AccessError(_('Die Nachkalkulation ist nur für die Projektleitung verfügbar.'))
+        self.check_access('read')
+        if self.company_id and self.company_id != self.env.company:
+            raise AccessError(_('Bitte in die Firma des Projekts wechseln.'))
+        if _contract_basis(self)[1] not in ('confirmed', 'open'):
+            raise ValidationError(_('Zuerst den Hauptauftrag und den Stand der Nachträge prüfen.'))
+        orders = self.sudo().sab_sale_order_ids.with_env(self.env)
+        orders.check_access('read')
+        origin = orders.filtered(lambda o: o.state in ('sale', 'done') and not o.sab_purchase_ntg_review).sorted('id')[:1]
+        if not origin:
+            raise ValidationError(_('Noch kein bestätigter Hauptauftrag.'))
+        return dict(origin.action_sab_cabinet_evaluation(), name=_('Nachkalkulation · Verteiler und Gesamtprojekt'))

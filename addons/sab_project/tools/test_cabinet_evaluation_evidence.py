@@ -177,3 +177,27 @@ class PurchaseCoverageEvidence(unittest.TestCase):
                     coverage(*values)
         with self.assertRaises(ValueError):
             coverage(10, 1e308, 1e308, 0)
+
+
+class PostedMarginEvidence(unittest.TestCase):
+    def test_results_and_missing_evidence(self):
+        src = ast.parse((ROOT / 'models/sab_cabinet_margin.py').read_text(encoding='utf-8'))
+        nodes = [node for node in src.body if isinstance(node, ast.FunctionDef)
+                 and node.name in {'_add', '_outcome', '_values'}]
+        ns = {'isfinite': isfinite}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), 'margin.py', 'exec'), ns)
+        currency = SimpleNamespace(round=lambda value: round(value, 2))
+
+        def result(net, direct, extra):
+            return ns['_values']('UV', net, net, None, None, direct, extra, currency, '')
+
+        self.assertIsNone(result(183.14, 157, None)['margin'])
+        self.assertEqual(result(183.14, 157, None)['contribution'], 26.14)
+        self.assertIsNone(result(183.14, None, 0)['result'])
+        self.assertIsNone(result(0, 157, 0)['margin'])
+        self.assertIsNone(result(157, 157, float('nan'))['result'])
+        self.assertEqual(result(100, 157, 1)['margin'], -58)
+        self.assertEqual(result(183.14, 157, 0)['result'], 26.14)
+        self.assertEqual(result(4008.24, 254, 0)['result'], 3754.24)
+        self.assertEqual(result(4191.38, 411, 0)['result'], 3780.38)
+        self.assertAlmostEqual(result(4191.38, 411, 0)['margin'], 100 * 3780.38 / 4191.38)
