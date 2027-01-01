@@ -3751,6 +3751,11 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(snapshot['lines'][0]['calculation_line_id'], line.id)
         self.assertEqual(snapshot['lines'][0]['material_quantity'], 2)
         self.assertEqual(snapshot['lines'][0]['description'], changed_description)
+        evaluated, = order.sudo()._sab_cabinet_evaluation_rows(order.sudo())
+        self.assertAlmostEqual(evaluated['ntg_planned'], 37 / 60.0)
+        for work_type in ('mechanical', 'wiring', 'testing'):
+            self.assertIsNone(evaluated['ntg_' + work_type])
+            self.assertIsNone(evaluated[work_type + '_with_ntg'])
         self.assertFalse(revision.sab_purchase_ntg_approval_proposal)
         self.assertEqual(snapshot['lines'][0]['net'], line.recommended_net_price)
         stamp = revision.sab_purchase_ntg_approved_at
@@ -5137,6 +5142,57 @@ class TestMaterialControl(TransactionCase):
         original = package.purchase_requirement_ids
         original.action_create_standard_purchase_orders()
         return package, cabinets, original, original.odoo_purchase_order_id.ensure_one(), addition
+
+    def test_cabinet_evaluation_approved_ntg_work_types(self):
+        self.product.write({'mechanical_time_minutes': 10, 'wiring_time_minutes': 20,
+                            'testing_time_minutes': 30})
+        order = self.order(names=('UV1', 'UV2'), sab_additional_order_factor=1.2)
+        cabinets = self.cabinets(order)
+        article = self.supplier_product(self.product)
+        cabinets.line_ids.write({'supplier_product_id': article.id, 'unit_purchase_price': 10})
+        package = self.package(order, cabinets)
+        package.action_release_for_purchase()
+        original = package.purchase_requirement_ids
+        original.action_create_standard_purchase_orders()
+        purchase = original.odoo_purchase_order_id.ensure_one()
+        wizard = self.env['sab.native.stock.extra'].browse(purchase.action_sab_add_material()['res_id'])
+        wizard.write({'usage': 'project_ntg', 'package_id': package.id, 'cabinet_id': cabinets[0].id,
+                      'article_id': article.id, 'quantity': 6, 'price_unit': 13,
+                      'reason': 'SYN NTG Arbeitsartzeiten'})
+        wizard.action_add()
+        revision = order.sab_purchase_ntg_open_review_id
+        source = revision.sab_purchase_ntg_source_ids.ensure_one()
+        item = self.env['sab.calculation.item'].create({
+            'name': 'SYN NTG Arbeitsartzeiten', 'quotation_text': 'SYN Arbeitsartzeiten',
+            'mechanical_factor': 100, 'wiring_factor': 100, 'testing_factor': 100,
+            'product_line_ids': [Command.create({'product_id': self.product.id,
+                                                  'quantity': 3, 'unit': 'pcs'})]})
+        item.product_line_ids.with_context(sab_ntg_source_id=source.id).action_sab_select_purchase_ntg_candidate()
+        line = source.sab_purchase_ntg_selected_line_id
+        self.assertEqual(line.quantity, 2)
+        self.assertEqual((line.unit_mechanical_minutes, line.unit_wiring_minutes,
+                          line.unit_testing_minutes), (30, 60, 90))
+        original_rows = {row['name']: row for row in order.sudo()._sab_cabinet_evaluation_rows(order.sudo())}
+        keys = ('mechanical', 'wiring', 'testing')
+        self.assertEqual(tuple(original_rows['UV1']['ntg_' + key] for key in keys), (0, 0, 0))
+        revision.write({'sab_purchase_ntg_approval_reference': 'SYN Arbeitsartzeiten beauftragt'})
+        revision.action_sab_purchase_ntg_approve_customer()
+        self.assertEqual(revision.sab_purchase_ntg_overview_status, 'documented')
+        snapshot = deepcopy(revision.sab_purchase_ntg_approved_snapshot)
+        rows = {row['name']: row for row in order.sudo()._sab_cabinet_evaluation_rows(order.sudo())}
+        self.assertEqual(tuple(rows['UV1']['ntg_' + key] for key in keys), (1, 2, 3))
+        self.assertEqual(rows['UV1']['ntg_planned'], 6)
+        for key in keys:
+            self.assertEqual(rows['UV1'][key], original_rows['UV1'][key])
+            self.assertEqual(rows['UV1'][key + '_with_ntg'], rows['UV1'][key] + rows['UV1']['ntg_' + key])
+            self.assertEqual(rows['UV2']['ntg_' + key], 0)
+            self.assertEqual(rows['UV2'][key + '_with_ntg'], rows['UV2'][key])
+        order.sudo()._compute_sab_cabinet_evaluation()
+        root = etree.HTML(str(order.sudo().sab_cabinet_evaluation_html))
+        uv1, = root.xpath('//table[thead/tr/th[6][normalize-space(.)="Ist gebucht"]]/tbody/tr[contains(td[1], "UV1")]')
+        for column, hours in ((8, '1.00 h'), (9, '2.00 h'), (10, '3.00 h')):
+            self.assertIn('NTG: ' + hours, uv1.xpath('string(td[%s])' % column))
+        self.assertEqual(revision.sab_purchase_ntg_approved_snapshot, snapshot)
 
     def test_cabinet_evaluation_readable_zero_time_and_unassigned_cabinet(self):
         order = self.order().sudo()
