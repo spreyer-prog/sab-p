@@ -1231,3 +1231,8 @@ Direkter Download des unveränderlichen AB-PDFs aus Bestätigung und Historie, k
 ### 02.01.2027 – .549: aktuelle AB öffnen, Korrektur ausdrücklich erstellen
 
 Tatsächliche Community-PDF-Erzeugung und bytegenauer Archivdownload aus .548 bestätigt. Normale AB-Aktion öffnet Entwurf oder unveränderte freigegebene Version statt neuer Doppelentwürfe; bewusste Korrektur mit Bestellnachweisen und neuem Abgleich, geänderter Vertragsstand als neue Version. [Nachweis](docs/CUSTOMER_CONFIRMATION_REOPEN_19.0.5.178.549.md).
+
+
+### 02.01.2027 – .550: aktueller Liefer- und Abrechnungsstand unmittelbar in der AB
+
+Aktuelle Freitouren, gebuchte Anlieferungen, Zusatzlieferungen und deren Abrechnungsstatus sowie belegbare offene Zusatztransportkosten separat neben dem unveränderlichen AB-Vertragsstand. Direkter Einstieg in vorhandene auftragsbezogene Lieferscheinliste; keine neue Buchungslogik, historische PDFs unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_DELIVERY_PROGRESS_19.0.5.178.550.md).

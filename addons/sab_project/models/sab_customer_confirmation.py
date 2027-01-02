@@ -122,6 +122,18 @@ def _contract_rows(order, specs):
     return rows
 
 
+def _delivery_progress_numbers(included, numbers, statuses):
+    if (not isinstance(included, int) or isinstance(included, bool) or included < 0
+            or len(numbers) != len(statuses)
+            or any(not isinstance(n, int) or isinstance(n, bool) for n in numbers)
+            or sorted(numbers) != list(range(1, len(numbers) + 1))
+            or any(s not in ('open', 'draft', 'posted', 'review') for s in statuses)):
+        raise ValidationError(_('Anlieferungsnummern oder Abrechnungsstatus sind nicht eindeutig.'))
+    return dict(included=included, delivered=len(numbers), remaining=max(included - len(numbers), 0),
+                extra=max(len(numbers) - included, 0),
+                **{s: statuses.count(s) for s in ('open', 'draft', 'posted', 'review')})
+
+
 def _preview(source):
     def cell(value):
         return '<td style="vertical-align:top;white-space:pre-line">%s</td>' % escape(str(value or '–'))
@@ -229,6 +241,69 @@ class SaleOrderCustomerConfirmation(models.Model):
                     approved_ntg_count=approved_ntg_count,
                     **{k: self.currency_id.round(sum(r[k] for r in rows)) for k in ('net', 'tax', 'gross')})
 
+    def _sab_live_delivery_progress(self):
+        """Current delivery ledger, separate from the archived contract and PDF."""
+        self.ensure_one()
+        _check_manager(self.env)
+        self.check_access('read')
+        self._sab_check_ntg_invoice_draft_user()
+        if (not self.env.user.has_group('stock.group_stock_user')
+                or self.company_id != self.env.company or not self.sab_project_id
+                or self.sab_purchase_ntg_review or self.state not in ('sale', 'done')
+                or self.sab_offer_release_state != 'released'):
+            raise AccessError(_('Lager- und Rechnungsrechte für den Hauptauftrag der aktiven Firma erforderlich.'))
+        self.sab_project_id.check_access('read')
+        if not self.sab_per_slip_delivery:
+            return None
+        docs = self.env['stock.picking'].sudo().search([
+            ('sab_dispatch_order_id', '=', self.id), ('state', '!=', 'cancel')]).with_env(self.env)
+        docs.check_access('read')
+        if any(p.company_id != self.company_id or p.sab_dispatch_project_id != self.sab_project_id for p in docs):
+            raise ValidationError(_('Lieferscheinzuordnung prüfen.'))
+        done = docs.filtered(lambda p: p.state == 'done' and not p.return_id)
+        if any(p.sab_trip_anchor_id != p or not p._sab_booked_delivery_day() for p in done):
+            raise ValidationError(_('Bestätigte Anlieferungsnummer fehlt.'))
+        progress = _delivery_progress_numbers(self.sab_included_deliveries,
+            done.mapped('sab_trip_number'), done.mapped('sab_billing_status'))
+        extra = self._sab_billable_slips()
+        if extra != done.filtered(lambda p: p.sab_trip_number > self.sab_included_deliveries):
+            raise ValidationError(_('Zusatzlieferungen stimmen nicht überein.'))
+        progress.update(extra_net=None, unbilled_net=None)
+        if not extra:
+            progress.update(extra_net=0, unbilled_net=0)
+            return progress
+        try:
+            progress['extra_net'] = self._sab_trip_extra_net()
+            # Never estimate remaining freight from a general invoice status. Require
+            # access to the exact freight lines, including any reversal evidence.
+            lines = self.env['account.move.line'].sudo().search([
+                ('sab_charge_slip_ids', 'in', extra.ids), ('move_id.state', '!=', 'cancel')]).with_env(self.env)
+            lines.check_access('read')
+            moves = lines.move_id
+            moves.check_access('read')
+            reversals = moves.sudo().reversal_move_ids.filtered(lambda m: m.state != 'cancel').with_env(self.env)
+            reversals.check_access('read')
+            reversals.invoice_line_ids.check_access('read')
+            if any(m.company_id != self.company_id or m.currency_id != self.currency_id for m in moves | reversals):
+                raise ValidationError(_('Währung oder Firma der Transportabrechnung prüfen.'))
+            if any(p.sab_billing_status in ('draft', 'review') for p in extra):
+                return progress
+            seen = set()
+            for line in lines:
+                if line.move_id.state != 'posted':
+                    raise ValidationError(_('Offener Transportrechnungsentwurf.'))
+                line._sab_check_delivery_charge(self)
+                if line.move_id.move_type == 'out_invoice' and not line.move_id.sudo().reversal_move_ids.filtered(lambda m: m.state != 'cancel'):
+                    ids = set(line.sab_charge_slip_ids.ids)
+                    if seen & ids:
+                        raise ValidationError(_('Doppelte Transportabrechnung prüfen.'))
+                    seen.update(ids)
+            charge = extra._sab_delivery_charge(self, final=True)
+            progress['unbilled_net'] = charge['net'] if charge else 0
+        except (AccessError, ValidationError):
+            pass
+        return progress
+
     def action_sab_customer_confirmation(self):
         return self._sab_open_or_create_customer_confirmation()
 
@@ -280,6 +355,7 @@ class CustomerConfirmation(models.Model):
     state = fields.Selection([('draft', 'Entwurf'), ('approved', 'Freigegeben'), ('cancel', 'Verworfen')], default='draft', required=True, readonly=True)
     source = fields.Json(required=True, readonly=True)
     preview = fields.Html(compute='_compute_preview', sanitize=False)
+    delivery_progress = fields.Html(string='Aktueller Liefer- und Abrechnungsstand', compute='_compute_delivery_progress', compute_sudo=False)
     customer_reference = fields.Char(string='Kundenbestellnummer')
     customer_order_date = fields.Date(string='Kundenbestelldatum')
     customer_order_document = fields.Binary(string='Original-Kundenbestellung (PDF)', attachment=False)
@@ -329,6 +405,37 @@ class CustomerConfirmation(models.Model):
             doc.customer_order_scope_valid = expected is not None
             doc.customer_order_net_expected = expected if expected is not None else 0
             doc.customer_order_delta = doc.customer_order_net - expected if expected is not None else 0
+
+    @api.depends('order_id', 'order_id.sab_trip_slip_ids.state',
+                 'order_id.sab_trip_slip_ids.sab_trip_number',
+                 'order_id.sab_later_delivery_price')
+    @api.depends_context('uid', 'company')
+    def _compute_delivery_progress(self):
+        for doc in self:
+            doc.delivery_progress = False
+            try:
+                values = doc.order_id._sab_live_delivery_progress()
+                if values is None:
+                    doc.delivery_progress = '<p>Keine vertragliche Abrechnung je Lieferschein.</p>'
+                    continue
+                currency = doc.order_id.currency_id
+                fmt = dict(digits=currency.decimal_places, currency=currency.name)
+                money = lambda value: escape(_money(value, fmt) if value is not None else _('offen / prüfen'))
+                doc.delivery_progress = (
+                    '<p>Enthalten: %(included)d · Bestätigte Anlieferungen: %(delivered)d · '
+                    'Noch enthalten: %(remaining)d · Zusatzlieferungen: %(extra)d</p>' % values
+                    + '<p>Lieferschein-Abrechnung: %(posted)d gebucht · %(open)d offen · '
+                    '%(draft)d Entwurf · %(review)d prüfen</p>' % values
+                    + '<p>Zusatztransport netto gesamt: %s · Noch nicht gebuchte Zusatztransportkosten netto: %s</p>' % (
+                        money(values['extra_net']), money(values['unbilled_net'])))
+            except (AccessError, ValidationError):
+                doc.delivery_progress = '<p>Abgleich nicht verfügbar: Rechte oder Belegzuordnung prüfen.</p>'
+
+    def action_sab_open_delivery_progress(self):
+        self.ensure_one()
+        _check_manager(self.env)
+        self.check_access('read')
+        return self.order_id.action_sab_view_order_cabinet_documents()
 
     @api.onchange(*_REVIEW_INPUTS)
     def _onchange_customer_order_inputs(self):

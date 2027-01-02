@@ -2160,9 +2160,14 @@ class TestMaterialControl(TransactionCase):
     def test_delivery_trip_extra_invoice(self):
         order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
             delivery_terms={'sab_extra_delivery_price': 200})
+        initial = order._sab_live_delivery_progress()
+        self.assertEqual((initial['included'], initial['delivered'], initial['remaining']), (1, 0, 1))
         one, two = dispatch(first), dispatch(last)
         self.assertEqual((one | two).mapped('sab_trip_number'), [1, 2])
         self.assertEqual(order._sab_trip_extra_net(), 200)
+        progress = order._sab_live_delivery_progress()
+        self.assertEqual((progress['delivered'], progress['extra'], progress['open']), (2, 1, 2))
+        self.assertEqual((progress['extra_net'], progress['unbilled_net']), (200, 200))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             one.write({'sab_trip_number': 2})
         # Invoice the second note first. It must keep its own delivery rank.
@@ -2172,11 +2177,17 @@ class TestMaterialControl(TransactionCase):
         charge = draft.invoice_line_ids[-1]
         self.assertEqual(charge.sab_charge_slip_ids, two)
         self.assertEqual((charge.quantity, charge.price_unit, charge.price_subtotal), (1, 200, 200))
+        progress = order._sab_live_delivery_progress()
+        self.assertEqual(progress['draft'], 1)
+        self.assertIsNone(progress['unbilled_net'])
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             charge.write({'price_unit': 210})
             draft.action_post()
         draft.action_post()
         self.assertEqual(two.sab_billing_status, 'posted')
+        progress = order._sab_live_delivery_progress()
+        self.assertEqual((progress['posted'], progress['open']), (1, 1))
+        self.assertEqual((progress['extra_net'], progress['unbilled_net']), (200, 0))
         for change in ({'sab_charge_slip_ids': [Command.clear()]}, {'sab_delivery_charge': False}):
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 charge.write(change)
@@ -2194,6 +2205,10 @@ class TestMaterialControl(TransactionCase):
             delivery_terms={'sab_extra_delivery_price': 0})
         one, two = dispatch(first), dispatch(last)
         self.assertTrue(two.sab_trip_needs_price)
+        progress = order._sab_live_delivery_progress()
+        self.assertEqual(progress['extra'], 1)
+        self.assertIsNone(progress['extra_net'])
+        self.assertIsNone(progress['unbilled_net'])
         action = two.action_sab_dispatch_proposal()
         self.assertIn('Transportpreis fehlt', self.env[action['res_model']].browse(action['res_id']).blocked)
         act = two.action_sab_agree_delivery_price()
@@ -2202,6 +2217,8 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(order.sab_extra_delivery_price)
         self.assertFalse(two.sab_trip_needs_price)
         self.assertEqual(order.sab_later_delivery_price, 150)
+        progress = order._sab_live_delivery_progress()
+        self.assertEqual((progress['extra_net'], progress['unbilled_net']), (150, 150))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             wiz.action_confirm()
         prop, draft = self._uv66_prepare_invoice(one.action_sab_dispatch_proposal(), final=False, expected=scope(first)[1])
@@ -2232,6 +2249,8 @@ class TestMaterialControl(TransactionCase):
         one, two = dispatch(first), dispatch(last)
         self.assertEqual(two.sab_trip_number, 2)
         self.assertEqual(order._sab_trip_extra_net(), 0)
+        progress = order._sab_live_delivery_progress()
+        self.assertEqual((progress['included'], progress['delivered'], progress['extra'], progress['unbilled_net']), (2, 2, 0, 0))
         prop, invoice = self._uv66_prepare_invoice((one|two).action_sab_invoice_selection(), final=False,
                                                   expected=scope(first)[1]+scope(last)[1])
         self.assertFalse(invoice.invoice_line_ids.filtered('sab_delivery_charge'))
