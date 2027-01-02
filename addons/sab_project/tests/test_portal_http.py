@@ -90,3 +90,29 @@ class TestSabPortalHttp(HttpCase):
         docs[1].action_withdraw_customer_release()
         self.env.flush_all()
         self.assertEqual(self.url_open(foreign_url).status_code, 404)
+
+        # Moving the same project contact to another commercial customer must
+        # not transfer the previously approved project or its documents.
+        company_a, company_b = users[0].partner_id, users[1].partner_id
+        company_a.is_company = True
+        company_b.is_company = True
+        contact = self.env["res.partner"].create({"name": "Synthetic contact", "parent_id": company_a.id})
+        projects[0].partner_id = contact
+        statuses[0].action_release()
+        docs[0].action_release_to_customer()
+        contact.parent_id = company_b
+        self.env.flush_all()
+        listing = self.url_open("/my/sab-projects")
+        self.assertEqual(listing.status_code, 200)
+        self.assertNotIn(projects[0].name, listing.text)
+        self.assertEqual(self.url_open(detail_url).status_code, 404)
+        self.assertEqual(self.url_open(own_url).status_code, 404)
+        statuses[0].action_release()
+        self.env.flush_all()
+        detail = self.url_open(detail_url)
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotIn(docs[0].name, detail.text)
+        self.assertEqual(self.url_open(own_url).status_code, 404)
+        docs[0].action_release_to_customer()
+        self.env.flush_all()
+        self.assertEqual(self.url_open(own_url).content, b"synthetic-plan-A")

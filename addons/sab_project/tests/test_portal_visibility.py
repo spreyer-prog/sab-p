@@ -1,6 +1,6 @@
 import base64
 
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase
 
 
@@ -112,3 +112,35 @@ class TestSabPortalVisibility(TransactionCase):
                 "file_name": "plan.pdf", "file_data": base64.b64encode(b"plan"),
                 "customer_visible": True,
             })
+
+    def test_commercial_customer_change_requires_new_release(self):
+        company_a = self.env["res.partner"].create({"name": "Portal Firma A", "is_company": True})
+        company_b = self.env["res.partner"].create({"name": "Portal Firma B", "is_company": True})
+        contact = self.env["res.partner"].create({"name": "Portal Kontakt", "parent_id": company_a.id})
+        self.project_a.partner_id = contact
+        status = self._released_status(self.project_a)
+        document = self._released_document(self.project_a)
+        photo = self._released_photo(self.project_a)
+        records = (status, document, photo)
+        for record in records:
+            self.assertEqual(record.portal_release_partner_id, company_a)
+            self.assertTrue(record.portal_release_current)
+            self.assertTrue(record.is_portal_visible_to(contact))
+            self.assertFalse(record.is_portal_visible_to(company_b))
+            with self.assertRaises(AccessError):
+                record.write({"portal_release_partner_id": company_b.id})
+        # The project's partner_id is unchanged; only the commercial parent changes.
+        contact.parent_id = company_b
+        self.env.flush_all()
+        for record in records:
+            self.assertFalse(record.is_portal_visible_to(company_a))
+            self.assertFalse(record.is_portal_visible_to(company_b))
+            self.assertFalse(record.portal_release_current)
+        status.action_release()
+        document.action_release_to_customer()
+        photo.action_release_to_customer()
+        for record in records:
+            self.assertEqual(record.portal_release_partner_id, company_b)
+            self.assertTrue(record.portal_release_current)
+            self.assertTrue(record.is_portal_visible_to(company_b))
+            self.assertFalse(record.is_portal_visible_to(company_a))

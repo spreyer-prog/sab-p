@@ -2,6 +2,14 @@ from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 
 
+def portal_customer_release_matches(record, partner, released):
+    """A release is valid only for the commercial customer approved at release time."""
+    current = record.project_id.partner_id.commercial_partner_id
+    approved = record.portal_release_partner_id
+    return bool(released and current and approved and partner
+                and current == approved == partner.commercial_partner_id)
+
+
 class ProjectProjectCustomerPortal(models.Model):
     _inherit = "project.project"
 

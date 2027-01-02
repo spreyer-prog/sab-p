@@ -1,6 +1,8 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
+from .project_customer_portal import portal_customer_release_matches
+
 
 CUSTOMER_MILESTONES = [
     ("order_received", "Auftrag eingegangen"),
@@ -28,6 +30,8 @@ class SabCustomerProjectStatus(models.Model):
     released = fields.Boolean(string="Für Kunden freigegeben", default=False, tracking=True, help="Nur freigegebene Statusstände dürfen im Kundenportal angezeigt werden.")
     released_at = fields.Datetime(string="Freigegeben am", readonly=True)
     released_by_id = fields.Many2one(comodel_name="res.users", string="Freigegeben von", readonly=True)
+    portal_release_partner_id = fields.Many2one("res.partner", string="Freigabe erteilt für", readonly=True, copy=False, index=True)
+    portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
     note_customer = fields.Text(string="Hinweis für Kunden")
     note_internal = fields.Text(string="Interner Hinweis")
 
@@ -40,13 +44,12 @@ class SabCustomerProjectStatus(models.Model):
     def is_portal_visible_to(self, partner):
         """Return True only for an explicitly released status of the same commercial customer."""
         self.ensure_one()
-        commercial_partner = partner.commercial_partner_id if partner else self.env["res.partner"]
-        return bool(
-            self.released
-            and self.partner_id
-            and commercial_partner
-            and self.partner_id.commercial_partner_id == commercial_partner
-        )
+        return portal_customer_release_matches(self, partner, self.released)
+
+    @api.depends("released", "project_id.partner_id.commercial_partner_id", "portal_release_partner_id")
+    def _compute_portal_release_current(self):
+        for record in self:
+            record.portal_release_current = record.is_portal_visible_to(record.project_id.partner_id)
 
     @api.depends("milestone")
     def _compute_progress(self):
@@ -114,11 +117,14 @@ class SabCustomerProjectStatus(models.Model):
             if vals.get("released"):
                 raise ValidationError(_("Bitte den Kundenstatus zuerst speichern und anschließend ausdrücklich freigeben."))
             vals.update(released=False, released_at=False, released_by_id=False)
+            vals["portal_release_partner_id"] = False
             prepared.append(vals)
         return super().create(prepared)
 
     def write(self, vals):
         vals = dict(vals)
+        if "portal_release_partner_id" in vals:
+            raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
         if {"project_id", "milestone", "note_customer"}.intersection(vals):
             if vals.get("released"):
                 raise ValidationError(_("Bitte die Änderung zuerst speichern und den Kundenstatus anschließend erneut freigeben."))
@@ -128,4 +134,11 @@ class SabCustomerProjectStatus(models.Model):
             if any(not record.project_id.partner_id for record in self):
                 raise ValidationError(_("Vor der Kundenfreigabe muss dem Projekt ein Kunde zugeordnet sein."))
             vals.update(released_at=fields.Datetime.now(), released_by_id=self.env.user.id)
+        if vals.get("released"):
+            # Each record may belong to a different customer in a bulk release.
+            with self.env.cr.savepoint():
+                for record in self:
+                    super(SabCustomerProjectStatus, record).write(dict(
+                        vals, portal_release_partner_id=record.project_id.partner_id.commercial_partner_id.id))
+            return True
         return super().write(vals)

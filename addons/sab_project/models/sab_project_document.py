@@ -1,6 +1,8 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
+from .project_customer_portal import portal_customer_release_matches
+
 
 class SabProjectDocument(models.Model):
     _name = "sab.project.document"
@@ -21,6 +23,8 @@ class SabProjectDocument(models.Model):
     released_at = fields.Datetime(string="Freigegeben am", readonly=True)
     released_by_id = fields.Many2one(comodel_name="res.users", string="Freigegeben von", readonly=True)
     customer_visible = fields.Boolean(string="Für Kundenportal freigegeben", default=False, copy=False, tracking=True)
+    portal_release_partner_id = fields.Many2one("res.partner", string="Freigabe erteilt für", readonly=True, copy=False, index=True)
+    portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
     customer_title = fields.Char(string="Bezeichnung im Kundenportal", help="Optional. Wenn leer, wird die Dokumentbezeichnung verwendet.")
     customer_note = fields.Text(string="Hinweis für Kunden")
     customer_released_at = fields.Datetime(string="Kundenfreigabe am", readonly=True)
@@ -32,14 +36,13 @@ class SabProjectDocument(models.Model):
 
     def is_portal_visible_to(self, partner):
         self.ensure_one()
-        commercial_partner = partner.commercial_partner_id if partner else self.env["res.partner"]
-        return bool(
-            self.state == "released"
-            and self.customer_visible
-            and self.project_id.partner_id
-            and commercial_partner
-            and self.project_id.partner_id.commercial_partner_id == commercial_partner
-        )
+        return portal_customer_release_matches(
+            self, partner, self.state == "released" and self.customer_visible)
+
+    @api.depends("customer_visible", "state", "project_id.partner_id.commercial_partner_id", "portal_release_partner_id")
+    def _compute_portal_release_current(self):
+        for record in self:
+            record.portal_release_current = record.is_portal_visible_to(record.project_id.partner_id)
 
     def action_release(self):
         for record in self:
@@ -81,11 +84,14 @@ class SabProjectDocument(models.Model):
             if vals.get("customer_visible"):
                 raise ValidationError(_("Bitte das Dokument zuerst speichern und anschließend ausdrücklich für den Kunden freigeben."))
             vals.update(customer_visible=False, customer_released_at=False, customer_released_by_id=False)
+            vals["portal_release_partner_id"] = False
             prepared.append(vals)
         return super().create(prepared)
 
     def write(self, vals):
         vals = dict(vals)
+        if "portal_release_partner_id" in vals:
+            raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
         protected = {"project_id", "document_type", "version", "file_data", "file_name"}
         if any(record.state in ("released", "obsolete") for record in self) and protected.intersection(vals):
             raise ValidationError(_("Freigegebene oder überholte Dokumentstände dürfen nicht verändert werden. Erstellen Sie eine Revision."))
@@ -98,6 +104,13 @@ class SabProjectDocument(models.Model):
             if any(record.state != "released" or not record.project_id.partner_id for record in self):
                 raise ValidationError(_("Nur intern freigegebene Dokumente mit zugeordnetem Kunden dürfen im Kundenportal sichtbar sein."))
             vals.update(customer_released_at=fields.Datetime.now(), customer_released_by_id=self.env.user.id)
+        if vals.get("customer_visible"):
+            # Each record may belong to a different customer in a bulk release.
+            with self.env.cr.savepoint():
+                for record in self:
+                    super(SabProjectDocument, record).write(dict(
+                        vals, portal_release_partner_id=record.project_id.partner_id.commercial_partner_id.id))
+            return True
         return super().write(vals)
 
     def unlink(self):

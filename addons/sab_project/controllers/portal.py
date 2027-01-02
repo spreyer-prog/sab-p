@@ -23,8 +23,9 @@ class SabCustomerPortal(http.Controller):
         partner = self._portal_partner()
         statuses = request.env["sab.customer.project.status"].sudo().search([
             ("released", "=", True),
+            ("portal_release_partner_id", "=", partner.id),
             ("partner_id.commercial_partner_id", "=", partner.id),
-        ], order="project_id desc")
+        ], order="project_id desc").filtered(lambda status: status.is_portal_visible_to(partner))
         return self._private_response(request.render("sab_project.portal_sab_projects", {
             "statuses": statuses,
             "page_name": "sab_projects",
@@ -38,13 +39,17 @@ class SabCustomerPortal(http.Controller):
             ("project_id", "=", project.id),
             ("state", "=", "released"),
             ("customer_visible", "=", True),
-        ], order="document_type, name, version desc")
+            ("portal_release_partner_id", "=", self._portal_partner().id),
+        ], order="document_type, name, version desc").filtered(
+            lambda document: document.is_portal_visible_to(self._portal_partner()))
         photos = request.env["sab.employee.feedback"].sudo().search([
             ("project_id", "=", project.id),
             ("feedback_type", "=", "photo"),
             ("state", "=", "processed"),
             ("customer_visible", "=", True),
-        ], order="create_date desc")
+            ("portal_release_partner_id", "=", self._portal_partner().id),
+        ], order="create_date desc").filtered(
+            lambda photo: photo.is_portal_visible_to(self._portal_partner()))
         return self._private_response(request.render("sab_project.portal_sab_project_detail", {
             "status": status,
             "project": project,

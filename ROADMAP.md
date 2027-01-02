@@ -1241,3 +1241,8 @@ Aktuelle Freitouren, gebuchte Anlieferungen, Zusatzlieferungen und deren Abrechn
 ### 02.01.2027 – .551: AB-Nachfolgeversion mit Bestellnachweis und Vorversionsbezug
 
 Bei geändertem Vertragsstand nach bereits freigegebener AB bleiben die ursprünglichen Bestellnachweise bei gleichem Kunden-/Bestellbezug in der neuen Version verfügbar. Neue Version verweist auf die Vorversion; erneuter Abgleich zwingend, Versand und Freigabe nicht übernommen. Geänderte Kunden-/Bestellidentität führt zu neuem unbefülltem Abgleich. Historische PDFs unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_SUCCESSOR_EVIDENCE_19.0.5.178.551.md).
+
+
+### 02.01.2027 – .552: Geschäftspartnerbindung der Kundenportal-Freigaben
+
+Kundenstatus, Dokumente und Fotos bleiben an den ausdrücklich freigegebenen Geschäftspartner gebunden, auch bei geändertem übergeordnetem Kundenkontakt. Unbelegte Altfreigaben benötigen eine neue ausdrückliche Freigabe; kein automatischer Historieneingriff. Einheitliche Prüfung in Portalübersicht, Detail und direktem Download. [Nachweis](docs/PORTAL_CUSTOMER_RELEASE_SCOPE_19.0.5.178.552.md).

@@ -1,6 +1,8 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
+from .project_customer_portal import portal_customer_release_matches
+
 
 class SabEmployeeFeedback(models.Model):
     _name = "sab.employee.feedback"
@@ -21,14 +23,22 @@ class SabEmployeeFeedback(models.Model):
     state = fields.Selection(selection=[("open", "Offen"), ("processed", "Bearbeitet")], string="Status", required=True, default="open", tracking=True, index=True)
     processed_by_id = fields.Many2one(comodel_name="res.users", string="Bearbeitet von", readonly=True); processed_at = fields.Datetime(string="Bearbeitet am", readonly=True)
     customer_visible = fields.Boolean(string="Für Kundenportal freigegeben", default=False, copy=False, tracking=True)
+    portal_release_partner_id = fields.Many2one("res.partner", string="Freigabe erteilt für", readonly=True, copy=False, index=True)
+    portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
     customer_caption = fields.Char(string="Bildtext für Kunden"); customer_released_at = fields.Datetime(string="Kundenfreigabe am", readonly=True); customer_released_by_id = fields.Many2one(comodel_name="res.users", string="Kundenfreigabe von", readonly=True)
 
     def _check_customer_release_permission(self):
         if not self.env.user.has_group("sab_project.group_sab_customer_release"): raise AccessError(_("Sie haben keine Berechtigung für Kundenportal-Freigaben."))
 
     def is_portal_visible_to(self, partner):
-        self.ensure_one(); commercial_partner = partner.commercial_partner_id if partner else self.env["res.partner"]
-        return bool(self.feedback_type == "photo" and self.state == "processed" and self.customer_visible and self.project_id.partner_id and commercial_partner and self.project_id.partner_id.commercial_partner_id == commercial_partner)
+        self.ensure_one()
+        return portal_customer_release_matches(
+            self, partner, self.feedback_type == "photo" and self.state == "processed" and self.customer_visible)
+
+    @api.depends("customer_visible", "state", "feedback_type", "project_id.partner_id.commercial_partner_id", "portal_release_partner_id")
+    def _compute_portal_release_current(self):
+        for record in self:
+            record.portal_release_current = record.is_portal_visible_to(record.project_id.partner_id)
 
     @api.constrains("feedback_type", "photo", "material_product_id", "material_quantity")
     def _check_feedback_content(self):
@@ -47,6 +57,7 @@ class SabEmployeeFeedback(models.Model):
             if vals.get("customer_visible"):
                 raise ValidationError(_("Bitte das Foto zuerst speichern und anschließend ausdrücklich für den Kunden freigeben."))
             vals.update(customer_visible=False, customer_released_at=False, customer_released_by_id=False)
+            vals["portal_release_partner_id"] = False
             if not is_manager:
                 if vals.get("state") == "processed":
                     raise AccessError(_("Nur die Projektleitung darf Mitarbeiter-Rückmeldungen als bearbeitet markieren."))
@@ -81,6 +92,8 @@ class SabEmployeeFeedback(models.Model):
 
     def write(self, vals):
         vals = dict(vals)
+        if "portal_release_partner_id" in vals:
+            raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
         is_manager = self.env.user.has_group("project.group_project_manager")
         if not is_manager and vals.get("user_id") and vals["user_id"] != self.env.user.id:
             raise AccessError(_("Mitarbeiter dürfen Rückmeldungen nicht auf andere Benutzer übertragen."))
@@ -99,4 +112,11 @@ class SabEmployeeFeedback(models.Model):
                 if record.feedback_type != "photo" or not record.photo or record.state != "processed" or not record.project_id.partner_id:
                     raise ValidationError(_("Nur intern bearbeitete Foto-Rückmeldungen mit zugeordnetem Kunden dürfen im Kundenportal sichtbar sein."))
             vals.update(customer_released_at=fields.Datetime.now(), customer_released_by_id=self.env.user.id)
+        if vals.get("customer_visible"):
+            # Each record may belong to a different customer in a bulk release.
+            with self.env.cr.savepoint():
+                for record in self:
+                    super(SabEmployeeFeedback, record).write(dict(
+                        vals, portal_release_partner_id=record.project_id.partner_id.commercial_partner_id.id))
+            return True
         return super().write(vals)
