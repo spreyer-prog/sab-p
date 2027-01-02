@@ -1236,3 +1236,8 @@ Tatsächliche Community-PDF-Erzeugung und bytegenauer Archivdownload aus .548 be
 ### 02.01.2027 – .550: aktueller Liefer- und Abrechnungsstand unmittelbar in der AB
 
 Aktuelle Freitouren, gebuchte Anlieferungen, Zusatzlieferungen und deren Abrechnungsstatus sowie belegbare offene Zusatztransportkosten separat neben dem unveränderlichen AB-Vertragsstand. Direkter Einstieg in vorhandene auftragsbezogene Lieferscheinliste; keine neue Buchungslogik, historische PDFs unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_DELIVERY_PROGRESS_19.0.5.178.550.md).
+
+
+### 02.01.2027 – .551: AB-Nachfolgeversion mit Bestellnachweis und Vorversionsbezug
+
+Bei geändertem Vertragsstand nach bereits freigegebener AB bleiben die ursprünglichen Bestellnachweise bei gleichem Kunden-/Bestellbezug in der neuen Version verfügbar. Neue Version verweist auf die Vorversion; erneuter Abgleich zwingend, Versand und Freigabe nicht übernommen. Geänderte Kunden-/Bestellidentität führt zu neuem unbefülltem Abgleich. Historische PDFs unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_SUCCESSOR_EVIDENCE_19.0.5.178.551.md).

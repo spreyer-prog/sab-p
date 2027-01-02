@@ -22,7 +22,7 @@
     <record id="view_sab_customer_confirmation_list" model="ir.ui.view">
         <field name="name">sab.customer.confirmation.list</field><field name="model">sab.customer.confirmation</field>
         <field name="arch" type="xml">
-            <list create="0" delete="0"><field name="name"/><field name="customer_reference"/><field name="customer_order_date"/><field name="state"/><field name="approved_at"/><field name="dispatch_state"/><field name="dispatch_queued_at" optional="hide"/><field name="sent_at"/><field name="ack_at"/><button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" icon="fa-download" invisible="state != 'approved'"/></list>
+            <list create="0" delete="0"><field name="name"/><field name="previous_confirmation_id" optional="hide"/><field name="customer_reference"/><field name="customer_order_date"/><field name="state"/><field name="approved_at"/><field name="dispatch_state"/><field name="dispatch_queued_at" optional="hide"/><field name="sent_at"/><field name="ack_at"/><button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" icon="fa-download" invisible="state != 'approved'"/></list>
         </field>
     </record>
     <record id="view_sab_customer_confirmation_form" model="ir.ui.view">
@@ -43,7 +43,8 @@
                 </header>
                 <sheet>
                     <field name="currency_id" invisible="1"/>
-                    <group><field name="name"/><field name="order_id"/><field name="version"/></group>
+                    <group><field name="name"/><field name="order_id"/><field name="version"/><field name="previous_confirmation_id" invisible="not previous_confirmation_id"/></group>
+                    <div class="text-warning" invisible="state != 'draft' or not previous_confirmation_id">Neue Version: frühere Bestellnachweise sind nur bei unverändertem Kunden-/Bestellbezug übernommen. Alle Angaben erneut abgleichen. Frühere Freigaben, Versand- und Kundenbestätigungen gelten nicht für diesen Entwurf.</div>
                     <group string="Kundenbestellung abgleichen">
                         <field name="customer_reference" readonly="state != 'draft'"/>
                         <field name="customer_order_date" readonly="state != 'draft'"/>

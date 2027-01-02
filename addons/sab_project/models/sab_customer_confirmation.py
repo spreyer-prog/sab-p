@@ -69,6 +69,19 @@ def _customer_order_expected(source, scope):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) else None
 
 
+def _customer_order_evidence(source, previous):
+    """Carry the order evidence, not its approval, only within the same customer identity."""
+    identity = ('order', 'customer', 'invoice_address', 'source_ref', 'currency')
+    if not previous or not all(key in source and key in previous.source
+                               and source[key] == previous.source[key] for key in identity):
+        return {}
+    original = previous.with_context(bin_size=False)
+    values = {key: original[key] for key in _REVIEW_INPUTS}
+    if _customer_order_expected(source, values['customer_order_scope']) is None:
+        values['customer_order_scope'] = 'total'
+    return dict(values, customer_order_net_checked=False, comparison='open', comparison_note=False)
+
+
 def _check_evidence_values(vals):
     """Check upload envelope only; no rendering, parsing or external transmission."""
     for key in ('customer_order_document', 'send_document', 'ack_document'):
@@ -325,12 +338,14 @@ class SaleOrderCustomerConfirmation(models.Model):
             if unchanged and not correction_from:
                 return approved._sab_open()
             version = (previous[:1].version or 0) + 1
+            predecessor = approved or previous[:1]
             doc = Model._sab_create({'order_id': self.id, 'version': version, 'name': 'AB-%s-%02d' % (self.name, version),
-                                     'source': source, 'customer_reference': source['source_ref']})
-            if correction_from:
-                original = approved.with_context(bin_size=False)
-                doc.write(dict({key: original[key] for key in _REVIEW_INPUTS},
-                               customer_order_net_checked=False, comparison='open', comparison_note=False))
+                                     'source': source, 'customer_reference': source['source_ref'],
+                                     'previous_confirmation_id': predecessor.id or False})
+            # Never revive evidence from an explicitly discarded draft here.
+            values = _customer_order_evidence(source, approved)
+            if values:
+                doc.write(values)
             return doc._sab_open()
 
     def action_sab_customer_confirmation_history(self):
@@ -351,6 +366,8 @@ class CustomerConfirmation(models.Model):
     order_id = fields.Many2one('sale.order', required=True, readonly=True, ondelete='restrict', index=True)
     company_id = fields.Many2one(related='order_id.company_id', store=True, readonly=True)
     version = fields.Integer(required=True, readonly=True)
+    previous_confirmation_id = fields.Many2one('sab.customer.confirmation', string='Vorversion / Nachweisbezug',
+                                              readonly=True, copy=False, ondelete='restrict')
     currency_id = fields.Many2one(related='order_id.currency_id', readonly=True)
     state = fields.Selection([('draft', 'Entwurf'), ('approved', 'Freigegeben'), ('cancel', 'Verworfen')], default='draft', required=True, readonly=True)
     source = fields.Json(required=True, readonly=True)
@@ -542,18 +559,17 @@ class CustomerConfirmation(models.Model):
                 raise ValidationError(_('Der Vertragsstand ist bereits aktuell.'))
             latest = self.search([('order_id', '=', self.order_id.id)], order='version desc', limit=1)
             version = latest.version + 1
-            old = self.with_context(bin_size=False)
-            values = {key: old[key] for key in _REVIEW_INPUTS}
-            if _customer_order_expected(source, values['customer_order_scope']) is None:
-                values['customer_order_scope'] = 'total'
+            values = _customer_order_evidence(source, self)
             super().write({'state': 'cancel'})
             # Persist the old state before inserting against the partial unique draft index.
             self.flush_recordset(['state'])
             new = self._sab_create({'order_id': self.order_id.id, 'version': version,
                                     'name': 'AB-%s-%02d' % (self.order_id.name, version),
-                                    'source': source, 'customer_reference': source['source_ref']})
-            # Keep the received order evidence, but require a new commercial comparison.
-            new.write(dict(values, customer_order_net_checked=False, comparison='open', comparison_note=False))
+                                    'source': source, 'customer_reference': source['source_ref'],
+                                    'previous_confirmation_id': self.id})
+            # Keep matching order evidence, but require a new commercial comparison.
+            if values:
+                new.write(values)
             return new._sab_open()
 
     def action_create_correction(self):

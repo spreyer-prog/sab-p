@@ -1926,6 +1926,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(old.source, old_source)
         self.assertTrue(old.customer_order_net_checked)
         self.assertEqual(doc.version, old.version + 1)
+        self.assertEqual(doc.previous_confirmation_id, old)
         self.env.cr.execute("SELECT id, state FROM sab_customer_confirmation WHERE order_id = %s ORDER BY version", [order.id])
         self.assertEqual(self.env.cr.fetchall(), [(old.id, 'cancel'), (doc.id, 'draft')])
         self.assertEqual(doc.customer_reference, old.customer_reference)
@@ -2056,6 +2057,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(correction.state, 'draft')
         self.assertEqual(correction.version, doc.version + 1)
         self.assertEqual(correction.source, doc.source)
+        self.assertEqual(correction.previous_confirmation_id, doc)
         self.assertEqual(correction.customer_reference, doc.customer_reference)
         self.assertEqual(correction.customer_order_date, doc.customer_order_date)
         self.assertEqual(correction.customer_order_scope, doc.customer_order_scope)
@@ -2082,7 +2084,8 @@ class TestMaterialControl(TransactionCase):
         self.assertTrue(doc.sent_at and doc.ack_at)
 
     def test_customer_confirmation_native_mail_queue(self):
-        from base64 import b64decode
+        from base64 import b64decode, b64encode
+        from odoo.addons.sab_project.models.sab_customer_confirmation import _customer_order_evidence
         from odoo import fields
 
         order, cabinet, review, source = self._single_dispatch_supplement(
@@ -2098,7 +2101,9 @@ class TestMaterialControl(TransactionCase):
         self.assertFalse(doc.customer_order_scope_valid)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             doc.action_approve()
-        doc.write({'customer_order_scope': 'total', 'customer_order_net_checked': True, 'comparison': 'match',
+        evidence = b64encode(b'%PDF-1.4\n%%EOF\n')
+        doc.write({'customer_order_document': evidence, 'customer_order_document_filename': 'SYN Bestellung.pdf',
+                   'customer_order_scope': 'total', 'customer_order_net_checked': True, 'comparison': 'match',
                    'comparison_note': 'Synthetische erneute Prüfung des Gesamtvertrags'})
         with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-test', 'pdf')):
             doc.action_approve()
@@ -2152,9 +2157,28 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(updated.version, doc.version + 1)
         self.assertEqual(updated.state, 'draft')
         self.assertEqual(updated.source['approved_ntg_net'], review.sab_purchase_ntg_approved_net)
-        self.assertFalse(updated.customer_order_net_checked or updated.pdf)
+        self.assertEqual(updated.previous_confirmation_id, doc)
+        self.assertEqual(updated.customer_reference, doc.customer_reference)
+        self.assertEqual(updated.customer_order_date, doc.customer_order_date)
+        self.assertEqual(updated.customer_order_scope, 'total')
+        self.assertEqual(updated.customer_order_net, doc.customer_order_net)
+        self.assertEqual(updated.customer_order_document, evidence)
+        self.assertEqual(updated.customer_order_document_filename, 'SYN Bestellung.pdf')
+        self.assertEqual(updated.comparison, 'open')
+        self.assertFalse(updated.customer_order_net_checked or updated.comparison_note or updated.pdf)
+        self.assertFalse(updated.dispatch_email or updated.dispatch_queued_at or updated.sent_at or updated.ack_at)
+        self.assertFalse(updated.sudo().dispatch_mail_id)
+        self.assertAlmostEqual(updated.customer_order_delta,
+                               -review.sab_purchase_ntg_approved_net, places=2)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            updated.action_approve()
+        for key in ('order', 'customer', 'invoice_address', 'source_ref', 'currency'):
+            self.assertFalse(_customer_order_evidence(dict(updated.source, **{key: 'SYN DIFFERENT'}), doc))
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            updated.write({'previous_confirmation_id': False})
         self.assertEqual(order.action_sab_customer_confirmation()['res_id'], updated.id)
         self.assertEqual(doc.sudo().dispatch_mail_id, mail)
+        self.assertEqual(doc.customer_order_document, evidence)
         self.assertTrue(doc.sent_at)
 
     def test_delivery_trip_extra_invoice(self):
