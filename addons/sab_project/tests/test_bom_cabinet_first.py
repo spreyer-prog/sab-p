@@ -2187,7 +2187,17 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(status.milestone, 'procurement')
         status.action_release()
         previous = status.milestone
-        second = finish(boms[1])
+        second = Production.browse(boms[1].action_create_production_order()['res_id'])
+        steps = second.step_ids.sorted('sequence')
+        # An early inspection does not complete the outstanding mechanical work.
+        steps[-1].action_done()
+        status._compute_suggested_milestone()
+        self.assertEqual(status.suggested_milestone, 'mechanical')
+        steps.filtered(lambda step: step.sequence <= 40).action_done()
+        status._compute_suggested_milestone()
+        self.assertEqual(status.suggested_milestone, 'wiring')
+        steps.filtered(lambda step: step.state not in ('done', 'skipped')).action_skip()
+        second.action_mark_done()
         status._compute_suggested_milestone()
         self.assertFalse(status.suggested_milestone)
         status.action_apply_suggestion()

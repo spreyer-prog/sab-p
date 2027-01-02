@@ -34,6 +34,54 @@ def portal_completed_cabinet_scope(expected, boms, jobs):
     return all(state == 'done' and finished for _, state, finished in jobs)
 
 
+PORTAL_WORK_AREA_PHASE = {
+    'mechanical_fabrication': 'mechanical',
+    'mechanical_assembly': 'mechanical',
+    'device_assembly': 'mechanical',
+    'terminal_assembly': 'mechanical',
+    'wiring_preparation': 'wiring',
+    'electrical': 'wiring',
+    'testing': 'testing',
+    'final_inspection': 'testing',
+}
+PORTAL_LEGACY_STEP_PHASE = {
+    'mechanische fertigung': 'mechanical',
+    'mechanischer aufbau': 'mechanical',
+    'bestückung geräte': 'mechanical',
+    'bestückung klemmen': 'mechanical',
+    'vorbereitung verdrahtung': 'wiring',
+    'elektrische fertigung': 'wiring',
+    'elektrische verdrahtung': 'wiring',
+    'prüfung': 'testing',
+    'endkontrolle': 'testing',
+}
+
+
+def portal_open_production_phase(state, steps):
+    """Earliest unresolved production phase, using work-area identity rather than captions."""
+    steps = list(steps)
+    if state not in (None, 'planned', 'in_progress', 'done'):
+        return None
+    if state in (None, 'planned') and not any(
+            step_state in ('in_progress', 'paused', 'done') for _, _, step_state in steps):
+        return 'procurement'
+    phases = ('mechanical', 'wiring', 'testing')
+    pending = []
+    for code, name, step_state in steps:
+        if step_state in ('done', 'skipped'):
+            continue
+        if step_state not in ('pending', 'in_progress', 'paused'):
+            return None
+        phase = (PORTAL_WORK_AREA_PHASE.get(code) if code else
+                 PORTAL_LEGACY_STEP_PHASE.get((name or '').strip().lower()))
+        if phase is None:
+            return None
+        pending.append(phase)
+    if pending:
+        return min(pending, key=phases.index)
+    return 'testing' if steps else None
+
+
 def portal_partial_cabinet_scope(expected, boms, jobs):
     """Return the earliest documented phase and cabinet counts, or None on ambiguity."""
     expected = list(expected)
@@ -49,10 +97,10 @@ def portal_partial_cabinet_scope(expected, boms, jobs):
         by_cabinet[key] = (bom_id, state)
         bom_ids.add(bom_id)
     by_bom = {}
-    for bom_id, state, finished, names in jobs:
+    for bom_id, state, finished, steps in jobs:
         if bom_id not in bom_ids or bom_id in by_bom:
             return None
-        by_bom[bom_id] = (state, finished, names.lower())
+        by_bom[bom_id] = (state, finished, steps)
     phases = ('planning', 'procurement', 'mechanical', 'wiring', 'testing')
     stages = []
     released = 0
@@ -63,18 +111,15 @@ def portal_partial_cabinet_scope(expected, boms, jobs):
             stages.append('planning')
             continue
         released += 1
-        state, finished, names = by_bom.get(bom_id, (None, False, ''))
+        state, finished, steps = by_bom.get(bom_id, (None, False, ()))
         if state == 'done' and finished:
             completed += 1
             stages.append('testing')
-        elif 'prüfung' in names or 'endkontrolle' in names:
-            stages.append('testing')
-        elif 'verdraht' in names or 'elektr' in names:
-            stages.append('wiring')
-        elif names or state in ('in_progress', 'done'):
-            stages.append('mechanical')
         else:
-            stages.append('procurement')
+            phase = portal_open_production_phase(state, steps)
+            if phase is None:
+                return None
+            stages.append(phase)
     return min(stages, key=phases.index), len(expected), released, completed
 
 
@@ -139,6 +184,7 @@ class SabCustomerProjectStatus(models.Model):
         'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.sab_dispatch_approved_at',
         'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.state',
         'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.name',
+        'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.work_area_id.code',
     )
     def _compute_suggested_milestone(self):
         for record in self:
@@ -195,15 +241,16 @@ class SabCustomerProjectStatus(models.Model):
         # not the most advanced step of an unrelated or already finished job.
         steps = cabinet_jobs.sudo().mapped('step_ids').with_env(self.env)
         steps.check_access('read')
+        steps.sudo().mapped('work_area_id').with_env(self.env).check_access('read')
         partial = portal_partial_cabinet_scope(
             expected,
             [(bom.id, bom.order_id.id, bom.cabinet_line_id.id, bom.state) for bom in cabinet_boms],
             [(job.bom_id.id, job.state, job.finished_at,
-              ' '.join(job.step_ids.filtered(lambda step: step.state in ('in_progress', 'done')).mapped('name')))
+              [(step.work_area_id.code, step.name, step.state) for step in job.step_ids])
              for job in cabinet_jobs],
         )
         if partial is None:
-            return False, _('Verteiler-/Fertigungszuordnung nicht eindeutig. Bitte manuell prüfen.')
+            return False, _('Verteiler-/Fertigungszuordnung oder Arbeitsphase nicht eindeutig. Bitte manuell prüfen.')
         phase, total, released, finished = partial
         return phase, _(
             'Fertigung: %s/%s Verteiler fertig; Technik: %s/%s freigegeben. '

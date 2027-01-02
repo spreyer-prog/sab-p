@@ -1255,3 +1255,8 @@ Der interne Statusvorschlag berücksichtigt sämtliche bestätigten Hauptaufträ
 ### 02.01.2027 – .554: belastbarer Projektphasen-Vorschlag bei Teilfertigung
 
 Im internen Kundenstatus bestimmt der früheste belegte Stand aller beauftragten Verteiler den Teilstand, nicht der fortgeschrittenste einzelne Fertigungsauftrag. Fertig-/Freigabeumfang wird als Anzahl angezeigt; uneindeutige Alt-/Mehrfachzuordnungen erfordern manuelle Prüfung. Keine automatische Veröffentlichung. [Nachweis](docs/PORTAL_CUSTOMER_PROJECT_PHASE_19.0.5.178.554.md).
+
+
+### 02.01.2027 – .555: frühester offener Arbeitsbereich statt vorgezogener Arbeitsschritte
+
+Interner Kundenstatus berücksichtigt je begonnenem Verteiler offene/pausierte Arbeitsschritte anhand der tatsächlichen Arbeitsbereich-Codes, nicht anhand eines bereits abgeschlossenen späteren Schritts. Nicht eindeutig klassifizierbare Arbeitsbereiche erfordern manuelle Prüfung. Keine automatische Veröffentlichung. [Nachweis](docs/PORTAL_CUSTOMER_OPEN_PRODUCTION_PHASE_19.0.5.178.555.md).
