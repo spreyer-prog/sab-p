@@ -1246,3 +1246,8 @@ Bei geändertem Vertragsstand nach bereits freigegebener AB bleiben die ursprün
 ### 02.01.2027 – .552: Geschäftspartnerbindung der Kundenportal-Freigaben
 
 Kundenstatus, Dokumente und Fotos bleiben an den ausdrücklich freigegebenen Geschäftspartner gebunden, auch bei geändertem übergeordnetem Kundenkontakt. Unbelegte Altfreigaben benötigen eine neue ausdrückliche Freigabe; kein automatischer Historieneingriff. Einheitliche Prüfung in Portalübersicht, Detail und direktem Download. [Nachweis](docs/PORTAL_CUSTOMER_RELEASE_SCOPE_19.0.5.178.552.md).
+
+
+### 02.01.2027 – .553: Kundenstatus aus vollständigem Verteiler-/Netto-Lieferumfang
+
+Der interne Statusvorschlag berücksichtigt sämtliche bestätigten Hauptaufträge und jeden beauftragten Verteiler einschließlich noch fehlender Stücklisten/Fertigungsaufträge. Versandbereit erst nach gültiger Auslieferungsfreigabe aller Verteiler, ausgeliefert nur bei vollständig nachgewiesener Netto-Lieferung ohne offene Rücknahmen. Kein automatisches Veröffentlichen; unvollständiger/uneinsichtiger Stand wird erklärt. [Nachweis](docs/PORTAL_CUSTOMER_MILESTONE_SCOPE_19.0.5.178.553.md).

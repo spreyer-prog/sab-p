@@ -2159,10 +2159,48 @@ class TestCabinetFirstBom(TransactionCase):
         self.assertEqual(job.state, 'done')
         self.assertTrue(job.sab_dispatch_approved_at)
 
+    def test_customer_suggestion_requires_all_cabinets_and_release(self):
+        for xmlid in ('project.group_project_manager', 'sab_project.group_sab_customer_release'):
+            self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
+        order = self.order(names=('UV1', 'UV2'))
+        status = self.env['sab.customer.project.status'].create({'project_id': self.project.id})
+        self.assertEqual(status.suggested_milestone, 'planning')
+        boms = self.cabinets(order)
+        boms.action_release()
+        Production = self.env['sab.production.order']
+
+        def finish(bom):
+            job = Production.browse(bom.action_create_production_order()['res_id'])
+            job.step_ids.sorted('sequence')[0].action_done()
+            job.step_ids.filtered(lambda step: step.state != 'done').action_skip()
+            job.action_mark_done()
+            return job
+
+        first = finish(boms[0])
+        first.action_sab_release_for_dispatch()
+        status._compute_suggested_milestone()
+        self.assertNotIn(status.suggested_milestone, ('ready', 'delivered'))
+        self.assertFalse(boms[1].production_order_ids)
+        status.action_apply_suggestion()
+        self.assertNotIn(status.milestone, ('ready', 'delivered'))
+        status.action_release()
+        previous = status.milestone
+        second = finish(boms[1])
+        status._compute_suggested_milestone()
+        self.assertFalse(status.suggested_milestone)
+        status.action_apply_suggestion()
+        self.assertEqual(status.milestone, previous)
+        self.assertTrue(status.released)
+        second.action_sab_release_for_dispatch()
+        status.action_apply_suggestion()
+        self.assertEqual(status.milestone, 'ready')
+        self.assertFalse(status.released)
+
     def test_native_cabinet_delivery_release_ready_and_full_billing_gate(self):
         for xmlid in ('project.group_project_manager', 'stock.group_stock_user'):
             self.env.ref(xmlid).write({'user_ids': [Command.link(self.env.user.id)]})
         order = self.order(names=('UV1', 'UV2'))
+        customer_status = self.env['sab.customer.project.status'].create({'project_id': self.project.id})
         boms = self.cabinets(order)
         boms.action_release()
         Production = self.env['sab.production.order']
@@ -2235,15 +2273,23 @@ class TestCabinetFirstBom(TransactionCase):
         finish(first)
         partial = deliver(first, 2)
         self.assertTrue(partial._sab_ntg_full_delivery_problem())
+        customer_status._compute_suggested_milestone()
+        self.assertNotIn(customer_status.suggested_milestone, ('ready', 'delivered'))
         self.assertEqual((second.state, second.sab_dispatch_state), ('planned', 'blocked'))
         self.assertFalse(second.sab_dispatch_approved_at or second.sab_dispatch_draft_generation)
         finish(second)
         final = deliver(second, 1)
         self.assertFalse(final._sab_ntg_full_delivery_problem())
         self.assertFalse(partial._sab_ntg_full_delivery_problem())
+        customer_status.action_apply_suggestion()
+        self.assertEqual(customer_status.milestone, 'delivered')
+        self.assertFalse(customer_status.released)
         pending = Picking.browse(partial.action_sab_prepare_cabinet_return()['res_id'])
         self.assertEqual((pending.return_id, pending.state), (partial, 'assigned'))
         self.assertTrue(partial._sab_ntg_full_delivery_problem())
+        customer_status.action_apply_suggestion()
+        self.assertEqual(customer_status.milestone, 'ready')
+        self.assertFalse(customer_status.released)
         self.assertFalse(order.invoice_ids)
 
     def test_native_cabinet_delivery_draft_selection_partial_and_cancel(self):

@@ -16,6 +16,24 @@ CUSTOMER_MILESTONES = [
 ]
 
 
+def portal_completed_cabinet_scope(expected, boms, jobs):
+    """Require one released cabinet BOM and one completed job for every contract cabinet."""
+    expected = list(expected)
+    boms = list(boms)
+    jobs = list(jobs)
+    if not expected or any(not cabinet for _, cabinet in expected):
+        return False
+    if len(set(expected)) != len(expected):
+        return False
+    if len(boms) != len(expected) or {(order, cabinet) for _, order, cabinet, _ in boms} != set(expected):
+        return False
+    if any(state != 'released' for _, _, _, state in boms):
+        return False
+    if len(jobs) != len(boms) or {bom for bom, _, _ in jobs} != {bom for bom, _, _, _ in boms}:
+        return False
+    return all(state == 'done' and finished for _, state, finished in jobs)
+
+
 class SabCustomerProjectStatus(models.Model):
     _name = "sab.customer.project.status"
     _description = "SAB-P Kundenprojektstatus"
@@ -26,6 +44,7 @@ class SabCustomerProjectStatus(models.Model):
     partner_id = fields.Many2one(related="project_id.partner_id", string="Kunde", store=True, readonly=True, index=True)
     milestone = fields.Selection(selection=CUSTOMER_MILESTONES, string="Kundenstatus", required=True, default="order_received", tracking=True, index=True)
     suggested_milestone = fields.Selection(selection=CUSTOMER_MILESTONES, string="Vorschlag aus internem Stand", compute="_compute_suggested_milestone")
+    suggested_milestone_reason = fields.Char(string="Nachweis / Hinweis zum Vorschlag", compute="_compute_suggested_milestone")
     progress_percent = fields.Integer(string="Fortschritt (%)", compute="_compute_progress", store=True)
     released = fields.Boolean(string="Für Kunden freigegeben", default=False, tracking=True, help="Nur freigegebene Statusstände dürfen im Kundenportal angezeigt werden.")
     released_at = fields.Datetime(string="Freigegeben am", readonly=True)
@@ -62,38 +81,92 @@ class SabCustomerProjectStatus(models.Model):
                 position = 0
             record.progress_percent = round(position * 100 / maximum)
 
-    @api.depends("project_id.sab_sale_order_ids.state", "project_id.sab_sale_order_ids.sab_bom_ids.state", "project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.state", "project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.state", "project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.name")
+    @api.depends_context('uid', 'company')
+    @api.depends(
+        'project_id.sab_sale_order_ids.state',
+        'project_id.sab_sale_order_ids.sab_purchase_ntg_review',
+        'project_id.sab_sale_order_ids.sab_calculation_line_ids.line_type',
+        'project_id.sab_sale_order_ids.sab_calculation_line_ids.quantity',
+        'project_id.sab_sale_order_ids.sab_bom_ids.state',
+        'project_id.sab_sale_order_ids.sab_bom_ids.bom_scope',
+        'project_id.sab_sale_order_ids.sab_bom_ids.cabinet_line_id',
+        'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.state',
+        'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.finished_at',
+        'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.sab_dispatch_approved_at',
+        'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.state',
+        'project_id.sab_sale_order_ids.sab_bom_ids.production_order_ids.step_ids.name',
+    )
     def _compute_suggested_milestone(self):
         for record in self:
-            project = record.project_id
-            orders = project.sab_sale_order_ids.filtered(lambda order: order.state in ("sale", "done"))
-            if not orders:
-                record.suggested_milestone = "order_received"
-                continue
-            boms = orders.mapped("sab_bom_ids")
-            productions = boms.mapped("production_order_ids")
-            if not boms:
-                record.suggested_milestone = "planning"
-                continue
-            if not productions:
-                record.suggested_milestone = "procurement"
-                continue
-            if all(production.state == "done" for production in productions):
-                record.suggested_milestone = "ready"
-                continue
-            steps = productions.mapped("step_ids")
-            active_names = " ".join(steps.filtered(lambda step: step.state in ("in_progress", "done")).mapped("name")).lower()
-            if "prüfung" in active_names or "endkontrolle" in active_names:
-                record.suggested_milestone = "testing"
-            elif "verdraht" in active_names or "elektr" in active_names:
-                record.suggested_milestone = "wiring"
-            else:
-                record.suggested_milestone = "mechanical"
+            try:
+                milestone, reason = record._sab_customer_milestone_suggestion()
+            except AccessError:
+                milestone, reason = False, _('Interner Stand nicht vollständig einsehbar. Bitte manuell prüfen.')
+            record.suggested_milestone = milestone
+            record.suggested_milestone_reason = reason
+
+    def _sab_customer_milestone_suggestion(self):
+        self.ensure_one()
+        # Enumerate the complete scope, then enforce the existing user read rights.
+        self.project_id.check_access('read')
+        orders = self.project_id.sudo().sab_sale_order_ids.filtered(
+            lambda order: order.state in ('sale', 'done') and not order.sab_purchase_ntg_review
+        ).with_env(self.env)
+        orders.check_access('read')
+        if not orders:
+            return 'order_received', _('Kein bestätigter Hauptauftrag vorhanden.')
+        if any(order.company_id != self.env.company for order in orders):
+            return False, _('Auftragsumfang der aktiven Firma nicht eindeutig.')
+        calc = orders.sudo().mapped('sab_calculation_line_ids').with_env(self.env)
+        calc.check_access('read')
+        cabinets = calc.filtered(lambda line: line.line_type == 'cabinet')
+        expected = [(line.order_id.id, line.id) for line in cabinets]
+        expected += [(order.id, 0) for order in orders if order not in cabinets.order_id]
+        boms = orders.sudo().mapped('sab_bom_ids').with_env(self.env)
+        boms.check_access('read')
+        if not boms:
+            return 'planning', _('Noch keine Stücklisten vorhanden.')
+        productions = boms.sudo().mapped('production_order_ids').with_env(self.env)
+        productions.check_access('read')
+        active = productions.filtered(lambda job: job.state != 'cancel')
+        cabinet_boms = boms.filtered(lambda bom: bom.bom_scope == 'cabinet')
+        cabinet_jobs = active.filtered(lambda job: job.bom_id in cabinet_boms)
+        complete = portal_completed_cabinet_scope(
+            expected,
+            [(bom.id, bom.order_id.id, bom.cabinet_line_id.id, bom.state) for bom in cabinet_boms],
+            [(job.bom_id.id, job.state, job.finished_at) for job in cabinet_jobs],
+        )
+        if complete:
+            if not self.env.user.has_group('project.group_project_manager'):
+                return False, _('Alle Verteiler gefertigt; Versandfreigaben sind nicht einsehbar.')
+            if any(job.sab_dispatch_state != 'released' for job in cabinet_jobs):
+                return False, _('Alle Verteiler gefertigt; mindestens eine gültige Versandfreigabe fehlt.')
+            if self.env.user.has_group('stock.group_stock_user'):
+                # Reuse the native full-delivery gate, including net returns and open movements.
+                from .sab_ntg_delivery import _order_delivery_problem
+                if all(not _order_delivery_problem(order) for order in orders):
+                    return 'delivered', _('Vollständige Netto-Auslieferung aller beauftragten Verteiler nachgewiesen.')
+            return 'ready', _('Alle beauftragten Verteiler gefertigt und zur Auslieferung freigegeben; vollständige Lieferung noch nicht nachgewiesen.')
+        if not active:
+            return 'procurement', _('Noch keine aktiven Fertigungsaufträge vorhanden.')
+        # Partial progress must never promote the entire project to ready/delivered.
+        steps = active.mapped('step_ids')
+        active_names = ' '.join(steps.filtered(lambda step: step.state in ('in_progress', 'done')).mapped('name')).lower()
+        reason = _('Teilstand: Nicht alle beauftragten Verteiler eindeutig gefertigt und freigegeben.')
+        if 'prüfung' in active_names or 'endkontrolle' in active_names:
+            return 'testing', reason
+        if 'verdraht' in active_names or 'elektr' in active_names:
+            return 'wiring', reason
+        if active_names or any(job.state in ('in_progress', 'done') for job in active):
+            return 'mechanical', reason
+        return 'procurement', reason
 
     def action_apply_suggestion(self):
         for record in self:
+            # Never apply a cached suggestion after a concurrent dispatch/return.
+            record._compute_suggested_milestone()
             if record.suggested_milestone:
-                record.write({"milestone": record.suggested_milestone, "released": False})
+                record.write({'milestone': record.suggested_milestone, 'released': False})
         return True
 
     def action_release(self):
