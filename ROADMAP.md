@@ -1251,3 +1251,7 @@ Kundenstatus, Dokumente und Fotos bleiben an den ausdrücklich freigegebenen Ges
 ### 02.01.2027 – .553: Kundenstatus aus vollständigem Verteiler-/Netto-Lieferumfang
 
 Der interne Statusvorschlag berücksichtigt sämtliche bestätigten Hauptaufträge und jeden beauftragten Verteiler einschließlich noch fehlender Stücklisten/Fertigungsaufträge. Versandbereit erst nach gültiger Auslieferungsfreigabe aller Verteiler, ausgeliefert nur bei vollständig nachgewiesener Netto-Lieferung ohne offene Rücknahmen. Kein automatisches Veröffentlichen; unvollständiger/uneinsichtiger Stand wird erklärt. [Nachweis](docs/PORTAL_CUSTOMER_MILESTONE_SCOPE_19.0.5.178.553.md).
+
+### 02.01.2027 – .554: belastbarer Projektphasen-Vorschlag bei Teilfertigung
+
+Im internen Kundenstatus bestimmt der früheste belegte Stand aller beauftragten Verteiler den Teilstand, nicht der fortgeschrittenste einzelne Fertigungsauftrag. Fertig-/Freigabeumfang wird als Anzahl angezeigt; uneindeutige Alt-/Mehrfachzuordnungen erfordern manuelle Prüfung. Keine automatische Veröffentlichung. [Nachweis](docs/PORTAL_CUSTOMER_PROJECT_PHASE_19.0.5.178.554.md).

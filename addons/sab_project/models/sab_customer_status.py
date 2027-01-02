@@ -34,6 +34,50 @@ def portal_completed_cabinet_scope(expected, boms, jobs):
     return all(state == 'done' and finished for _, state, finished in jobs)
 
 
+def portal_partial_cabinet_scope(expected, boms, jobs):
+    """Return the earliest documented phase and cabinet counts, or None on ambiguity."""
+    expected = list(expected)
+    if not expected or any(not cabinet for _, cabinet in expected) or len(set(expected)) != len(expected):
+        return None
+    keys = set(expected)
+    by_cabinet = {}
+    bom_ids = set()
+    for bom_id, order_id, cabinet_id, state in boms:
+        key = (order_id, cabinet_id)
+        if key not in keys or key in by_cabinet or bom_id in bom_ids:
+            return None
+        by_cabinet[key] = (bom_id, state)
+        bom_ids.add(bom_id)
+    by_bom = {}
+    for bom_id, state, finished, names in jobs:
+        if bom_id not in bom_ids or bom_id in by_bom:
+            return None
+        by_bom[bom_id] = (state, finished, names.lower())
+    phases = ('planning', 'procurement', 'mechanical', 'wiring', 'testing')
+    stages = []
+    released = 0
+    completed = 0
+    for key in expected:
+        bom_id, bom_state = by_cabinet.get(key, (None, None))
+        if bom_state != 'released':
+            stages.append('planning')
+            continue
+        released += 1
+        state, finished, names = by_bom.get(bom_id, (None, False, ''))
+        if state == 'done' and finished:
+            completed += 1
+            stages.append('testing')
+        elif 'prüfung' in names or 'endkontrolle' in names:
+            stages.append('testing')
+        elif 'verdraht' in names or 'elektr' in names:
+            stages.append('wiring')
+        elif names or state in ('in_progress', 'done'):
+            stages.append('mechanical')
+        else:
+            stages.append('procurement')
+    return min(stages, key=phases.index), len(expected), released, completed
+
+
 class SabCustomerProjectStatus(models.Model):
     _name = "sab.customer.project.status"
     _description = "SAB-P Kundenprojektstatus"
@@ -147,19 +191,24 @@ class SabCustomerProjectStatus(models.Model):
                 if all(not _order_delivery_problem(order) for order in orders):
                     return 'delivered', _('Vollständige Netto-Auslieferung aller beauftragten Verteiler nachgewiesen.')
             return 'ready', _('Alle beauftragten Verteiler gefertigt und zur Auslieferung freigegeben; vollständige Lieferung noch nicht nachgewiesen.')
-        if not active:
-            return 'procurement', _('Noch keine aktiven Fertigungsaufträge vorhanden.')
-        # Partial progress must never promote the entire project to ready/delivered.
-        steps = active.mapped('step_ids')
-        active_names = ' '.join(steps.filtered(lambda step: step.state in ('in_progress', 'done')).mapped('name')).lower()
-        reason = _('Teilstand: Nicht alle beauftragten Verteiler eindeutig gefertigt und freigegeben.')
-        if 'prüfung' in active_names or 'endkontrolle' in active_names:
-            return 'testing', reason
-        if 'verdraht' in active_names or 'elektr' in active_names:
-            return 'wiring', reason
-        if active_names or any(job.state in ('in_progress', 'done') for job in active):
-            return 'mechanical', reason
-        return 'procurement', reason
+        # A project-wide proposal must reflect the earliest unfinished cabinet,
+        # not the most advanced step of an unrelated or already finished job.
+        steps = cabinet_jobs.sudo().mapped('step_ids').with_env(self.env)
+        steps.check_access('read')
+        partial = portal_partial_cabinet_scope(
+            expected,
+            [(bom.id, bom.order_id.id, bom.cabinet_line_id.id, bom.state) for bom in cabinet_boms],
+            [(job.bom_id.id, job.state, job.finished_at,
+              ' '.join(job.step_ids.filtered(lambda step: step.state in ('in_progress', 'done')).mapped('name')))
+             for job in cabinet_jobs],
+        )
+        if partial is None:
+            return False, _('Verteiler-/Fertigungszuordnung nicht eindeutig. Bitte manuell prüfen.')
+        phase, total, released, finished = partial
+        return phase, _(
+            'Fertigung: %s/%s Verteiler fertig; Technik: %s/%s freigegeben. '
+            'Vorschlag nach dem frühesten noch offenen Verteiler.'
+        ) % (finished, total, released, total)
 
     def action_apply_suggestion(self):
         for record in self:
