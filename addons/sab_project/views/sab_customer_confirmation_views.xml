@@ -31,7 +31,7 @@
             <form create="0" delete="0" duplicate="0">
                 <header>
                     <button name="action_approve" type="object" string="Auftragsbestätigung freigeben und PDF archivieren" class="btn-primary" invisible="state != 'draft'"/>
-                    <button name="action_refresh_draft" type="object" string="Geänderten Vertragsstand übernehmen" invisible="state != 'draft'" confirm="Der bisherige Entwurf bleibt als verworfene Version erhalten. Die Kundenbestelldaten werden übernommen, müssen jedoch erneut geprüft werden. Fortfahren?"/>
+                    <button name="action_refresh_draft" type="object" string="Geänderten Vertragsstand übernehmen" invisible="state != 'draft'" confirm="Der bisherige Entwurf bleibt als verworfene Version erhalten. Kundenbestelldaten werden nur bei belegtem unverändertem Kunden- und Bestellbezug übernommen; andernfalls sind sie neu einzutragen. Der Abgleich ist in jedem Fall zu erneuern. Fortfahren?"/>
                     <button name="action_discard" type="object" string="Entwurf verwerfen" invisible="state != 'draft'"/>
                     <button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" invisible="state != 'approved'"/>
                     <button name="action_create_correction" type="object" string="Korrekturversion erstellen" invisible="state != 'approved'" confirm="Eine neue kaufmännisch zu prüfende Version mit den bisherigen Bestellnachweisen anlegen? Das freigegebene Original bleibt unverändert. Bei geänderten Vertragsdaten bitte den Hauptauftrag öffnen."/>
@@ -44,7 +44,7 @@
                 <sheet>
                     <field name="currency_id" invisible="1"/>
                     <group><field name="name"/><field name="order_id"/><field name="version"/><field name="previous_confirmation_id" invisible="not previous_confirmation_id"/></group>
-                    <div class="text-warning" invisible="state != 'draft' or not previous_confirmation_id">Neue Version: frühere Bestellnachweise sind nur bei unverändertem Kunden-/Bestellbezug übernommen. Alle Angaben erneut abgleichen. Frühere Freigaben, Versand- und Kundenbestätigungen gelten nicht für diesen Entwurf.</div>
+                    <div class="text-warning" invisible="state != 'draft' or not previous_confirmation_id">Neue Version: frühere Bestellnachweise sind nur bei nachweislich unverändertem Kunden-/Bestellbezug übernommen. Altversionen ohne gespeicherte Identität benötigen neue Bestellnachweise. Alle Angaben erneut abgleichen. Frühere Freigaben, Versand- und Kundenbestätigungen gelten nicht für diesen Entwurf.</div>
                     <group string="Kundenbestellung abgleichen">
                         <field name="customer_reference" readonly="state != 'draft'"/>
                         <field name="customer_order_date" readonly="state != 'draft'"/>

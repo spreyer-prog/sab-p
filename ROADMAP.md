@@ -1274,3 +1274,7 @@ Status, Dokumente und Fotos: letzter Freigabezeitpunkt und Bearbeiter sind serve
 ### 02.01.2027 – .558: Einzelnachweis der Lieferscheine und Transportkosten in der AB
 
 Aktuelle Tourenliste mit Lieferscheinnummer, Liefertag, Vertragsumfang, Abrechnungsstatus und separat geprüftem Transportrechnungsbezug. Offene Lieferentwürfe und Rücknahmen zählen nicht als neue Touren; offener Transportbetrag muss exakt zu den unbelegten zusätzlichen Touren passen. Kein Eingriff in Buchungen oder archivierte AB. [Nachweis](docs/CUSTOMER_CONFIRMATION_TRIP_LEDGER_19.0.5.178.558.md).
+
+### 02.01.2027 – .559: eindeutige Identität bei Auftragsbestätigungen
+
+Kundenbestellnachweise nur bei belegtem gleichem Auftrag, Firma, Kunden-, Rechnungs-/Lieferpartner und Währung übernehmen; Freigabe/erneuter Versand alter Quellen ohne Identitätsnachweis erfordern aktuelle Version, historische PDF unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_RECORD_IDENTITY_19.0.5.178.559.md).

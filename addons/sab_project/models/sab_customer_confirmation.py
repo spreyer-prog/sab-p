@@ -51,7 +51,20 @@ def _reset_comparison_on_change(vals, current):
     return clean
 
 
+_CONFIRMATION_ID_KEYS = ('order_id', 'company_id', 'customer_id', 'invoice_partner_id',
+                         'shipping_partner_id', 'currency_id')
+
+
+def _confirmation_identity_matches(current, frozen):
+    """Never infer historical customer identity from labels or postal addresses."""
+    return all(type(current.get(key)) is int and current[key] > 0
+               and type(frozen.get(key)) is int and current[key] == frozen[key]
+               for key in _CONFIRMATION_ID_KEYS)
+
+
 def _confirmation_sources_match(current, frozen):
+    if not _confirmation_identity_matches(current, frozen):
+        return False
     if current == frozen:
         return True
     if any(key in frozen for key in _SPLIT_KEYS) or not all(key in current for key in _SPLIT_KEYS):
@@ -70,10 +83,11 @@ def _customer_order_expected(source, scope):
 
 
 def _customer_order_evidence(source, previous):
-    """Carry the order evidence, not its approval, only within the same customer identity."""
+    """Carry order evidence only for a proven, unchanged record identity."""
     identity = ('order', 'customer', 'invoice_address', 'source_ref', 'currency')
-    if not previous or not all(key in source and key in previous.source
-                               and source[key] == previous.source[key] for key in identity):
+    if not previous or not _confirmation_identity_matches(source, previous.source) or not all(
+            key in source and key in previous.source and source[key] == previous.source[key]
+            for key in identity):
         return {}
     original = previous.with_context(bin_size=False)
     values = {key: original[key] for key in _REVIEW_INPUTS}
@@ -283,7 +297,10 @@ class SaleOrderCustomerConfirmation(models.Model):
         if self.sab_per_slip_delivery and self.sab_later_delivery_price:
             delivery_terms += '\nNachträglich vereinbarter Nettopreis je weiterer Anlieferung: %s %s' % (
                 self.sab_later_delivery_price, self.currency_id.name)
-        return dict(order=self.name, offer=self.sab_offer_reference or self.name, project=self.sab_project_id.display_name,
+        return dict(order_id=self.id, company_id=self.company_id.id, customer_id=self.partner_id.id,
+                    invoice_partner_id=self.partner_invoice_id.id, shipping_partner_id=self.partner_shipping_id.id,
+                    currency_id=self.currency_id.id,
+                    order=self.name, offer=self.sab_offer_reference or self.name, project=self.sab_project_id.display_name,
                     customer=self.partner_id.display_name, invoice_address=self.partner_invoice_id.contact_address,
                     shipping_address=self.partner_shipping_id.contact_address, source_ref=self.client_order_ref or '',
                     delivery_date=str(self.commitment_date or ''), payment=(self.payment_term_id.name or '') + ('\n' + _text(self.payment_term_id.note) if self.payment_term_id.note else ''),
