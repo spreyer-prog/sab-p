@@ -1,0 +1,7 @@
+# Vollständige Gruppenfreigabeprüfung (19.0.5.141.0)
+
+Stand 08.12.2026. Ausgangs-HEAD da6c1577e94fb2a310bc3641a9902630afc8a3dc; beide GitHub-Workflows erfolgreich, keine Odoo.sh-Statusmeldung am Commit.
+
+Private Bestellprüfung ermittelt die vollständigen aktuellen Gruppenfreigabeschlüssel unter den vorhandenen Sperren. Alle freigabepflichtigen Gruppen müssen einen gespeicherten, genehmigten, exakten Schlüssel mit übereinstimmendem Firmen-, Bestell- und Artikel-Snapshot besitzen. Die Auditabfrage ist auf die ermittelten Digests beschränkt, ohne Client-Kontext und erst nach normaler Leserechts- und Firmenprüfung. Historische Einzelanträge werden nicht akzeptiert. Fehlende, offene, abgelehnte, veraltete oder widersprüchliche Gruppenentscheidungen sperren die private Prüfung. Keine Änderung der gespeicherten Entscheidungen.
+
+Fünf isolierte Tests lokal erfolgreich (mit den aus dem bestehenden Policy-Modul übernommenen zwei benötigten Funktionen); Syntaxprüfung der neuen Hilfsfunktionen, des Prüfmethodenblocks und der beiden neuen Odoo-Testmethoden erfolgreich. Die Odoo-Tests wurden lokal nicht ausgeführt. Keine Aktivierung in Bestell-/Versandübergängen, keine Migration von Geschäftsdaten. Für die operative Anbindung sind Lock-Reihenfolge, ORM- und Mailversandpfade, normale Odoo-Bestellungen, Änderungen nach Bestellung sowie echte Paralleltransaktionen und Enterprise-Upgrade zu prüfen.

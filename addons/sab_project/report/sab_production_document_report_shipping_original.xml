@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <template id="report_sab_production_document_shipping_original"
+              inherit_id="sab_project.report_sab_production_document"
+              priority="2130">
+        <xpath expr="//t[@t-elif=&quot;doc.document_type == 'shipping_sheet'&quot;]" position="replace">
+            <t t-elif="doc.document_type == 'shipping_sheet'" t-translation="off">
+                <t t-call="sab_project.report_sab_shipping_sheet_studio_page"/>
+            </t>
+        </xpath>
+    </template>
+
+    <!-- Eigenständige, in Odoo Studio bearbeitbare Ausgabe. -->
+    <record id="paperformat_sab_shipping_sheet_studio" model="report.paperformat">
+        <field name="name">SAB-P Versandblatt 297 x 210 mm</field>
+        <field name="format">custom</field>
+        <field name="page_width">210</field>
+        <field name="page_height">297</field>
+        <field name="orientation">Landscape</field>
+        <field name="margin_top">0</field>
+        <field name="margin_bottom">0</field>
+        <field name="margin_left">0</field>
+        <field name="margin_right">0</field>
+        <field name="dpi">77</field>
+    </record>
+
+    <record id="action_report_sab_shipping_sheet_studio" model="ir.actions.report">
+        <field name="name">SAB-P Versandblatt (Studio)</field>
+        <field name="model">sab.production.document</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">sab_project.report_sab_shipping_sheet_studio</field>
+        <field name="report_file">sab_project.report_sab_shipping_sheet_studio</field>
+        <field name="paperformat_id" ref="paperformat_sab_shipping_sheet_studio"/>
+        <field name="print_report_name">object._sab_pdf_filename()</field>
+    </record>
+
+    <template id="report_sab_shipping_sheet_studio">
+        <t t-call="web.html_container">
+            <t t-call="sab_project.report_sab_studio_pdf_reset"/>
+            <t t-foreach="docs" t-as="doc">
+                <t t-call="sab_project.report_sab_shipping_sheet_studio_page"/>
+            </t>
+        </t>
+    </template>
+
+    <template id="report_sab_shipping_sheet_studio_page">
+        <div class="page" name="sab_shipping_sheet_studio_page" t-translation="off" style="margin:0; padding:0;">
+            <div style="width:297mm; padding:25mm 30.8mm 0; box-sizing:border-box; font-family:Arial,Helvetica,sans-serif; color:#000;">
+                <table style="width:100%; table-layout:fixed; border:0.6mm solid #000; border-collapse:collapse; text-align:center; font-weight:bold;">
+                    <t t-foreach="[doc.project_reference, doc.customer_name, doc.project_name, doc.cabinet_instance_label or doc.cabinet_name]" t-as="line">
+                        <tr>
+                            <td t-att-style="'border:0; height:39.5mm; padding:0 3mm; text-align:center; vertical-align:middle; line-height:1.04; word-wrap:break-word; font-size:%spt;' % doc._sab_sheet_font_pt(line, 228, 72, 17)">
+                                <span t-out="line or ''"/>
+                            </td>
+                        </tr>
+                    </t>
+                </table>
+            </div>
+        </div>
+    </template>
+
+</odoo>

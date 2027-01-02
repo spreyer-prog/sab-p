@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="sab_invoice_offer_form" model="ir.ui.view">
+        <field name="name">account.move.form.sab.offer</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="priority">85</field>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='invoice_tab']" position="before">
+                <page name="sab_offer_customer_invoice" string="Rechnung wie Angebot"
+                      invisible="not sab_offer_invoice_preview">
+                    <field name="sab_offer_invoice_preview" nolabel="1" readonly="1" class="w-100"/>
+                </page>
+            </xpath>
+        </field>
+    </record>
+    <record id="sab_dispatch_proposal_offer_form" model="ir.ui.view">
+        <field name="name">sab.dispatch.proposal.form.offer</field>
+        <field name="model">sab.dispatch.proposal</field>
+        <field name="inherit_id" ref="sab_project.view_sab_dispatch_proposal_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//footer" position="inside">
+                <span class="text-muted ms-2" invisible="settled or blocked">Der Entwurf wird noch nicht gebucht.</span>
+            </xpath>
+        </field>
+    </record>
+</odoo>

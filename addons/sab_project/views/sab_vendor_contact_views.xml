@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_vendor_contact" model="ir.ui.view">
+        <field name="name">sab.vendor.contact.form</field>
+        <field name="model">sab.vendor.contact</field>
+        <field name="arch" type="xml">
+            <form string="Lieferantendaten" create="0" delete="0" duplicate="0">
+                <field name="company_id" invisible="1"/>
+                <field name="can_apply" invisible="1"/>
+                <field name="development" invisible="1"/>
+                <div class="alert alert-warning" role="alert" invisible="not missing">
+                    Bei Aufruf fehlten <strong><field name="missing" nolabel="1"/></strong>.
+                    Bitte die Daten ergänzen und anschließend erneut „Bestellen“ wählen. Es wurde nichts versendet.
+                </div>
+                <div class="alert alert-info" role="alert" invisible="not development">
+                    Entwicklung · Testempfänger für Bestellungen
+                    <strong><field name="test_recipient" nolabel="1" placeholder="Testadresse in den Einstellungen fehlt"/></strong>
+                </div>
+                <group>
+                    <group string="Anschrift">
+                        <field name="partner_id" options="{'no_open':True}"/>
+                        <field name="street" placeholder="Straße und Hausnummer"/>
+                        <field name="street2"/>
+                        <field name="zip"/>
+                        <field name="city"/>
+                        <field name="country_id" options="{'no_create':True}"/>
+                        <field name="state_id" domain="[('country_id','=',country_id)]" options="{'no_create':True}"/>
+                    </group>
+                    <group string="Kontakt und Einkauf">
+                        <field name="email" placeholder="Bestelladresse des Lieferanten"/>
+                        <field name="phone"/>
+                        <field name="payment_term_id" options="{'no_create':True}"
+                               domain="[('company_id','in',[False, company_id])]"/>
+                        <field name="order_id" invisible="not order_id" options="{'no_open':True}"/>
+                        <field name="use_for_draft" invisible="not can_apply"/>
+                    </group>
+                </group>
+                <div class="text-muted">Änderungen gelten am verknüpften Odoo-Kontakt. Die Zahlungsbedingung gilt für neue Bestellungen der aktuellen Firma. Bereits freigegebene Bestellungen bleiben unverändert.</div>
+                <footer>
+                    <button name="action_save" type="object" string="Lieferant speichern" class="btn-primary"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_vendor_test_address" model="ir.ui.view">
+        <field name="name">sab.vendor.test.address.form</field>
+        <field name="model">sab.vendor.test.address</field>
+        <field name="arch" type="xml">
+            <form string="Testadresse für Bestellungen">
+                <div class="alert alert-info" role="alert">Nur in der Entwicklung. Alle SAB-P-Bestellungen dieses Builds verwenden diese Adresse. Lieferantenkontakte bleiben unverändert. Ohne gültige Testadresse bleibt der Versand gesperrt.</div>
+                <group><field name="email"/></group>
+                <footer>
+                    <button name="action_save" type="object" string="Testadresse speichern" class="btn-primary"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_sab_vendor_test_address" model="ir.actions.act_window">
+        <field name="name">Testadresse für Bestellungen</field>
+        <field name="res_model">sab.vendor.test.address</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="view_sab_vendor_test_address"/>
+        <field name="target">new</field>
+    </record>
+    <menuitem id="sab_vendor_test_address_menu" parent="sab_project_configuration_menu"
+              name="Testadresse für Bestellungen" sequence="65" action="action_sab_vendor_test_address" groups="base.group_system"/>
+    <menuitem id="sab_buying_vendor_menu" parent="sab_buying_root_menu"
+              name="Lieferanten" sequence="30" action="action_sab_supplier" groups="sab_project.group_sab_purchasing,base.group_system"/>
+</odoo>

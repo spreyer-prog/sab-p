@@ -1,0 +1,114 @@
+import base64
+
+from odoo.exceptions import ValidationError
+from odoo.tests.common import TransactionCase
+
+
+class TestSabPortalVisibility(TransactionCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env.ref("sab_project.group_sab_customer_release").write({
+            "user_ids": [(4, cls.env.user.id)],
+        })
+        cls.partner_a = cls.env["res.partner"].create({"name": "Portal Kunde A"})
+        cls.partner_b = cls.env["res.partner"].create({"name": "Portal Kunde B"})
+        cls.project_a = cls.env["project.project"].create({"name": "Portal Projekt A", "partner_id": cls.partner_a.id})
+        cls.project_b = cls.env["project.project"].create({"name": "Portal Projekt B", "partner_id": cls.partner_b.id})
+
+    def _released_status(self, project):
+        status = self.env["sab.customer.project.status"].create({"project_id": project.id})
+        status.action_release()
+        return status
+
+    def _released_document(self, project):
+        document = self.env["sab.project.document"].create({
+            "name": "Kundenunterlage",
+            "project_id": project.id,
+            "document_type": "drawing",
+            "file_name": "plan.pdf",
+            "file_data": base64.b64encode(b"portal-test"),
+        })
+        document.action_release()
+        document.action_release_to_customer()
+        return document
+
+    def _released_photo(self, project):
+        order = self.env["sale.order"].create({"partner_id": project.partner_id.id, "sab_project_id": project.id})
+        bom = self.env["sab.project.bom"].create({"name": f"STL {project.name}", "order_id": order.id, "project_id": project.id})
+        bom.state = "released"
+        production = self.env["sab.production.order"].create({"name": f"FA {project.name}", "bom_id": bom.id})
+        step = production.step_ids.sorted("sequence")[:1]
+        feedback = self.env["sab.employee.feedback"].create({
+            "name": "Kundenfoto",
+            "production_step_id": step.id,
+            "feedback_type": "photo",
+            "description": "Freigegebener Fertigungsstand",
+            "photo_filename": "fertigung.jpg",
+            "photo": base64.b64encode(b"fake-image"),
+        })
+        feedback.action_mark_processed()
+        feedback.action_release_to_customer()
+        return feedback
+
+    def test_status_is_visible_only_to_same_customer(self):
+        status_a = self._released_status(self.project_a)
+        self.assertTrue(status_a.is_portal_visible_to(self.partner_a))
+        self.assertFalse(status_a.is_portal_visible_to(self.partner_b))
+        status_a.action_withdraw()
+        self.assertFalse(status_a.is_portal_visible_to(self.partner_a))
+
+    def test_document_is_visible_only_to_same_customer(self):
+        document_a = self._released_document(self.project_a)
+        self.assertTrue(document_a.is_portal_visible_to(self.partner_a))
+        self.assertFalse(document_a.is_portal_visible_to(self.partner_b))
+        document_a.action_withdraw_customer_release()
+        self.assertFalse(document_a.is_portal_visible_to(self.partner_a))
+
+    def test_photo_is_visible_only_to_same_customer(self):
+        photo_a = self._released_photo(self.project_a)
+        self.assertTrue(photo_a.is_portal_visible_to(self.partner_a))
+        self.assertFalse(photo_a.is_portal_visible_to(self.partner_b))
+        photo_a.action_withdraw_customer_release()
+        self.assertFalse(photo_a.is_portal_visible_to(self.partner_a))
+
+    def test_customer_content_changes_require_new_release(self):
+        status = self._released_status(self.project_a)
+        status.write({"note_customer": "Geänderter Kundenhinweis"})
+        self.assertFalse(status.is_portal_visible_to(self.partner_a))
+        status.action_release()
+        with self.assertRaises(ValidationError):
+            status.write({"note_customer": "Nicht geprüft", "released": True})
+        document = self._released_document(self.project_a)
+        document.write({"name": "Neue Kundenbezeichnung"})
+        self.assertFalse(document.is_portal_visible_to(self.partner_a))
+        document.action_release_to_customer()
+        with self.assertRaises(ValidationError):
+            document.write({"customer_note": "Nicht geprüft", "customer_visible": True})
+        photo = self._released_photo(self.project_a)
+        photo.write({"photo": base64.b64encode(b"new-image")})
+        self.assertEqual(photo.state, "open")
+        self.assertFalse(photo.customer_visible)
+        with self.assertRaises(ValidationError):
+            photo.action_release_to_customer()
+        photo.action_mark_processed()
+        photo.action_release_to_customer()
+        self.assertTrue(photo.is_portal_visible_to(self.partner_a))
+
+    def test_new_records_cannot_inherit_portal_release_defaults(self):
+        status = self.env["sab.customer.project.status"].with_context(default_released=True).create({
+            "project_id": self.project_b.id,
+        })
+        self.assertFalse(status.released)
+        document = self.env["sab.project.document"].with_context(default_customer_visible=True).create({
+            "name": "Neuer Plan", "project_id": self.project_b.id, "file_name": "plan.pdf",
+            "file_data": base64.b64encode(b"plan"),
+        })
+        self.assertFalse(document.customer_visible)
+        with self.assertRaises(ValidationError):
+            self.env["sab.project.document"].create({
+                "name": "Nicht freigegeben", "project_id": self.project_b.id,
+                "file_name": "plan.pdf", "file_data": base64.b64encode(b"plan"),
+                "customer_visible": True,
+            })

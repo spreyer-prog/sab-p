@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="access_sab_finished_output_wizard_manager" model="ir.model.access">
+        <field name="name">sab.finished.output.wizard.manager</field>
+        <field name="model_id" ref="model_sab_finished_output_wizard"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_finished_output_wizard_form" model="ir.ui.view">
+        <field name="name">sab.finished.output.wizard.form</field>
+        <field name="model">sab.finished.output.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Fertigprodukt einlagern">
+                <group>
+                    <field name="production_id" readonly="1" force_save="1"/>
+                    <field name="quantity" readonly="1"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="category_missing" invisible="1"/>
+                    <field name="category_id" options="{'no_quick_create': True, 'no_open': True}"
+                           placeholder="FIFO oder Durchschnittskosten" required="confirmed and costs_confirmed"/>
+                    <div class="alert alert-warning" role="status" colspan="2" invisible="not category_missing">
+                        Keine geeignete Fertigproduktkategorie in der aktiven Firma gefunden.
+                        Mit Produktverwaltungsrechten im Feld „Fertigproduktkategorie“ einen Namen eingeben und
+                        „Erstellen und bearbeiten“ wählen. Vor dem Speichern die freigegebene Kostenmethode
+                        (FIFO oder Durchschnittskosten) und die Lagerbewertung prüfen.
+                    </div>
+                    <field name="direct_known" invisible="1" force_save="1"/>
+                    <field name="cost_status" readonly="1" force_save="1"/>
+                    <button name="action_refresh_costs" type="object" string="Gebuchte Kosten aktualisieren" class="btn-secondary"/>
+                    <field name="followup_editable" invisible="1"/>
+                    <field name="followup_warehouse" invisible="1"/>
+                    <div class="d-flex flex-wrap gap-2" colspan="2">
+                        <button name="action_sab_open_cost_material" type="object" string="Materialbereitstellung prüfen" class="btn-secondary"/>
+                        <button name="action_sab_open_cost_commissioning" type="object" string="Kommissionierbewegungen prüfen" class="btn-secondary"/>
+                        <button name="action_sab_open_cost_times" type="object" string="Zeitbuchungen und Lohnkostennachweise prüfen" class="btn-secondary"/>
+                        <button name="action_sab_open_cost_material_booking" type="object" string="Material nachholen" class="btn-secondary" invisible="not followup_editable or not followup_warehouse"/>
+                        <button name="action_sab_open_cost_time_booking" type="object" string="Zeit nachtragen" class="btn-secondary" invisible="not followup_editable"/>
+                    </div>
+                    <div class="text-muted" colspan="2">Nach einer Nachbuchung diesen Dialog erneut öffnen oder die gebuchten Kosten aktualisieren und die Zusatzkosten erneut bestätigen.</div>
+                    <field name="direct_value" invisible="not direct_known" force_save="1"/>
+                    <field name="auxiliary_value"/>
+                    <field name="other_value"/>
+                    <field name="value" readonly="1" invisible="not direct_known"/>
+                    <field name="reason" required="confirmed and costs_confirmed"/>
+                    <field name="costs_confirmed"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-info" role="status">Die Fertigproduktmenge wird aus dem Fertigungsauftrag übernommen. Bereits kommissioniertes Material wird nicht erneut entnommen. Gebuchte native Materialentnahmen und bestätigte Lohnkosten werden automatisch übernommen. Zusätzlich belegtes, darin nicht enthaltenes Hilfsmaterial und weitere zulässige Herstellkosten separat erfassen. Auch keine Zusatzkosten müssen ausdrücklich begründet bestätigt werden. Keine geschätzten oder doppelt erfassten Kosten.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Fertigprodukt jetzt einlagern" class="btn-primary" invisible="not category_id or not confirmed or not costs_confirmed or not direct_known or value &lt;= 0"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_finished_output_move_list" model="ir.ui.view">
+        <field name="name">stock.move.sab.finished.output.list</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" import="0">
+                <field name="sab_finished_production_id"/>
+                <field name="product_id"/>
+                <field name="quantity"/>
+                <field name="product_uom"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+                <field name="date"/>
+                <field name="state"/>
+                <field name="company_currency_id" column_invisible="True"/>
+                <field name="sab_finished_value"/>
+                <field name="sab_finished_value_note"/>
+                <field name="sab_finished_cost_breakdown" optional="hide"/>
+                <field name="sab_finished_booked_by_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_finished_value_history_list" model="ir.ui.view">
+        <field name="name">stock.move.sab.finished.value.history.list</field>
+        <field name="model">stock.move</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" import="0" default_order="date,id">
+                <field name="date"/>
+                <field name="product_id"/>
+                <field name="picking_id"/>
+                <field name="sab_finished_production_id" optional="show"/>
+                <field name="origin_returned_move_id" optional="show"/>
+                <field name="location_id"/>
+                <field name="location_dest_id"/>
+                <field name="quantity"/>
+                <field name="product_uom"/>
+                <field name="state"/>
+                <field name="company_currency_id" column_invisible="True"/>
+                <field name="value" string="Nativer Bewegungswert" readonly="1"/>
+                <field name="remaining_qty" string="Native Restmenge" readonly="1"/>
+                <field name="remaining_value" string="Nativer Restwert" readonly="1"/>
+                <field name="sab_finished_value" string="Ursprünglicher SAB-P Herstellwert" optional="show"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_finished_finance_line_list" model="ir.ui.view">
+        <field name="name">account.move.line.sab.finished.finance.list</field>
+        <field name="model">account.move.line</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0" import="0" default_order="date desc,id desc">
+                <field name="date"/>
+                <field name="move_id"/>
+                <field name="account_id"/>
+                <field name="product_id"/>
+                <field name="name"/>
+                <field name="company_currency_id" column_invisible="True"/>
+                <field name="debit"/>
+                <field name="credit"/>
+                <field name="balance"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_production_finished_output_form" model="ir.ui.view">
+        <field name="name">sab.production.order.finished.output.form</field>
+        <field name="model">sab.production.order</field>
+        <field name="inherit_id" ref="view_sab_production_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_sab_release_for_dispatch']" position="before">
+                <field name="sab_can_open_finished_output" invisible="1" groups="project.group_project_manager"/>
+                <button name="action_sab_open_finished_output" type="object" string="Fertigprodukt einlagern (optional)"
+                        class="btn-secondary" groups="project.group_project_manager"
+                        invisible="not sab_can_open_dispatch or not sab_can_open_finished_output"
+                        help="Nur wenn der fertige Verteiler tatsächlich eingelagert wird. Direktauslieferung bleibt ohne Einlagerung möglich."/>
+                <button name="action_sab_view_finished_output" type="object" string="Einlagerungsbeleg"
+                        groups="project.group_project_manager" invisible="not sab_can_open_dispatch or not sab_finished_output_move_id"/>
+                <button name="action_sab_view_finished_value_history" type="object" string="Bestands- und Werthistorie"
+                        class="btn-secondary" groups="project.group_project_manager"
+                        invisible="not sab_can_open_dispatch or not sab_can_manage_finished_output or not sab_finished_output_move_id"
+                        help="Native Bewegungen, Restmengen und Werte des eindeutigen Fertigprodukts prüfen; keine Buchung."/>
+            </xpath>
+            <xpath expr="//field[@name='sab_dispatch_state']" position="after">
+                <field name="sab_can_manage_finished_output" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_finished_output_move_id" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_finished_output_status" readonly="1" groups="project.group_project_manager" invisible="not sab_finished_output_status"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="access_sab_direct_cost_evidence_wizard_manager" model="ir.model.access">
+        <field name="name">sab.direct.cost.evidence.wizard.manager</field>
+        <field name="model_id" ref="model_sab_direct_cost_evidence_wizard"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_direct_cost_evidence_wizard" model="ir.ui.view">
+        <field name="name">sab.direct.cost.evidence.wizard.form</field>
+        <field name="model">sab.direct.cost.evidence.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Zusatzkosten des Fertigprodukts belegen">
+                <group>
+                    <field name="production_id" readonly="1" force_save="1" options="{'no_open': True}"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="stored" readonly="1" force_save="1"/>
+                    <field name="expected_revision" readonly="1" force_save="1"/>
+                    <field name="auxiliary"/>
+                    <field name="other"/>
+                    <field name="reason"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-info" role="status">Gesamten aktuellen Zusatzkostenstand für den kompletten Verteiler erfassen, nicht nur den letzten Mehrbetrag. Auch null muss mit einem Nachweis ausdrücklich bestätigt werden. Bereits gebuchte Material- und Lohnkosten nicht erneut ansetzen. Frühere Nachweise bleiben unverändert. Keine Lager- oder Finanzbuchung.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Zusatzkostenstand dokumentieren" class="btn-primary" invisible="not confirmed"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_production_direct_cost_evidence" model="ir.ui.view">
+        <field name="name">sab.production.order.direct.cost.evidence.form</field>
+        <field name="model">sab.production.order</field>
+        <field name="inherit_id" ref="view_sab_production_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='sab_production_cost_overview']" position="after">
+                <field name="sab_can_record_direct_costs" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_direct_cost_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_direct_cost_status"/>
+                <button name="action_sab_open_direct_costs" type="object" string="Zusatzkosten der Direktlieferung belegen / korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_record_direct_costs"/>
+                <field name="sab_can_record_stored_costs" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_stored_cost_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_stored_cost_status"/>
+                <button name="action_sab_open_stored_costs" type="object" string="Zusatzkosten nach Einlagerung korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_record_stored_costs"/>
+                <field name="sab_can_revalue_finished_stock" invisible="1" groups="project.group_project_manager"/>
+                <button name="action_sab_open_finished_revaluation" type="object" string="Herstellwert im Lager korrigieren" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_revalue_finished_stock"/>
+                <field name="sab_can_open_finished_finance" invisible="1" groups="project.group_project_manager"/>
+                <button name="action_sab_view_finished_finance" type="object" string="Finanzbelege Fertigprodukt prüfen"
+                        class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_open_finished_finance"
+                        help="Sichtbare gebuchte Journalzeilen mit Fertigprodukt oder direktem Lagerbewegungsbeleg. Keine automatische Herstellkosten-Zuordnung."/>
+                <button name="action_sab_view_finished_accounts" type="object" string="Bestandskonten der Firma prüfen"
+                        class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_open_finished_finance"
+                        help="Auch Sammel-Abschlussbuchungen ohne Produktbezug; keine Zuordnung zum Verteiler und keine neue Buchung."/>
+                <button name="action_sab_finished_stock_balance" type="object" string="Bestandsabgleich Fertigprodukt"
+                        class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_open_finished_finance"
+                        help="Firmenweiter Vergleich auf diesem Bewertungskonto, keine verteilerbezogene Finanzbuchung. Nur in der aktiven Firma."/>
+            </xpath>
+        </field>
+    </record>
+    <record id="access_sab_finished_revaluation_wizard_manager" model="ir.model.access">
+        <field name="name">sab.finished.revaluation.wizard.manager</field>
+        <field name="model_id" ref="model_sab_finished_revaluation_wizard"/>
+        <field name="group_id" ref="project.group_project_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_finished_revaluation_wizard" model="ir.ui.view">
+        <field name="name">sab.finished.revaluation.wizard.form</field>
+        <field name="model">sab.finished.revaluation.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Herstellwert im Lager korrigieren">
+                <group>
+                    <field name="production_id" readonly="1" force_save="1"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="plan" invisible="1" force_save="1"/>
+                    <field name="previous_value" readonly="1" force_save="1"/>
+                    <field name="target_value" string="Neuer Einlagerungsbewegungswert gesamt" readonly="1" force_save="1"/>
+                    <field name="stock_qty" readonly="1" force_save="1"/>
+                    <field name="stock_delta" readonly="1" force_save="1"/>
+                    <field name="delivered_delta" readonly="1" force_save="1"/>
+                    <field name="reason"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-warning" role="status">Bei periodischer Bewertung wird nur der eindeutig vorhandene Restbestand über den nativen Bewertungsnachweis korrigiert; nach Teilversand ausschließlich FIFO. Der Einlagerungsbewegungswert ist der Gesamtwert für alle Stück, die tatsächliche Bestandsänderung steht separat. Bereits ausgelieferte Bewegungswerte, die ursprüngliche SAB-P Kostenbasis und Mengen bleiben erhalten. Die offene Abweichung ausgelieferter Stück bleibt zur kaufmännischen Klärung; keine automatische Finanzbuchung.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Native Wertkorrektur bestätigen" class="btn-primary" invisible="not confirmed"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="access_sab_finished_finance_review_wizard_manager" model="ir.model.access">
+        <field name="name">sab.finished.finance.review.wizard.manager</field>
+        <field name="model_id" ref="model_sab_finished_finance_review_wizard"/>
+        <field name="group_id" ref="account.group_account_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+    <record id="view_sab_finished_finance_review_wizard" model="ir.ui.view">
+        <field name="name">sab.finished.finance.review.wizard.form</field>
+        <field name="model">sab.finished.finance.review.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Ausgelieferte Herstellkosten kaufmännisch prüfen">
+                <group>
+                    <field name="production_id" readonly="1" force_save="1"/>
+                    <field name="company_id" invisible="1"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="plan" invisible="1" force_save="1"/>
+                    <field name="revision" invisible="1" force_save="1"/>
+                    <field name="delivered_delta" readonly="1" force_save="1"/>
+                    <field name="decision"/>
+                    <field name="line_ids" widget="many2many_tags" domain="[('company_id', '=', company_id), ('parent_state', '=', 'posted')]" options="{'no_create': True}"/>
+                    <field name="reason"/>
+                    <field name="confirmed"/>
+                </group>
+                <div class="alert alert-info" role="status">Bei periodischer Bewertung können Aufwendungen bereits über Eingangsrechnungen, Lohn und Abschlussbuchungen berücksichtigt sein. Die rechnerische Differenz ist keine zusätzliche Buchungsanweisung. Falls tatsächlich eine Korrektur erforderlich ist, diese in der nativen Buchhaltung prüfen und buchen; danach den gebuchten Beleg hier dokumentieren. Keine automatische Verrechnung oder Finanzbuchung.</div>
+                <footer>
+                    <button name="action_book" type="object" string="Prüfentscheidung dokumentieren" class="btn-primary" invisible="not confirmed"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_production_finished_finance_review" model="ir.ui.view">
+        <field name="name">sab.production.order.finished.finance.review.form</field>
+        <field name="model">sab.production.order</field>
+        <field name="inherit_id" ref="view_sab_production_direct_cost_evidence"/>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_sab_view_finished_accounts']" position="after">
+                <field name="sab_can_review_finished_finance" invisible="1" groups="project.group_project_manager"/>
+                <field name="sab_finished_finance_review_status" readonly="1" nolabel="1" colspan="2" groups="project.group_project_manager" invisible="not sab_finished_finance_review_status"/>
+                <button name="action_sab_open_finished_finance_review" type="object" string="Ausgelieferte Herstellkosten kaufmännisch prüfen" class="btn-secondary" colspan="2" groups="project.group_project_manager" invisible="not sab_can_review_finished_finance"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

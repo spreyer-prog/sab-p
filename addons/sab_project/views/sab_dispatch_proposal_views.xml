@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_dispatch_proposal_form" model="ir.ui.view">
+        <field name="name">sab.dispatch.proposal.form</field>
+        <field name="model">sab.dispatch.proposal</field>
+        <field name="arch" type="xml">
+            <form string="Rechnungsvorschlag" create="0" delete="0" duplicate="0">
+                <field name="final" invisible="1"/>
+                <field name="settled" invisible="1"/>
+                <field name="currency_id" invisible="1"/>
+                <field name="requires_confirmation" invisible="1"/>
+                <field name="history_known" invisible="1"/>
+                <div class="d-flex flex-wrap gap-2 mb-2 align-items-baseline">
+                    <strong invisible="final">Verteiler laut Lieferschein</strong>
+                    <strong invisible="not final or settled">Schlussrechnung</strong>
+                    <strong invisible="not settled">Schlussaufstellung</strong>
+                    <field name="delivery_names" nolabel="1" readonly="1" class="oe_inline text-break"/>
+                </div>
+                <div class="alert alert-warning" role="alert" invisible="not blocked">
+                    <field name="blocked" nolabel="1" class="w-100"/>
+                </div>
+                <div class="alert alert-info py-2" role="status" invisible="not final or blocked">
+                    <div invisible="settled">Bereits abgerechnete Beträge sind berücksichtigt.</div>
+                    <div invisible="not settled">Der Restbetrag ist null. Der Ausdruck erzeugt keine neue Rechnung.</div>
+                </div>
+                <field name="sab_delivery_overview" nolabel="1" readonly="1" class="w-100" invisible="not sab_delivery_overview"/>
+                <div class="alert alert-warning py-2 mb-2" role="alert" invisible="not requires_confirmation or blocked">
+                    <strong>Abweichungen vor dem Fortfahren prüfen</strong>
+                    <field name="review_warnings" nolabel="1" readonly="1" class="w-100"/>
+                </div>
+                <group invisible="not requires_confirmation or blocked">
+                    <field name="reason" string="Prüfvermerk" placeholder="Welche Unterlagen und Abweichungen wurden geprüft?"/>
+                    <field name="confirmed" string="Abweichungen geprüft und beauftragten Umfang bestätigt"/>
+                </group>
+                <notebook>
+                    <page name="sab_delivery_items" string="Rechnungspositionen" invisible="not sab_offer_invoice_preview">
+                        <field name="sab_offer_invoice_preview" nolabel="1" readonly="1" class="w-100"/>
+                    </page>
+                    <page name="sab_delivery_evidence" string="Angebotsvergleich und Versand">
+                        <group col="4">
+                            <field name="proposal_net" string="Vergleichsangebot netto"/>
+                            <field name="contract_net" string="Beauftragt inkl. Nachträge netto"/>
+                        </group>
+                        <field name="summary" nolabel="1" class="w-100"/>
+                    </page>
+                </notebook>
+                <group invisible="not final or not history_known" col="4">
+                    <field name="history_posted"/>
+                    <field name="history_delta"/>
+                </group>
+                <div class="alert alert-warning" role="status" invisible="not final or history_known or blocked">
+                    Bereits abgerechnete Beträge sind nicht eindeutig nachgewiesen. Kein Restbetrag wird angenommen.
+                </div>
+                <footer>
+                    <button name="action_prepare" type="object" string="Rechnungsentwurf öffnen"
+                            class="btn-primary" groups="account.group_account_invoice,base.group_system"
+                            invisible="settled or blocked"/>
+                    <button name="action_prepare" type="object" string="Schlussaufstellung drucken"
+                            class="btn-primary" groups="account.group_account_invoice,base.group_system"
+                            invisible="not settled or blocked"/>
+                    <button string="Schließen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_direct_dispatch_proposal" model="ir.ui.view">
+        <field name="name">stock.picking.sab.direct.dispatch.proposal</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="sab_project.view_sab_ntg_cabinet_delivery_billing"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_sab_view_cabinet_returns']" position="before">
+                <field name="sab_dispatch_proposal_required" invisible="1" groups="account.group_account_invoice,base.group_system"/>
+                <button name="action_sab_bill_delivery" type="object" string="Lieferschein abrechnen"
+                        class="btn-primary" groups="account.group_account_invoice,base.group_system"
+                        invisible="state != 'done' or return_id or not sab_dispatch_order_id or sab_billing_status != 'open'"/>
+                <button name="action_sab_dispatch_proposal" type="object" string="Entwurf prüfen"
+                        class="btn-primary" groups="account.group_account_invoice,base.group_system"
+                        invisible="state != 'done' or return_id or not sab_dispatch_order_id or sab_billing_status != 'draft' or not sab_delivery_invoice_id"/>
+                <button name="action_sab_final_proposal" type="object" string="Schlussrechnung"
+                        class="btn-secondary" groups="account.group_account_invoice,base.group_system"
+                        invisible="state != 'done' or return_id or not sab_dispatch_order_id"/>
+            </xpath>
+            <xpath expr="//button[@name='action_sab_invoice_picking']" position="attributes">
+                <attribute name="invisible">1</attribute>
+            </xpath>
+            <xpath expr="//button[@name='action_sab_invoice_delivered_order']" position="attributes">
+                <attribute name="invisible">1</attribute>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_sab_dispatch_proposal_invoice_audit" model="ir.ui.view">
+        <field name="name">account.move.sab.dispatch.proposal.audit</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='invoice_tab']" position="after">
+                <page string="SAB-P Rechnungsprüfung" name="sab_dispatch_proposal_audit"
+                      groups="account.group_account_invoice,base.group_system"
+                      invisible="not sab_dispatch_proposal_audit">
+                    <group invisible="not sab_dispatch_proposal_audit_source_id">
+                        <field name="sab_dispatch_proposal_audit_source_id" options="{'no_open': True}" readonly="1"/>
+                        <button name="action_sab_open_proposal_source" type="object"
+                                string="Geprüften Lieferschein öffnen" class="btn-secondary"/>
+                    </group>
+                    <field name="sab_dispatch_proposal_audit" nolabel="1" readonly="1" class="w-100"/>
+                </page>
+            </xpath>
+        </field>
+    </record>
+</odoo>

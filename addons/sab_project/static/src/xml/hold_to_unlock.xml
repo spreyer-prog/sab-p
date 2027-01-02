@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.HoldToUnlock">
+        <button type="button" class="btn sab_hold_to_unlock"
+                t-att-class="{ 'is-holding': state.holding, 'is-compact': props.compact }"
+                t-att-disabled="props.disabled" t-att-title="title" t-att-aria-label="title"
+                t-on-pointerdown.stop="pointerDown" t-on-pointermove="pointerMove"
+                t-on-pointerup.stop="pointerEnd" t-on-pointercancel="pointerEnd"
+                t-on-lostpointercapture="pointerEnd" t-on-pointerleave="pointerEnd"
+                t-on-keydown="keyDown" t-on-keyup="keyUp" t-on-blur="cancel"
+                t-on-click.prevent.stop="click" t-on-contextmenu.prevent.stop="() => false">
+            <span class="sab_hold_icon" aria-hidden="true">
+                <i class="fa fa-lock"/>
+                <svg t-if="state.holding" viewBox="0 0 32 32" focusable="false">
+                    <circle cx="16" cy="16" r="14" pathLength="100" t-att-style="'animation-duration:' + duration"/>
+                </svg>
+            </span>
+            <span t-if="!props.compact" t-esc="props.label"/>
+        </button>
+    </t>
+</templates>

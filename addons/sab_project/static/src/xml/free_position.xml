@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.FreePositionDialog">
+        <Dialog title="'Freie Position'" size="'lg'" bodyClass="'o_sab_free_position'">
+            <label class="d-block mb-3">
+                Angebotstext
+                <textarea class="form-control mt-1" rows="2" name="description"
+                          t-model="state.description" placeholder="Leistung oder Material beschreiben"/>
+            </label>
+            <div class="row g-3">
+                <label t-foreach="inputs" t-as="entry" t-key="entry[0]" class="col-6 col-md-3">
+                    <t t-set="field" t-value="entry[0]"/>
+                    <t t-esc="entry[1]"/>
+                    <input type="text" inputmode="decimal" class="form-control mt-1" t-att-name="field"
+                           t-model="state[field]" placeholder="0,00"/>
+                </label>
+            </div>
+            <fieldset class="mt-4">
+                <legend class="fs-5">Preisberechnung</legend>
+                <div class="row g-2">
+                    <div t-foreach="modes" t-as="mode" t-key="mode.id"
+                         t-att-class="mode.id === 'standard' ? 'col-12' : 'col-4 col-md-2'">
+                        <label class="d-flex align-items-center gap-2 p-2 rounded border h-100"
+                               t-att-class="{'border-primary bg-primary-subtle': state.sab_free_mode === mode.id}">
+                            <input type="radio" name="sab_free_mode" class="form-check-input m-0"
+                                   t-att-value="mode.id" t-att-disabled="mode.disabled"
+                                   t-model="state.sab_free_mode"/>
+                            <span>
+                                <strong t-if="mode.id !== 'standard'" class="d-block" t-esc="mode.id"/>
+                                <t t-esc="mode.label"/>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+                <p class="mt-2 mb-0" t-if="state.sab_free_mode === 'standard'">
+                    Der Preis enthält Material und Arbeitszeit mit den Kalkulationsfaktoren des Angebots.
+                </p>
+                <p class="mt-2 mb-0" t-else="">
+                    Nur Netto-EK × <t t-esc="state.sab_free_mode"/>. Minuten und Platz bleiben für die Planung erhalten.
+                    Es gibt keine weiteren Aufschläge.
+                </p>
+            </fieldset>
+            <p class="mt-3 mb-0 text-muted">Nur im Angebot. Kein Stammdatenartikel und keine automatische Materialbestellung.</p>
+            <div t-if="state.error" role="alert" class="alert alert-danger mt-3 mb-0" t-esc="state.error"/>
+            <t t-set-slot="footer">
+                <button type="button" class="btn btn-primary" t-on-click="confirm" t-att-disabled="state.busy">Übernehmen</button>
+                <button type="button" class="btn btn-secondary" t-on-click="props.close" t-att-disabled="state.busy">Abbrechen</button>
+            </t>
+        </Dialog>
+    </t>
+    <t t-name="sab_project.FreeEditor">
+        <t t-set="row" t-value="props.record"/>
+        <t t-set="editable" t-value="env.canEditSabFree(row)"/>
+        <button type="button" class="o_sab_free_editor_button" t-att-disabled="!editable"
+                t-att-title="editable ? 'Freie Position bearbeiten' : 'Freie Position'"
+                t-on-click.stop="() => env.editSabFree(row)">
+            <span t-esc="row.data.description"/>
+            <small class="ms-2 text-nowrap">Frei · <t t-esc="row.data.sab_free_mode === 'standard' ? 'Standard' : row.data.sab_free_mode"/></small>
+            <i t-if="editable" class="fa fa-pencil ms-2" aria-hidden="true"/>
+        </button>
+    </t>
+</templates>

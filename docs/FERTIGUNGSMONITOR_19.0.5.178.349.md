@@ -1,0 +1,22 @@
+# Fertigungsmonitor – 19.0.5.178.349, 26.12.2026
+
+Ausgang: `314a5d405b23e97972b164924d6127c7d77e20e0`, ausschließlich `agent/leitfaden-gesamtstand`.
+Benutzeranweisung: Funktionsfertigstellung vor Detailoptimierung, nur zwingende Prüfungen. Die automatische Fertigprodukteinlagerung bleibt wegen der bestehenden bewerteten Materialentnahme und fehlender MRP-Anbindung ohne native Bewertungsprüfung gesperrt. Unabhängige neue Anwenderfunktion: der ausdrücklich gewünschte Wandmonitor für Fertigung und Auslieferung.
+
+## Bedienung
+
+Ein Administrator weist einem internen, vorzugsweise nur für die Anzeige vorgesehenen Benutzer ausdrücklich die Gruppe **SAB-P Fertigungsmonitor (nur Anzeige)** zu. Die Gruppe ist keine Projektleitungs-, Lager- oder Einkaufsrolle und gewährt keine zusätzlichen Modell-ACLs. Der Benutzer wählt seine berechtigte aktive Firma und öffnet **SAB-P Suite → Fertigungsmonitor**. Ein übliches browserfähiges Wanddisplay kann die Ansicht im Browser-Vollbild darstellen. Keine spezielle Amazon-/Herstellerschnittstelle erforderlich; kein öffentliches oder anonymes Display, keine gespeicherten Tokens im Modul.
+
+Die Ansicht zeigt Projekt-Liefertermine der nächsten 30 Tage einschließlich aller Rückstände und fehlender Termine, Projektnummer/Name, Auftrag, Verteiler, tatsächlichen Fertigungsstatus/Fortschritt und Soll-/Netto-Liefer-/Entwurfs-/Restmenge. Pro beauftragtem Verteiler eine Zeile, auch wenn noch keine Stückliste/Fertigung angelegt ist. Tatsächlich vollständig und eindeutig gelieferte Verteiler entfallen. Unklare Historien zeigen Prüfstatus statt erfundener Mengen; Freigabe oder Fertigmeldung ist keine tatsächliche Lieferung. Rot markiert Prüfungen oder überfällige Termine, Gelb heutige Termine. Automatische Datenaktualisierung jede Minute, Seitenwechsel alle 20 Sekunden, zusätzlich manuelle Bedienung. Bei Fehler keine veralteten Daten als aktuelle anzeigen.
+
+## Sicherheit und Grenzen
+
+Nur ausdrücklich berechtigte interne Benutzer. Fester serverseitiger, lesender Projektionsaufruf ohne benutzerdefinierte Domains/Felder/IDs; die zulässige aktive Firma wird **vor** der begrenzten lesenden sudo-Projektion aufgelöst. Nur verbindliche Kundenaufträge der aktiven Firma mit aktiven firmeneigenen bzw. gemeinsamen Projekten; keine Preise, Kosten, Ansprechpartner, Personalinformationen, Dokumente, Lager- oder Schreibaktionen. Kein bestehender ACL-Zugriff wird erweitert. Wiederverwendung des bestehenden nativen Lieferhistorien-Resolvers und der Freigabestatusregeln, keine zusätzliche Bestandswahrheit. Anzeige ist kein Lagerbestandsversprechen; Projekt-Liefertermin ist kein separater LKW-Termin. Historische Buchungen, Produktivdaten, main unverändert.
+
+## Nachweise
+
+Ausgangscommit: [Schnelltests 51905317852](https://github.com/spreyer-prog/sab-p/actions/runs/51905317852) und [Community 51905317844](https://github.com/spreyer-prog/sab-p/actions/runs/51905317844) beide success. Gelesener nativer Job 160477956298: 529 Tests, 0 Fehler/Failures, drei Aggregationsproben, beide Mindestbestandsfälle, vier ORM-Sessionszenarien und Community-Historien-/Matrix-GUI PASS. Kein kombinierter Odoo.sh-Status des Ausgangscommits.
+
+Kandidat: gezielte lokale Python-/JavaScript-Syntaxprüfung, beide XML-Dateien geparst (Aktionsdatei identischer XML-Inhalt, UTF-8-Deklaration in Großschreibung), vier synthetische Prüfungen am exakt neuen Methodenkörper (drei Rollen-Ablehnungen, firmenspezifische offene UV). Native Regressionen für einen eigenen Monitor-Benutzer, Ablehnung ohne Rolle, Schreibrechte, terminabhängige Anzeige, unbegonnene Verteiler und tatsächliche 2-von-3-Lieferung ergänzt; vor Veröffentlichung nicht nativ ausführbar. Keine vollständige Wiederholung alter Tests lokal; bestehende automatische CI unverändert.
+
+GitHub-API verfügbar. GitHub- und Odoo.sh-DNS im Lauf nicht auflösbar; Chromium im isolierten Profil nach 10 Sekunden ohne DOM beendet. Kein authentifizierter Browser, keine Build-ID/Logs und keine lokale Odoo/PostgreSQL-Runtime. Hauptdokumente abgerufen, relevante Abschnitte ausgewertet, nicht sämtliche historischen Einzelverweise geprüft. Offener PR #1 unberührt, externe Arbeitsstände nicht vollständig einsehbar, keine Subagenten. Enterprise-GUI des Monitors, Mehrfirmen-/Rollenabnahme, Betrieb auf dem konkreten Wandgerät und Fertigprodukteinlagerung bleiben offen. Anschließend die noch fehlenden Funktionsbereiche fertigstellen, nicht bestehende Anzeige weiter verfeinern.

@@ -1,0 +1,9 @@
+# Gruppenfreigabe in Bestätigungsaktionen (19.0.5.142.0)
+
+Stand 08.12.2026. Ausgangs-HEAD 1660a8b5b0eb626508eb1afd4daea925c307ab05. Beide GitHub-Workflows melden success (48113441153 Community, 48113441193 Schnelltests); keine kombinierte Odoo.sh-Statusmeldung am Commit.
+
+Native button_confirm prüft alle offenen SAB-P-Bestellungen im Batch nach Schreib-/Rollenprüfung und vor Lieferantenpflege oder Statusübergang. Native button_approve prüft die offenen SAB-P-Bestellungen nach der bisherigen Freigeber-Rollenprüfung erneut, auch bei force=True. Kein zweiter Technikschritt, keine automatische Übernahme historischer Einzelgenehmigungen. Nicht als SAB-P markierte Bestellungen und abgeschlossene/stornierte Bestellungen erhalten in diesem Paket keine zusätzliche Ampelprüfung. Die bestehende kaufmännische Bestellfreigabe bleibt unverändert.
+
+Sechs isolierte Ausführungstests der tatsächlichen Übergangsklasse mit Recordset-Doubles lokal erfolgreich; lokale Syntaxprüfung der Klasse, der isolierten Tests und der zwei neuen Odoo-Testmethoden erfolgreich. Die neuen Odoo-Tests gehören zu TestSabStandardPurchaseApproval und damit zur vorhandenen Community-CI-Testauswahl. Odoo/PostgreSQL/Docker lokal nicht vorhanden; kein lokaler Datenbanktest und keine Enterprise-Integration bestätigt.
+
+Restgrenzen: Dies ist noch keine vollständige Versand- oder RPC-Sicherheit. Direkte create/write-Statusübergänge und Veränderung der SAB-P-Zuordnung, tatsächlicher Mailversand, Drucken mit Statuswechsel sowie nachträgliche Änderungen bereits bestätigter Bestellungen gesondert untersuchen und absichern. Keine nachträgliche Genehmigung oder Änderung gebuchter Bestellungen. Vor produktiver Abnahme sind reale konkurrierende Datenbanktransaktionen, vollständige Sperrreihenfolge, implizite ORM-Änderungen und Enterprise-Upgrade zu prüfen.

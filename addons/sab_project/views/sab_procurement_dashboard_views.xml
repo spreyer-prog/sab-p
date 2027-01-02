@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_free_purchase_supplier_list" model="ir.ui.view">
+        <field name="name">sab.supplier.free.purchase.selector.list</field>
+        <field name="priority">980</field>
+        <field name="model">sab.supplier</field>
+        <field name="arch" type="xml">
+            <list string="Lieferant für neue Bestellung auswählen" create="0" edit="0" delete="0">
+                <field name="name"/>
+                <field name="supplier_number"/>
+                <field name="sab_vendor_email" optional="show"/>
+                <field name="sab_vendor_terms" optional="show"/>
+                <button name="action_sab_vendor_contact" type="object" string="Lieferantendaten"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_sab_create_free_purchase_order" type="object"
+                        string="Bestellung anlegen" icon="fa-plus" class="btn-primary"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_sab_free_purchase_supplier" model="ir.actions.act_window">
+        <field name="name">Neue Bestellung – Lieferant auswählen</field>
+        <field name="res_model">sab.supplier</field>
+        <field name="view_mode">list</field>
+        <field name="view_id" ref="view_sab_free_purchase_supplier_list"/>
+        <field name="domain">[('active','=',True),('partner_id','!=',False),('partner_id.active','=',True)]</field>
+        <field name="context">{'create': False}</field>
+        <field name="target">current</field>
+    </record>
+
+    <record id="view_sab_procurement_dashboard_kanban" model="ir.ui.view">
+        <field name="name">sab.project.bom.procurement.dashboard.kanban</field>
+        <field name="model">sab.project.bom</field>
+        <field name="arch" type="xml">
+            <kanban string="Freigegebene Stücklisten" action="action_sab_open_buyer_matrix" type="object"
+                    create="0"
+                    delete="0"
+                    default_group_by="purchase_release_state">
+                <field name="name"/>
+                <field name="project_id"/>
+                <field name="order_id"/>
+                <field name="purchase_release_state"/>
+                <field name="purchase_requirement_count"/>
+                <field name="sab_material_available_percent"/>
+                <field name="sab_material_missing_percent"/>
+                <field name="sab_expected_delivery_date"/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div class="min-w-0">
+                                <field name="project_id" class="fw-bold fs-5 text-truncate"/>
+                                <field name="name" class="text-muted text-truncate"/>
+                            </div>
+                            <span t-if="record.purchase_release_state.raw_value == 'released'"
+                                  class="badge text-bg-success">Beschaffung freigegeben</span>
+                            <span t-else="" class="badge text-bg-warning">Neu im Einkauf</span>
+                        </div>
+                        <div class="mt-3">
+                            <div class="small text-muted">Materialpositionen</div>
+                            <div class="fw-semibold"><field name="purchase_requirement_count"/></div>
+                        </div>
+                        <div class="mt-2">
+                            <div class="small text-muted">Physisch vorhanden / reserviert</div>
+                            <field name="sab_material_available_percent" widget="progressbar"/>
+                        </div>
+                        <div class="small mt-2">
+                            Fehlbestand: <field name="sab_material_missing_percent"/> %
+                        </div>
+                        <div t-if="record.sab_expected_delivery_date.raw_value" class="small text-muted mt-1">
+                            Spätester Liefertermin: <field name="sab_expected_delivery_date"/>
+                        </div>
+                        <footer class="mt-3 gap-2 flex-wrap">
+                            <button name="action_sab_open_buyer_matrix" type="object"
+                                    groups="sab_project.group_sab_purchasing,base.group_system"
+                                    class="btn btn-primary btn-sm">Bearbeiten</button>
+                            <button name="action_open_procurement_workspace"
+                                    type="object" context="{'sab_open_procurement_matrix': True}"
+                                    class="btn btn-secondary btn-sm">
+                                Details
+                            </button>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="view_sab_procurement_dashboard_list" model="ir.ui.view">
+        <field name="name">sab.project.bom.procurement.dashboard.list</field>
+        <field name="model">sab.project.bom</field>
+        <field name="arch" type="xml">
+            <list string="Freigegebene Stücklisten" action="action_sab_open_buyer_matrix" type="object"
+                  create="0"
+                  delete="0"
+                  default_order="sab_buy_done asc,purchase_released_at desc,id desc"
+                  decoration-success="sab_buy_done">
+                <header>
+                    <button name="action_sab_review_order_costs" type="object" string="Kosten und Bestellmengen prüfen"
+                            class="btn-primary" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                </header>
+                <field name="project_id"/>
+                <field name="name" string="Gesamtstückliste"/>
+                <field name="procurement_reference" string="MA-Nr."/>
+                <field name="purchase_released_at" string="Freigabe an Einkauf" optional="hide"/>
+                <field name="sab_order_overview" string="Bestellungen"/>
+                <field name="order_id" string="Auftrag" optional="hide"/>
+                <field name="purchase_release_state" string="Beschaffungsstatus" optional="hide" widget="badge"/>
+                <field name="purchase_requirement_count" string="Positionen" optional="hide"/>
+                <field name="sab_material_available_percent" string="Material vorhanden (%)" optional="hide" widget="progressbar"/>
+                <field name="sab_material_missing_percent" string="Fehlbestand (%)" optional="hide"/>
+                <field name="sab_expected_delivery_date" string="Spätester Liefertermin" optional="hide"/>
+                <field name="sab_buy_done" column_invisible="True"/>
+                <field name="sab_prepick_state" widget="badge" optional="show"/>
+                <button name="action_sab_open_buyer_matrix" type="object" string="Bearbeiten"
+                        class="btn-primary" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_open_procurement_workspace" type="object"
+                        context="{'sab_open_procurement_matrix': True}"
+                        string="Details" class="btn-secondary" help="Preise, Lieferanten und Bestellungen anzeigen"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sab_procurement_dashboard_search" model="ir.ui.view">
+        <field name="name">sab.project.bom.procurement.dashboard.search</field>
+        <field name="model">sab.project.bom</field>
+        <field name="arch" type="xml">
+            <search string="Freigegebene Stücklisten">
+                <field name="project_id"/>
+                <field name="name"/>
+                <field name="order_id"/>
+                <separator/>
+                <filter name="new_for_purchasing"
+                        string="Neu im Einkauf"
+                        domain="[('procurement_acknowledged','=',False)]"/>
+                <filter name="purchase_released"
+                        string="Einkaufsbedarf gedeckt"
+                        domain="[('sab_buy_done','=',True)]"/>
+                <filter name="open_demand" string="In Bearbeitung" domain="[('sab_buy_done','=',False)]"/>
+                <group>
+                    <filter name="group_release_state"
+                            string="Beschaffungsstatus"
+                            context="{'group_by':'purchase_release_state'}"/>
+                    <filter name="group_project"
+                            string="Projekt"
+                            context="{'group_by':'project_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_sab_procurement_dashboard" model="ir.actions.act_window">
+        <field name="name">Freigegebene Stücklisten</field>
+        <field name="res_model">sab.project.bom</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_open_demand': 1}</field>
+        <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
+        <field name="domain">[('state','=','released'),('bom_scope','=','procurement'),('purchase_release_state','=','released')]</field>
+        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
+    </record>
+
+    <record id="action_sab_procurement_new_boms" model="ir.actions.act_window">
+        <field name="name">Neue freigegebene Stücklisten</field>
+        <field name="res_model">sab.project.bom</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_sab_procurement_dashboard_search"/>
+        <field name="domain">[('state','=','released'),('bom_scope','=','procurement'),('purchase_release_state','=','released'),('procurement_acknowledged','=',False)]</field>
+        <field name="view_ids" eval="[(5, 0, 0), (0, 0, {'view_mode': 'list', 'view_id': ref('view_sab_procurement_dashboard_list')})]"/>
+    </record>
+
+    <record id="sab_stock_root_menu" model="ir.ui.menu">
+        <field name="name">Einkauf / Lager</field>
+    </record>
+
+    <menuitem id="sab_procurement_new_boms_menu"
+              name="Neue Stücklisten"
+              parent="sab_stock_root_menu"
+              action="action_sab_procurement_new_boms"
+              sequence="5"
+              groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,project.group_project_manager"/>
+
+    <menuitem id="sab_procurement_dashboard_menu"
+              name="Freigegebene Stücklisten"
+              parent="sab_stock_root_menu"
+              action="action_sab_procurement_dashboard"
+              sequence="6"
+              groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,project.group_project_manager"/>
+
+    <record id="view_sab_project_bom_form_procurement_workspace" model="ir.ui.view">
+        <field name="name">sab.project.bom.form.procurement.workspace</field>
+        <field name="model">sab.project.bom</field>
+        <field name="inherit_id" ref="sab_project.view_sab_project_bom_form_purchase_release"/>
+        <field name="priority">260</field>
+        <field name="arch" type="xml">
+            <button name="action_release" position="attributes">
+                <attribute name="groups">project.group_project_manager</attribute>
+            </button>
+            <xpath expr="//form/header" position="inside">
+                <button name="action_open_procurement_workspace"
+                        type="object"
+                        string="Einkaufsbereich öffnen"
+                        class="btn-primary"
+                        invisible="state != 'released' or bom_scope != 'total'"
+                        groups="sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver,project.group_project_manager"/>
+            </xpath>
+            <field name="line_ids" position="after">
+                <notebook invisible="state != 'released' or bom_scope != 'total'">
+                    <page string="Einkaufsbearbeitung" name="sab_bom_procurement_workspace">
+                        <field name="purchase_requirement_ids" nolabel="1">
+                            <list create="0"
+                                  delete="0"
+                                  editable="bottom"
+                                  default_order="sequence,id"
+                                  decoration-success="stock_status in ('in_stock','received')"
+                                  decoration-warning="stock_status in ('partial','ordered','partial_received')"
+                                  decoration-danger="stock_status == 'missing'">
+                                <header>
+                                    <button name="action_sab_review_order_costs"
+                                            type="object"
+                                            string="Kosten und Bestellmengen prüfen"
+                                            class="btn-primary"
+                                            groups="sab_project.group_sab_purchasing"/>
+                                    <button name="action_reset_order_quantity_to_suggestion"
+                                            type="object"
+                                            string="Bestellmenge auf Vorschlag setzen"
+                                            groups="sab_project.group_sab_purchasing"/>
+                                </header>
+                                <field name="company_currency_id" column_invisible="1"/>
+                                <field name="manufacturer_name" string="Hersteller" readonly="1"/>
+                                <field name="odoo_product_id" string="Produkt" readonly="1"/>
+                                <field name="quantity" string="Bedarf" readonly="1"/>
+                                <field name="unit" readonly="1"/>
+                                <field name="warehouse_on_hand" string="Lagerbestand" readonly="1"/>
+                                <field name="warehouse_stock_value" string="Lagerwert" readonly="1" optional="show"/>
+                                <field name="project_reserved_quantity" string="Für Projekt reserviert" readonly="1"/>
+                                <field name="shortage_quantity" string="Fehlbestand" readonly="1"/>
+                                <field name="suggested_order_quantity" string="Vorschlag" readonly="1"/>
+                                <field name="quantity_to_order"
+                                       string="Jetzt bestellen"
+                                       groups="sab_project.group_sab_purchasing"/>
+                                <field name="supplier_id" string="Lieferant" readonly="1"/>
+                                <field name="stock_status" string="Status" widget="badge" readonly="1"/>
+                                <field name="purchase_order_id" string="Bestellung" readonly="1"/>
+                            </list>
+                        </field>
+                    </page>
+                </notebook>
+            </field>
+        </field>
+    </record>
+
+    <record id="view_sab_purchase_requirement_list_workspace" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.list.workspace</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="sab_project.view_sab_purchase_requirement_list"/>
+        <field name="priority">260</field>
+        <field name="arch" type="xml">
+            <xpath expr="//list/header" position="inside">
+                <button name="action_reset_order_quantity_to_suggestion"
+                        type="object"
+                        string="Bestellmenge auf Vorschlag setzen"
+                        groups="sab_project.group_sab_purchasing"/>
+            </xpath>
+            <xpath expr="//list" position="inside">
+                <field name="company_currency_id" column_invisible="1"/>
+            </xpath>
+            <field name="warehouse_on_hand" position="after">
+                <field name="warehouse_stock_value" string="Lagerwert" optional="show"/>
+                <field name="warehouse_unit_value" string="Lager-EK" optional="hide"/>
+            </field>
+            <field name="suggested_order_quantity" position="after">
+                <field name="quantity_to_order"
+                       string="Jetzt bestellen"
+                       optional="show"
+                       groups="sab_project.group_sab_purchasing"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="view_sab_purchase_requirement_form_workspace" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.form.workspace</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="sab_project.view_sab_purchase_requirement_form"/>
+        <field name="priority">260</field>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <field name="company_currency_id" invisible="1"/>
+            </xpath>
+            <field name="warehouse_on_hand" position="after">
+                <field name="warehouse_stock_value" readonly="1"/>
+                <field name="warehouse_unit_value" readonly="1"/>
+            </field>
+            <field name="suggested_order_quantity" position="after">
+                <field name="quantity_to_order" groups="sab_project.group_sab_purchasing"/>
+            </field>
+        </field>
+    </record>
+</odoo>

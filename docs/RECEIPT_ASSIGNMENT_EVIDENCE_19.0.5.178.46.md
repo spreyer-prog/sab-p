@@ -1,0 +1,14 @@
+# Wareneingangszuordnung aus tatsächlicher Reservierung – 19.0.5.178.46
+
+Ausgang: `2245e00a9ce7ef49004cec45b429f4b238984848`, ausschließlich agent/leitfaden-gesamtstand.
+
+Neu gebuchte, projektgebundene Wareneingänge erhalten auf dem vorhandenen SAB-Lagerzugangsereignis einen unveränderlichen Nachweis der tatsächlich neu reservierten Projektmenge (maximal gelieferte Menge). Die operative Projektzuordnungsliste nutzt auch einen nachgewiesenen Nullwert; historisch vorhandene Listen und Lagerwerte bleiben unverändert. Zwei native Regressionen für 2 bzw. 6 bereits aus Altbestand reservierte Stück ergänzt, echte CI des Kandidaten noch offen. Elf isolierte lokale Methodenprüfungen erfolgreich; kein Odoo.sh-/GUI-Nachweis. Native Aggregation weiterhin offen (Ausgangsprobe 7 statt 3).
+
+Bisher rechnete die Projektzuordnungsliste den Bedarf gegen bereits gedruckte Wareneingangslisten. Eine schon aus freiem Lagerbestand bestehende Reservierung war darin nicht enthalten. Bei Bedarf 6, zuvor reserviert 2, neu geliefert 6, ergibt die alte Rechnung ohne frühere Empfangsliste 6 Projektstücke statt 4; korrekt sind 4 Projektstücke und 2 freie Stücke. Bei zuvor vollständig gedecktem Bedarf sind alle 6 neu erhaltenen Stücke frei. Das neue Feld ist ein Beleg der tatsächlichen Differenz der Reservierung vor/nach der bestehenden Reservierungsaktion, nicht eine zweite Buchung. Maximal wird die gelieferte Menge zugeordnet.
+
+- Die beiden neuen Felder werden ausschließlich durch den privaten Buchungspfad auf einem neuen, abgeschlossenen Wareneingangsereignis festgeschrieben; öffentliche create/write-Aufrufe dürfen sie nicht setzen. Der Wert 0 bleibt von unbekannter historischer Zuordnung unterscheidbar.
+- Die native Empfangsbuchung, Netto-EK, Reservierungsaktion und Rechnungslogik selbst werden nicht umgestellt. Wiederholte Spiegelung eines vorhandenen Empfangsereignisses soll nicht erneut reservieren.
+- Historische Listen werden nicht neu geschrieben. Für frühere Ereignisse ohne Snapshot bleibt die bisherige Berechnung als Altfall bestehen; kein nachträglicher Nachweis aus heutiger Reservierung.
+- Lokale Syntaxprüfung und 11 isolierte Methodenprüfungen (einschließlich Nullwert, Wiederholung, Identität, Mengen- und Einheitenabweichung sowie Rundung); keine lokale Odoo/PostgreSQL-Laufzeit. Der tatsächliche native Ablauf mit vorhandenen Lagerbeständen muss in CI geprüft werden.
+- Browserstart erfolgreich, Odoo.sh-Navigation ERR_BLOCKED_BY_ADMINISTRATOR; direkte DNS-Auflösung nicht möglich. GitHub-API verfügbar. Die frühere parallele Entwicklungsautomation ist als deaktiviert bestätigt.
+- Die separate Aggregationsprobe auf dem Ausgangscommit meldet KNOWN_FAIL_7_INSTEAD_OF_3, obwohl der Gesamtworkflow erfolgreich abgeschlossen ist. Mengenbezogene Mehrfachallokation, Retouren freier gegenüber projektgebundener Ware und vollständige Abnahme bleiben offen.

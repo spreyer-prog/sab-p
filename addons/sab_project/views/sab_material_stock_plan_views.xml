@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_material_stock_plan" model="ir.ui.view">
+        <field name="name">sab.project.bom.stock.plan</field>
+        <field name="model">sab.project.bom</field>
+        <field name="inherit_id" ref="sab_project.sab_bom_material_control_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet/group[field[@name='name'] and field[@name='project_id']]" position="after">
+                <group string="Lagerdeckung je Artikel" col="1" invisible="not sab_material_stock_plan_html">
+                    <field name="sab_material_stock_plan_html" readonly="1" nolabel="1"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+</odoo>

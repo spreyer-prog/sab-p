@@ -1,0 +1,5 @@
+# 19.0.5.178.406 – Verteilerauswertung: belastbare Teilsummen
+
+Die Gesamtzeile zeigt die Summe der nachgewiesenen Werte, auch wenn ein Verteiler noch keine Fertigungsbuchung oder Kostenfreigabe besitzt. Die Anzahl fehlender Nachweise wird je Kennzahl angezeigt. Sind keine Werte nachgewiesen, bleibt der Wert unbekannt. Die Soll-/Ist-Gesamtabweichung bleibt bei unvollständiger Vergleichsbasis unbekannt. Mehrere Währungen werden je Kennzahl getrennt summiert, ohne erfundene Wechselkurse. Zeitgesamtsummen bleiben unabhängig von der Angebotswährung sichtbar. Projektzeiten ohne Verteilerzuordnung werden als gebucht/offen getrennt gezeigt und nicht den Verteilern zugerechnet. Keine Veränderung von Belegen, Preisen oder Buchungen.
+
+Ausgang: 3e8cf73c8c7bbb915b82af292cb1458f37cc80c2 (.405). .405 übernimmt bereits die Korrektur des .404-ACL-Fehlers in der kompakten Stücklistenansicht; die Community-Abnahme von .405 war bei Prüfung noch offen. Regressionsfälle für Teilnachweis, unbekannt, Null und Währungstrennung sowie die bestehende native Verteilerauswertung erweitert. Native Kandidaten-CI und Enterprise-GUI stehen aus. Keine Produktivdaten.

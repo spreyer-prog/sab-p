@@ -1,0 +1,17 @@
+# 19.0.5.178.28 – Beschaffungsspalten in der Materialmatrix (11.12.2026)
+
+Ausgangs-SHA 884659989d9b26f1fe5d0cfabd24548eb1160a42, Modul 19.0.5.178.27, ausschließlich agent/leitfaden-gesamtstand. GitHub-Workflows 48806381241 und 48806381203 abgeschlossen/success. Gelesener nativer Job 150057761204: 293 reguläre Odoo-Tests ohne Fehler und 5 PostgreSQL-Paralleltests erfolgreich. Separate Diagnosen weiterhin offen/rot: Aggregation 7 statt 3 native Bestellpositionen, Mindestbestandsauffüllung im Batch und sequenziell 20 statt 15. Die grünen regulären Workflows sind keine Gesamtabnahme.
+
+## Operative Änderung
+
+Die vorhandene Auftrags-/Projektmatrix und die Beschaffungspaketmatrix zeigen jetzt zusätzlich Artikelnummer aus dem Artikelstamm, Lieferanten, voraussichtliche Liefertermine mit zugehöriger Bestellnummer, Fehlmenge und Bestellnummern. Datenquelle sind die aktuellen originalen Materialzeilen, die expliziten Paket-/Schrankzuordnungen und vorhandenen aktiven Materialanforderungen mit den realen nativen bzw. Altbestellverweisen. Kein Textmatching, keine freie Zuordnung, kein neuer Bedarf und keine Änderung von Lager-, Bestell- oder Rechnungsbuchungen. Mehrere Lieferanten, Bestellungen oder Termine bleiben sichtbar; stornierte Bestellungen werden nicht angezeigt, Entwurfsbestellungen können als Referenz erscheinen (noch keine Versandbestätigung). Fehlmengen stammen aus der bestehenden Bedarfsberechnung, nicht aus einer neuen Lagerlogik. Fehlende, nicht eindeutige oder nicht lesbare Referenzen werden nicht als 0 interpretiert; vor der Disposition ist die Fehlmenge unbekannt. Optionale Positionen sind separat, keine stillschweigende Disposition. Keine Rechteerweiterung, kein sudo; benutzer-/firmenbezogener Cache. Bereits bekannte Mengen-/UoM- und Aggregationsgrenzen bleiben bestehen.
+
+## Prüfstand
+
+14 isolierte lokale Python-Tests erfolgreich, darunter acht neue Fälle für getrennte Bestell-/Datumsreferenzen, fehlende Werte, optionale/entfallene Positionen, Dezimalmengen, dynamische Spalten und HTML-Escaping sowie sechs unveränderte Rendererregressionen. Syntax der neuen Hilfs-/Renderer-/Testdateien geprüft. Lokale geprüfte Git-Blobs stimmen mit den erzeugten GitHub-Blobs überein: Renderer 6ab03e6f07eb06b67abed6c694d40a64d08daaac, Adapter eb5efe9ac2a83acf61d131f04885e4bc85f4a285, Test eb4328bcd2a0285b21b4c85d2f089ab671567d6f. Die isolierten Prüfungen verwenden den unveränderten relevanten Ausschnitt der Materialarithmetik, nicht eine Odoo-Laufzeit. Eine zusätzliche native Regression prüft beide Ansichten vor/nach Einkaufsfreigabe und nach Erzeugung zweier nativer Bestellvorschläge einschließlich unveränderter Angebots-EK. Ausführung im neuen GitHub-Integrationslauf nachweisen.
+
+GitHub-API verfügbar; direkter Git-Checkout und Odoo.sh-DNS-Auflösung fehlgeschlagen. Chromium tatsächlich gestartet, Navigation ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Odoo.sh-Sitzung, Build-ID oder Logs. Isolierter SHA-basierter Kandidat, kein vollständiger lokaler Checkout. Andere Entwicklungsautomation deaktiviert; bestehender PR #1 unangetastet. Keine Änderung an main, kein Merge/Force-Push, keine Produktivdaten.
+
+## Offen
+
+Native CI des neuen SHA und tatsächliche GUI-/Rollenabnahme, BMK (eindeutige Datenquelle), direkt bearbeitbare Matrixzellen, fixierte Spalten/Export, native Bestellaggregation, gemeinsame Mindestbestandsauffüllung, NTG und Revisionskette. Keine vollständige Abnahme.

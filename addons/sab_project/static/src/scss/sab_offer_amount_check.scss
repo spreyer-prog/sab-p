@@ -1,0 +1,54 @@
+.o_sab_offer_amount_check {
+    font-variant-numeric: tabular-nums;
+    max-width: 100%;
+
+    table {
+        color: inherit;
+        margin-top: .5rem;
+    }
+
+    th, td {
+        vertical-align: top;
+        white-space: nowrap;
+
+        &:nth-child(3) {
+            min-width: 13rem;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
+        &:nth-child(n+4) {
+            text-align: end;
+        }
+    }
+}
+
+.o_field_widget[name="sab_calculation_line_ids"] .o_list_table {
+    th[data-name="unit_recommended_net_price"], th[data-name="recommended_net_price"] {
+        min-width: 178px;
+    }
+
+    // The list renderer substitutes cabinet and section amounts in the total column.
+    td[name="unit_recommended_net_price"], td[name="recommended_net_price"],
+    td[name="cabinet_total"], td[name="section_total"] {
+        &, .o_field_widget, .text-truncate {
+            font-variant-numeric: tabular-nums;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+            text-overflow: clip;
+        }
+    }
+}
+
+.o_list_table {
+    th[data-name="sab_overview_amount"], td[name="sab_overview_amount"] {
+        width: 216px !important;
+        min-width: 216px !important;
+        font-variant-numeric: tabular-nums;
+    }
+    td[name="sab_overview_amount"], td[name="sab_overview_amount"] .o_field_widget {
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        text-overflow: clip;
+    }
+}

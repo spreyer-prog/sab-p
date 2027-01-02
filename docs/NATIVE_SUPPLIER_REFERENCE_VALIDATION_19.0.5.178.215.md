@@ -1,0 +1,16 @@
+# Lieferantenreferenz: Schnelltestkorrektur und frühe Lagerzusatzvalidierung – 20.12.2026
+
+Ausgang: `0abf93bdc5f8df0025fda6e1e182c7f6b760d63b`, Modul 19.0.5.178.214, ausschließlich `agent/leitfaden-gesamtstand`.
+
+## Ausgangsprüfung
+- Schnelltests [50550500022](https://github.com/spreyer-prog/sab-p/actions/runs/50550500022) abgeschlossen/failure: 1824 Python-Tests, drei Errors im bestehenden `test_supplier_order_line_description.py`. Der extrahierte tatsächliche Methodenkörper benötigt den in 214 hinzugekommenen Helfer `_validated_supplier_article_number`; das alte isolierte Harness lud ihn nicht. Die bisherige Testannahme einer fehlenden Nummer als zulässiger Beschreibung widerspricht zudem der verbindlichen Vorabprüfung. JavaScript-Job success.
+- Community [50550499979](https://github.com/spreyer-prog/sab-p/actions/runs/50550499979) abgeschlossen/success: gelesen 0 failed/0 errors of 430 native Tests, 8 PostgreSQL-Tests, 2 Mindestbestandsproben ohne Fehler. Separate tatsächliche Aggregationsdiagnosen weiterhin KNOWN_FAIL: 7 statt 3 und 2 statt 1. Kein vollständiger Abnahmenachweis.
+- Direkter Git-Checkout und Odoo.sh-DNS fehlgeschlagen; Chromium 144 tatsächlich gesteuert, Navigation ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Odoo.sh-Sitzung, Build-ID oder Enterprise-Logs, keine lokale Odoo-/PostgreSQL-Laufzeit. SHA-basierter isolierter Dateikandidat über GitHub-API. Offener PR #1 betrifft denselben Branch; kein Merge.
+
+## Operative Änderung und Regressionen
+- Bestehendes isoliertes Harness lädt den tatsächlichen Validator mit dem tatsächlichen Beschreibungsmethodenkörper. Fehlende und mehrzeilige Nummern müssen abbrechen; führende Nullen, Sprache, Bereinigung äußerer Leerzeichen und genau eine Referenz bleiben geprüft. Keine Testdeaktivierung und kein Abschwächen der Produktionsvalidierung.
+- Lager-/Projektzusatz-Wizard prüft die gewählte Nummer bereits am Quellartikel auf sämtliche von Python splitlines erkannten Zeilenumbrüche (auch Unicode U+2028/U+2029 und NEL), nicht erst beim Abgleich der nativen Bestellzeile. Gültige Nummer wird aus dieser Prüfung übernommen; freie Lagerposition weist bereits vor Anlage doppelte Referenzen im Produkttext ab. Native Freigabe und vorhandene Zuordnungs-/Mengen-/Kostenprüfung bleiben bestehen. Keine historische oder produktive Datenänderung.
+- Lokal mit aus Ausgangs-SHA übertragenen tatsächlichen Methodenkörpern: drei ursprüngliche Harness-Errors reproduziert; sechs korrigierte/erweiterte Beschreibungstests bestanden. Vier isolierte Lagerreferenzprüfungen bestanden (Ausgang: fünf fehlgeschlagene Assertions/Subtests und zwei Errors). Syntax der lokalen Test-/Methodenfragmente erfolgreich. Keine vollständige lokale Repository- oder ORM-Ausführung. Bestehende native Wizard-Regression erweitert: Unicode-Zeilenumbrüche, keine Bestellposition/Bewegung/Rechnung/Ergebnis bei Ablehnung; regulärer Pfad bleibt geprüft.
+
+## Abnahmegrenzen
+Kandidaten-Schnelltests und native CI, Odoo.sh-Integration und Enterprise-GUI/Rollenabnahme sind separat nachzuweisen. Projektbezogene Mehrfachallokation und revisionsübergreifende Nachtragsabrechnung weiterhin offen; dieses Paket ist keine Bestellaggregation. Keine Migration und keine Änderung historischer Bestelltexte. Vor weiterer Arbeit Remote-HEAD erneut prüfen.

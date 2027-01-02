@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="access_sab_customer_confirmation_manager" model="ir.model.access">
+        <field name="name">Auftragsbestätigung Verkaufsleitung</field>
+        <field name="model_id" ref="model_sab_customer_confirmation"/>
+        <field name="group_id" ref="sales_team.group_sale_manager"/>
+        <field name="perm_read" eval="1"/><field name="perm_write" eval="1"/>
+        <field name="perm_create" eval="0"/><field name="perm_unlink" eval="0"/>
+    </record>
+    <record id="access_sab_customer_confirmation_admin" model="ir.model.access">
+        <field name="name">Auftragsbestätigung Administration</field>
+        <field name="model_id" ref="model_sab_customer_confirmation"/>
+        <field name="group_id" ref="base.group_system"/>
+        <field name="perm_read" eval="1"/><field name="perm_write" eval="1"/>
+        <field name="perm_create" eval="0"/><field name="perm_unlink" eval="0"/>
+    </record>
+    <record id="rule_sab_customer_confirmation_company" model="ir.rule">
+        <field name="name">Auftragsbestätigungen der zugelassenen Firmen</field>
+        <field name="model_id" ref="model_sab_customer_confirmation"/>
+        <field name="domain_force">[('company_id','in',company_ids)]</field>
+    </record>
+    <record id="view_sab_customer_confirmation_list" model="ir.ui.view">
+        <field name="name">sab.customer.confirmation.list</field><field name="model">sab.customer.confirmation</field>
+        <field name="arch" type="xml">
+            <list create="0" delete="0"><field name="name"/><field name="customer_reference"/><field name="customer_order_date"/><field name="state"/><field name="approved_at"/><field name="dispatch_state"/><field name="dispatch_queued_at" optional="hide"/><field name="sent_at"/><field name="ack_at"/><button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" icon="fa-download" invisible="state != 'approved'"/></list>
+        </field>
+    </record>
+    <record id="view_sab_customer_confirmation_form" model="ir.ui.view">
+        <field name="name">sab.customer.confirmation.form</field><field name="model">sab.customer.confirmation</field>
+        <field name="arch" type="xml">
+            <form create="0" delete="0" duplicate="0">
+                <header>
+                    <button name="action_approve" type="object" string="Auftragsbestätigung freigeben und PDF archivieren" class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_refresh_draft" type="object" string="Geänderten Vertragsstand übernehmen" invisible="state != 'draft'" confirm="Der bisherige Entwurf bleibt als verworfene Version erhalten. Die Kundenbestelldaten werden übernommen, müssen jedoch erneut geprüft werden. Fortfahren?"/>
+                    <button name="action_discard" type="object" string="Entwurf verwerfen" invisible="state != 'draft'"/>
+                    <button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" invisible="state != 'approved'"/>
+                    <button name="action_create_correction" type="object" string="Korrekturversion erstellen" invisible="state != 'approved'" confirm="Eine neue kaufmännisch zu prüfende Version mit den bisherigen Bestellnachweisen anlegen? Das freigegebene Original bleibt unverändert. Bei geänderten Vertragsdaten bitte den Hauptauftrag öffnen."/>
+                    <button name="action_queue_mail" type="object" string="Archiviertes PDF per E-Mail senden" invisible="state != 'approved' or sent_at or dispatch_queued_at" confirm="Die angezeigte Empfängeradresse und die aktuelle AB-Version wurden geprüft. Das festgeschriebene PDF jetzt verbindlich in die E-Mail-Warteschlange einstellen?"/>
+                    <button name="action_record_send" type="object" string="Externen Versand dokumentieren" invisible="state != 'approved' or sent_at or dispatch_queued_at"/>
+                    <button name="action_record_send" type="object" string="Erfolgreichen E-Mail-Versand quittieren" invisible="state != 'approved' or sent_at or dispatch_state != 'sent'"/>
+                    <button name="action_record_ack" type="object" string="Kundenbestätigung dokumentieren" invisible="state != 'approved' or not sent_at or ack_at"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <field name="currency_id" invisible="1"/>
+                    <group><field name="name"/><field name="order_id"/><field name="version"/></group>
+                    <group string="Kundenbestellung abgleichen">
+                        <field name="customer_reference" readonly="state != 'draft'"/>
+                        <field name="customer_order_date" readonly="state != 'draft'"/>
+                        <field name="customer_order_document_filename" invisible="1"/>
+                        <field name="customer_order_document" filename="customer_order_document_filename" readonly="state != 'draft'"/>
+                        <field name="customer_order_scope" readonly="state != 'draft'"/>
+                        <field name="customer_order_scope_valid" invisible="1"/>
+                        <field name="customer_order_net_expected" readonly="1" invisible="not customer_order_scope_valid"/>
+                        <field name="customer_order_net" readonly="state != 'draft'"/>
+                        <field name="customer_order_delta" readonly="1" invisible="not customer_order_scope_valid"/>
+                        <div class="text-warning" invisible="customer_order_scope_valid">Dieser Bestellumfang ist ohne getrennt dokumentierte, genehmigte Nachträge nicht verfügbar. Bei älteren Bestätigungen gegebenenfalls eine neue Version erstellen.</div>
+                        <div class="text-warning" invisible="state != 'draft' or customer_order_net_checked">Kundenbestellung und Nachweis abgleichen. Nach einer Änderung der Bestelldaten muss der Abgleich erneut bestätigt werden.</div>
+                        <field name="customer_order_net_checked" readonly="state != 'draft'"/>
+                        <field name="comparison" readonly="state != 'draft'"/>
+                        <field name="comparison_note" readonly="state != 'draft'"/>
+                    </group>
+                    <separator string="Vertragsstand – Hauptauftrag und genehmigte Nachträge"/>
+                    <field name="preview" nolabel="1" readonly="1"/>
+                    <separator string="Aktueller Liefer- und Abrechnungsstand (nicht Teil des archivierten PDF)"/>
+                    <field name="delivery_progress" nolabel="1" readonly="1"/>
+                    <button name="action_sab_open_delivery_progress" type="object" string="Lieferscheine und Abrechnung öffnen" groups="stock.group_stock_user" class="btn-secondary"/>
+                    <group string="Festgeschriebener Beleg" invisible="state != 'approved'">
+                        <field name="approved_at"/><field name="approved_by"/><field name="pdf_filename" invisible="1"/>
+                        <field name="pdf" filename="pdf_filename" readonly="1"/>
+                        <field name="dispatch_email" placeholder="name@kunde.de" readonly="sent_at or dispatch_queued_at"/>
+                        <field name="dispatch_state" readonly="1" invisible="not dispatch_queued_at"/>
+                        <field name="dispatch_queued_at" invisible="not dispatch_queued_at"/>
+                        <field name="dispatch_queued_by" invisible="not dispatch_queued_at"/>
+                        <div class="text-warning" invisible="dispatch_state not in ('exception', 'cancel')">Versand fehlgeschlagen oder storniert. E-Mail in der nativen Warteschlange prüfen; keine zweite Nachricht aus dieser Version erzeugen.</div>
+                        <field name="send_document_filename" invisible="1"/>
+                        <field name="send_document" filename="send_document_filename" readonly="sent_at"/>
+                        <field name="send_note" readonly="sent_at"/><field name="sent_at"/><field name="sent_by"/>
+                        <field name="ack_document_filename" invisible="1"/>
+                        <field name="ack_document" filename="ack_document_filename" readonly="not sent_at or ack_at"/>
+                        <field name="ack_note" readonly="not sent_at or ack_at"/><field name="ack_at"/><field name="ack_by"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_sale_order_customer_confirmation" model="ir.ui.view">
+        <field name="name">sale.order.sab.customer.confirmation</field><field name="model">sale.order</field>
+        <field name="inherit_id" ref="sab_sale_order_form_inherit"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header" position="inside">
+                <button name="action_sab_customer_confirmation" type="object" string="Auftragsbestätigung öffnen" groups="sales_team.group_sale_manager,base.group_system" invisible="not sab_project_id or sab_purchase_ntg_review or state not in ('sale','done')"/>
+                <button name="action_sab_customer_confirmation_history" type="object" string="Auftragsbestätigungen" groups="sales_team.group_sale_manager,base.group_system" invisible="not sab_project_id or sab_purchase_ntg_review"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_sab_customer_confirmation_pdf" model="ir.actions.report">
+        <field name="name">SAB-P Auftragsbestätigung</field><field name="model">sab.customer.confirmation</field>
+        <field name="report_type">qweb-pdf</field><field name="report_name">sab_project.report_sab_customer_confirmation</field>
+    </record>
+    <template id="report_sab_customer_confirmation">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.external_layout">
+                    <div class="page">
+                        <h2>Auftragsbestätigung <span t-field="o.name"/></h2>
+                        <p t-if="o.state != 'approved'"><strong>ENTWURF – NICHT FREIGEGEBEN</strong></p>
+                        <p>Ihre Bestellung: <span t-field="o.customer_reference"/> vom <span t-field="o.customer_order_date"/><br/>Angebot: <span t-out="o.source['offer']"/><br/>Freigabe: <span t-field="o.approved_at"/></p>
+                        <p t-if="o.customer_order_scope == 'main'">Die genannte Kundenbestellung betrifft den Hauptauftrag. Die zusätzlich bestätigten Nachträge sind im nachstehenden Gesamtvertragsstand enthalten.</p>
+                        <p>Netto der oben genannten Kundenbestellung: <span t-field="o.customer_order_net"/></p>
+                        <div t-field="o.preview"/>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

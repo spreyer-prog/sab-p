@@ -1,0 +1,18 @@
+# Wareneingang: exakte Lagereinheit (19.0.5.178.49)
+
+12.12.2026 · Ausgang: `9b027cc331c2a617a2e4574c3b2b53315d4e20b0` (19.0.5.178.48). Entwicklungsbranch agent/leitfaden-gesamtstand.
+
+## Operative Änderung
+Der vereinfachte Buchungsdialog akzeptierte bisher nur Bewegungen in derselben Einheit wie die Bestellposition. Außerdem konnte die gerundete native Verpackungsmenge nicht als exakte Stück-/Metermenge verwendet werden. Die bestehende native Mengenberechnung der Projektübersicht wird gemeinsam genutzt. Für direkte, eindeutig zugeordnete Eingänge zeigt der Dialog bestellt, netto erhalten, offen und jetzt geliefert in der Lagereinheit des Artikels. Die native Bestellmenge/-einheit bleibt unverändert. Gebuchte Bewegungen werden direkt in die Lagereinheit umgerechnet, mit der nativen Empfangsmenge abgeglichen und nicht aus gerundeten Packwerten zurückgerechnet.
+
+Beispiele: ein Sechserpack, zuerst zwei Stück, danach vier Stück; zwei Zehnmeterrollen, zuerst 12,5 m, danach 7,5 m. Die Eingabe wird in die native Bewegungseinheit konvertiert. Nach Validierung prüft der bestehende transaktionale Dialog exakten Nettozugang, verbleibende Restbewegungen, unveränderte Bestellmengen und Rechnungen. Zusätzlich werden die vorhandenen Bestellbewegungen gesperrt und bei erneuter Erfassung abgeglichen. Artikel, Einheit und Mengenanzeige des temporären Dialogs werden serverseitig kontrolliert; bei geändertem Artikel oder Einheit wird Überlieferungsfreigabe zurückgesetzt. Voll-/Teilbuchung, Nullmengensperre, Zurückstellen/Wiederherstellen und explizite Übermengenbestätigung bleiben erhalten. Keine Änderung historischer Bewegungen durch das neue Paket.
+
+## Nachweise und Grenzen
+- Ausgangscommit: Schnelltests 48977259825 und Community-Integration 48977259776 erfolgreich; 794 von 797 Python-Tests (3 übersprungen), 70 JS-Prüfungen; native Logs 324 Tests ohne Fehler, beide Mindestbestandsproben PASS. Die getrennte Aggregationsdiagnose bleibt KNOWN_FAIL_7_INSTEAD_OF_3.
+- Kandidat: 25 isolierte Tests im lokal ausgeführten Methoden-/Testausschnitt (15 bisherige, 10 neue); zusätzliche 13 überlappende gezielte Helper-Tests erfolgreich, keine Addition als unabhängige Abnahmetests. Syntaxprüfung der lokalen Ausschnitte. Keine lokale Odoo-/PostgreSQL-Laufzeit. Zwei neue echte Odoo-Testmethoden in bestehender CI-Auswahl für Packung/Rolle, veralteten Dialog, manipulierte Einheit, Restbuchung, unveränderte Kostenbasis und keine Rechnung. Native CI und Odoo.sh des neuen Commits gesondert nachweisen.
+- Direkter Git-Zugang in dieser Umgebung scheitert an DNS. SHA-basierte isolierte Bearbeitung über GitHub-Schnittstelle; keine Änderung an main, kein Merge/Force-Push. Frühere parallele Entwicklungsautomation deaktiviert.
+- Chromium/Playwright gestartet; Zugriff auf die aktuelle Odoo.sh-Branch-URL endet mit ERR_BLOCKED_BY_ADMINISTRATOR. Keine authentifizierte Sitzung, Build-ID oder install.log/odoo.log verfügbar. Kein Odoo.sh-Commitstatus auf Ausgangs-SHA.
+- Nur einfache direkte Lieferanteneingänge. Komplexe Lagerwege, Seriennummern, mehrdeutige Bewegungen oder nicht exakt darstellbare Mengen bleiben bewusst gesperrt bzw. im nativen Ablauf zu prüfen. Keine pauschale Veränderung des historischen Wareneingangs. Die separate Wareneingangsübersicht und die tatsächliche native Aggregation mehrerer Bedarfe pro Bestellposition sind nicht Gegenstand dieses Pakets.
+
+## Nächster Schritt
+Native Bestellposition mit mengenbezogener Mehrfachallokation; bestehende einzelne Materialbedarfsreferenz in Bestellerzeugung, Lagerbewegungen, Teil-/Restzugang, Retouren und Rechnungsabgleich gemeinsam behandeln. 7→3-Sollfall bleibt ein offener Abnahmepunkt. Kein Produktivfreigabenachweis.

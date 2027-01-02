@@ -1,0 +1,757 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Einkaufsbedarf: Der produktive Button erzeugt ab jetzt echte Odoo-Bestellungen. -->
+    <record id="view_sab_purchase_requirement_list_standard_purchase" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.list.standard.purchase</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="sab_project.view_sab_purchase_requirement_list"/>
+        <field name="priority">500</field>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_create_purchase_orders']" position="attributes">
+                <attribute name="name">action_create_standard_purchase_orders</attribute>
+                <attribute name="string">Odoo-Bestellungen aus Auswahl erzeugen</attribute>
+                <attribute name="groups">sab_project.group_sab_purchasing</attribute>
+            </xpath>
+            <field name="purchase_order_id" position="after">
+                <field name="sab_purchase_signal" string="Artikel-Ampel" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'" optional="show"/>
+                <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" optional="hide"/>
+                <field name="odoo_purchase_order_id" string="Odoo-Bestellung" optional="show"/>
+                <field name="odoo_purchase_state" string="Bestellstatus" widget="badge" optional="show"/>
+                <field name="odoo_receipt_status" string="Wareneingang" widget="badge" optional="show"/>
+                <field name="odoo_invoice_status" string="Eingangsrechnung" widget="badge" optional="show"/>
+                <field name="sab_native_ordered_requirement_qty" optional="show" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_received_requirement_qty" optional="show" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_quantity_issue" optional="show" invisible="not sab_native_quantity_issue"/>
+                <field name="sab_native_purchase_uom_id" optional="show"/>
+                <field name="odoo_quantity_invoiced" string="Berechnet (Bestelleinheit)" optional="hide"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="view_sab_purchase_requirement_form_standard_purchase" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.form.standard.purchase</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="sab_project.view_sab_purchase_requirement_form"/>
+        <field name="priority">500</field>
+        <field name="arch" type="xml">
+            <field name="purchase_order_state" position="after">
+                <field name="sab_purchase_signal" string="Artikel-Ampel" readonly="1" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'"/>
+                <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" readonly="1" invisible="sab_purchase_signal != 'yellow'"/>
+                <field name="odoo_purchase_order_id" readonly="1"/>
+                <field name="odoo_purchase_state" readonly="1" widget="badge"/>
+                <field name="odoo_receipt_status" readonly="1" widget="badge"/>
+                <field name="odoo_invoice_status" readonly="1" widget="badge"/>
+                <field name="sab_native_ordered_requirement_qty" readonly="1" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_received_requirement_qty" readonly="1" invisible="sab_native_quantity_issue"/>
+                <field name="sab_native_quantity_issue" readonly="1" invisible="not sab_native_quantity_issue"/>
+                <field name="sab_native_purchase_uom_id" readonly="1"/>
+                <field name="odoo_quantity_invoiced" string="Berechnet (Bestelleinheit)" readonly="1"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="view_sab_purchase_requirement_search_standard_purchase" model="ir.ui.view">
+        <field name="name">sab.purchase.requirement.search.standard.purchase</field>
+        <field name="model">sab.purchase.requirement</field>
+        <field name="inherit_id" ref="sab_project.view_sab_purchase_requirement_search"/>
+        <field name="priority">500</field>
+        <field name="arch" type="xml">
+            <field name="purchase_order_id" position="after">
+                <field name="odoo_purchase_order_id"/>
+            </field>
+            <filter name="proposal" position="after">
+                <filter name="standard_proposal" string="Odoo-Bestellvorschlag" domain="[('odoo_purchase_state','in',('draft','sent','to approve'))]"/>
+                <filter name="standard_ordered" string="Odoo-Bestellung – Lieferung offen" domain="[('odoo_purchase_state','=','purchase'),('odoo_purchase_order_id.sab_order_sent_at','!=',False),('odoo_purchase_order_id.sab_order_dispatch_state','=','sent'),('odoo_receipt_status','!=','full')]"/>
+                <filter name="standard_received" string="Odoo-Wareneingang vollständig" domain="[('odoo_receipt_status','=','full')]"/>
+            </filter>
+        </field>
+    </record>
+
+    <!-- SAB-P-eigene Listenansicht für echte purchase.order-Datensätze. -->
+    <record id="view_sab_standard_purchase_order_list" model="ir.ui.view">
+        <field name="name">purchase.order.sab.p.list</field>
+        <field name="model">purchase.order</field>
+        <field name="arch" type="xml">
+            <list string="SAB-P Lieferantenbestellungen"
+                  default_order="name desc,id desc"
+                  create="0"
+                  delete="0"
+                  decoration-info="state in ('draft','sent','to approve')"
+                  decoration-warning="state == 'purchase' and (receipt_status != 'full' or sab_receipt_has_open_qty or sab_receipt_has_quantity_issue)"
+                  decoration-success="state == 'purchase' and receipt_status == 'full' and not sab_receipt_has_open_qty and not sab_receipt_has_quantity_issue"
+                  decoration-muted="state == 'cancel'">
+                <header>
+                    <button name="%(action_sab_free_purchase_supplier)d" type="action" string="+ Neue Bestellung"
+                            class="btn-primary" display="always" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                </header>
+                <field name="name"/>
+                <field name="partner_id" string="Lieferant"/>
+                <field name="sab_project_ids" widget="many2many_tags" string="Projekte"/>
+                <field name="sab_source_cabinet_bom_ids" widget="many2many_tags" string="Verteiler" optional="show"/>
+                <field name="state" widget="badge"/>
+                <field name="receipt_status" string="Wareneingang" widget="badge" invisible="sab_receipt_recovery_needed or sab_receipt_has_quantity_issue or (receipt_status == 'full' and sab_receipt_has_open_qty)"/>
+                <field name="sab_receipt_has_open_qty" readonly="1" optional="show"/>
+                <field name="sab_receipt_has_quantity_issue" readonly="1" optional="show"/>
+                <field name="sab_receipt_recovery_needed" string="Rest fehlt" readonly="1" optional="show"/>
+                <field name="invoice_status" string="Eingangsrechnung" widget="badge"/>
+                <field name="date_order" string="Bestelldatum" optional="show"/>
+                <field name="date_planned" string="Nächster Liefertermin" optional="show"/>
+                <field name="amount_untaxed" string="Netto" sum="Gesamt netto"/>
+                <field name="currency_id" column_invisible="True"/>
+                <field name="user_id" string="Einkäufer" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sab_standard_purchase_order_search" model="ir.ui.view">
+        <field name="name">purchase.order.sab.p.search</field>
+        <field name="model">purchase.order</field>
+        <field name="arch" type="xml">
+            <search string="SAB-P Lieferantenbestellungen">
+                <field name="name"/>
+                <field name="partner_id"/>
+                <field name="sab_project_ids"/>
+                <field name="sab_source_cabinet_bom_ids"/>
+                <separator/>
+                <filter name="sab_active" string="Aktive Bestellungen" domain="[('state','!=','cancel')]"/>
+                <separator/>
+                <filter name="sab_drafts" string="Bestellvorschläge" domain="[('state','in',('draft','sent','to approve'))]"/>
+                <filter name="sab_open_receipts" string="Lieferung offen / prüfen" domain="[('state','=','purchase'),('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]"/>
+                <filter name="sab_received" string="Wareneingang vollständig" domain="[('state','=','purchase'),('receipt_status','=','full'),('sab_receipt_has_open_qty','=',False),('sab_receipt_has_quantity_issue','=',False)]"/>
+                <filter name="sab_missing_receipt" string="Restwareneingang fehlt" domain="[('sab_receipt_recovery_needed','=',True)]"/>
+                <filter name="sab_to_invoice" string="Eingangsrechnung offen" domain="[('state','=','purchase'),('invoice_status','=','to invoice')]"/>
+                <group>
+                    <filter name="group_supplier" string="Lieferant" context="{'group_by':'partner_id'}"/>
+                    <filter name="group_project" string="Projekt" context="{'group_by':'sab_project_ids'}"/>
+                    <filter name="group_state" string="Status" context="{'group_by':'state'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="view_sab_standard_purchase_order_form" model="ir.ui.view">
+        <field name="name">purchase.order.sab.p.form</field>
+        <field name="model">purchase.order</field>
+        <field name="inherit_id" ref="purchase.purchase_order_form"/>
+        <field name="priority">500</field>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet//field[@name='name'][1]" position="after">
+                <field name="sab_is_suite_order" invisible="1"/>
+                <field name="sab_order_sent_at" invisible="1"/>
+                <field name="sab_receipt_recovery_needed" invisible="1"/>
+                <field name="sab_receipt_has_open_qty" invisible="1"/>
+                <field name="sab_receipt_has_quantity_issue" invisible="1"/>
+                <field name="receipt_status" invisible="1"/>
+            </xpath>
+            <!-- Purchase drafts and explicit supplier inquiries share purchase.order.
+                 Only the inquiry flow should display Odoo's RFQ stages. -->
+            <xpath expr="//form/header/field[@name='state']" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and not context.get('sab_supplier_inquiry_mode')" separator=" or "/>
+            </xpath>
+            <xpath expr="//form/header/field[@name='state']" position="after">
+                <field name="sab_dashboard_status_code" widget="badge" readonly="1"
+                       invisible="not sab_is_suite_order or context.get('sab_supplier_inquiry_mode')"
+                       decoration-info="sab_dashboard_status_code in ('draft', 'pending', 'ordered', 'partial')"
+                       decoration-warning="sab_dashboard_status_code in ('inquiry', 'approval', 'approved')"
+                       decoration-danger="sab_dashboard_status_code in ('failed', 'quantity_issue')"
+                       decoration-success="sab_dashboard_status_code == 'completed'"/>
+            </xpath>
+            <!-- Native RFQ printing sets a draft to 'sent' even without an email. -->
+            <xpath expr="//form/header/button[@name='print_quotation']" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and not context.get('sab_supplier_inquiry_mode')" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet/div[hasclass('oe_title')]/span[1]" position="attributes">
+                <attribute name="invisible" add="sab_is_suite_order and not context.get('sab_supplier_inquiry_mode')" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet/div[hasclass('oe_title')]/h1" position="before">
+                <span class="o_form_label" name="sab_order_draft_label"
+                      invisible="not sab_is_suite_order or context.get('sab_supplier_inquiry_mode') or state not in ('draft', 'sent')">Bestellentwurf</span>
+            </xpath>
+            <xpath expr="//header" position="inside">
+                <button name="action_sab_add_material" type="object" string="Artikel ergänzen"
+                        invisible="not sab_is_suite_order or state != 'draft'"
+                        groups="sab_project.group_sab_purchasing"/>
+                <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
+                        invisible="True"
+                        groups="sab_project.group_sab_purchasing"/>
+                <button name="action_sab_receipt_overview" type="object" string="Lieferstatus"
+                        invisible="not sab_order_sent_at or not sab_is_suite_order or state != 'purchase'"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_sab_recover_receipt" type="object" string="Restwareneingang wiederherstellen"
+                        class="btn-primary" invisible="True"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        confirm="Offene Liefermengen wurden geprüft? Nur den fehlenden Wareneingang neu anlegen, keine Ware buchen und keine zweite Bestellung erzeugen."/>
+            </xpath>
+            <xpath expr="//sheet" position="before">
+                <div class="alert alert-danger" role="alert" invisible="not sab_receipt_has_quantity_issue">
+                    Bestell- und Lagerhistorie stimmen nicht eindeutig überein. Bitte die Mengenprüfung in der Wareneingangsübersicht klären; keine automatische Restbuchung.
+                </div>
+                <div class="alert alert-warning" role="alert" invisible="not sab_receipt_recovery_needed or sab_receipt_has_quantity_issue">
+                    Offene Bestellmengen ohne buchbaren Wareneingang. Das Lager kann den fehlenden Restwareneingang wiederherstellen. Abgeschlossene Buchungen bleiben unverändert.
+                </div>
+                <div class="alert alert-info" role="alert" name="sab_order_material_origin"
+                     invisible="not sab_is_suite_order or not sab_procurement_bom_ids">
+                    Diese Bestellung wurde aus dem SAB-P-Materialbedarf erzeugt. Projekt-, Verteiler-, Wareneingangs- und Rechnungszuordnung werden im Hintergrund durchgängig erhalten.
+                </div>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_sab_view_material_requirements"
+                        type="object"
+                        class="oe_stat_button"
+                        icon="fa-list-alt"
+                        invisible="not sab_is_suite_order">
+                    <field name="sab_requirement_count" widget="statinfo" string="Materialpositionen"/>
+                </button>
+            </xpath>
+            <xpath expr="//sheet/group[1]" position="after">
+                <group string="SAB-P Zuordnung" invisible="not sab_is_suite_order" col="4">
+                    <field name="sab_supplier_id" readonly="1"/>
+                    <field name="sab_project_ids" widget="many2many_tags" readonly="1"/>
+                    <field name="sab_procurement_bom_ids" widget="many2many_tags" readonly="1"/>
+                    <field name="sab_source_cabinet_bom_ids" widget="many2many_tags" readonly="1"/>
+                </group>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='product_id']" position="after">
+                <field name="sab_purchase_signal" string="Artikel-Ampel" readonly="1" widget="badge" decoration-success="sab_purchase_signal == 'green'" decoration-warning="sab_purchase_signal == 'yellow'" decoration-danger="sab_purchase_signal == 'red'" optional="show"/>
+                <field name="sab_purchase_max_quantity" string="Gelbe Höchstmenge" readonly="1" optional="hide"/>
+                <field name="sab_material_allocation_grouped" column_invisible="True"/>
+                <field name="sab_project_id" string="Projekt" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
+                <field name="sab_source_cabinet_bom_id" string="Verteiler" readonly="1" optional="show" invisible="sab_material_allocation_grouped"/>
+                <field name="sab_grouped_allocation_summary" readonly="1" optional="show" invisible="not sab_material_allocation_grouped" column_invisible="not parent.sab_is_suite_order"/>
+                <button name="action_sab_view_line_material_requirements" type="object" string="Zuordnungen" invisible="not sab_material_allocation_grouped" groups="sab_project.group_sab_purchasing,base.group_system" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_ordered_supplier_article_number" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_supplier_article_number" string="Lieferanten-Art.-Nr. (Stamm)" readonly="1" optional="hide"/>
+                <field name="sab_material_allocation_status" readonly="1" optional="hide" widget="badge" decoration-danger="sab_material_allocation_status == 'invalid'" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_material_usage_state" readonly="1" widget="badge" decoration-danger="sab_material_usage_state == 'unclassified'" decoration-success="sab_material_usage_state == 'stock'" optional="show" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_extra_material_usage" readonly="1" optional="show" invisible="sab_material_allocation_grouped" column_invisible="not parent.sab_is_suite_order"/>
+                <field name="sab_purchase_ntg_revision_id" readonly="1" optional="show" invisible="sab_material_allocation_grouped" column_invisible="not parent.sab_is_suite_order" options="{'no_create': True}"/>
+                <field name="sab_free_stock_article_id" readonly="1" optional="show" column_invisible="not parent.sab_is_suite_order"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Verbindliche deutsche Beschriftungen. Das ist zusätzlich zum Laden des
+         deutschen Sprachpakets nötig, damit ein unvollständiger Odoo-
+         Übersetzungsstand nicht wieder gemischte Schaltflächen erzeugt. -->
+    <record id="view_sab_standard_purchase_order_form_german" model="ir.ui.view">
+        <field name="name">purchase.order.sab.p.form.german</field>
+        <field name="model">purchase.order</field>
+        <field name="inherit_id" ref="purchase.purchase_order_form"/>
+        <field name="priority">900</field>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="attributes">
+                <attribute name="string">Bestellung</attribute>
+            </xpath>
+            <xpath expr="//button[@name='action_acknowledge']" position="attributes">
+                <attribute name="string">Lieferantenbestätigung erfassen</attribute>
+            </xpath>
+            <xpath expr="//button[@name='print_quotation']" position="attributes">
+                <attribute name="string">Drucken</attribute>
+            </xpath>
+            <xpath expr="//button[@name='%(purchase.action_report_purchase_order)d']" position="attributes">
+                <attribute name="string">Drucken</attribute>
+            </xpath>
+            <xpath expr="//button[@name='action_rfq_send']" position="attributes">
+                <attribute name="string">Bestellung per E-Mail senden</attribute>
+            </xpath>
+            <xpath expr="//button[@name='button_approve']" position="attributes">
+                <attribute name="string">Bestellung freigeben</attribute>
+            </xpath>
+            <xpath expr="//field[@name='partner_ref']" position="attributes">
+                <attribute name="string">Lieferantenreferenz</attribute>
+            </xpath>
+            <xpath expr="//field[@name='date_approve']" position="attributes">
+                <attribute name="string">Bestätigungsdatum</attribute>
+            </xpath>
+            <xpath expr="//field[@name='date_planned']" position="attributes">
+                <attribute name="string">Erwartete Ankunft</attribute>
+            </xpath>
+            <xpath expr="//div[@name='reminder']/span[1]" position="replace">
+                <span>Bestätigung anfordern</span>
+            </xpath>
+            <xpath expr="//page[@name='products']" position="attributes">
+                <attribute name="string">Produkte</attribute>
+            </xpath>
+            <xpath expr="//page[@name='purchase_delivery_invoice']" position="attributes">
+                <attribute name="string">Weitere Informationen</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/control/create[@name='add_product_control']" position="attributes">
+                <attribute name="string">Produkt hinzufügen</attribute>
+                <attribute name="invisible" add="parent.sab_is_suite_order" separator=" or "/>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/control/create[@name='add_section_control']" position="attributes">
+                <attribute name="string">Abschnitt hinzufügen</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/control/create[@name='add_note_control']" position="attributes">
+                <attribute name="string">Notiz hinzufügen</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/control/button[@name='action_add_from_catalog']" position="attributes">
+                <attribute name="string">Katalog</attribute>
+                <attribute name="invisible" add="parent.sab_is_suite_order" separator=" or "/>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/control/button[@name='action_add_from_catalog']" position="after">
+                <button name="action_sab_add_material_from_list" string="Artikel ergänzen" type="object"
+                        class="px-4 btn-link" context="{'order_id': parent.id}"
+                        invisible="not parent.sab_is_suite_order or parent.state != 'draft'"
+                        groups="sab_project.group_sab_purchasing"/>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='product_id']" position="attributes">
+                <attribute name="string">Produkt</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='product_qty']" position="attributes">
+                <attribute name="string">Menge</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='qty_received']" position="attributes">
+                <attribute name="string">Erhalten</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='qty_invoiced']" position="attributes">
+                <attribute name="string">Abgerechnet</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='price_unit']" position="attributes">
+                <attribute name="string">Einzelpreis</attribute>
+            </xpath>
+            <xpath expr="//field[@name='order_line']/list/field[@name='price_subtotal']" position="attributes">
+                <attribute name="string">Betrag</attribute>
+            </xpath>
+            <xpath expr="//field[@name='note']" position="attributes">
+                <attribute name="placeholder">Liefer- und Zahlungsbedingungen eingeben …</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_sab_purchase_stock_order_form_german" model="ir.ui.view">
+        <field name="name">purchase.order.sab.p.stock.form.german</field>
+        <field name="model">purchase.order</field>
+        <field name="inherit_id" ref="purchase_stock.purchase_order_view_form_inherit"/>
+        <field name="priority">900</field>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_view_picking']" position="attributes">
+                <attribute name="string">Wareneingänge öffnen</attribute>
+                <attribute name="invisible" add="sab_is_suite_order" separator=" or "/>
+            </xpath>
+            <xpath expr="//button[@name='action_view_picking']/field[@name='incoming_picking_count']" position="attributes">
+                <attribute name="string">Wareneingang</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="action_sab_standard_purchase_order_drafts" model="ir.actions.act_window">
+        <field name="name">Bestellvorschläge</field>
+        <field name="res_model">purchase.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
+        <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
+        <field name="domain">[('sab_is_suite_order','=',True),('state','in',('draft','sent','to approve'))]</field>
+        <field name="context">{'create': False, 'sab_order_dashboard': True}</field>
+    </record>
+
+    <record id="action_sab_standard_purchase_order_open" model="ir.actions.act_window">
+        <field name="name">Bestellt – noch nicht vollständig geliefert</field>
+        <field name="res_model">purchase.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
+        <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
+        <field name="domain">[('sab_is_suite_order','=',True),('state','=','purchase'),('sab_order_dispatch_state','=','sent'),('sab_order_sent_at','!=',False),'|','|',('receipt_status','!=','full'),('sab_receipt_has_open_qty','=',True),('sab_receipt_has_quantity_issue','=',True)]</field>
+        <field name="context">{'create': False}</field>
+    </record>
+
+    <record id="action_sab_standard_purchase_order_all" model="ir.actions.act_window">
+        <field name="name">Alle Bestellungen</field>
+        <field name="res_model">purchase.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_standard_purchase_order_list"/>
+        <field name="search_view_id" ref="view_sab_standard_purchase_order_search"/>
+        <field name="domain">[('sab_is_suite_order','=',True)]</field>
+        <field name="context">{'create': False, 'sab_order_dashboard': True}</field>
+    </record>
+
+    <!-- Bestehende SAB-P-Menüpunkte bleiben erhalten, zeigen aber die echten Odoo-Dokumente. -->
+    <record id="sab_purchase_order_drafts_menu" model="ir.ui.menu">
+        <field name="action" ref="action_sab_standard_purchase_order_drafts"/>
+    </record>
+    <record id="sab_purchase_order_open_menu" model="ir.ui.menu">
+        <field name="action" ref="action_sab_standard_purchase_order_open"/>
+    </record>
+    <record id="sab_purchase_order_all_menu" model="ir.ui.menu">
+        <field name="action" ref="action_sab_standard_purchase_order_all"/>
+    </record>
+
+    <!-- Echter Wareneingang auf stock.picking. -->
+    <record id="view_sab_standard_receipt_list" model="ir.ui.view">
+        <field name="name">stock.picking.sab.p.receipt.list</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <list string="SAB-P Wareneingänge" action="action_sab_open_receipt_workspace" type="object"
+                  create="0"
+                  delete="0"
+                  decoration-warning="state in ('waiting','confirmed','assigned')"
+                  decoration-success="state == 'done'"
+                  decoration-muted="state == 'cancel'">
+                <field name="name"/>
+                <field name="partner_id" string="Lieferant"/>
+                <field name="origin" string="Bestellung"/>
+                <field name="sab_project_ids" widget="many2many_tags" string="Projekte"/>
+                <field name="sab_source_cabinet_bom_ids" widget="many2many_tags" string="Verteiler" optional="show"/>
+                <field name="scheduled_date" string="Geplant"/>
+                <field name="date_done" string="Gebucht am" optional="show"/>
+                <field name="sab_supplier_delivery_note_number" string="Lieferschein-Nr." optional="show"/>
+                <field name="state" widget="badge"/>
+                <button name="action_sab_receipt_details" type="object" string="Details"
+                        title="Einzelne Lagerbewegungen und Seriennummern öffnen" icon="fa-list-ul"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sab_standard_receipt_search" model="ir.ui.view">
+        <field name="name">stock.picking.sab.p.receipt.search</field>
+        <field name="model">stock.picking</field>
+        <field name="arch" type="xml">
+            <search string="SAB-P Wareneingänge">
+                <field name="name"/>
+                <field name="partner_id"/>
+                <field name="origin"/>
+                <field name="sab_project_ids"/>
+                <field name="sab_supplier_delivery_note_number"/>
+                <separator/>
+                <filter name="open" string="Offen" domain="[('state','not in',('done','cancel'))]"/>
+                <filter name="done" string="Gebucht" domain="[('state','=','done')]"/>
+                <group>
+                    <filter name="group_supplier" string="Lieferant" context="{'group_by':'partner_id'}"/>
+                    <filter name="group_state" string="Status" context="{'group_by':'state'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="view_sab_standard_receipt_form" model="ir.ui.view">
+        <field name="name">stock.picking.sab.p.receipt.form</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="priority">500</field>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='origin'][1]" position="after">
+                <field name="sab_is_suite_receipt" invisible="1"/>
+                <field name="sab_receipt_partial_entry" invisible="1"/>
+                <field name="sab_receipt_dispatch_ready" invisible="1"/>
+                <field name="sab_receipt_workspace_readonly" invisible="1"/>
+            </xpath>
+            <!-- Both native validation buttons stay available on other transfers. -->
+            <xpath expr="(//header/button[@name='button_validate'])[1]" position="attributes">
+                <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
+            </xpath>
+            <xpath expr="(//header/button[@name='button_validate'])[2]" position="attributes">
+                <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
+            </xpath>
+            <xpath expr="(//header/button[@name='button_validate'])[2]" position="after">
+                <button name="button_validate" type="object" string="Kompletten Wareneingang buchen"
+                        class="oe_highlight" groups="stock.group_stock_user" data-hotkey="v"
+                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or sab_receipt_partial_entry or sab_receipt_articles_html or sab_receipt_workspace_readonly"/>
+                <button name="button_validate" type="object" string="Teilwareneingang buchen"
+                        class="oe_highlight" groups="stock.group_stock_user" data-hotkey="v"
+                        invisible="not sab_is_suite_receipt or picking_type_code != 'incoming' or state in ('done', 'cancel') or not sab_receipt_partial_entry or sab_receipt_articles_html or sab_receipt_workspace_readonly"/>
+                <button name="action_sab_open_grouped_receipt" type="object" string="Liefermengen erfassen"
+                        class="oe_highlight" groups="sab_project.group_sab_warehouse,base.group_system"
+                        invisible="not sab_receipt_articles_html or not sab_receipt_dispatch_ready or state in ('done', 'cancel') or sab_receipt_workspace_readonly or context.get('sab_receipt_native_entry')"/>
+            </xpath>
+            <!-- Retain native availability checks outside incoming SAB-P receipts. -->
+            <xpath expr="//header/button[@name='action_assign']" position="attributes">
+                <attribute name="invisible" add="(sab_is_suite_receipt and picking_type_code == 'incoming')" separator=" or "/>
+            </xpath>
+            <xpath expr="//sheet/notebook" position="before">
+                <group string="SAB-P Wareneingang" invisible="not sab_is_suite_receipt or (sab_receipt_articles_html and state != 'done')" col="4">
+                    <field name="sab_project_ids" widget="many2many_tags" readonly="1"/>
+                    <field name="sab_source_cabinet_bom_ids" widget="many2many_tags" readonly="1"/>
+                    <field name="sab_supplier_delivery_note_number" required="sab_is_suite_receipt and not sab_receipt_articles_html and state not in ('done','cancel')"/>
+                    <field name="sab_supplier_delivery_note_date"/>
+                    <field name="sab_supplier_delivery_note_file" filename="sab_supplier_delivery_note_filename"/>
+                    <field name="sab_supplier_delivery_note_filename" invisible="1"/>
+                    <field name="sab_supplier_receipt_discrepancy" readonly="state in ('done','cancel')" placeholder="Artikelnummer, abgelehnte Menge und Grund"/>
+                </group>
+                <div class="alert alert-warning" role="alert" invisible="not sab_receipt_workspace_readonly">
+                    Dieser Wareneingang ist zur Einsicht geöffnet. Die Buchung ist dem berechtigten Lager in der aktiven Firma nach bestätigtem Bestellversand vorbehalten.
+                </div>
+                <div class="alert alert-info" role="alert" invisible="not sab_is_suite_receipt or sab_receipt_articles_html or state in ('done','cancel') or sab_receipt_workspace_readonly">
+                    Nur tatsächlich gelieferte Mengen eintragen. Nicht gelieferte Artikel auf Menge 0 setzen. Offene Mengen bleiben in der Bestellung und werden bei Teillieferungen automatisch als Restlieferung angelegt.
+                </div>
+            </xpath>
+            <xpath expr="//page[@name='operations']" position="before">
+                <page name="sab_receipt_articles" string="Artikel" invisible="not sab_receipt_articles_html">
+                    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                        <button name="action_sab_receipt_details" type="object" string="Einzelpositionen anzeigen" class="btn-secondary"/>
+                        <span class="text-muted" invisible="state == 'done' or sab_receipt_workspace_readonly or context.get('sab_receipt_native_entry')">Lieferschein und Teilmengen unter „Liefermengen erfassen“ eintragen. Für eine andere Verteilung die Einzelpositionen öffnen.</span>
+                        <span class="text-muted" invisible="state == 'done' or sab_receipt_workspace_readonly or not context.get('sab_receipt_native_entry')">Für diesen Eingang bitte Lieferschein und Mengen unter „Einzelpositionen anzeigen“ erfassen.</span>
+                    </div>
+                    <field name="sab_receipt_articles_html" class="d-block w-100" readonly="1" nolabel="1"/>
+                </page>
+            </xpath>
+            <xpath expr="//page[@name='operations']" position="attributes">
+                <attribute name="invisible" add="sab_receipt_articles_html" separator=" or "/>
+            </xpath>
+            <xpath expr="//page[@name='operations']" position="after">
+                <page name="sab_receipt_detail_articles" string="Artikelübersicht" invisible="not sab_receipt_detail_articles_html">
+                    <field name="sab_receipt_detail_articles_html" class="d-block w-100" readonly="1" nolabel="1"/>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="action_sab_standard_receipts" model="ir.actions.act_window">
+        <field name="name">Wareneingänge</field>
+        <field name="res_model">stock.picking</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_standard_receipt_list"/>
+        <field name="search_view_id" ref="view_sab_standard_receipt_search"/>
+        <field name="domain">[('sab_is_suite_receipt','=',True),('picking_type_id.code','=','incoming')]</field>
+        <field name="context">{'create': False}</field>
+    </record>
+
+    <menuitem id="sab_standard_receipt_menu"
+              name="Wareneingänge"
+              parent="sab_stock_root_menu"
+              action="action_sab_standard_receipts"
+              sequence="35"
+              groups="sab_project.group_sab_warehouse,sab_project.group_sab_purchasing,sab_project.group_sab_purchase_approver"/>
+
+    <!-- Eingangsrechnungen bleiben Standard-account.move, werden aber in der SAB-P Suite geöffnet. -->
+    <record id="view_sab_standard_vendor_bill_list" model="ir.ui.view">
+        <field name="name">account.move.sab.p.vendor.bill.list</field>
+        <field name="model">account.move</field>
+        <field name="arch" type="xml">
+            <list string="SAB-P Eingangsrechnungen" create="0" delete="0">
+                <field name="name" string="Beleg"/>
+                <field name="ref" string="Lieferanten-Rechnungsnr."/>
+                <field name="partner_id" string="Lieferant"/>
+                <field name="sab_project_ids" widget="many2many_tags" string="Projekte"/>
+                <field name="invoice_date" string="Rechnungsdatum"/>
+                <field name="invoice_date_due" string="Fällig am"/>
+                <field name="amount_untaxed" string="Netto"/>
+                <field name="amount_total" string="Brutto"/>
+                <field name="currency_id" column_invisible="True"/>
+                <field name="state" widget="badge"/>
+                <field name="payment_state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_sab_standard_vendor_bills" model="ir.actions.act_window">
+        <field name="name">Eingangsrechnungen</field>
+        <field name="res_model">account.move</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="view_sab_standard_vendor_bill_list"/>
+        <field name="domain">[('sab_is_suite_vendor_bill','=',True),('move_type','in',('in_invoice','in_refund'))]</field>
+        <field name="context">{'default_move_type': 'in_invoice', 'create': False}</field>
+    </record>
+
+    <menuitem id="sab_standard_vendor_bill_menu"
+              name="Eingangsrechnungen"
+              parent="sab_stock_root_menu"
+              action="action_sab_standard_vendor_bills"
+              sequence="60"
+              groups="account.group_account_invoice"/>
+
+    <!-- Im Projekt wird die produktive Standardbestellung statt des Übergangsmodells gezeigt. -->
+    <record id="view_sab_project_standard_purchase_orders" model="ir.ui.view">
+        <field name="name">project.project.sab.p.standard.purchase.orders</field>
+        <field name="model">project.project</field>
+        <field name="inherit_id" ref="sab_project.sab_project_project_form_procurement_detail"/>
+        <field name="priority">500</field>
+        <field name="arch" type="xml">
+            <!-- Web read resolves tracked x2many fields even on inactive tabs.
+                 Keep the outer SAB-P role restriction and also require a native
+                 purchase.order read role for this subpage. Do not grant ACLs. -->
+            <xpath expr="//page[@name='sab_project_purchase_orders']" position="attributes">
+                <attribute name="groups">purchase.group_purchase_user,purchase.group_purchase_manager,stock.group_stock_user,account.group_account_invoice,account.group_account_readonly,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//page[@name='sab_project_purchase_orders']/field[@name='sab_purchase_order_ids']" position="replace">
+                <field name="sab_standard_purchase_order_ids" nolabel="1" readonly="1">
+                    <list create="0" delete="0">
+                        <field name="name"/>
+                        <field name="partner_id" string="Lieferant"/>
+                        <field name="state" widget="badge"/>
+                        <field name="amount_untaxed" string="Bestellwert netto"/>
+                        <field name="receipt_status" string="Wareneingang" widget="badge"/>
+                        <field name="invoice_status" string="Eingangsrechnung" widget="badge"/>
+                        <field name="date_planned" string="Liefertermin"/>
+                    </list>
+                </field>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_sab_receipt_overview_list" model="ir.ui.view">
+        <field name="name">purchase.order.line.sab.receipt.overview.list</field>
+        <field name="model">purchase.order.line</field>
+        <field name="arch" type="xml">
+            <list string="Wareneingangsübersicht" create="0" edit="0" delete="0"
+                  decoration-muted="sab_receipt_line_status == 'full'"
+                  decoration-warning="sab_receipt_line_status == 'partial'"
+                  decoration-danger="sab_receipt_line_status in ('over', 'issue')">
+                <field name="order_id" readonly="1"/>
+                <field name="product_id" readonly="1"/>
+                <field name="sab_receipt_overview_uom_id" readonly="1"/>
+                <field name="sab_material_allocation_grouped" column_invisible="True"/>
+                <field name="sab_grouped_allocation_summary" readonly="1" optional="show" invisible="not sab_material_allocation_grouped"/>
+                <button name="action_sab_view_line_material_requirements" type="object" string="Zuordnungen" invisible="not sab_material_allocation_grouped" groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <field name="sab_receipt_ordered_stock_qty" readonly="1" invisible="sab_receipt_line_status == 'issue'"/>
+                <field name="sab_receipt_received_stock_qty" readonly="1" invisible="sab_receipt_line_status == 'issue'"/>
+                <field name="sab_receipt_open_stock_qty" readonly="1" invisible="sab_receipt_line_status == 'issue'"/>
+                <field name="sab_receipt_line_status" widget="badge" readonly="1"/>
+                <field name="sab_receipt_quantity_issue" readonly="1" optional="show"/>
+                <field name="sab_receipt_line_recovery_needed" column_invisible="True"/>
+                <button name="action_sab_receipt_entry" type="object" string="Wareneingang buchen"
+                        invisible="True"
+                        groups="sab_project.group_sab_purchasing"/>
+                <button name="action_sab_open_receipt_from_overview" type="object" string="Wareneingang öffnen"
+                        invisible="True"
+                        groups="sab_project.group_sab_purchasing,base.group_system"/>
+                <button name="action_sab_recover_receipt_from_overview" type="object" string="Restwareneingang wiederherstellen"
+                        invisible="True"
+                        groups="sab_project.group_sab_purchasing,base.group_system"
+                        confirm="Offene Liefermengen wurden geprüft? Nur den fehlenden Wareneingang neu anlegen, keine Ware buchen und keine zweite Bestellung erzeugen."/>
+            </list>
+        </field>
+    </record>
+    <record id="view_sab_receipt_overview_search" model="ir.ui.view">
+        <field name="name">purchase.order.line.sab.receipt.overview.search</field>
+        <field name="model">purchase.order.line</field>
+        <field name="arch" type="xml">
+            <search string="Wareneingangsübersicht">
+                <field name="product_id"/>
+                <filter name="only_open" string="Nur offene Mengen" domain="[('sab_receipt_line_status','in',('open','partial'))]"/>
+                <filter name="quantity_issue" string="Mengen prüfen" domain="[('sab_receipt_line_status','=','issue')]"/>
+            </search>
+        </field>
+    </record>
+    <record id="sab_po_supplier_article_list" model="ir.ui.view">
+        <field name="name">sab.supplier.product.order.list</field>
+        <field name="model">sab.supplier.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <list string="Lieferantenartikel" create="0" edit="0" delete="0">
+                <field name="supplier_article_number"/>
+                <field name="odoo_product_id" string="Artikel"/>
+                <field name="datanorm_type_name" optional="show"/>
+                <field name="net_purchase_price" string="Netto-EK"/>
+                <field name="unit"/>
+                <field name="supplier_id" optional="hide"/>
+            </list>
+        </field>
+    </record>
+    <record id="sab_po_supplier_article_search" model="ir.ui.view">
+        <field name="name">sab.supplier.product.order.search</field>
+        <field name="model">sab.supplier.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <search string="Lieferantenartikel">
+                <field name="supplier_article_number" string="Artikel, Typ oder Nummer"
+                       filter_domain="['|','|','|','|','|','|','|',
+                            ('supplier_article_number','ilike',self), ('datanorm_type_name','ilike',self),
+                            ('datanorm_number','ilike',self), ('odoo_product_id.name','ilike',self),
+                            ('odoo_product_id.default_code','ilike',self),
+                            ('odoo_product_id.sab_manufacturer_article_number','ilike',self),
+                            ('odoo_product_id.sab_datanorm_number','ilike',self), ('odoo_product_id.barcode','ilike',self)]"/>
+            </search>
+        </field>
+    </record>
+    <record id="sab_po_product_list" model="ir.ui.view">
+        <field name="name">product.product.sab.order.list</field>
+        <field name="model">product.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <list string="Produktdatenbank" create="0" edit="0" delete="0">
+                <field name="default_code" string="Artikelnummer"/>
+                <field name="name" string="Artikel"/>
+                <field name="sab_manufacturer_id" optional="show"/>
+                <field name="sab_manufacturer_article_number" optional="hide"/>
+                <field name="sab_datanorm_number" optional="hide"/>
+                <field name="uom_id" string="Einheit"/>
+            </list>
+        </field>
+    </record>
+    <record id="sab_po_product_search" model="ir.ui.view">
+        <field name="name">product.product.sab.order.search</field>
+        <field name="model">product.product</field>
+        <field name="priority">980</field>
+        <field name="arch" type="xml">
+            <search string="Produktdatenbank">
+                <field name="name" string="Artikel, Typ oder Nummer"
+                       filter_domain="['|','|','|','|','|','|',
+                            ('name','ilike',self), ('default_code','ilike',self),
+                            ('sab_manufacturer_article_number','ilike',self), ('sab_datanorm_number','ilike',self),
+                            ('barcode','ilike',self), ('sab_supplier_product_ids.supplier_article_number','ilike',self),
+                            ('sab_supplier_product_ids.datanorm_type_name','ilike',self)]"/>
+                <field name="sab_manufacturer_id"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_sab_native_stock_extra_form" model="ir.ui.view">
+        <field name="name">sab.native.stock.extra.form</field>
+        <field name="model">sab.native.stock.extra</field>
+        <field name="arch" type="xml">
+            <form string="Artikel ergänzen">
+                <div class="alert alert-info" role="alert" invisible="usage != 'stock'">Freier Lagerbestand: keine Projektzuordnung und kein Nachtrag.</div>
+                <div class="alert alert-warning" role="alert" invisible="usage != 'project_ntg' and package_usage != 'project_ntg'">Zusatzmaterial wird dem Projekt zugeordnet und ein interner Nachtragsentwurf erstellt bzw. wiederverwendet. Kalkulation und Abrechnungsfreigabe bleiben offen; kein Kundenversand.</div>
+                <group>
+                    <field name="source_package_id" invisible="1"/>
+                    <field name="order_id" readonly="1" invisible="source_package_id"/>
+                    <div class="text-muted" colspan="2" invisible="not source_package_id">Zusätzlicher Projektbedarf: Lagerbestand wird berücksichtigt; es wird noch keine Bestellung erstellt.</div>
+                    <field name="supplier_id" invisible="1"/>
+                    <field name="order_vendor_label" invisible="not order_id" readonly="1"/>
+                    <field name="completed" invisible="1"/>
+                    <field name="catalog_mode" invisible="1"/>
+                    <field name="catalog_article_ids" invisible="1"/>
+                    <field name="article_id" required="not catalog_product_id or catalog_mode == 'existing'"
+                           invisible="catalog_product_id and catalog_mode != 'existing'"
+                           placeholder="Artikel, Typ oder Artikelnummer suchen …"
+                           domain="[('active','=',True),('odoo_product_id','!=',False)] + ([('supplier_id','=',supplier_id)] if order_id else []) + ([('id','in',catalog_article_ids)] if catalog_product_id else [])"
+                           context="{'sab_order_article_search': True, 'list_view_ref': 'sab_project.sab_po_supplier_article_list', 'search_view_ref': 'sab_project.sab_po_supplier_article_search'}"
+                           options="{'no_create': True, 'no_open': True}" readonly="completed"/>
+                    <field name="catalog_product_id" widget="sab_purchase_catalog" invisible="not order_id"
+                           context="{'list_view_ref': 'sab_project.sab_po_product_list', 'search_view_ref': 'sab_project.sab_po_product_search'}"
+                           options="{'no_create': True, 'no_open': True}" readonly="completed"/>
+                    <field name="product_id" invisible="not article_id or catalog_product_id"/>
+                    <field name="uom_id" invisible="not article_id or catalog_product_id"/>
+                    <field name="catalog_uom_id" invisible="not catalog_product_id"/>
+                    <div class="alert alert-warning" role="alert" colspan="2" invisible="catalog_mode != 'blocked'">
+                        Zuordnung nicht verwendbar. Bitte Lieferantenkontakt, Einheit und Gültigkeit des Lieferantenartikels prüfen.
+                    </div>
+                    <div class="alert alert-info" role="status" colspan="2" invisible="catalog_mode != 'existing'">
+                        Bereits zugeordnet. Der vorhandene Lieferantenartikel wird verwendet.
+                    </div>
+                    <div class="alert alert-info" role="status" colspan="2" invisible="catalog_mode != 'alternative'">
+                        Diesen Lieferanten zusätzlich hinterlegen? Der bisherige Lieferant und sein Preis bleiben erhalten.
+                    </div>
+                    <div class="alert alert-info" role="status" colspan="2" invisible="catalog_mode != 'primary'">
+                        Für diesen Artikel fehlt die SAB-P-Zuordnung. Diesen Lieferanten dauerhaft als bevorzugten Lieferanten hinterlegen?
+                    </div>
+                    <field name="new_supplier_number" invisible="catalog_mode not in ('alternative','primary')"
+                           required="catalog_mode in ('alternative','primary')" readonly="completed"/>
+                    <field name="confirm_alternative" invisible="catalog_mode != 'alternative'" readonly="completed"/>
+                    <field name="confirm_primary" invisible="catalog_mode != 'primary'" readonly="completed"/>
+                    <field name="usage" required="not source_package_id" invisible="source_package_id" readonly="completed"/>
+                    <field name="package_usage" required="source_package_id" invisible="not source_package_id" readonly="completed"/>
+                    <div class="text-muted" colspan="2" invisible="source_package_id or usage not in ('project_internal', 'project_ntg')">Auch in einer freien Bestellung können Sie eine freigegebene Projektstückliste der aktiven Firma und den zugehörigen Verteiler auswählen. Die Zuordnung entsteht erst bei erfolgreicher Übernahme.</div>
+                    <field name="available_package_ids" invisible="1"/>
+                    <field name="available_cabinet_ids" invisible="1"/>
+                    <field name="package_id" domain="[('id','in',available_package_ids)]" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed or source_package_id" options="{'no_create': True}"/>
+                    <field name="project_id" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')"/>
+                    <field name="cabinet_id" domain="[('id','in',available_cabinet_ids)]" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed" options="{'no_create': True}"/>
+                    <field name="reason" invisible="not source_package_id and usage not in ('project_internal', 'project_ntg')" required="source_package_id or usage in ('project_internal', 'project_ntg')" readonly="completed"/>
+                    <field name="quantity" readonly="completed"/>
+                    <field name="price_unit" readonly="completed"/>
+                    <div class="alert alert-warning" role="alert" colspan="2" invisible="price_unit != 0 or (not article_id and not catalog_product_id)">
+                        Netto-EK fehlt oder ist 0. Bitte Preis eingeben oder einen tatsächlichen Nullpreis ausdrücklich bestätigen.
+                    </div>
+                    <field name="zero_price_confirmed" readonly="completed" invisible="price_unit != 0 or (not article_id and not catalog_product_id)"/>
+                    <field name="requested_delivery_at" invisible="not order_id" readonly="completed"
+                           placeholder="Standard gemäß Lieferantenartikel"/>
+                    <div class="text-muted" colspan="2" invisible="not order_id or requested_delivery_at">Ohne Eingabe gilt die hinterlegte Lieferzeit des Lieferantenartikels.</div>
+                </group>
+                <footer>
+                    <button name="action_add" type="object" string="Artikel übernehmen" class="btn-primary" invisible="completed or catalog_mode == 'blocked' or (not source_package_id and not usage) or (source_package_id and not package_usage)"/>
+                    <button string="Schließen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_project_controlling_list" model="ir.ui.view">
+        <field name="name">sab.project.controlling.list</field>
+        <field name="model">sab.project.controlling</field>
+        <field name="arch" type="xml">
+            <list string="Nachkalkulation">
+                <field name="project_id"/>
+                <field name="result_status"/>
+                <field name="contract_basis_status"/>
+                <field name="hours_basis_available"/>
+                <field name="actual_cost_basis_status"/>
+                <field name="calculated_hours" invisible="not hours_basis_available"/>
+                <field name="actual_hours" invisible="actual_cost_basis_status != 'booked'"/>
+                <field name="hours_variance" invisible="not hours_basis_available or actual_cost_basis_status != 'booked'"/>
+                <field name="hours_variance_percent" invisible="not hours_basis_available or not calculated_hours or actual_cost_basis_status != 'booked'"/>
+                <field name="actual_labor_cost" invisible="actual_cost_basis_status != 'booked'"/>
+                <field name="material_issue_cost" invisible="actual_cost_basis_status != 'booked'"/>
+                <field name="actual_direct_cost" invisible="actual_cost_basis_status != 'booked'"/>
+                <field name="offer_amount" invisible="contract_basis_status not in ('confirmed', 'open')"/>
+                <field name="billing_history_status" groups="account.group_account_invoice,base.group_system" optional="show"/>
+                <field name="billed_net" groups="account.group_account_invoice,base.group_system" optional="show" invisible="billing_history_status != 'available'"/>
+                <field name="billing_delta" groups="account.group_account_invoice,base.group_system" optional="show" invisible="billing_history_status != 'available'"/>
+                <field name="contribution_margin" invisible="contract_basis_status not in ('confirmed', 'open') or actual_cost_basis_status != 'booked'"/>
+                <field name="contribution_margin_percent" invisible="contract_basis_status not in ('confirmed', 'open') or actual_cost_basis_status != 'booked'"/>
+                <field name="external_service_status" groups="account.group_account_invoice,base.group_system" optional="hide"/>
+                <field name="external_service_cost" groups="account.group_account_invoice,base.group_system" optional="hide" invisible="external_service_status != 'available'"/>
+                <field name="external_service_result_available" groups="account.group_account_invoice,base.group_system" column_invisible="True"/>
+                <field name="external_service_result" groups="account.group_account_invoice,base.group_system" optional="hide" invisible="not external_service_result_available"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sab_project_controlling_stock_sources_list" model="ir.ui.view">
+        <field name="name">sab.project.controlling.stock.sources.list</field>
+        <field name="model">sab.stock.movement</field>
+        <field name="arch" type="xml">
+            <list string="Bewertete Materialentnahmen" create="0" edit="0" delete="0">
+                <field name="name"/>
+                <field name="movement_date"/>
+                <field name="project_id"/>
+                <field name="source_cabinet_bom_id" optional="show"/>
+                <field name="product_name"/>
+                <field name="quantity"/>
+                <field name="unit"/>
+                <field name="unit_cost"/>
+                <field name="total_value" sum="Summe Bewegungswert"/>
+                <field name="user_id" optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sab_project_controlling_form" model="ir.ui.view">
+        <field name="name">sab.project.controlling.form</field>
+        <field name="model">sab.project.controlling</field>
+        <field name="arch" type="xml">
+            <form string="SAB-P Nachkalkulation">
+                <sheet>
+                    <group string="Projekt" col="4">
+                        <field name="project_id"/>
+                        <field name="result_status" readonly="1"/>
+                        <field name="contract_basis_status" readonly="1"/>
+                        <field name="actual_cost_basis_status" readonly="1"/>
+                        <field name="contribution_margin_percent" readonly="1" invisible="contract_basis_status not in ('confirmed', 'open') or actual_cost_basis_status != 'booked'"/>
+                    </group>
+                    <group string="Zeit" col="4">
+                        <field name="hours_basis_available" readonly="1"/>
+                        <field name="calculated_hours" readonly="1" invisible="not hours_basis_available"/>
+                        <field name="actual_hours" readonly="1" invisible="actual_cost_basis_status != 'booked'"/>
+                        <field name="hours_variance" readonly="1" invisible="not hours_basis_available or actual_cost_basis_status != 'booked'"/>
+                        <field name="hours_variance_percent" readonly="1" invisible="not hours_basis_available or not calculated_hours or actual_cost_basis_status != 'booked'"/>
+                    </group>
+                    <group string="Kosten / Ergebnis" col="4">
+                        <field name="actual_labor_cost" readonly="1" invisible="actual_cost_basis_status != 'booked'"/>
+                        <field name="material_issue_cost" readonly="1" invisible="actual_cost_basis_status != 'booked'"/>
+                        <field name="actual_direct_cost" readonly="1" invisible="actual_cost_basis_status != 'booked'"/>
+                        <field name="offer_amount" readonly="1" invisible="contract_basis_status not in ('confirmed', 'open')"/>
+                        <field name="contribution_margin" readonly="1" invisible="contract_basis_status not in ('confirmed', 'open') or actual_cost_basis_status != 'booked'"/>
+                        <button name="action_open_booked_time" string="Gebuchte Zeitkosten öffnen" type="object" groups="project.group_project_manager" invisible="actual_cost_basis_status != 'booked'"/>
+                        <button name="action_open_booked_material" string="Bewertete Materialentnahmen öffnen" type="object" groups="project.group_project_manager" invisible="actual_cost_basis_status != 'booked'"/>
+                    </group>
+                    <group string="Fremdleistungen / ergänzende Kosten" col="4" groups="account.group_account_invoice,base.group_system">
+                        <field name="external_service_status" readonly="1"/>
+                        <field name="external_service_cost" readonly="1" invisible="external_service_status != 'available'"/>
+                        <field name="external_service_result_available" invisible="1"/>
+                        <field name="external_service_result" readonly="1" invisible="not external_service_result_available"/>
+                        <button name="action_open_external_service_lines" string="Gebuchte Fremdleistungspositionen öffnen" type="object" invisible="external_service_status != 'available'"/>
+                        <div colspan="4" class="text-muted">Nur gebuchte Lieferanten-Dienstleistungen auf Aufwandskonten mit expliziter Projekt-Kostenstellenverteilung. Gutschriften mindern die Kosten; Materialrechnungen sind nicht enthalten. Nach Belegbuchung Ansicht neu laden. Keine vollständige Finanzbuchhaltungsabstimmung.</div>
+                    </group>
+                    <group string="FiBu-Abgleich (separate Bewertungsbasis)" col="4" groups="account.group_account_invoice,base.group_system">
+                        <field name="accounting_expense_status" readonly="1"/>
+                        <field name="accounting_expense_total" readonly="1" invisible="accounting_expense_status != 'available'"/>
+                        <field name="accounting_expense_delta_available" invisible="1"/>
+                        <field name="accounting_expense_delta" readonly="1" invisible="not accounting_expense_delta_available"/>
+                        <button name="action_open_accounting_expense_lines" string="Zugeordnete Aufwandsbuchungen öffnen" type="object" invisible="accounting_expense_status != 'available'"/>
+                        <div colspan="4" class="text-muted">Gebuchte Aufwandskonten anteilig in Firmenwährung mit eindeutiger Projekt-Kostenstelle, auch ohne Artikel. Die Differenz zur internen Zeit-/Material-/Fremdleistungsbewertung ist ein Prüfwert, kein zusätzlicher Aufwand. Nicht zugeordnete Buchungen fehlen. Nach Belegbuchung Ansicht neu laden.</div>
+                    </group>
+                    <group string="Verknüpfte Kundenabrechnung" col="4" groups="account.group_account_invoice,base.group_system">
+                        <field name="billing_history_status" readonly="1"/>
+                        <field name="billed_net" readonly="1" invisible="billing_history_status != 'available'"/>
+                        <field name="billing_delta" readonly="1" invisible="billing_history_status != 'available'"/>
+                        <button name="action_open_billing_history" string="Gebuchte Belege öffnen" type="object" invisible="billing_history_status != 'available'"/>
+                        <div colspan="4" class="text-muted">Rechnerischer Nettostand, kein Zahlungssaldo und keine Schlussrechnungsfreigabe. Nicht verknüpfte Belege sind nicht enthalten.</div>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_sab_project_controlling_pivot" model="ir.ui.view">
+        <field name="name">sab.project.controlling.pivot</field>
+        <field name="model">sab.project.controlling</field>
+        <field name="arch" type="xml">
+            <pivot string="Projektcontrolling">
+                <field name="project_id" type="row"/>
+                <field name="offer_amount" type="measure"/>
+                <field name="actual_direct_cost" type="measure"/>
+                <field name="contribution_margin" type="measure"/>
+                <field name="actual_hours" type="measure"/>
+                <field name="calculated_hours" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+
+    <record id="view_sab_project_controlling_graph" model="ir.ui.view">
+        <field name="name">sab.project.controlling.graph</field>
+        <field name="model">sab.project.controlling</field>
+        <field name="arch" type="xml">
+            <graph string="Projektcontrolling" type="bar">
+                <field name="project_id"/>
+                <field name="offer_amount" type="measure"/>
+                <field name="actual_direct_cost" type="measure"/>
+                <field name="contribution_margin" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="action_sab_project_controlling" model="ir.actions.act_window">
+        <field name="name">Nachkalkulation</field>
+        <field name="res_model">sab.project.controlling</field>
+        <field name="view_mode">list,pivot,graph,form</field>
+    </record>
+
+    <menuitem id="sab_project_controlling_menu" name="Nachkalkulation" parent="sab_calculation_root_menu" action="action_sab_project_controlling" sequence="150"/>
+</odoo>

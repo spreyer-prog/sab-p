@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.PurchaseCatalogField">
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <span t-if="m2oProps.value" class="fw-semibold text-break w-100"
+                  t-esc="m2oProps.value.display_name"/>
+            <t t-if="!props.readonly">
+                <button type="button" class="btn btn-secondary" t-att-id="props.id" t-on-click="openCatalog">
+                    <i class="fa fa-search me-2" aria-hidden="true"/>Alle Produkte durchsuchen
+                </button>
+                <button t-if="m2oProps.value" type="button" class="btn btn-link" t-on-click="clearCatalog">
+                    Zurück zu Lieferantenartikeln
+                </button>
+            </t>
+        </div>
+    </t>
+</templates>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sab_purchase_ntg_offer_mail_form" model="ir.ui.view">
+        <field name="name">sab.purchase.ntg.offer.mail.form</field>
+        <field name="model">sab.purchase.ntg.offer.mail</field>
+        <field name="arch" type="xml">
+            <form string="Angebot versenden" create="0" delete="0">
+                <field name="currency_id" invisible="1"/>
+                <field name="test_mode" invisible="1"/>
+                <field name="filename" invisible="1"/>
+                <div class="alert alert-info" role="alert" invisible="not test_mode">
+                    Testversand ausschließlich an die hinterlegte Testadresse.
+                </div>
+                <group>
+                    <group>
+                        <field name="review_id" options="{'no_open': True}"/>
+                        <field name="pdf_file" widget="binary" filename="filename"/>
+                    </group>
+                    <group>
+                        <field name="offer_net"/>
+                        <field name="ntg_net" help="Summe der Mehrmengen und neuen NTG-Positionen vor einem eventuellen Objektnachlass."/>
+                    </group>
+                </group>
+                <group>
+                    <field name="recipient"/>
+                    <field name="subject"/>
+                    <field name="body" nolabel="1" colspan="2"/>
+                </group>
+                <footer>
+                    <button name="action_send" string="E-Mail senden" type="object" class="btn-primary"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="view_sab_ntg_external_form" model="ir.ui.view">
+        <field name="name">sab.ntg.offer.external.form</field>
+        <field name="model">sab.ntg.offer.external</field>
+        <field name="arch" type="xml">
+            <form string="Externen Versand dokumentieren" create="0" delete="0">
+                <div class="alert alert-info" role="alert">
+                    Nur ausfüllen, wenn genau diese Fassung außerhalb von Odoo verschickt wurde.
+                    Es wird keine E-Mail versendet und keine Kundenbeauftragung erfasst.
+                </div>
+                <group>
+                    <field name="review_id" options="{'no_open': True}"/>
+                    <field name="currency_id" invisible="1"/>
+                    <field name="ntg_net"/>
+                    <field name="sent_date" required="1"/>
+                    <field name="reference" placeholder="Versandweg und Beleg, z. B. E-Mail-Betreff und Empfänger" required="1"/>
+                </group>
+                <footer>
+                    <button name="action_record" string="Als extern versendet erfassen" type="object" class="btn-primary"
+                            confirm="Den externen Versand dieses geprüften Angebotsstands dokumentieren?"/>
+                    <button string="Abbrechen" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,15 @@
+# Zusätzlicher Odoo-19-Community-Integrationslauf
+
+Ausgangs-HEAD: `8918a6d3e676c8b761e2d3d9c96f76d94fa0cd75`, Modulversion `19.0.5.121.0`. Eigenständiges Abnahmepaket; keine Änderung von Odoo-Modellen, Manifest, Bestellungen oder Lager-/Produktivdaten. Keine Änderungen an `main`. Das historische Odoo.sh-Protokoll von Build `43465180` ist weiterhin kein Nachweis für den aktuellen Stand. Der Ausgangs-HEAD hat erfolgreiche isolierte Schnelltests (Actions 47862598239) und keine über GitHub abrufbare Odoo.sh-Statusmeldung.
+
+## Zweck und Grenzen
+
+Die bisherige GitHub-CI führt ausschließlich isolierte Tests aus. Der zusätzliche Workflow startet in GitHub Actions Odoo 19 Community (offizielles datiertes Image `odoo:19.0-20261203`) und PostgreSQL 16 in einer neu angelegten, internen Docker-Netzwerkumgebung. Es werden keine Produktionsverbindungen, Datenbankkopien, Secrets oder bestehenden Daten verwendet. Der Checkout wird schreibgeschützt als Addon-Quelle eingebunden; keine GitHub-Anmeldedaten im Container. Odoo installiert `sab_project` in einer frischen Datenbank ohne Demo-Daten und führt fokussierte Transaktionstests aus. Das ist ein echter Community-Registry-/Installationstest, **kein** Odoo.sh-/Enterprise-/Upgrade-/Produktivabnahmenachweis. Image-Digests, exakter Git-SHA, Testselektion und vollständiger Log werden als GitHub-Artefakt gesichert.
+
+Die Testselektion umfasst sechs Klassen (Materialworkflow, Lieferantenauswahl, Bestellsperren, reine Bestellfreigeber, allgemeine Bestellfreigabe und Mindestbestand/Liefertermin). Der Stand enthält 101 Testmethoden in diesen Klassen. Der Prüfer leitet die erwarteten Methoden aus den aktuellen Testquellen ab, erwartet jede Startmeldung vor dem eindeutigen Abschluss und lehnt Fehler, Testabbruch, fehlende Methoden oder eine zu niedrige Testzahl ab. Ein Prozess-Exitcode 0 allein ist kein Erfolg. `pipefail` erhält den tatsächlichen Odoo-Exitcode. Ausführung erfolgt nur bei relevanten Entwicklungsbranch-Änderungen; reine Dokumentations-/isolierte Teständerungen lösen keine zusätzliche Community-Installation aus. Gleichzeitige Community-Läufe werden serialisiert; GitHub kann ältere wartende Läufe durch neuere ersetzen.
+
+Referenzen: [offizielle Odoo-Images](https://hub.docker.com/_/odoo/), [Odoo 19 Testauswahl](https://www.odoo.com/documentation/19.0/developer/reference/addons/testing.html).
+
+## Prüfstand / nächste Abnahme
+
+Lokal: Python-Syntax, 11 isolierte Logprüfer-Tests, YAML-Parsing und Bash-Syntax geprüft. Der historische Fehlerlog wurde durch den Prüfer abgelehnt. In diesem Container fehlen Docker, PostgreSQL und Odoo; daher kein lokaler Datenbanktest. Der neue Workflow muss auf seinem eigenen GitHub-SHA tatsächlich laufen und sein vollständiges Ergebnis ausgewertet werden. Ein fehlgeschlagener Community-Test ist zunächst zu diagnostizieren (Community-/Enterprise-Differenz oder SAB-P-Fehler); niemals als grüner Odoo.sh-Build umdeuten. Die persistenten Artikelampelanträge und serverseitige Bestellsperre bleiben separat offen. Keine riskante Änderung historischer Bestellwerte vor Integrationstest.

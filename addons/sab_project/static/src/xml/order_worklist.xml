@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.OrderDashboardList" t-inherit="web.ListView" t-inherit-mode="primary">
+        <xpath expr="//t[@t-component='props.Renderer']" position="before">
+            <SabProcurementWorklist t-if="props.context.sab_show_procurement_worklist" context="props.context"/>
+        </xpath>
+    </t>
+    <t t-name="sab_project.ProcurementWorklist">
+        <section class="o_sab_procurement_worklist flex-shrink-0 w-100 border-bottom p-3"
+                 aria-label="Offener Einkaufsarbeitsvorrat">
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                <h5 class="mb-0">Freigegebene Stücklisten – Einkaufsbedarf offen</h5>
+                <span t-if="!state.error and !state.loading" class="text-muted" t-esc="state.total"/>
+                <button type="button" class="btn btn-sm btn-secondary ms-auto" t-on-click="refreshAll"
+                        title="Stücklisten und native Bestellliste mit bestehenden Filtern neu laden"
+                        t-att-disabled="state.loading or state.opening or state.reloadingOrders">Alles aktualisieren</button>
+            </div>
+            <form class="d-flex align-items-center flex-wrap gap-2 mb-2" t-on-submit.prevent="applyWorklistFilters">
+                <label for="sab_worklist_query" class="visually-hidden">Arbeitsvorrat durchsuchen</label>
+                <input id="sab_worklist_query" type="search" class="form-control form-control-sm w-auto"
+                       placeholder="Projekt / MA-Nr. / Stückliste / Bestell-Nr." maxlength="120" t-model="state.queryInput"/>
+                <label for="sab_worklist_sort" class="visually-hidden">Arbeitsvorrat sortieren</label>
+                <select id="sab_worklist_sort" class="form-select form-select-sm w-auto" t-model="state.sortInput">
+                    <option value="newest">Neueste Freigabe zuerst</option>
+                    <option value="oldest">Älteste Freigabe zuerst</option>
+                    <option value="reference">Nach MA-Nr.</option>
+                </select>
+                <button type="submit" class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.opening">Suchen</button>
+                <button type="button" class="btn btn-sm btn-link" t-on-click="resetWorklistFilters"
+                        t-att-disabled="state.loading or state.opening">Zurücksetzen</button>
+            </form>
+            <div t-if="state.error" class="alert alert-warning mb-2" role="alert">
+                Arbeitsvorrat konnte nicht geladen werden. Bitte aktualisieren. Die Bestellliste bleibt nutzbar.
+            </div>
+            <div t-elif="state.loading and !state.rows.length" class="text-muted" role="status">Arbeitsvorrat wird geladen …</div>
+            <div t-elif="!state.rows.length" class="text-muted" role="status">
+                <t t-if="state.query">Keine Treffer im offenen Arbeitsvorrat für diese Suche.</t>
+                <t t-else="">Keine offenen freigegebenen Stücklisten.</t>
+            </div>
+            <div t-else="" class="table-responsive" style="max-height: 28vh; overflow-y: auto;">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr><th>Projekt</th><th>MA-Nr. / Gesamtstückliste</th><th>Freigabe</th>
+                            <th>Verteiler</th><th>Materialpositionen</th><th>Kommissionierung</th>
+                            <th title="Bestehende Materialdeckung: reserviert oder kommissioniert; bei vollständigen Preisen wertgewichtet, sonst Positionsmittel">Material gedeckt</th>
+                            <th>Physisch fehlend</th><th>Bearbeitungsstatus</th><th title="Nur in Menge und Herkunft eindeutig zugeordnete Bedarfe">Ungedeckte gültige Positionen</th>
+                            <th>Zugehörige Bestellungen</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        <tr t-foreach="state.rows" t-as="row" t-key="row.id">
+                            <td><span t-esc="row.sab_dashboard_project_reference or ''"/>
+                                <span t-esc="row.sab_dashboard_project_name or '–'"/></td>
+                            <td><strong t-esc="row.procurement_reference or '–'"/><div t-esc="row.name"/></td>
+                            <td class="text-nowrap" t-esc="dateLabel(row.purchase_released_at)"/>
+                            <td t-esc="row.source_cabinet_count"/>
+                            <td t-esc="row.material_lines === null ? 'Prüfen' : row.material_lines"/>
+                            <td t-esc="row.picking_user or '–'"/>
+                            <td class="text-nowrap" t-esc="percentLabel(row.available_percent)"/>
+                            <td class="text-nowrap" t-esc="percentLabel(row.missing_percent)"/>
+                            <td><span t-esc="row.procurement_acknowledged ? 'In Bearbeitung' : 'Neu im Einkauf'"/>
+                                <button t-if="row.scope_issue_count &gt; 0" type="button" class="btn btn-sm btn-link text-danger p-0 d-block"
+                                        t-att-disabled="state.opening" t-on-click="() => this.openAction(row.id, 'action_sab_review_worklist_scope')">Stückliste / Bedarf: <t t-esc="row.scope_issue_count"/> prüfen</button>
+                                <span t-elif="row.scope_issue_count === null" class="d-block text-warning">Abgleich nicht nachgewiesen</span>
+                            </td>
+                            <td>
+                                <button t-if="row.uncovered_lines > 0" class="btn btn-sm btn-link p-0"
+                                        title="Tatsächlich ungedeckte Pflichtpositionen öffnen"
+                                        t-att-disabled="state.opening" t-on-click="() => this.openUncovered(row.id)"
+                                        t-esc="row.uncovered_lines"/>
+                                <span t-else="" t-esc="row.uncovered_lines === null or row.scope_issue_count &gt; 0 ? 'Prüfen' : row.uncovered_lines"/>
+                            </td>
+                            <td>
+                                <t t-if="row.linked_orders and row.linked_orders.length">
+                                    <div t-foreach="row.linked_orders" t-as="order" t-key="order.id" class="d-flex flex-wrap gap-1">
+                                        <button class="btn btn-sm btn-link text-start p-0" type="button"
+                                                t-att-disabled="state.opening" t-on-click="() => this.openOrder(row.id, order.id)"
+                                                t-esc="order.name"/>
+                                        <span class="text-muted small" t-esc="order.status"/>
+                                    </div>
+                                    <button t-if="row.linked_orders.length > 1" class="btn btn-sm btn-link p-0" type="button"
+                                            t-att-disabled="state.opening" t-on-click="() => this.openOrders(row.id)">Alle öffnen</button>
+                                </t>
+                                <span t-else="" t-esc="row.sab_order_overview or '–'"/>
+                            </td>
+                            <td><button class="btn btn-sm btn-primary" t-att-disabled="state.opening"
+                                        t-on-click="() => this.openPackage(row.id)">Bearbeiten</button></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div t-if="!state.error and state.total > state.page_size" class="d-flex align-items-center justify-content-end gap-2 mt-2">
+                <button class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.offset === 0"
+                        t-on-click="previousPage">Zurück</button>
+                <span t-esc="state.offset + 1"/>–<span t-esc="state.offset + state.rows.length"/> / <span t-esc="state.total"/>
+                <button class="btn btn-sm btn-secondary" t-att-disabled="state.loading or state.offset + state.page_size >= state.total"
+                        t-on-click="nextPage">Weiter</button>
+            </div>
+            <div t-if="state.ordersError" class="alert alert-warning mt-2 mb-1" role="alert">
+                Bestellliste konnte nicht aktualisiert werden. Die angezeigten Bestellstände können veraltet sein. Bitte erneut „Alles aktualisieren“ wählen.
+            </div>
+            <div class="d-flex align-items-center flex-wrap gap-2 mt-3">
+                <h6 class="mb-0 me-2">Bestellungen</h6>
+                <div t-if="statusTabs.length" class="d-flex flex-wrap gap-1" role="group"
+                     aria-label="Bestellstatus auswählen">
+                    <button t-foreach="statusTabs" t-as="tab" t-key="tab.name" type="button"
+                            class="btn btn-sm" t-att-class="tab.active ? 'btn-primary' : 'btn-outline-secondary'"
+                            t-att-aria-pressed="tab.active ? 'true' : 'false'"
+                            t-on-click="() => this.selectStatus(tab.name)" t-esc="tab.description"/>
+                </div>
+                <div t-if="exceptionTabs.length" class="d-flex align-items-center flex-wrap gap-1" role="group"
+                     aria-label="Zusätzliche Lieferfilter">
+                    <span class="text-muted small">Zusatzfilter:</span>
+                    <button t-foreach="exceptionTabs" t-as="tab" t-key="tab.name" type="button"
+                            class="btn btn-sm" t-att-class="tab.isActive ? 'btn-primary' : 'btn-outline-secondary'"
+                            t-att-aria-pressed="tab.isActive ? 'true' : 'false'"
+                            t-on-click="() => this.toggleException(tab.name)" t-esc="tab.description"/>
+                </div>
+            </div>
+        </section>
+    </t>
+</templates>

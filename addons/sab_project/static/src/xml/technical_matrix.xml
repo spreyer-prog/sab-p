@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.TechnicalMatrix">
+        <div class="o_action sab_technical_matrix" t-att-class="{'sab_buyer_matrix': purchasing}" t-att-aria-busy="state.busy">
+            <div t-if="!ids.length" class="alert alert-warning m-3" role="alert">
+                Die Verteilerauswahl fehlt. Bitte die Mengenmatrix über den Auftrag erneut öffnen.
+            </div>
+            <t t-elif="!state.review">
+                <t t-if="purchasing" t-call="sab_project.BuyerToolbar"/>
+                <header t-else="" class="sab_tm_toolbar">
+                    <h4 class="mb-0 me-auto">Einzelstücklisten – technisch bearbeiten <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
+                    <t t-if="state.correction">
+                        <strong class="text-warning">Korrektur · <t t-esc="state.correction.name"/></strong>
+                        <button class="btn btn-secondary" t-on-click="cancelCorrection" t-att-disabled="state.busy">Verwerfen</button>
+                        <button class="btn btn-primary" t-on-click="() => this.save(true)" t-att-disabled="state.busy || !dirty">
+                            Korrektur prüfen
+                        </button>
+                    </t>
+                    <t t-else="">
+                        <button class="btn btn-secondary" t-on-click="openLists" t-att-disabled="state.busy">Einzelstücklisten</button>
+                        <t t-if="editable">
+                            <button class="btn btn-secondary" t-on-click="() => this.save(false)" t-att-disabled="state.busy || !dirty">Entwurf speichern</button>
+                            <button class="btn btn-primary" t-on-click="() => this.save(true)" t-att-disabled="state.busy"
+                                    title="Speichert die Mengen als Entwurf und öffnet den Vergleich vor der Freigabe">
+                                Änderungen und Kosten prüfen
+                            </button>
+                        </t>
+                        <button t-if="state.pending.length === 1" class="btn sab_tm_handover"
+                                t-att-class="editable ? 'btn-secondary' : 'btn-primary'"
+                                t-att-disabled="state.busy" t-on-click="() => this.handover(state.pending[0])">
+                            <t t-esc="state.pending[0].reference"/> an Einkauf übergeben
+                        </button>
+                        <select t-if="state.pending.length > 1" class="form-select w-auto mw-100"
+                                aria-label="Gesamtstückliste an Einkauf übergeben" t-att-disabled="state.busy"
+                                t-on-change="selectHandover">
+                            <option value="">An Einkauf übergeben …</option>
+                            <option t-foreach="state.pending" t-as="pkg" t-key="pkg.id" t-att-value="pkg.id">
+                                <t t-esc="pkg.reference"/> · <t t-esc="pkg.cabinets.join(', ')"/>
+                            </option>
+                        </select>
+                    </t>
+                </header>
+                <div t-if="state.choices.length" class="sab_tm_toolbar" role="group" aria-label="Verteiler auswählen">
+                    <strong>Welchen Verteiler möchtest du korrigieren?</strong>
+                    <button class="btn btn-secondary" t-foreach="state.choices" t-as="choice" t-key="choice.id"
+                            t-on-click="() => this.unlock(choice, state.choiceKey)" t-esc="choice.name"/>
+                    <button class="btn btn-link" t-on-click="() => this.state.choices = []">Abbrechen</button>
+                </div>
+                <div class="sab_tm_scroll">
+                    <table class="sab_tm_grid" t-ref="grid" aria-label="Material je Verteiler">
+                        <thead>
+                            <tr>
+                                <th scope="col">Artikel</th>
+                                <th scope="col" class="text-end">Gesamtmenge</th>
+                                <th scope="col">Artikelnummer</th>
+                                <th scope="col">Lieferant</th>
+                                <t t-if="purchasing">
+                                    <th scope="col" class="text-end sab_bm_money" title="Kalkulierter Einkaufspreis je Einheit im Angebot, bei mehreren Preisen gewichtet">Kalk. EK/Einheit</th>
+                                    <th scope="col" class="text-end sab_bm_money">EK/Einheit</th>
+                                    <th scope="col" class="text-end sab_bm_money">EK gesamt</th>
+                                </t>
+                                <th t-foreach="state.columns" t-as="col" t-key="col.id" scope="col"
+                                    class="sab_tm_cabinet" t-att-title="col.name">
+                                    <small>Teil <t t-esc="col_index + 1"/>
+                                        <i t-if="!col.editable &amp;&amp; !col.correctable" class="fa fa-lock ms-1" title="Schreibgeschützt" aria-label="Schreibgeschützt"/>
+                                    </small>
+                                    <HoldToUnlock t-if="col.correctable" label="col.name"
+                                                  onUnlock="() => this.unlock(col)" disabled="state.busy"/>
+                                    <span t-else="" t-esc="col.name"/>
+                                    <small t-if="col.editable &amp;&amp; state.correction" class="text-warning">In Korrektur</small>
+                                    <small t-elif="col.state === 'released'" class="text-success">
+                                        Technisch freigegeben
+                                        <t t-if="col.packageReference"> · <t t-esc="col.packageReference"/>
+                                            <t t-if="col.purchaseReleased"> · An Einkauf übergeben</t>
+                                            <t t-else=""> · Übergabe an Einkauf offen</t>
+                                        </t>
+                                    </small>
+                                    <small t-if="!state.correction &amp;&amp; !col.correctable &amp;&amp; col.correctionBlockedReason"
+                                           class="text-warning" t-esc="col.correctionBlockedReason"/>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <TechnicalRow t-foreach="state.rows" t-as="row" t-key="row.key"
+                                          t-props="rowOptions()" row="row" onEdit.bind="onEdit" onRemove.bind="removeRow" onUnlock.bind="unlockRow" busy="state.busy"/>
+                        </tbody>
+                    </table>
+                    <div t-if="!state.rows.length" class="p-3 text-muted">Noch kein Material zugeordnet.</div>
+                </div>
+                <footer t-if="editable" class="sab_tm_add">
+                    <div class="sab_tm_results" t-if="state.query.trim()">
+                        <div t-if="state.searching" class="p-2 text-muted">Artikelsuche …</div>
+                        <div t-elif="state.searchError" class="p-2 text-muted" role="status">
+                            Artikelsuche fehlgeschlagen. Bitte erneut versuchen.
+                            <button type="button" class="btn btn-link" t-on-click="() => this.search(state.query)">Erneut suchen</button>
+                        </div>
+                        <div t-elif="!state.matches.length" class="p-2 text-muted">
+                            Kein passender Artikel gefunden.
+                            <small t-if="purchasing" class="d-block">Im Einkauf erscheinen lagerfähige Produkte mit gültigem Lieferantenartikel. Bitte Lieferant und Artikelzuordnung prüfen.</small>
+                        </div>
+                        <button t-foreach="state.matches" t-as="match" t-key="match.article_id || match.key"
+                                t-on-click="() => this.add(match)" t-att-disabled="state.busy">
+                            <strong t-esc="match.number || '–'"/>
+                            <span t-esc="match.name"/>
+                            <small t-esc="units[match.unit] || match.unit"/>
+                            <span><t t-esc="match.supplier || '–'"/><strong t-if="purchasing" class="d-block" t-esc="unitPrice(match.price)"/></span>
+                        </button>
+                    </div>
+                    <label class="m-0 fw-bold" for="sab_tm_search"><i class="fa fa-plus me-1"/>Zeile hinzufügen</label>
+                    <input type="search" class="form-control" id="sab_tm_search" t-ref="searchInput"
+                           placeholder="Artikel oder Artikelnummer suchen …" autocomplete="off"
+                           t-att-value="state.query" t-on-input="(ev) => this.search(ev.target.value)"
+                           t-on-focus="cancelPendingRowFocus" t-on-keydown="onSearchKey" t-att-disabled="state.busy"/>
+                    <small t-if="purchasing" class="text-muted">Papierkorb oder Menge 0 entfernt den Artikel aus dem geöffneten Verteiler.</small>
+                    <small t-elif="state.correction" class="text-muted">Papierkorb, Menge 0 oder ein leeres Feld entfernt die Zuordnung nur im geöffneten Verteiler.</small>
+                    <small t-else="" class="text-muted">Papierkorb entfernt die ganze Zeile. Bei 0 oder leerem Feld in allen Verteilern entfällt die Zeile beim Speichern.</small>
+                </footer>
+                <footer t-elif="purchasing" class="sab_tm_add">
+                    <small t-if="state.columns.some(c => c.correctable)">Zum Bearbeiten das Schloss gedrückt halten.</small>
+                    <small t-else="">Schreibgeschützt · Folgebelege unter „Details“ prüfen.</small>
+                </footer>
+                <footer t-elif="state.columns.some(c => c.correctable)" class="sab_tm_add">
+                    <small>Zum Korrigieren das Schloss am Verteiler antippen oder gedrückt halten.</small>
+                </footer>
+            </t>
+            <t t-elif="purchasing" t-call="sab_project.BuyerReview"/>
+            <t t-else="">
+                <header class="sab_tm_toolbar">
+                    <h4 class="mb-0 me-auto">Änderungen und Kosten prüfen <small class="text-muted ms-1" t-esc="state.orderName"/></h4>
+                    <button class="btn btn-secondary" t-on-click="() => this.state.review = null" t-att-disabled="state.busy">Zurück zur Bearbeitung</button>
+                    <button class="btn btn-primary" t-on-click="release" t-att-disabled="releaseBlocked">
+                        <t t-if="state.correction">Korrektur technisch freigeben</t>
+                        <t t-else="">Auswahl technisch freigeben (<t t-esc="state.selected.length"/>)</t>
+                    </button>
+                    <strong t-if="missingDecisions" class="text-warning w-100" role="status">
+                        Bitte die markierten Mehrmengen zuordnen (<t t-esc="missingDecisions"/> offen).
+                    </strong>
+                    <label t-if="needsConfirmation" class="text-warning w-100">
+                        <input type="checkbox" class="form-check-input me-2" t-model="state.acknowledge" t-att-disabled="state.busy"/>
+                        Ich habe die fehlenden Preise oder Vergleichswerte der Auswahl geprüft.
+                    </label>
+                </header>
+                <div class="sab_tm_scroll p-3">
+                    <t t-set="total" t-value="reviewTotal"/>
+                    <div class="sab_tm_costs sab_tm_comparison mb-2" role="status">
+                        <div class="me-auto">
+                            <strong class="fs-5" t-att-class="{'text-danger': total.delta > 0, 'text-success': total.delta &lt; 0}"
+                                    t-esc="costChange(total.delta)"/>
+                            <small class="d-block">
+                                <t t-if="state.correction">Korrektur</t>
+                                <t t-elif="state.selected.length">Ausgewählte Verteiler</t>
+                                <t t-else="">Alle Entwürfe</t> · Netto-EK ohne optionale Positionen
+                            </small>
+                        </div>
+                        <span><t t-if="state.correction">Bisher</t><t t-else="">Angebot</t> <b t-esc="money(total.offer)"/></span>
+                        <span>Neu <b t-esc="money(total.current)"/></span>
+                    </div>
+                    <article t-foreach="state.review.cabinets" t-as="cab" t-key="cab.id" class="sab_tm_review">
+                        <div class="sab_tm_costs">
+                            <strong t-if="state.correction" class="me-auto">Korrektur · <t t-esc="cab.name"/></strong>
+                            <label t-else="" class="me-auto mb-0 fw-bold">
+                                <input type="checkbox" class="form-check-input me-2" t-on-change="() => this.toggle(cab.id)"
+                                       t-att-checked="state.selected.includes(cab.id)" t-att-disabled="state.busy"/>
+                                <t t-esc="cab.name"/> freigeben
+                            </label>
+                            <span t-if="cab.unknown" class="text-warning">Preisbasis unvollständig</span>
+                            <span><t t-if="state.correction">Bisher</t><t t-else="">Angebot</t> <b t-esc="money(cab.offer)"/></span>
+                            <span>Technik <b t-esc="money(cab.current)"/></span>
+                            <strong t-att-class="{'text-danger': cab.delta > 0, 'text-success': cab.delta &lt; 0}"
+                                    t-esc="costChange(cab.delta)"/>
+                        </div>
+                        <div class="overflow-auto" t-if="cab.changes.length">
+                            <table class="table table-sm mb-0 text-end">
+                                <thead>
+                                    <tr>
+                                        <th class="text-start">Artikel</th>
+                                        <th><t t-if="state.correction">Menge bisher</t><t t-else="">Menge Angebot</t></th><th>Menge Technik</th>
+                                        <th><t t-if="state.correction">EK bisher</t><t t-else="">EK Angebot</t></th><th>EK Technik</th><th>Differenz</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr t-foreach="cab.changes" t-as="item" t-key="item_index">
+                                        <td class="text-start">
+                                            <strong t-if="item.number" t-esc="item.number"/>
+                                            <span class="ms-1" t-esc="item.name"/>
+                                            <small t-if="item.optional" class="ms-1 text-muted">optional</small>
+                                            <small t-if="item.label" class="d-block text-muted" t-esc="item.label"/>
+                                            <label t-if="item.decision_key" class="sab_tm_decision"
+                                                   t-att-class="{'text-warning': !item.usage and state.selected.includes(cab.id)}">
+                                                <t t-if="item.decision_kind === 'new'">Neuer Artikel</t>
+                                                <t t-else="">Mehrmenge</t> · <t t-esc="qty(item.extra_qty)"/> <t t-esc="units[item.unit] || item.unit"/>
+                                                <select class="form-select form-select-sm" t-on-change="(ev) => this.chooseUsage(item, ev)"
+                                                        t-att-aria-label="'Verwendung für ' + item.name + ' · ' + cab.name"
+                                                        t-att-disabled="state.busy">
+                                                    <option value="" t-att-selected="!item.usage">Verwendung wählen …</option>
+                                                    <option t-if="item.decision_kind === 'new'" value="project_ntg"
+                                                            t-att-selected="item.usage === 'project_ntg'">Als Nachtrag kalkulieren</option>
+                                                    <option t-if="item.decision_kind === 'quantity'" value="project_quantity"
+                                                            t-att-selected="item.usage === 'project_quantity'">Massenmehrung · bisheriger Preis</option>
+                                                    <option value="project_internal" t-att-selected="item.usage === 'project_internal'">Intern · nicht weiterberechnen</option>
+                                                </select>
+                                                <small t-if="item.decision_kind === 'quantity'" class="d-block text-muted">Massenmehrung zum bisherigen Einzelpreis ohne NTG-Aufschlag</small>
+                                                <small t-if="item.decision_kind === 'internal'" class="d-block text-muted">Kein eindeutiger Einzelpreis für diese Menge. Nur intern zuordenbar.</small>
+                                            </label>
+                                        </td>
+                                        <td><t t-esc="qty(item.before)"/> <t t-esc="units[item.unit] || item.unit"/></td>
+                                        <td><t t-esc="qty(item.after)"/> <t t-esc="units[item.unit] || item.unit"/></td>
+                                        <td t-esc="money(item.before_cost)"/>
+                                        <td t-esc="money(item.after_cost)"/>
+                                        <td class="fw-bold" t-att-class="{'text-danger': item.delta > 0, 'text-success': item.delta &lt; 0}"
+                                            t-esc="money(item.delta)"/>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <p t-else="" class="text-muted px-3 mb-2">Keine Änderungen gegenüber dem Vergleichsstand.</p>
+                    </article>
+                </div>
+            </t>
+        </div>
+    </t>
+
+    <t t-name="sab_project.TechnicalRow">
+        <tr t-att-data-row-key="props.row.key" t-att-class="{'sab_tm_removing': removing}">
+            <th scope="row" t-att-title="props.row.name">
+                <div class="d-flex align-items-center gap-2">
+                    <HoldToUnlock t-if="purchasing &amp;&amp; !props.editing" label="props.row.number || props.row.name"
+                                  compact="true" disabled="props.busy || !props.row.choices.length" onUnlock="() => props.onUnlock(props.row)"/>
+                    <button t-else="" type="button" class="btn sab_tm_remove" t-att-title="removalLabel"
+                            t-att-aria-label="removalLabel" t-att-disabled="props.busy || (props.row.locked &amp;&amp; !unlockable)"
+                            t-on-click="() => props.row.locked ? props.onUnlock(props.row) : props.onRemove(props.row)">
+                        <i class="fa" t-att-class="props.row.locked ? 'fa-lock' : (removing ? 'fa-undo' : 'fa-trash-o')" aria-hidden="true"/>
+                    </button>
+                    <div class="text-truncate">
+                        <span class="sab_tm_name" t-esc="props.row.name"/>
+                        <small t-if="props.row.unit !== 'pcs'" class="ms-1" t-esc="units[props.row.unit] || props.row.unit"/>
+                        <small t-if="props.row.optional" class="ms-1">optional</small>
+                        <small t-if="removing" class="d-block fw-bold">Wird entfernt · Rückgängig</small>
+                    </div>
+                </div>
+            </th>
+            <td class="sab_tm_sum" t-esc="sum(props.row.cells)"/>
+            <td t-att-title="props.row.number" t-esc="props.row.number || '–'"/>
+            <td t-att-title="props.row.supplier">
+                <button t-if="purchasing &amp;&amp; props.editing &amp;&amp; activeCell &amp;&amp; activeCell.lines[0].id"
+                        class="btn btn-link p-0 text-truncate mw-100" t-att-disabled="props.busy || props.dirty"
+                        title="Artikel oder Lieferant bearbeiten" t-on-click="() => props.onArticle(props.row)">
+                    <i class="fa fa-pencil me-1"/><t t-esc="props.row.supplier || 'Auswählen'"/>
+                </button>
+                <t t-else="" t-esc="props.row.supplier || '–'"/>
+            </td>
+            <t t-if="purchasing">
+                <td class="text-end sab_bm_money" t-esc="props.unitPrice(props.row.offer_unit)"/>
+                <td class="text-end sab_bm_money">
+                    <t t-if="activeCell" t-call="sab_project.BuyerPrices"/>
+                    <t t-else="" t-esc="priceLabel"/>
+                </td>
+                <td class="text-end sab_bm_money" t-esc="props.money(currentCost)"/>
+            </t>
+            <td t-foreach="props.row.cells" t-as="cell" t-key="cell.column.id" class="sab_tm_quantity">
+                <span t-if="!cell.editable" class="sab_tm_locked" t-att-title="cell.lines[0].lockedReason || ''">
+                    <t t-esc="purchasing &amp;&amp; !cell.lines[0].id ? '–' : sum([cell])"/>
+                    <small t-if="purchasing &amp;&amp; rates.length > 1" class="d-block" t-esc="cellPrice(cell)"/>
+                </span>
+                <details t-elif="cell.lines.length > 1">
+                    <summary title="Einzelne Zuordnungen bearbeiten" t-esc="sum([cell])"/>
+                    <label t-foreach="cell.lines" t-as="line" t-key="line.id">
+                        <small t-esc="line.label || ('#' + line.id)"/>
+                        <t t-call="sab_project.TechnicalInput"/>
+                    </label>
+                </details>
+                <t t-else="">
+                    <t t-set="line" t-value="cell.lines[0]"/>
+                    <t t-call="sab_project.TechnicalInput"/>
+                    <t t-if="purchasing &amp;&amp; !line.id &amp;&amp; line.value > 0" t-call="sab_project.BuyerUsage"/>
+                </t>
+            </td>
+        </tr>
+    </t>
+
+    <t t-name="sab_project.TechnicalInput">
+        <input type="text" inputmode="decimal" autocomplete="off" placeholder="–"
+               t-att-aria-label="props.row.name + ' · ' + cell.column.name + ' ' + (line.label || '')"
+               t-att-aria-invalid="line.value === null ? 'true' : 'false'"
+               t-att-class="{'sab_tm_changed': line.value !== line.qty}"
+               t-att-title="line.value === null ? 'Bitte eine Menge mit maximal drei Nachkommastellen eingeben.' : (line.label || cell.column.name)"
+               t-att-disabled="props.busy" t-att-value="line.text" t-on-focus="(ev) => ev.target.select()"
+               t-on-input="(ev) => this.input(cell, line, ev)" t-on-keydown="nextRow"/>
+        <select t-if="!purchasing &amp;&amp; line.needs_usage &amp;&amp; line.value > 0"
+                class="form-select form-select-sm sab_tm_usage" t-att-disabled="props.busy"
+                t-att-aria-label="'Verwendung · ' + props.row.name + ' · ' + cell.column.name"
+                t-att-aria-invalid="line.usage ? 'false' : 'true'"
+                t-on-change="(ev) => this.usageInput(cell, line, ev)">
+            <option value="" t-att-selected="!line.usage">Verwendung …</option>
+            <option value="project_internal" t-att-selected="line.usage === 'project_internal'">Intern</option>
+            <option value="project_ntg" t-att-selected="line.usage === 'project_ntg'">Nachtrag</option>
+        </select>
+    </t>
+</templates>

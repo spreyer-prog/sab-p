@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="sab_project.ProductionWallboard">
+        <div class="h-100 overflow-auto p-3 p-lg-4 bg-body o_sab_production_wallboard">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
+                <div><h1 class="display-6 fw-bold mb-1">Fertigungsmonitor</h1>
+                    <div class="fs-5 text-muted"><t t-esc="state.company"/> · Liefertermine der Verteiler bis <t t-esc="dateLabel(state.until)"/> (inkl. Rückstände und ohne Termin)</div>
+                </div>
+                <div class="text-end"><button class="btn btn-outline-primary btn-lg" t-on-click="refresh" t-att-disabled="blocked">Jetzt aktualisieren</button>
+                    <div class="mt-1">Stand: <t t-esc="state.updated || '–'"/> · Aktualisierung jede Minute</div>
+                </div>
+            </div>
+            <div t-if="state.error" class="alert alert-danger fs-4">Keine aktuellen Daten verfügbar. Anmeldung, Berechtigung oder Verbindung prüfen. Es werden keine veralteten Daten angezeigt.</div>
+            <div t-elif="state.loading" class="fs-4">Fertigungsdaten werden geladen …</div>
+            <t t-else="">
+                <div t-if="state.can_manage" class="d-flex align-items-center flex-wrap gap-2 mb-3">
+                    <div class="btn-group" role="group" aria-label="Monitoransicht">
+                        <button t-foreach="[false, true]" t-as="hidden" t-key="hidden_index"
+                                class="btn btn-outline-primary" t-att-class="{'active': state.hidden === hidden}"
+                                t-att-aria-pressed="state.hidden === hidden ? 'true' : 'false'" t-att-disabled="blocked"
+                                t-on-click="() => this.showHidden(hidden)">
+                            <t t-esc="hidden ? 'Ausgeblendet' : 'Angezeigt'"/>
+                        </button>
+                    </div>
+                    <span class="text-muted me-auto">Projekt für alle zugehörigen Verteiler auswählen, auch auf anderen Seiten.</span>
+                    <t t-if="state.selected.length">
+                        <button class="btn btn-secondary" t-att-disabled="blocked"
+                                t-on-click="() => this.state.selected = []">Auswahl aufheben</button>
+                        <button class="btn btn-primary" t-att-disabled="blocked" t-on-click="changeVisibility">
+                            <t t-esc="state.hidden ? 'Einblenden' : 'Ausblenden'"/> (<t t-esc="state.selected.length"/>)
+                        </button>
+                    </t>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mb-3 fs-5">
+                    <strong><t t-esc="state.rows.length"/>
+                        <t t-if="state.hidden"> ausgeblendete Verteiler</t>
+                        <t t-else=""> offene oder zu prüfende Verteiler</t>
+                    </strong>
+                    <div class="d-flex align-items-center gap-2">
+                        <button class="btn btn-outline-secondary" t-on-click="previousPage" t-att-disabled="pageCount === 1">Zurück</button>
+                        <span>Seite <t t-esc="state.page + 1"/> / <t t-esc="pageCount"/></span>
+                        <button class="btn btn-outline-secondary" t-on-click="nextPage" t-att-disabled="pageCount === 1">Weiter</button>
+                    </div>
+                </div>
+                <div t-if="!state.rows.length" class="alert alert-info fs-4">
+                    <t t-if="state.hidden">Keine ausgeblendeten Verteiler im angezeigten Terminbereich.</t>
+                    <t t-else="">Keine offenen Verteiler im angezeigten Terminbereich.</t>
+                </div>
+                <div t-else="" class="table-responsive">
+                    <table class="table table-lg align-middle fs-5 text-wrap">
+                        <thead><tr><th>Termin</th><th>Projekt / Auftrag</th><th>Verteiler</th><th>Fertigung</th><th class="text-end">Soll</th><th class="text-end">Geliefert</th><th class="text-end">Entwurf / reserviert</th><th class="text-end">Offen</th><th>Lieferstatus</th></tr></thead>
+                        <tbody><tr t-foreach="visibleRows" t-as="row" t-key="row.key" t-att-class="row.review || row.due === 'late' ? 'table-danger' : row.due === 'today' ? 'table-warning' : ''">
+                            <td class="fw-bold text-nowrap"><t t-esc="dateLabel(row.deadline)"/></td>
+                            <td>
+                                <t t-if="state.can_manage">
+                                    <t t-set="keys" t-value="projectKeys(row)"/>
+                                    <label class="d-flex gap-2 align-items-center py-1">
+                                        <input type="checkbox" class="form-check-input m-0 flex-shrink-0"
+                                               t-att-aria-label="'Projekt ' + row.project + ' · ' + row.name"
+                                               t-att-checked="keys.every(key => state.selected.includes(key))"
+                                               t-on-change="() => this.toggle(keys)" t-att-disabled="blocked"/>
+                                        <span><strong t-esc="row.project"/> <t t-esc="row.name"/></span>
+                                    </label>
+                                </t>
+                                <t t-else=""><strong t-esc="row.project"/> <t t-esc="row.name"/></t>
+                                <div class="small" t-esc="row.order"/>
+                            </td>
+                            <td class="fw-bold">
+                                <label t-if="state.can_manage" class="d-flex gap-2 align-items-center py-1">
+                                    <input type="checkbox" class="form-check-input m-0 flex-shrink-0"
+                                           t-att-aria-label="'Verteiler ' + row.cabinet"
+                                           t-att-checked="state.selected.includes(row.key)"
+                                           t-on-change="() => this.toggle([row.key])" t-att-disabled="blocked"/>
+                                    <t t-esc="row.cabinet"/>
+                                </label>
+                                <t t-else="" t-esc="row.cabinet"/>
+                            </td>
+                            <td><div t-esc="row.production"/><div class="small"><t t-esc="row.progress"/> %</div>
+                                <button t-if="state.can_manage &amp;&amp; state.controls[row.key].finish_id"
+                                        class="btn btn-outline-primary btn-sm text-nowrap"
+                                        t-att-disabled="blocked || state.selected.length > 0"
+                                        t-on-click="() => this.finish(row)">Fertig melden</button>
+                            </td>
+                            <td class="text-end" t-esc="quantity(row.ordered)"/><td class="text-end" t-esc="quantity(row.delivered)"/>
+                            <td class="text-end" t-esc="quantity(row.bound)"/><td class="text-end fw-bold" t-esc="quantity(row.open)"/>
+                            <td t-esc="row.status"/>
+                        </tr></tbody>
+                    </table>
+                </div>
+                <div class="text-muted mt-3">Fertige Verteiler bleiben bis zur bestätigten Auslieferungsfreigabe sichtbar. Danach findest du sie im Projekt unter „Auslieferungsfreigaben“. Die Freigabe bucht keine Lieferung.
+                    <t t-if="state.hidden || state.selected.length"> Automatischer Seitenwechsel pausiert.</t>
+                    <t t-else=""> Seiten wechseln alle 20 Sekunden.</t>
+                </div>
+            </t>
+        </div>
+    </t>
+</templates>

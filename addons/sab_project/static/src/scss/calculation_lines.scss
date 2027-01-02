@@ -1,0 +1,172 @@
+// Odoo's dark palette also changes the default text, link and caret colours.
+// Always pair the light grey editing surface with its own foreground.
+$sab-edit-bg: #e1e5e9;
+$sab-edit-ink: #192b3a;
+$sab-edit-accent: #005a68;
+
+@mixin sab-edit-surface {
+    background-color: $sab-edit-bg !important;
+    color: $sab-edit-ink !important;
+    caret-color: $sab-edit-ink;
+
+    &:focus-within {
+        outline: 2px solid $sab-edit-accent;
+        outline-offset: -2px;
+    }
+}
+
+// Colour actual controls only. Outer x2many widgets, read-only values,
+// validation feedback and the rest of the Odoo backend keep their own style.
+.o_form_project_project .o_form_sheet,
+.o_sale_order .o_form_sheet:has(.o_field_widget[name="sab_project_id"]),
+.o_sab_calculation_item_form .o_form_sheet {
+    .o_field_widget:not(.o_readonly_modifier, .o_field_invalid, .o_list_table *) {
+        // The monetary widget draws the currency in a separate overlay.
+        &.o_field_monetary:has(input.o_input:enabled) {
+            @include sab-edit-surface;
+            .o_input {
+                color: inherit;
+                background-color: transparent;
+            }
+        }
+
+        &:not(.o_field_monetary) :is(input.o_input, textarea.o_input, select.o_input, button.o_select_menu_toggler):not(:disabled, [readonly], .o_list_table *) {
+            @include sab-edit-surface;
+            &::placeholder {
+                color: #485767;
+                opacity: 1;
+            }
+        }
+    }
+}
+
+// For lists indicate editability before a row is selected. The quotation
+// renderer already accounts for the record lock and field modifiers.
+.o_field_widget[name="sab_calculation_line_ids"] .o_list_table td.o_sab_calculation_input,
+.o_field_widget[name="sab_calculation_line_ids"] .o_list_table .o_sab_cabinet_end > td,
+.o_sab_calculation_item_form .o_sab_product_positions .o_field_widget[name="product_line_ids"]:not(.o_readonly_modifier) td.o_field_cell:not(.o_readonly_modifier):not(.o_handle_cell) {
+    @include sab-edit-surface;
+    box-shadow: none;
+
+    .o_field_widget, .o_input, .o_select_menu_toggler, .o_row_handle, .o_select_menu_toggler_slot .text-muted {
+        color: $sab-edit-ink !important;
+        background-color: transparent !important;
+    }
+
+    .o_form_uri, .o_external_button, .o_dropdown_button, .o_datepicker_button {
+        color: $sab-edit-accent !important;
+    }
+
+    .o_input::placeholder {
+        color: #485767;
+        opacity: 1;
+    }
+
+    &.o_invalid_cell {
+        outline: 2px solid #ad1d2b;
+        outline-offset: -2px;
+    }
+}
+
+.o_field_widget[name="sab_calculation_line_ids"] .o_list_table {
+    th[data-name="is_ntg"], td[name="is_ntg"] {
+        padding-inline: 4px;
+        text-align: center;
+        vertical-align: middle;
+    }
+
+    th[data-name="is_ntg"] {
+        .o_list_header_label_spacer, .o_list_sortable_icon {
+            display: none;
+        }
+    }
+
+    td[name="is_ntg"] .form-check {
+        display: inline-flex;
+        justify-content: center;
+        margin: 0;
+        padding: 0;
+        .form-check-input {
+            margin: 0;
+        }
+    }
+
+    td[name="calculation_item_id"], td[name="description"] {
+        &, .o_field_widget, .o_many2one > .text-truncate, .o_field_many2one_extra > div,
+        .o-autocomplete--dropdown-item .dropdown-item {
+            white-space: normal !important;
+            text-overflow: clip;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    td[name="calculation_item_id"], td[name="sab_free_position"] {
+        font-weight: 500;
+        .o_field_widget {
+            display: block;
+            width: 100%;
+        }
+    }
+
+    .o_sab_free_editor_button {
+        width: 100%;
+        padding: 0;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        text-align: start;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        &:enabled .fa-pencil {
+            color: $sab-edit-accent;
+        }
+    }
+
+    .o_sab_article_value {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        > * {
+            grid-area: 1 / 1;
+            min-width: 0;
+        }
+        .o_sab_article_label {
+            pointer-events: none;
+            z-index: 1;
+            padding-inline-end: 3rem;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        &:focus-within .o_sab_article_label {
+            visibility: hidden;
+        }
+        &:not(:focus-within) {
+            .o-autocomplete--input, .o_field_many2one_extra {
+                opacity: 0;
+            }
+            .o_field_many2one_selection, .o_input_dropdown, .o-autocomplete, .o-autocomplete--input {
+                height: 100%;
+            }
+        }
+    }
+
+    .o_sab_cabinet {
+        font-weight: 600;
+    }
+
+    // Distinguish the non-editable cabinet boundary from input cells.
+    .o_sab_cabinet_end > td {
+        background-color: #c1cbd4 !important;
+    }
+}
+
+.o_sab_free_position {
+    .form-control {
+        @include sab-edit-surface;
+    }
+    input[type="radio"] {
+        flex-shrink: 0;
+    }
+    label:has(input[type="radio"]:enabled) {
+        cursor: pointer;
+    }
+}
