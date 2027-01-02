@@ -1278,3 +1278,7 @@ Aktuelle Tourenliste mit Lieferscheinnummer, Liefertag, Vertragsumfang, Abrechnu
 ### 02.01.2027 – .559: eindeutige Identität bei Auftragsbestätigungen
 
 Kundenbestellnachweise nur bei belegtem gleichem Auftrag, Firma, Kunden-, Rechnungs-/Lieferpartner und Währung übernehmen; Freigabe/erneuter Versand alter Quellen ohne Identitätsnachweis erfordern aktuelle Version, historische PDF unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_RECORD_IDENTITY_19.0.5.178.559.md).
+
+### 02.01.2027 – .560: auftragsbezogene Angebotsbedingungen in der kaufmännischen AB
+
+Leistungsbeschreibung, Lieferzeit, Zahlungsangabe, Vorbehalte und weitere Bedingungen aus den gespeicherten Auftragsfeldern werden im neuen AB-Snapshot sowie im PDF sichtbar. Keine Übernahme der heutigen veränderlichen gemeinsamen Druckvorlage als angeblich historische Kundenvereinbarung; Originalangebot und Kundenbestellung sind ausdrücklich zu vergleichen. Bei vorherigem Snapshot ohne nun vorhandene Bedingungen ist eine neue AB-Version mit erneutem Abgleich erforderlich. Archivierte PDFs unverändert. [Nachweis](docs/CUSTOMER_CONFIRMATION_ORDER_CONDITIONS_19.0.5.178.560.md).

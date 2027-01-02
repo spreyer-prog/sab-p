@@ -59,7 +59,8 @@
                         <div class="text-warning" invisible="state != 'draft' or customer_order_net_checked">Kundenbestellung und Nachweis abgleichen. Nach einer Änderung der Bestelldaten muss der Abgleich erneut bestätigt werden.</div>
                         <field name="customer_order_net_checked" readonly="state != 'draft'"/>
                         <field name="comparison" readonly="state != 'draft'"/>
-                        <field name="comparison_note" readonly="state != 'draft'"/>
+                        <div class="text-warning" invisible="state != 'draft'">Auftragsbezogene Bedingungen stammen aus den gespeicherten Angebotsfeldern, nicht aus der heutigen gemeinsamen Druckvorlage. Originalangebot (einschließlich etwaiger Vorlagentexte und AGB) und Kundenbestellung vergleichen; Abweichungen im Prüfnachweis dokumentieren.</div>
+                        <field name="comparison_note" string="Prüfnachweis / Vertragsbedingungen / Abweichungen" readonly="state != 'draft'"/>
                     </group>
                     <separator string="Vertragsstand – Hauptauftrag und genehmigte Nachträge"/>
                     <field name="preview" nolabel="1" readonly="1"/>

@@ -2214,6 +2214,45 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(new.comparison, 'open')
         self.assertEqual(new.customer_order_net, 0)
 
+    def test_customer_confirmation_order_conditions(self):
+        from base64 import b64encode
+        from odoo import fields
+        from ..models.sab_customer_confirmation import _confirmation_sources_match
+
+        order, _cabinet, _review, _source = self._single_dispatch_supplement(
+            sab_service_description='<p>SYN Leistungsumfang</p>',
+            sab_delivery_time_text='SYN sechs Wochen', sab_payment_text='SYN 30 Tage netto',
+            sab_reservations_text='<p>SYN Vorbehalt</p>',
+            sab_additional_terms_text='<p>SYN Bedingung</p>')
+        Model = self.env['sab.customer.confirmation']
+        current = order._sab_confirmation_source(order._sab_confirmation_lock())
+        expected = dict(scope='SYN Leistungsumfang', delivery_time='SYN sechs Wochen',
+                        payment_text='SYN 30 Tage netto', reservations='SYN Vorbehalt',
+                        additional_terms='SYN Bedingung')
+        self.assertEqual(current['order_conditions'], expected)
+        legacy = {key: value for key, value in current.items() if key != 'order_conditions'}
+        self.assertFalse(_confirmation_sources_match(current, legacy))
+        old = Model._sab_create({'order_id': order.id, 'version': 1, 'name': 'SYN-AB-condition-legacy',
+                                 'source': legacy, 'customer_reference': legacy['source_ref']})
+        evidence = b64encode(b'%PDF-1.4\n%%EOF\n')
+        old.write({'customer_reference': legacy['source_ref'] or 'SYN-123',
+                   'customer_order_date': fields.Date.today(), 'customer_order_net': legacy['net'],
+                   'customer_order_document': evidence, 'customer_order_document_filename': 'SYN.pdf',
+                   'customer_order_net_checked': True, 'comparison': 'match', 'comparison_note': 'SYN'})
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_approve()
+        new = Model.browse(old.action_refresh_draft()['res_id'])
+        self.assertEqual(old.state, 'cancel')
+        self.assertEqual(old.source, legacy)
+        self.assertEqual(new.previous_confirmation_id, old)
+        self.assertEqual(new.source['order_conditions'], expected)
+        self.assertEqual(new.customer_order_document, evidence)
+        self.assertFalse(new.customer_order_net_checked or new.comparison_note)
+        for value in expected.values():
+            self.assertIn(value, new.preview)
+        self.assertTrue(_confirmation_sources_match(current, new.source))
+        self.assertEqual(order.sab_payment_text, expected['payment_text'])
+
     def test_delivery_trip_extra_invoice(self):
         order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(
             delivery_terms={'sab_extra_delivery_price': 200})

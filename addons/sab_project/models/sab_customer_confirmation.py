@@ -200,6 +200,36 @@ def _delivery_progress_apply_freight(trips, rate, charged):
             trip['freight'] = 'posted' if trip['invoice'] else 'open'
 
 
+_ORDER_CONDITION_FIELDS = (
+    ('scope', 'sab_service_description', 'Leistungsbeschreibung', True),
+    ('delivery_time', 'sab_delivery_time_text', 'Lieferzeit laut Angebot', False),
+    ('payment_text', 'sab_payment_text', 'Zahlung laut Angebot', False),
+    ('reservations', 'sab_reservations_text', 'Vorbehalte', True),
+    ('additional_terms', 'sab_additional_terms_text', 'Weitere Bedingungen', True),
+)
+
+
+def _order_condition_snapshot(order):
+    """Use stored order fields, never a later mutable shared print template."""
+    result = {}
+    for key, field, _label, is_html in _ORDER_CONDITION_FIELDS:
+        value = getattr(order, field)
+        text = _text(value) if is_html else (value or '').strip()
+        if text:
+            result[key] = text
+    return result
+
+
+def _order_condition_preview(source):
+    conditions = source.get('order_conditions') or {}
+    rows = ['<p style="white-space:pre-line"><strong>%s:</strong> %s</p>' % (
+        escape(label), escape(conditions[key]))
+        for key, _field, label, _is_html in _ORDER_CONDITION_FIELDS if conditions.get(key)]
+    if not rows:
+        return ''
+    return '<h4>Auftragsbezogene Angebotsbedingungen</h4>' + ''.join(rows)
+
+
 def _preview(source):
     def cell(value):
         return '<td style="vertical-align:top;white-space:pre-line">%s</td>' % escape(str(value or '–'))
@@ -223,6 +253,7 @@ def _preview(source):
         escape(_money(source[k], source)) for k in ('net', 'tax', 'gross')))
     parts.append('<p style="white-space:pre-line">Liefertermin: %s\nZahlungsbedingungen: %s\n%s\n%s</p>' % tuple(
         escape(source[k] or 'nicht angegeben') for k in ('delivery_date', 'payment', 'delivery_terms', 'terms')))
+    parts.append(_order_condition_preview(source))
     if source['pending']:
         parts.append('<p>Nicht beauftragte Nachträge sind nicht enthalten.</p>')
     return ''.join(parts)
@@ -297,6 +328,7 @@ class SaleOrderCustomerConfirmation(models.Model):
         if self.sab_per_slip_delivery and self.sab_later_delivery_price:
             delivery_terms += '\nNachträglich vereinbarter Nettopreis je weiterer Anlieferung: %s %s' % (
                 self.sab_later_delivery_price, self.currency_id.name)
+        conditions = _order_condition_snapshot(self)
         return dict(order_id=self.id, company_id=self.company_id.id, customer_id=self.partner_id.id,
                     invoice_partner_id=self.partner_invoice_id.id, shipping_partner_id=self.partner_shipping_id.id,
                     currency_id=self.currency_id.id,
@@ -308,6 +340,7 @@ class SaleOrderCustomerConfirmation(models.Model):
                     currency=self.currency_id.name, digits=self.currency_id.decimal_places, rows=rows,
                     main_net=main_net, approved_ntg_net=self.currency_id.round(approved_ntg_net),
                     approved_ntg_count=approved_ntg_count,
+                    **({'order_conditions': conditions} if conditions else {}),
                     **{k: self.currency_id.round(sum(r[k] for r in rows)) for k in ('net', 'tax', 'gross')})
 
     def _sab_live_delivery_progress(self):
