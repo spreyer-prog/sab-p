@@ -1221,3 +1221,8 @@ Explizite Neuauflage nach Vertragsänderung, bisheriger Entwurf bleibt verworfen
 ### 02.01.2027 – .547: AB-Entwurfswechsel mit explizitem Status-Flush
 
 Native .546-Regression meldet UniqueViolation am Ein-Entwurf-Index (1 Fehler von 693 Tests). Alter Entwurf wird vor Neuanlage innerhalb des bestehenden Savepoints explizit persistiert. Eindeutigkeitsindex unverändert, native Kandidatenabnahme offen. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_REFRESH_FLUSH_19.0.5.178.547.md).
+
+
+### 02.01.2027 – .548: archivierte Auftragsbestätigung direkt öffnen und echte PDF-Abnahme
+
+Direkter Download des unveränderlichen AB-PDFs aus Bestätigung und Historie, keine neue Dokumenterzeugung, keine Mail. Bestehende Community-GUI-Prüfung um tatsächlichen PDF-Render und bytegenauen HTTP-Download mit kaufmännischer Rolle erweitert. [Nachweis](docs/CUSTOMER_CONFIRMATION_ARCHIVE_DOWNLOAD_19.0.5.178.548.md).

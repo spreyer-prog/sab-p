@@ -22,7 +22,7 @@
     <record id="view_sab_customer_confirmation_list" model="ir.ui.view">
         <field name="name">sab.customer.confirmation.list</field><field name="model">sab.customer.confirmation</field>
         <field name="arch" type="xml">
-            <list create="0" delete="0"><field name="name"/><field name="customer_reference"/><field name="customer_order_date"/><field name="state"/><field name="approved_at"/><field name="sent_at"/><field name="ack_at"/></list>
+            <list create="0" delete="0"><field name="name"/><field name="customer_reference"/><field name="customer_order_date"/><field name="state"/><field name="approved_at"/><field name="sent_at"/><field name="ack_at"/><button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" icon="fa-download" invisible="state != 'approved'"/></list>
         </field>
     </record>
     <record id="view_sab_customer_confirmation_form" model="ir.ui.view">
@@ -33,6 +33,7 @@
                     <button name="action_approve" type="object" string="Auftragsbestätigung freigeben und PDF archivieren" class="btn-primary" invisible="state != 'draft'"/>
                     <button name="action_refresh_draft" type="object" string="Geänderten Vertragsstand übernehmen" invisible="state != 'draft'" confirm="Der bisherige Entwurf bleibt als verworfene Version erhalten. Die Kundenbestelldaten werden übernommen, müssen jedoch erneut geprüft werden. Fortfahren?"/>
                     <button name="action_discard" type="object" string="Entwurf verwerfen" invisible="state != 'draft'"/>
+                    <button name="action_download_pdf" type="object" string="Archiviertes PDF herunterladen" invisible="state != 'approved'"/>
                     <button name="action_queue_mail" type="object" string="Archiviertes PDF per E-Mail senden" invisible="state != 'approved' or sent_at or dispatch_queued_at" confirm="Die angezeigte Empfängeradresse und die aktuelle AB-Version wurden geprüft. Das festgeschriebene PDF jetzt verbindlich in die E-Mail-Warteschlange einstellen?"/>
                     <button name="action_record_send" type="object" string="Externen Versand dokumentieren" invisible="state != 'approved' or sent_at or dispatch_queued_at"/>
                     <button name="action_record_send" type="object" string="Erfolgreichen E-Mail-Versand quittieren" invisible="state != 'approved' or sent_at or dispatch_state != 'sent'"/>

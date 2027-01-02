@@ -1346,6 +1346,52 @@ def exercise_direct_delivery_after_release(browser, base, expect, evidence, fixt
         context.close()
 
 
+def exercise_customer_confirmation(page, request, expect, evidence, data):
+    """Render and download the actual frozen AB in the isolated live server."""
+    require_disposable()
+    from base64 import b64decode
+    from datetime import date
+
+    model = 'sab.customer.confirmation'
+    action = rpc(request, '/web/dataset/call_kw/sale.order/action_sab_customer_confirmation', {
+        'model': 'sale.order', 'method': 'action_sab_customer_confirmation',
+        'args': [[data['order']]], 'kwargs': {}})
+    doc_id = action['res_id']
+    draft = read(request, model, [doc_id], ['source', 'state'])[doc_id]
+    assert draft['state'] == 'draft'
+    source = draft['source']
+    assert abs(source['net'] - data['net']) < 0.01
+    assert rpc(request, f'/web/dataset/call_kw/{model}/write', {
+        'model': model, 'method': 'write', 'args': [[doc_id], {
+            'customer_reference': source['source_ref'] or 'SYN-GUI-AB',
+            'customer_order_date': date.today().isoformat(),
+            'customer_order_net': source['net'], 'customer_order_net_checked': True,
+            'comparison': 'match', 'comparison_note': 'Synthetic CI contract checked'}], 'kwargs': {}})
+    page.goto(f'/odoo/{model}/{doc_id}')
+    approve = page.locator('button[name="action_approve"]:visible')
+    download = page.locator('button[name="action_download_pdf"]:visible')
+    expect(approve).to_have_count(1)
+    expect(download).to_have_count(0)
+    approve.click()
+    expect(download).to_have_count(1, timeout=60000)
+    expect(approve).to_have_count(0)
+    names = ['state', 'pdf', 'pdf_filename', 'approved_by', 'dispatch_mail_id', 'sent_at']
+    frozen = read(request, model, [doc_id], names)[doc_id]
+    raw = b64decode(frozen['pdf'], validate=True)
+    assert frozen['state'] == 'approved' and frozen['approved_by'][0] == data['billing_uid']
+    assert raw.startswith(b'%PDF-') and b'%%EOF' in raw[-1024:] and len(raw) > 1024
+    assert not frozen['dispatch_mail_id'] and not frozen['sent_at']
+    action = rpc(request, f'/web/dataset/call_kw/{model}/action_download_pdf', {
+        'model': model, 'method': 'action_download_pdf', 'args': [[doc_id]], 'kwargs': {}})
+    assert action['target'] == 'download' and action['url'].startswith('/web/content/')
+    response = request.get(action['url'])
+    assert response.ok and response.body() == raw
+    assert 'attachment' in response.headers.get('content-disposition', '').lower()
+    assert read(request, model, [doc_id], names)[doc_id] == frozen
+    page.screenshot(path=str(evidence / 'customer-confirmation-pdf.png'), full_page=True)
+    print('LIVE_CUSTOMER_CONFIRMATION_PDF_PASS: actual render, exact archive download, no mail')
+
+
 def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixture):
     """Real role-separated browser proof, not an RPC simulation of booking."""
     require_disposable()
@@ -1453,6 +1499,7 @@ def exercise_stored_delivery_and_invoice(browser, base, expect, evidence, fixtur
             'login': 'sab_gui_ci_output_billing', 'password': os.environ['SAB_GUI_TEST_PASSWORD']})
         assert session['uid'] == data['billing_uid']
         request = context.request
+        exercise_customer_confirmation(page, request, expect, evidence, data)
         page.goto(production_url)
         page.locator('button[name="action_sab_dispatch_document"]:visible').click()
         create = page.locator('button[name="action_sab_bill_delivery"]:visible')

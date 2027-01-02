@@ -433,6 +433,19 @@ class CustomerConfirmation(models.Model):
             new.write(dict(values, customer_order_net_checked=False, comparison='open', comparison_note=False))
             return new._sab_open()
 
+    def action_download_pdf(self):
+        """Download the frozen document, never render the current contract again."""
+        self.ensure_one()
+        _check_manager(self.env)
+        self.check_access('read')
+        self.order_id.check_access('read')
+        if self.company_id != self.env.company:
+            raise AccessError(_('Bitte die aktive Firma wechseln.'))
+        if self.state != 'approved' or not self.pdf or not self.pdf_filename:
+            raise ValidationError(_('Nur ein freigegebenes archiviertes PDF kann heruntergeladen werden.'))
+        return {'type': 'ir.actions.act_url', 'target': 'download',
+                'url': '/web/content/sab.customer.confirmation/%s/pdf?filename_field=pdf_filename&download=true' % self.id}
+
     def action_discard(self):
         self._sab_lock()
         if self.state != 'draft':

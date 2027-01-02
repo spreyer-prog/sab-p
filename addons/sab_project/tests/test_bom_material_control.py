@@ -1899,6 +1899,8 @@ class TestMaterialControl(TransactionCase):
         old = Model.browse(order.action_sab_customer_confirmation()['res_id'])
         self.assertEqual(old.source['net'], order.sab_offer_net_total)
         self.assertTrue(old.source['pending'])
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_download_pdf()
         self.assertEqual(order.action_sab_customer_confirmation()['res_id'], old.id)
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             old.action_refresh_draft()
@@ -2008,6 +2010,13 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(doc.state, 'approved')
         self.assertEqual(b64decode(doc.pdf), b'%PDF-test')
         self.assertEqual(doc.action_approve()['res_id'], doc.id)
+        download = doc.action_download_pdf()
+        self.assertEqual(download['target'], 'download')
+        self.assertEqual(download['url'], '/web/content/sab.customer.confirmation/%s/pdf?filename_field=pdf_filename&download=true' % doc.id)
+        self.assertEqual(doc.action_download_pdf(), download)
+        self.assertEqual(b64decode(doc.pdf), b'%PDF-test')
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_download_pdf()
         for vals in ({'source': {}}, {'pdf': False}, {'customer_order_net': 0}, {'customer_order_scope': 'total'}, {'sent_at': fields.Datetime.now()}):
             with self.assertRaises(AccessError), self.env.cr.savepoint():
                 doc.write(vals)
