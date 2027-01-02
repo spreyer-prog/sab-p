@@ -1226,3 +1226,8 @@ Native .546-Regression meldet UniqueViolation am Ein-Entwurf-Index (1 Fehler von
 ### 02.01.2027 – .548: archivierte Auftragsbestätigung direkt öffnen und echte PDF-Abnahme
 
 Direkter Download des unveränderlichen AB-PDFs aus Bestätigung und Historie, keine neue Dokumenterzeugung, keine Mail. Bestehende Community-GUI-Prüfung um tatsächlichen PDF-Render und bytegenauen HTTP-Download mit kaufmännischer Rolle erweitert. [Nachweis](docs/CUSTOMER_CONFIRMATION_ARCHIVE_DOWNLOAD_19.0.5.178.548.md).
+
+
+### 02.01.2027 – .549: aktuelle AB öffnen, Korrektur ausdrücklich erstellen
+
+Tatsächliche Community-PDF-Erzeugung und bytegenauer Archivdownload aus .548 bestätigt. Normale AB-Aktion öffnet Entwurf oder unveränderte freigegebene Version statt neuer Doppelentwürfe; bewusste Korrektur mit Bestellnachweisen und neuem Abgleich, geänderter Vertragsstand als neue Version. [Nachweis](docs/CUSTOMER_CONFIRMATION_REOPEN_19.0.5.178.549.md).

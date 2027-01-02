@@ -2010,6 +2010,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(doc.state, 'approved')
         self.assertEqual(b64decode(doc.pdf), b'%PDF-test')
         self.assertEqual(doc.action_approve()['res_id'], doc.id)
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], doc.id)
+        self.assertEqual(Model.search_count([('order_id', '=', order.id)]), 2)
         download = doc.action_download_pdf()
         self.assertEqual(download['target'], 'download')
         self.assertEqual(download['url'], '/web/content/sab.customer.confirmation/%s/pdf?filename_field=pdf_filename&download=true' % doc.id)
@@ -2046,6 +2048,38 @@ class TestMaterialControl(TransactionCase):
             doc.write({'ack_note': 'Überschreiben'})
         self.assertEqual(old.state, 'cancel')
         self.assertAlmostEqual(order.sab_offer_net_total + review.sab_purchase_ntg_approved_net, expected, places=2)
+        # Reopening an approved contract does not generate another draft or email.
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], doc.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_create_correction()
+        correction = Model.browse(doc.action_create_correction()['res_id'])
+        self.assertEqual(correction.state, 'draft')
+        self.assertEqual(correction.version, doc.version + 1)
+        self.assertEqual(correction.source, doc.source)
+        self.assertEqual(correction.customer_reference, doc.customer_reference)
+        self.assertEqual(correction.customer_order_date, doc.customer_order_date)
+        self.assertEqual(correction.customer_order_scope, doc.customer_order_scope)
+        self.assertEqual(correction.customer_order_net, doc.customer_order_net)
+        self.assertEqual(correction.customer_order_document, evidence)
+        self.assertEqual(correction.customer_order_document_filename, 'SYN Bestellung.pdf')
+        self.assertEqual(correction.comparison, 'open')
+        self.assertFalse(correction.customer_order_net_checked or correction.comparison_note)
+        self.assertFalse(correction.pdf or correction.sent_at or correction.ack_at)
+        self.assertEqual(doc.action_create_correction()['res_id'], correction.id)
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], correction.id)
+        self.assertEqual(Model.search_count([('order_id', '=', order.id)]), 3)
+        correction.action_discard()
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], doc.id)
+        replacement = Model.browse(doc.action_create_correction()['res_id'])
+        self.assertEqual(replacement.version, correction.version + 1)
+        replacement.write(fresh_review)
+        with patch.object(type(report), '_render_qweb_pdf', return_value=(b'%PDF-correction', 'pdf')):
+            replacement.action_approve()
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], replacement.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_create_correction()
+        self.assertEqual(b64decode(doc.pdf), b'%PDF-test')
+        self.assertTrue(doc.sent_at and doc.ack_at)
 
     def test_customer_confirmation_native_mail_queue(self):
         from base64 import b64decode
@@ -2106,6 +2140,22 @@ class TestMaterialControl(TransactionCase):
         self.assertIn('SMTP', doc.send_note)
         self.assertFalse(doc.ack_at)
         self.assertEqual(doc.action_queue_mail()['res_id'], doc.id)
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], doc.id)
+        external = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
+        external.reference = 'SYN Versand'
+        external.action_record()
+        review.write({'sab_purchase_ntg_approval_reference': 'SYN Kundenfreigabe'})
+        review.action_sab_purchase_ntg_approve_customer()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_create_correction()
+        updated = self.env['sab.customer.confirmation'].browse(order.action_sab_customer_confirmation()['res_id'])
+        self.assertEqual(updated.version, doc.version + 1)
+        self.assertEqual(updated.state, 'draft')
+        self.assertEqual(updated.source['approved_ntg_net'], review.sab_purchase_ntg_approved_net)
+        self.assertFalse(updated.customer_order_net_checked or updated.pdf)
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], updated.id)
+        self.assertEqual(doc.sudo().dispatch_mail_id, mail)
+        self.assertTrue(doc.sent_at)
 
     def test_delivery_trip_extra_invoice(self):
         order, review, first, last, freight, scope, dispatch = self._uv66_invoice_fixture(

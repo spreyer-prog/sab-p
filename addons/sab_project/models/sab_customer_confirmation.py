@@ -230,17 +230,33 @@ class SaleOrderCustomerConfirmation(models.Model):
                     **{k: self.currency_id.round(sum(r[k] for r in rows)) for k in ('net', 'tax', 'gross')})
 
     def action_sab_customer_confirmation(self):
-        reviews = self._sab_confirmation_lock()
-        Model = self.env['sab.customer.confirmation']
-        previous = Model.search([('order_id', '=', self.id)], order='version desc')
-        draft = previous.filtered(lambda d: d.state == 'draft')
-        if draft:
-            return draft.ensure_one()._sab_open()
-        version = (previous[:1].version or 0) + 1
-        source = self._sab_confirmation_source(reviews)
-        doc = Model._sab_create({'order_id': self.id, 'version': version, 'name': 'AB-%s-%02d' % (self.name, version),
-                                 'source': source, 'customer_reference': source['source_ref']})
-        return doc._sab_open()
+        return self._sab_open_or_create_customer_confirmation()
+
+    def _sab_open_or_create_customer_confirmation(self, correction_from=None):
+        with self.env.cr.savepoint():
+            reviews = self._sab_confirmation_lock()
+            Model = self.env['sab.customer.confirmation']
+            previous = Model.search([('order_id', '=', self.id)], order='version desc')
+            approved = previous.filtered(lambda d: d.state == 'approved')[:1]
+            if correction_from and (not approved or approved.id != correction_from):
+                raise ValidationError(_('Nur die letzte freigegebene Bestätigung kann korrigiert werden.'))
+            draft = previous.filtered(lambda d: d.state == 'draft')
+            if draft:
+                return draft.ensure_one()._sab_open()
+            source = self._sab_confirmation_source(reviews)
+            unchanged = approved and _confirmation_sources_match(source, approved.source)
+            if correction_from and not unchanged:
+                raise ValidationError(_('Vertragsstand geändert. Bitte die Auftragsbestätigung aus dem Hauptauftrag öffnen.'))
+            if unchanged and not correction_from:
+                return approved._sab_open()
+            version = (previous[:1].version or 0) + 1
+            doc = Model._sab_create({'order_id': self.id, 'version': version, 'name': 'AB-%s-%02d' % (self.name, version),
+                                     'source': source, 'customer_reference': source['source_ref']})
+            if correction_from:
+                original = approved.with_context(bin_size=False)
+                doc.write(dict({key: original[key] for key in _REVIEW_INPUTS},
+                               customer_order_net_checked=False, comparison='open', comparison_note=False))
+            return doc._sab_open()
 
     def action_sab_customer_confirmation_history(self):
         self.ensure_one()
@@ -432,6 +448,11 @@ class CustomerConfirmation(models.Model):
             # Keep the received order evidence, but require a new commercial comparison.
             new.write(dict(values, customer_order_net_checked=False, comparison='open', comparison_note=False))
             return new._sab_open()
+
+    def action_create_correction(self):
+        self.ensure_one()
+        self.check_access('read')
+        return self.order_id._sab_open_or_create_customer_confirmation(correction_from=self.id)
 
     def action_download_pdf(self):
         """Download the frozen document, never render the current contract again."""
