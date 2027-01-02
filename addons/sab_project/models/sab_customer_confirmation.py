@@ -406,6 +406,31 @@ class CustomerConfirmation(models.Model):
             super().write({'pdf': b64encode(pdf), 'pdf_filename': self.name.replace('/', '-') + '.pdf'})
         return self._sab_open()
 
+    def action_refresh_draft(self):
+        """Replace a stale draft without overwriting its original evidence."""
+        self.ensure_one()
+        with self.env.cr.savepoint():
+            reviews = self.order_id._sab_confirmation_lock()
+            self._sab_lock()
+            if self.state != 'draft':
+                raise ValidationError(_('Nur Entwürfe können aktualisiert werden.'))
+            source = self.order_id._sab_confirmation_source(reviews)
+            if _confirmation_sources_match(source, self.source):
+                raise ValidationError(_('Der Vertragsstand ist bereits aktuell.'))
+            latest = self.search([('order_id', '=', self.order_id.id)], order='version desc', limit=1)
+            version = latest.version + 1
+            old = self.with_context(bin_size=False)
+            values = {key: old[key] for key in _REVIEW_INPUTS}
+            if _customer_order_expected(source, values['customer_order_scope']) is None:
+                values['customer_order_scope'] = 'total'
+            super().write({'state': 'cancel'})
+            new = self._sab_create({'order_id': self.order_id.id, 'version': version,
+                                    'name': 'AB-%s-%02d' % (self.order_id.name, version),
+                                    'source': source, 'customer_reference': source['source_ref']})
+            # Keep the received order evidence, but require a new commercial comparison.
+            new.write(dict(values, customer_order_net_checked=False, comparison='open', comparison_note=False))
+            return new._sab_open()
+
     def action_discard(self):
         self._sab_lock()
         if self.state != 'draft':

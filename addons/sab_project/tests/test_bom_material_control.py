@@ -1900,6 +1900,9 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(old.source['net'], order.sab_offer_net_total)
         self.assertTrue(old.source['pending'])
         self.assertEqual(order.action_sab_customer_confirmation()['res_id'], old.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_refresh_draft()
+        self.assertEqual(old.state, 'draft')
         external = self.env['sab.ntg.offer.external'].browse(review.action_sab_ntg_external()['res_id'])
         external.reference = 'SYN Versand'
         external.action_record()
@@ -1910,9 +1913,29 @@ class TestMaterialControl(TransactionCase):
                    'comparison': 'match', 'comparison_note': 'Synthetische Prüfung'})
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             old.action_approve()
-        old.action_discard()
-        doc = Model.browse(order.action_sab_customer_confirmation()['res_id'])
+        old_evidence = b64encode(b'%PDF-1.4\n%%EOF\n')
+        old.write({'customer_order_document': old_evidence,
+                   'customer_order_document_filename': 'SYN Ursprungsbestellung.pdf',
+                   'customer_order_net_checked': True, 'comparison': 'match',
+                   'comparison_note': 'SYN alter Abgleich'})
+        old_source = dict(old.source)
+        doc = Model.browse(old.action_refresh_draft()['res_id'])
+        self.assertEqual(old.state, 'cancel')
+        self.assertEqual(old.source, old_source)
+        self.assertTrue(old.customer_order_net_checked)
         self.assertEqual(doc.version, old.version + 1)
+        self.assertEqual(doc.customer_reference, old.customer_reference)
+        self.assertEqual(doc.customer_order_date, old.customer_order_date)
+        self.assertEqual(doc.customer_order_net, old.customer_order_net)
+        self.assertEqual(doc.customer_order_document, old_evidence)
+        self.assertEqual(doc.customer_order_document_filename, 'SYN Ursprungsbestellung.pdf')
+        self.assertFalse(doc.customer_order_net_checked or doc.comparison_note)
+        self.assertEqual(doc.comparison, 'open')
+        self.assertEqual(order.action_sab_customer_confirmation()['res_id'], doc.id)
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            old.action_refresh_draft()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            doc.action_refresh_draft()
         expected = order.currency_id.round(order.sab_offer_net_total + review.sab_purchase_ntg_approved_net)
         self.assertEqual(doc.source['net'], expected)
         self.assertFalse(doc.source['pending'])

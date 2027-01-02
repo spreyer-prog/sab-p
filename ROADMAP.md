@@ -1211,3 +1211,8 @@ Die AB erlaubt den ausdrücklichen Abgleich der Original-Kundenbestellung nur mi
 ### 02.01.2027 – .545: Bestellabgleich bei geänderten AB-Eingaben erneut prüfen
 
 Änderung von Bestellnummer, Datum, Bestellumfang, Nettobetrag oder PDF-Nachweis setzt den früheren Abgleich zurück, auch serverseitig. Vollständige erneute ausdrückliche Prüfung im selben Schreibvorgang möglich; historische freigegebene Belege unverändert. Kundenbestellwert auf neuem PDF getrennt vom Gesamtvertrag sichtbar. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_RECHECK_19.0.5.178.545.md).
+
+
+### 02.01.2027 – .546: veralteten AB-Entwurf mit Bestellnachweis aktualisieren
+
+Explizite Neuauflage nach Vertragsänderung, bisheriger Entwurf bleibt verworfen erhalten; Bestellnachweis und Eingaben übernommen, kaufmännischer Abgleich muss neu erfolgen. Keine Änderung am verbindlichen Auftrag, keine automatische Freigabe oder E-Mail. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_REFRESH_19.0.5.178.546.md).
