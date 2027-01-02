@@ -1216,3 +1216,8 @@ Die AB erlaubt den ausdrücklichen Abgleich der Original-Kundenbestellung nur mi
 ### 02.01.2027 – .546: veralteten AB-Entwurf mit Bestellnachweis aktualisieren
 
 Explizite Neuauflage nach Vertragsänderung, bisheriger Entwurf bleibt verworfen erhalten; Bestellnachweis und Eingaben übernommen, kaufmännischer Abgleich muss neu erfolgen. Keine Änderung am verbindlichen Auftrag, keine automatische Freigabe oder E-Mail. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_REFRESH_19.0.5.178.546.md).
+
+
+### 02.01.2027 – .547: AB-Entwurfswechsel mit explizitem Status-Flush
+
+Native .546-Regression meldet UniqueViolation am Ein-Entwurf-Index (1 Fehler von 693 Tests). Alter Entwurf wird vor Neuanlage innerhalb des bestehenden Savepoints explizit persistiert. Eindeutigkeitsindex unverändert, native Kandidatenabnahme offen. [Nachweis](docs/CUSTOMER_ORDER_CONFIRMATION_REFRESH_FLUSH_19.0.5.178.547.md).

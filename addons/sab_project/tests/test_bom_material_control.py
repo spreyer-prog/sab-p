@@ -1924,6 +1924,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(old.source, old_source)
         self.assertTrue(old.customer_order_net_checked)
         self.assertEqual(doc.version, old.version + 1)
+        self.env.cr.execute("SELECT id, state FROM sab_customer_confirmation WHERE order_id = %s ORDER BY version", [order.id])
+        self.assertEqual(self.env.cr.fetchall(), [(old.id, 'cancel'), (doc.id, 'draft')])
         self.assertEqual(doc.customer_reference, old.customer_reference)
         self.assertEqual(doc.customer_order_date, old.customer_order_date)
         self.assertEqual(doc.customer_order_net, old.customer_order_net)

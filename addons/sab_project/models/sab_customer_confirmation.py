@@ -424,6 +424,8 @@ class CustomerConfirmation(models.Model):
             if _customer_order_expected(source, values['customer_order_scope']) is None:
                 values['customer_order_scope'] = 'total'
             super().write({'state': 'cancel'})
+            # Persist the old state before inserting against the partial unique draft index.
+            self.flush_recordset(['state'])
             new = self._sab_create({'order_id': self.order_id.id, 'version': version,
                                     'name': 'AB-%s-%02d' % (self.order_id.name, version),
                                     'source': source, 'customer_reference': source['source_ref']})
