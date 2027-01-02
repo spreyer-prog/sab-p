@@ -147,6 +147,45 @@ def _delivery_progress_numbers(included, numbers, statuses):
                 **{s: statuses.count(s) for s in ('open', 'draft', 'posted', 'review')})
 
 
+def _delivery_progress_table(values, money):
+    """Present the confirmed trip ledger, without implying a charge from invoice status."""
+    billing = {'open': 'Offen', 'draft': 'Entwurf', 'posted': 'Gebucht', 'review': 'Prüfen'}
+    freight = {'included': 'Enthalten', 'open': 'Noch nicht gebucht',
+               'posted': 'Gebucht', 'review': 'Offen / prüfen'}
+    parts = ['<p>Offene Lieferentwürfe: %d · Gebuchte Rücknahmen: %d '
+             '(keine zusätzlichen Anlieferungen)</p>' % (values['pending_count'], values['return_count'])]
+    if not values['trips']:
+        return ''.join(parts)
+    parts.append('<table class="table table-sm"><thead><tr><th>Tour</th><th>Lieferschein</th>'
+                 '<th>Liefertag</th><th>Vertragsumfang</th><th>Lieferschein-Abrechnung</th>'
+                 '<th>Transport netto / Abrechnung</th><th>Transportrechnung</th></tr></thead><tbody>')
+    for trip in values['trips']:
+        cells = (trip['number'], trip['name'], trip['day'],
+                 'Zusatzlieferung' if trip['extra'] else 'Enthalten', billing[trip['billing']],
+                 freight[trip['freight']], trip['invoice'] or '–')
+        parts.append('<tr>' + ''.join('<td>%s</td>' % escape(str(value)) if index != 5 else
+                     '<td>%s · %s</td>' % (escape(value), money(trip['rate']))
+                     for index, value in enumerate(cells)) + '</tr>')
+    return ''.join(parts) + '</tbody></table>'
+
+
+def _delivery_progress_trip_rows(done, included):
+    return [dict(number=p.sab_trip_number, name=p.name, day=str(p._sab_booked_delivery_day()),
+                 extra=p.sab_trip_number > included, billing=p.sab_billing_status,
+                 freight='review' if p.sab_trip_number > included else 'included',
+                 rate=None if p.sab_trip_number > included else 0, invoice=False)
+            for p in done.sorted('sab_trip_number')]
+
+
+def _delivery_progress_apply_freight(trips, rate, charged):
+    """Call only after validating the complete, readable charge history."""
+    for trip in trips:
+        if trip['extra']:
+            trip['rate'] = rate
+            trip['invoice'] = charged.get(trip['number'], False)
+            trip['freight'] = 'posted' if trip['invoice'] else 'open'
+
+
 def _preview(source):
     def cell(value):
         return '<td style="vertical-align:top;white-space:pre-line">%s</td>' % escape(str(value or '–'))
@@ -281,12 +320,19 @@ class SaleOrderCustomerConfirmation(models.Model):
         extra = self._sab_billable_slips()
         if extra != done.filtered(lambda p: p.sab_trip_number > self.sab_included_deliveries):
             raise ValidationError(_('Zusatzlieferungen stimmen nicht überein.'))
-        progress.update(extra_net=None, unbilled_net=None)
+        progress.update(extra_net=None, unbilled_net=None,
+                        trips=_delivery_progress_trip_rows(done, self.sab_included_deliveries),
+                        pending_count=len(docs.filtered(lambda p: p.state != 'done' and not p.return_id)),
+                        return_count=len(docs.filtered(lambda p: p.state == 'done' and p.return_id)))
         if not extra:
             progress.update(extra_net=0, unbilled_net=0)
             return progress
         try:
+            rate = self._sab_agreed_delivery_rate()
             progress['extra_net'] = self._sab_trip_extra_net()
+            for trip in progress['trips']:
+                if trip['extra']:
+                    trip['rate'] = rate
             # Never estimate remaining freight from a general invoice status. Require
             # access to the exact freight lines, including any reversal evidence.
             lines = self.env['account.move.line'].sudo().search([
@@ -302,16 +348,26 @@ class SaleOrderCustomerConfirmation(models.Model):
             if any(p.sab_billing_status in ('draft', 'review') for p in extra):
                 return progress
             seen = set()
+            charged = {}
             for line in lines:
                 if line.move_id.state != 'posted':
                     raise ValidationError(_('Offener Transportrechnungsentwurf.'))
                 line._sab_check_delivery_charge(self)
                 if line.move_id.move_type == 'out_invoice' and not line.move_id.sudo().reversal_move_ids.filtered(lambda m: m.state != 'cancel'):
-                    ids = set(line.sab_charge_slip_ids.ids)
-                    if seen & ids:
-                        raise ValidationError(_('Doppelte Transportabrechnung prüfen.'))
+                    slips = line.sab_charge_slip_ids
+                    ids = set(slips.ids)
+                    if (seen & ids or ids - set(extra.ids)
+                            or not line.move_id.name or line.move_id.name == '/'):
+                        raise ValidationError(_('Doppelte oder uneindeutige Transportabrechnung prüfen.'))
                     seen.update(ids)
+                    charged.update({p.sab_trip_number: line.move_id.name for p in slips})
             charge = extra._sab_delivery_charge(self, final=True)
+            remaining = set(extra.ids) - seen
+            if (set(charge['slips'].ids if charge else []) != remaining
+                    or self.currency_id.compare_amounts(
+                        charge['net'] if charge else 0, self.currency_id.round(len(remaining) * rate))):
+                raise ValidationError(_('Offene Transportkosten und Lieferscheinzuordnung prüfen.'))
+            _delivery_progress_apply_freight(progress['trips'], rate, charged)
             progress['unbilled_net'] = charge['net'] if charge else 0
         except (AccessError, ValidationError):
             pass
@@ -444,7 +500,8 @@ class CustomerConfirmation(models.Model):
                     + '<p>Lieferschein-Abrechnung: %(posted)d gebucht · %(open)d offen · '
                     '%(draft)d Entwurf · %(review)d prüfen</p>' % values
                     + '<p>Zusatztransport netto gesamt: %s · Noch nicht gebuchte Zusatztransportkosten netto: %s</p>' % (
-                        money(values['extra_net']), money(values['unbilled_net'])))
+                        money(values['extra_net']), money(values['unbilled_net']))
+                    + _delivery_progress_table(values, money))
             except (AccessError, ValidationError):
                 doc.delivery_progress = '<p>Abgleich nicht verfügbar: Rechte oder Belegzuordnung prüfen.</p>'
 

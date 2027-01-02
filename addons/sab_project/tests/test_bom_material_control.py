@@ -2186,12 +2186,15 @@ class TestMaterialControl(TransactionCase):
             delivery_terms={'sab_extra_delivery_price': 200})
         initial = order._sab_live_delivery_progress()
         self.assertEqual((initial['included'], initial['delivered'], initial['remaining']), (1, 0, 1))
+        self.assertEqual(initial['trips'], [])
         one, two = dispatch(first), dispatch(last)
         self.assertEqual((one | two).mapped('sab_trip_number'), [1, 2])
         self.assertEqual(order._sab_trip_extra_net(), 200)
         progress = order._sab_live_delivery_progress()
         self.assertEqual((progress['delivered'], progress['extra'], progress['open']), (2, 1, 2))
         self.assertEqual((progress['extra_net'], progress['unbilled_net']), (200, 200))
+        self.assertEqual([(t['number'], t['name'], t['freight'], t['rate']) for t in progress['trips']],
+                         [(1, one.name, 'included', 0), (2, two.name, 'open', 200)])
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             one.write({'sab_trip_number': 2})
         # Invoice the second note first. It must keep its own delivery rank.
@@ -2204,6 +2207,8 @@ class TestMaterialControl(TransactionCase):
         progress = order._sab_live_delivery_progress()
         self.assertEqual(progress['draft'], 1)
         self.assertIsNone(progress['unbilled_net'])
+        self.assertEqual((progress['trips'][1]['billing'], progress['trips'][1]['freight'],
+                          progress['trips'][1]['invoice']), ('draft', 'review', False))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             charge.write({'price_unit': 210})
             draft.action_post()
@@ -2212,6 +2217,13 @@ class TestMaterialControl(TransactionCase):
         progress = order._sab_live_delivery_progress()
         self.assertEqual((progress['posted'], progress['open']), (1, 1))
         self.assertEqual((progress['extra_net'], progress['unbilled_net']), (200, 0))
+        self.assertEqual((progress['trips'][1]['freight'], progress['trips'][1]['invoice']),
+                         ('posted', draft.name))
+        from ..models.sab_customer_confirmation import _delivery_progress_table
+        table = _delivery_progress_table(progress, lambda n: str(n))
+        self.assertIn(one.name, table)
+        self.assertIn(two.name, table)
+        self.assertIn(draft.name, table)
         for change in ({'sab_charge_slip_ids': [Command.clear()]}, {'sab_delivery_charge': False}):
             with self.assertRaises(ValidationError), self.env.cr.savepoint():
                 charge.write(change)
@@ -2233,6 +2245,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(progress['extra'], 1)
         self.assertIsNone(progress['extra_net'])
         self.assertIsNone(progress['unbilled_net'])
+        self.assertEqual((progress['trips'][1]['freight'], progress['trips'][1]['rate']), ('review', None))
         action = two.action_sab_dispatch_proposal()
         self.assertIn('Transportpreis fehlt', self.env[action['res_model']].browse(action['res_id']).blocked)
         act = two.action_sab_agree_delivery_price()
@@ -2243,6 +2256,7 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(order.sab_later_delivery_price, 150)
         progress = order._sab_live_delivery_progress()
         self.assertEqual((progress['extra_net'], progress['unbilled_net']), (150, 150))
+        self.assertEqual((progress['trips'][1]['freight'], progress['trips'][1]['rate']), ('open', 150))
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             wiz.action_confirm()
         prop, draft = self._uv66_prepare_invoice(one.action_sab_dispatch_proposal(), final=False, expected=scope(first)[1])
@@ -2275,6 +2289,8 @@ class TestMaterialControl(TransactionCase):
         self.assertEqual(order._sab_trip_extra_net(), 0)
         progress = order._sab_live_delivery_progress()
         self.assertEqual((progress['included'], progress['delivered'], progress['extra'], progress['unbilled_net']), (2, 2, 0, 0))
+        self.assertEqual([t['freight'] for t in progress['trips']], ['included', 'included'])
+        self.assertEqual([t['rate'] for t in progress['trips']], [0, 0])
         prop, invoice = self._uv66_prepare_invoice((one|two).action_sab_invoice_selection(), final=False,
                                                   expected=scope(first)[1]+scope(last)[1])
         self.assertFalse(invoice.invoice_line_ids.filtered('sab_delivery_charge'))

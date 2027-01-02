@@ -1270,3 +1270,7 @@ Kundenstatusliste und Formular kennzeichnen abweichende, nicht nachweisbare und 
 ### 02.01.2027 – .557: belastbarer Kundenfreigabenachweis und vollständige Vorprüfung
 
 Status, Dokumente und Fotos: letzter Freigabezeitpunkt und Bearbeiter sind serverseitig geschützt und nach Rücknahme einsehbar; gemischte Auswahlen werden vor der ersten Freigabe vollständig geprüft. Ohne Lagerrechte keine möglicherweise falsche Rückstufung einer Auslieferung auf versandbereit. Keine automatische Veröffentlichung oder Benachrichtigung. [Nachweis](docs/PORTAL_CUSTOMER_RELEASE_AUDIT_19.0.5.178.557.md).
+
+### 02.01.2027 – .558: Einzelnachweis der Lieferscheine und Transportkosten in der AB
+
+Aktuelle Tourenliste mit Lieferscheinnummer, Liefertag, Vertragsumfang, Abrechnungsstatus und separat geprüftem Transportrechnungsbezug. Offene Lieferentwürfe und Rücknahmen zählen nicht als neue Touren; offener Transportbetrag muss exakt zu den unbelegten zusätzlichen Touren passen. Kein Eingriff in Buchungen oder archivierte AB. [Nachweis](docs/CUSTOMER_CONFIRMATION_TRIP_LEDGER_19.0.5.178.558.md).
