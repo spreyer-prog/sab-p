@@ -1,7 +1,7 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
-from .project_customer_portal import portal_customer_release_matches
+from .project_customer_portal import portal_customer_release_matches, portal_check_release_audit_write
 
 
 class SabEmployeeFeedback(models.Model):
@@ -25,7 +25,7 @@ class SabEmployeeFeedback(models.Model):
     customer_visible = fields.Boolean(string="Für Kundenportal freigegeben", default=False, copy=False, tracking=True)
     portal_release_partner_id = fields.Many2one("res.partner", string="Freigabe erteilt für", readonly=True, copy=False, index=True)
     portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
-    customer_caption = fields.Char(string="Bildtext für Kunden"); customer_released_at = fields.Datetime(string="Kundenfreigabe am", readonly=True); customer_released_by_id = fields.Many2one(comodel_name="res.users", string="Kundenfreigabe von", readonly=True)
+    customer_caption = fields.Char(string="Bildtext für Kunden"); customer_released_at = fields.Datetime(string="Letzte Kundenfreigabe am", readonly=True, copy=False); customer_released_by_id = fields.Many2one(comodel_name="res.users", string="Letzte Kundenfreigabe von", readonly=True, copy=False)
 
     def _check_customer_release_permission(self):
         if not self.env.user.has_group("sab_project.group_sab_customer_release"): raise AccessError(_("Sie haben keine Berechtigung für Kundenportal-Freigaben."))
@@ -81,19 +81,14 @@ class SabEmployeeFeedback(models.Model):
 
     def action_release_to_customer(self):
         self._check_customer_release_permission()
-        for record in self:
-            if record.feedback_type != "photo" or not record.photo: raise ValidationError(_("Nur Rückmeldungen mit Foto dürfen als Kundenfoto freigegeben werden."))
-            if record.state != "processed": raise ValidationError(_("Das Foto muss vor der Kundenfreigabe intern bearbeitet/freigegeben sein."))
-            if not record.project_id.partner_id: raise ValidationError(_("Dem Projekt muss ein Kunde zugeordnet sein."))
-            record.write({"customer_visible": True, "customer_released_at": fields.Datetime.now(), "customer_released_by_id": self.env.user.id})
+        self.write({"customer_visible": True})
         return True
 
     def action_withdraw_customer_release(self): self._check_customer_release_permission(); self.write({"customer_visible": False}); return True
 
     def write(self, vals):
         vals = dict(vals)
-        if "portal_release_partner_id" in vals:
-            raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
+        portal_check_release_audit_write(vals, "customer_visible", "customer_released_at", "customer_released_by_id")
         is_manager = self.env.user.has_group("project.group_project_manager")
         if not is_manager and vals.get("user_id") and vals["user_id"] != self.env.user.id:
             raise AccessError(_("Mitarbeiter dürfen Rückmeldungen nicht auf andere Benutzer übertragen."))

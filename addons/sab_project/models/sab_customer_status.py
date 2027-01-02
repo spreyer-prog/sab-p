@@ -1,7 +1,7 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
-from .project_customer_portal import portal_customer_release_matches
+from .project_customer_portal import portal_customer_release_matches, portal_check_release_audit_write
 
 
 CUSTOMER_MILESTONES = [
@@ -147,8 +147,8 @@ class SabCustomerProjectStatus(models.Model):
     suggested_milestone_reason = fields.Char(string="Nachweis / Hinweis zum Vorschlag", compute="_compute_suggested_milestone")
     progress_percent = fields.Integer(string="Fortschritt (%)", compute="_compute_progress", store=True)
     released = fields.Boolean(string="Für Kunden freigegeben", default=False, tracking=True, help="Nur freigegebene Statusstände dürfen im Kundenportal angezeigt werden.")
-    released_at = fields.Datetime(string="Freigegeben am", readonly=True)
-    released_by_id = fields.Many2one(comodel_name="res.users", string="Freigegeben von", readonly=True)
+    released_at = fields.Datetime(string="Letzte Kundenfreigabe am", readonly=True, copy=False)
+    released_by_id = fields.Many2one(comodel_name="res.users", string="Letzte Kundenfreigabe von", readonly=True, copy=False)
     portal_release_partner_id = fields.Many2one("res.partner", string="Freigabe erteilt für", readonly=True, copy=False, index=True)
     portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
     portal_status_review = fields.Selection([
@@ -258,11 +258,12 @@ class SabCustomerProjectStatus(models.Model):
                 return False, _('Alle Verteiler gefertigt; Versandfreigaben sind nicht einsehbar.')
             if any(job.sab_dispatch_state != 'released' for job in cabinet_jobs):
                 return False, _('Alle Verteiler gefertigt; mindestens eine gültige Versandfreigabe fehlt.')
-            if self.env.user.has_group('stock.group_stock_user'):
-                # Reuse the native full-delivery gate, including net returns and open movements.
-                from .sab_ntg_delivery import _order_delivery_problem
-                if all(not _order_delivery_problem(order) for order in orders):
-                    return 'delivered', _('Vollständige Netto-Auslieferung aller beauftragten Verteiler nachgewiesen.')
+            if not self.env.user.has_group('stock.group_stock_user'):
+                return False, _('Alle Verteiler gefertigt und versandfreigegeben; tatsächlicher Lieferstand ist ohne Lagerrechte nicht nachweisbar.')
+            # Reuse the native full-delivery gate, including net returns and open movements.
+            from .sab_ntg_delivery import _order_delivery_problem
+            if all(not _order_delivery_problem(order) for order in orders):
+                return 'delivered', _('Vollständige Netto-Auslieferung aller beauftragten Verteiler nachgewiesen.')
             return 'ready', _('Alle beauftragten Verteiler gefertigt und zur Auslieferung freigegeben; vollständige Lieferung noch nicht nachgewiesen.')
         # A project-wide proposal must reflect the earliest unfinished cabinet,
         # not the most advanced step of an unrelated or already finished job.
@@ -308,10 +309,7 @@ class SabCustomerProjectStatus(models.Model):
 
     def action_release(self):
         self._check_release_permission()
-        for record in self:
-            if not record.project_id.partner_id:
-                raise ValidationError(_("Vor der Kundenfreigabe muss dem Projekt ein Kunde zugeordnet sein."))
-            record.write({"released": True, "released_at": fields.Datetime.now(), "released_by_id": self.env.user.id})
+        self.write({"released": True})
         return True
 
     def action_withdraw(self):
@@ -333,8 +331,7 @@ class SabCustomerProjectStatus(models.Model):
 
     def write(self, vals):
         vals = dict(vals)
-        if "portal_release_partner_id" in vals:
-            raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
+        portal_check_release_audit_write(vals, "released", "released_at", "released_by_id")
         if {"project_id", "milestone", "note_customer"}.intersection(vals):
             if vals.get("released"):
                 raise ValidationError(_("Bitte die Änderung zuerst speichern und den Kundenstatus anschließend erneut freigeben."))

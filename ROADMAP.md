@@ -1265,3 +1265,8 @@ Interner Kundenstatus berücksichtigt je begonnenem Verteiler offene/pausierte A
 ### 02.01.2027 – .556: veröffentlichter Kundenstatus und interner Abgleich
 
 Kundenstatusliste und Formular kennzeichnen abweichende, nicht nachweisbare und nicht mehr kundengültige Freigaben. Der interne Stand kann ausdrücklich neu geladen werden; ein identischer Vorschlag entzieht die bestehende Freigabe nicht. Nicht eindeutige Vorschläge werden ohne Teiländerung mit Warnung abgewiesen. Keine automatische Kundenveröffentlichung oder Buchung. [Nachweis](docs/PORTAL_CUSTOMER_STATUS_REVIEW_19.0.5.178.556.md).
+
+
+### 02.01.2027 – .557: belastbarer Kundenfreigabenachweis und vollständige Vorprüfung
+
+Status, Dokumente und Fotos: letzter Freigabezeitpunkt und Bearbeiter sind serverseitig geschützt und nach Rücknahme einsehbar; gemischte Auswahlen werden vor der ersten Freigabe vollständig geprüft. Ohne Lagerrechte keine möglicherweise falsche Rückstufung einer Auslieferung auf versandbereit. Keine automatische Veröffentlichung oder Benachrichtigung. [Nachweis](docs/PORTAL_CUSTOMER_RELEASE_AUDIT_19.0.5.178.557.md).

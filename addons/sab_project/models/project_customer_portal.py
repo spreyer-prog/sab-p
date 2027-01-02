@@ -1,5 +1,5 @@
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 
 def portal_customer_release_matches(record, partner, released):
@@ -8,6 +8,14 @@ def portal_customer_release_matches(record, partner, released):
     approved = record.portal_release_partner_id
     return bool(released and current and approved and partner
                 and current == approved == partner.commercial_partner_id)
+
+
+def portal_check_release_audit_write(vals, release_flag, date_field, user_field):
+    """Release provenance may only be set by the existing authorized release path."""
+    if 'portal_release_partner_id' in vals:
+        raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
+    if not vals.get(release_flag) and {date_field, user_field}.intersection(vals):
+        raise AccessError(_("Datum und Bearbeiter der letzten Kundenfreigabe dürfen nicht direkt geändert werden."))
 
 
 class ProjectProjectCustomerPortal(models.Model):

@@ -2298,6 +2298,18 @@ class TestCabinetFirstBom(TransactionCase):
         customer_status.action_apply_suggestion()
         self.assertEqual(customer_status.milestone, 'delivered')
         self.assertFalse(customer_status.released)
+        # Native completed deliveries; isolate the missing inventory-role branch
+        # without altering the administrator's other rights or the stored data.
+        from unittest.mock import patch
+        user_type = type(self.env.user)
+        original_has_group = user_type.has_group
+        def without_stock(user, xmlid):
+            return False if xmlid == 'stock.group_stock_user' else original_has_group(user, xmlid)
+        with patch.object(user_type, 'has_group', without_stock):
+            warning = customer_status.action_apply_suggestion()
+            self.assertEqual(warning['params']['type'], 'warning')
+            self.assertFalse(customer_status.suggested_milestone)
+            self.assertEqual(customer_status.milestone, 'delivered')
         pending = Picking.browse(partial.action_sab_prepare_cabinet_return()['res_id'])
         self.assertEqual((pending.return_id, pending.state), (partial, 'assigned'))
         self.assertTrue(partial._sab_ntg_full_delivery_problem())

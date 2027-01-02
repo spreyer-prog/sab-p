@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <record id="view_sab_employee_feedback_list" model="ir.ui.view"><field name="name">sab.employee.feedback.list</field><field name="model">sab.employee.feedback</field><field name="arch" type="xml"><list string="Rückmeldungen"><field name="create_date"/><field name="project_id"/><field name="production_step_id"/><field name="feedback_type"/><field name="name"/><field name="user_id"/><field name="state"/><field name="customer_visible" optional="show"/><field name="portal_release_current" optional="show"/></list></field></record>
+    <record id="view_sab_employee_feedback_list" model="ir.ui.view"><field name="name">sab.employee.feedback.list</field><field name="model">sab.employee.feedback</field><field name="arch" type="xml"><list string="Rückmeldungen"><field name="create_date"/><field name="project_id"/><field name="production_step_id"/><field name="feedback_type"/><field name="name"/><field name="user_id"/><field name="state"/><field name="customer_visible" optional="show"/><field name="portal_release_current" optional="show"/><field name="portal_release_partner_id" optional="hide"/><field name="customer_released_at" optional="hide"/><field name="customer_released_by_id" optional="hide"/></list></field></record>
     <record id="view_sab_employee_feedback_form" model="ir.ui.view">
         <field name="name">sab.employee.feedback.form</field><field name="model">sab.employee.feedback</field>
         <field name="arch" type="xml">
@@ -14,7 +14,7 @@
                 <sheet>
                     <group><field name="production_step_id" readonly="1"/><field name="project_id" readonly="1"/><field name="user_id" readonly="1"/><field name="feedback_type"/><field name="name"/></group>
                     <group string="Rückmeldung"><field name="description"/><field name="photo_filename" invisible="feedback_type != 'photo'"/><field name="photo" filename="photo_filename" widget="image" invisible="feedback_type != 'photo'"/></group>
-                    <group string="Kundenportal" invisible="feedback_type != 'photo'"><field name="customer_visible" readonly="1"/><field name="portal_release_partner_id" readonly="1"/><field name="portal_release_current" readonly="1"/><field name="customer_caption"/><field name="customer_released_at" readonly="1" invisible="not customer_visible"/><field name="customer_released_by_id" readonly="1" invisible="not customer_visible"/></group>
+                    <group string="Kundenportal" invisible="feedback_type != 'photo'"><field name="customer_visible" readonly="1"/><field name="portal_release_partner_id" readonly="1"/><field name="portal_release_current" readonly="1"/><field name="customer_caption"/><field name="customer_released_at" readonly="1" invisible="not customer_released_at"/><field name="customer_released_by_id" readonly="1" invisible="not customer_released_by_id"/></group>
                     <group string="Materialbedarf" invisible="feedback_type != 'material'"><field name="material_product_id"/><field name="material_quantity"/><field name="material_unit"/></group>
                     <group string="Bearbeitung" invisible="state != 'processed'"><field name="processed_by_id" readonly="1"/><field name="processed_at" readonly="1"/></group>
                 </sheet><chatter/>

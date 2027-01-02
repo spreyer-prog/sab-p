@@ -1,7 +1,7 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
-from .project_customer_portal import portal_customer_release_matches
+from .project_customer_portal import portal_customer_release_matches, portal_check_release_audit_write
 
 
 class SabProjectDocument(models.Model):
@@ -27,8 +27,8 @@ class SabProjectDocument(models.Model):
     portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
     customer_title = fields.Char(string="Bezeichnung im Kundenportal", help="Optional. Wenn leer, wird die Dokumentbezeichnung verwendet.")
     customer_note = fields.Text(string="Hinweis für Kunden")
-    customer_released_at = fields.Datetime(string="Kundenfreigabe am", readonly=True)
-    customer_released_by_id = fields.Many2one(comodel_name="res.users", string="Kundenfreigabe von", readonly=True)
+    customer_released_at = fields.Datetime(string="Letzte Kundenfreigabe am", readonly=True, copy=False)
+    customer_released_by_id = fields.Many2one(comodel_name="res.users", string="Letzte Kundenfreigabe von", readonly=True, copy=False)
 
     def _check_customer_release_permission(self):
         if not self.env.user.has_group("sab_project.group_sab_customer_release"):
@@ -55,12 +55,7 @@ class SabProjectDocument(models.Model):
 
     def action_release_to_customer(self):
         self._check_customer_release_permission()
-        for record in self:
-            if record.state != "released":
-                raise ValidationError(_("Nur intern freigegebene Dokumente dürfen für Kunden freigegeben werden."))
-            if not record.project_id.partner_id:
-                raise ValidationError(_("Dem Projekt muss vor der Kundenfreigabe ein Kunde zugeordnet sein."))
-            record.write({"customer_visible": True, "customer_released_at": fields.Datetime.now(), "customer_released_by_id": self.env.user.id})
+        self.write({"customer_visible": True})
         return True
 
     def action_withdraw_customer_release(self):
@@ -90,8 +85,7 @@ class SabProjectDocument(models.Model):
 
     def write(self, vals):
         vals = dict(vals)
-        if "portal_release_partner_id" in vals:
-            raise AccessError(_("Der freigegebene Kundenbezug wird ausschließlich durch die Kundenfreigabe gesetzt."))
+        portal_check_release_audit_write(vals, "customer_visible", "customer_released_at", "customer_released_by_id")
         protected = {"project_id", "document_type", "version", "file_data", "file_name"}
         if any(record.state in ("released", "obsolete") for record in self) and protected.intersection(vals):
             raise ValidationError(_("Freigegebene oder überholte Dokumentstände dürfen nicht verändert werden. Erstellen Sie eine Revision."))

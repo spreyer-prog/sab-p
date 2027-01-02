@@ -146,3 +146,62 @@ class TestSabPortalVisibility(TransactionCase):
             self.assertTrue(record.portal_release_current)
             self.assertTrue(record.is_portal_visible_to(company_b))
             self.assertFalse(record.is_portal_visible_to(company_a))
+
+    def test_customer_release_audit_is_server_owned(self):
+        records = (
+            (self._released_status(self.project_a), "released", "released_at", "released_by_id", "action_release", "action_withdraw"),
+            (self._released_document(self.project_a), "customer_visible", "customer_released_at", "customer_released_by_id", "action_release_to_customer", "action_withdraw_customer_release"),
+            (self._released_photo(self.project_a), "customer_visible", "customer_released_at", "customer_released_by_id", "action_release_to_customer", "action_withdraw_customer_release"),
+        )
+        for record, flag, date, user, release, withdraw in records:
+            original = (record[date], record[user], record.portal_release_partner_id)
+            self.assertTrue(original[0])
+            self.assertEqual(original[1], self.env.user)
+            self.assertTrue(record.is_portal_visible_to(self.partner_a))
+            for vals in ({date: False}, {user: False}, {flag: False, date: False}):
+                with self.assertRaises(AccessError):
+                    record.write(vals)
+                self.assertEqual((record[date], record[user], record.portal_release_partner_id), original)
+                self.assertTrue(record.is_portal_visible_to(self.partner_a))
+            getattr(record, withdraw)()
+            self.assertFalse(record.is_portal_visible_to(self.partner_a))
+            self.assertEqual((record[date], record[user], record.portal_release_partner_id), original)
+            with self.assertRaises(AccessError):
+                record.write({user: False})
+            # Even supplied metadata on an authorized release is replaced by the server.
+            record.write({flag: True, date: "2000-01-01 00:00:00", user: False})
+            self.assertTrue(record.is_portal_visible_to(self.partner_a))
+            self.assertNotEqual(str(record[date]), "2000-01-01 00:00:00")
+            self.assertEqual(record[user], self.env.user)
+            getattr(record, release)()
+            self.assertEqual(record.portal_release_partner_id, self.partner_a)
+
+    def test_customer_release_batch_preflight_preserves_all_records(self):
+        status = self._released_status(self.project_a)
+        status.action_withdraw()
+        project_without_customer = self.env["project.project"].create({"name": "SYN ohne Kunde"})
+        bad_status = self.env["sab.customer.project.status"].create({"project_id": project_without_customer.id})
+        document = self._released_document(self.project_a)
+        document.action_withdraw_customer_release()
+        bad_document = self.env["sab.project.document"].create({
+            "name": "SYN nicht freigegeben", "project_id": self.project_b.id,
+            "file_name": "draft.pdf", "file_data": base64.b64encode(b"draft"),
+        })
+        photo = self._released_photo(self.project_a)
+        photo.action_withdraw_customer_release()
+        bad_photo = self._released_photo(self.project_b)
+        bad_photo.write({"state": "open"})
+        for valid, invalid, flag, action, date, user in (
+            (status, bad_status, "released", "action_release", "released_at", "released_by_id"),
+            (document, bad_document, "customer_visible", "action_release_to_customer", "customer_released_at", "customer_released_by_id"),
+            (photo, bad_photo, "customer_visible", "action_release_to_customer", "customer_released_at", "customer_released_by_id"),
+        ):
+            audit = (valid[date], valid[user], valid.portal_release_partner_id)
+            # Deliberately catch the business exception without an outer savepoint:
+            # no earlier member may have been published by a partially executed action.
+            with self.assertRaises(ValidationError):
+                getattr(valid | invalid, action)()
+            self.assertFalse(valid[flag])
+            self.assertFalse(invalid[flag])
+            self.assertEqual((valid[date], valid[user], valid.portal_release_partner_id), audit)
+            self.assertFalse(valid.is_portal_visible_to(self.partner_a))
