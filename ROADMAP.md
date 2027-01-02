@@ -1260,3 +1260,8 @@ Im internen Kundenstatus bestimmt der früheste belegte Stand aller beauftragten
 ### 02.01.2027 – .555: frühester offener Arbeitsbereich statt vorgezogener Arbeitsschritte
 
 Interner Kundenstatus berücksichtigt je begonnenem Verteiler offene/pausierte Arbeitsschritte anhand der tatsächlichen Arbeitsbereich-Codes, nicht anhand eines bereits abgeschlossenen späteren Schritts. Nicht eindeutig klassifizierbare Arbeitsbereiche erfordern manuelle Prüfung. Keine automatische Veröffentlichung. [Nachweis](docs/PORTAL_CUSTOMER_OPEN_PRODUCTION_PHASE_19.0.5.178.555.md).
+
+
+### 02.01.2027 – .556: veröffentlichter Kundenstatus und interner Abgleich
+
+Kundenstatusliste und Formular kennzeichnen abweichende, nicht nachweisbare und nicht mehr kundengültige Freigaben. Der interne Stand kann ausdrücklich neu geladen werden; ein identischer Vorschlag entzieht die bestehende Freigabe nicht. Nicht eindeutige Vorschläge werden ohne Teiländerung mit Warnung abgewiesen. Keine automatische Kundenveröffentlichung oder Buchung. [Nachweis](docs/PORTAL_CUSTOMER_STATUS_REVIEW_19.0.5.178.556.md).

@@ -123,6 +123,17 @@ def portal_partial_cabinet_scope(expected, boms, jobs):
     return min(stages, key=phases.index), len(expected), released, completed
 
 
+def portal_status_review_state(released, current, suggested, milestone):
+    """Classify the last explicit release against the currently readable internal state."""
+    if not released:
+        return 'unpublished'
+    if not current:
+        return 'customer_changed'
+    if not suggested:
+        return 'unverifiable'
+    return 'matches' if suggested == milestone else 'changed'
+
+
 class SabCustomerProjectStatus(models.Model):
     _name = "sab.customer.project.status"
     _description = "SAB-P Kundenprojektstatus"
@@ -140,6 +151,13 @@ class SabCustomerProjectStatus(models.Model):
     released_by_id = fields.Many2one(comodel_name="res.users", string="Freigegeben von", readonly=True)
     portal_release_partner_id = fields.Many2one("res.partner", string="Freigabe erteilt für", readonly=True, copy=False, index=True)
     portal_release_current = fields.Boolean(string="Aktuell im Kundenportal", compute="_compute_portal_release_current")
+    portal_status_review = fields.Selection([
+        ('unpublished', 'Nicht veröffentlicht'),
+        ('customer_changed', 'Kundenbezug prüfen'),
+        ('unverifiable', 'Interner Nachweis offen'),
+        ('changed', 'Statusabweichung prüfen'),
+        ('matches', 'Status stimmt überein'),
+    ], string="Kundenstatus-Abgleich", compute="_compute_portal_status_review")
     note_customer = fields.Text(string="Hinweis für Kunden")
     note_internal = fields.Text(string="Interner Hinweis")
 
@@ -158,6 +176,15 @@ class SabCustomerProjectStatus(models.Model):
     def _compute_portal_release_current(self):
         for record in self:
             record.portal_release_current = record.is_portal_visible_to(record.project_id.partner_id)
+
+    @api.depends_context('uid', 'company')
+    @api.depends('released', 'portal_release_current', 'suggested_milestone', 'milestone')
+    def _compute_portal_status_review(self):
+        for record in self:
+            record.portal_status_review = portal_status_review_state(
+                record.released, record.portal_release_current,
+                record.suggested_milestone, record.milestone,
+            )
 
     @api.depends("milestone")
     def _compute_progress(self):
@@ -258,12 +285,26 @@ class SabCustomerProjectStatus(models.Model):
         ) % (finished, total, released, total)
 
     def action_apply_suggestion(self):
+        self.check_access('write')
+        # Preflight the complete selection before any status or release is changed.
+        self._compute_suggested_milestone()
+        if any(not record.suggested_milestone for record in self):
+            return {
+                'type': 'ir.actions.client', 'tag': 'display_notification',
+                'params': {
+                    'title': _('Kundenstatus nicht geändert'),
+                    'message': _('Der interne Stand ist nicht eindeutig nachgewiesen. Bitte prüfen Sie den Hinweis zum Vorschlag.'),
+                    'type': 'warning', 'sticky': True,
+                },
+            }
         for record in self:
-            # Never apply a cached suggestion after a concurrent dispatch/return.
-            record._compute_suggested_milestone()
-            if record.suggested_milestone:
+            if record.suggested_milestone != record.milestone:
                 record.write({'milestone': record.suggested_milestone, 'released': False})
         return True
+
+    def action_refresh_internal_status(self):
+        self.check_access('read')
+        return {'type': 'ir.actions.client', 'tag': 'reload'}
 
     def action_release(self):
         self._check_release_permission()

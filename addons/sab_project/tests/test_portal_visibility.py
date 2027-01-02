@@ -136,9 +136,11 @@ class TestSabPortalVisibility(TransactionCase):
             self.assertFalse(record.is_portal_visible_to(company_a))
             self.assertFalse(record.is_portal_visible_to(company_b))
             self.assertFalse(record.portal_release_current)
+        self.assertEqual(status.portal_status_review, "customer_changed")
         status.action_release()
         document.action_release_to_customer()
         photo.action_release_to_customer()
+        self.assertEqual(status.portal_status_review, "matches")
         for record in records:
             self.assertEqual(record.portal_release_partner_id, company_b)
             self.assertTrue(record.portal_release_current)

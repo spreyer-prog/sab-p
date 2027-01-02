@@ -50,6 +50,30 @@ class TestSabCustomerStatus(TransactionCase):
         self.assertEqual(status.milestone, "planning")
         self.assertFalse(status.released)
 
+    def test_published_status_review_and_unchanged_application(self):
+        status = self.env["sab.customer.project.status"].create({"project_id": self.project.id})
+        self.assertEqual(status.portal_status_review, "unpublished")
+        status.action_release()
+        self.assertEqual(status.portal_status_review, "matches")
+        release = (status.released_at, status.released_by_id, status.portal_release_partner_id)
+        status.action_apply_suggestion()
+        self.assertTrue(status.released)
+        self.assertEqual((status.released_at, status.released_by_id, status.portal_release_partner_id), release)
+        self.assertEqual(status.action_refresh_internal_status()["tag"], "reload")
+        order = self.env["sale.order"].create({"partner_id": self.partner.id, "sab_project_id": self.project.id})
+        order.state = "sale"
+        status.invalidate_recordset(["suggested_milestone", "suggested_milestone_reason", "portal_status_review"])
+        self.assertEqual(status.suggested_milestone, "planning")
+        self.assertEqual(status.portal_status_review, "changed")
+        self.assertTrue(status.is_portal_visible_to(self.partner))
+        self.assertEqual(status.milestone, "order_received")
+        status.action_apply_suggestion()
+        self.assertEqual(status.milestone, "planning")
+        self.assertEqual(status.portal_status_review, "unpublished")
+        self.assertFalse(status.is_portal_visible_to(self.partner))
+        status.action_release()
+        self.assertEqual(status.portal_status_review, "matches")
+
     def test_customer_change_withdraws_existing_portal_releases(self):
         status = self.env["sab.customer.project.status"].create({"project_id": self.project.id})
         status.action_release()
